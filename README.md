@@ -37,7 +37,9 @@ flowchart TD
     V -->|"Other execution error"| E
 ```
 
-## Core components
+## Architecture and Core components
+
+![Architecture](figures/architecture.png)
 
 | Component | Responsibility |
 | --- | --- |
