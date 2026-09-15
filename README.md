@@ -39,7 +39,7 @@ flowchart TD
 
 ## Architecture and Core components
 
-![Architecture](figures/architecture.png)
+![Architecture](figures/AoD_Method_Architecture.png)
 
 | Component | Responsibility |
 | --- | --- |
