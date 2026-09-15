@@ -1,0 +1,56 @@
+{
+  "task_id": 1323,
+  "task_type": "wrong_stage_rectification_update",
+  "org_type": "b2b",
+  "trial_idx": 0,
+  "model": "gpt-4o-mini-2024-07-18",
+  "temperature": 0.0,
+  "captured_at": "2026-06-02T14:28:38.286052+00:00",
+  "reward": 0,
+  "num_turns": [
+    0,
+    1
+  ],
+  "queries": [
+    {
+      "order": 0,
+      "sql": "SELECT stagename FROM opportunity WHERE id = '006Wt000007B5egIAC'",
+      "gap_before_s": 0.0,
+      "duration_s_at_capture": 0.002724156998738181,
+      "status_at_capture": 1,
+      "row_count_at_capture": 1
+    }
+  ],
+  "total_wall_seconds_at_capture": 0.002724156998738181,
+  "num_queries": 1,
+  "llm_calls": [
+    {
+      "purpose": "agent",
+      "model": "gpt-4o-mini-2024-07-18",
+      "started_at_offset_s": 0.08496032900438877,
+      "duration_s": 1.3792909209951176,
+      "prompt_tokens": 4198,
+      "completion_tokens": 73
+    },
+    {
+      "purpose": "agent",
+      "model": "gpt-4o-mini-2024-07-18",
+      "started_at_offset_s": 1.4671176590054529,
+      "duration_s": 3.604209172000992,
+      "prompt_tokens": 4294,
+      "completion_tokens": 42
+    }
+  ],
+  "branch_ops_at_capture": {
+    "create_s": 0.03906498099968303,
+    "destroy_s": 0.019875763995514717
+  },
+  "total_pipeline_seconds": 5.114575624000281,
+  "stage_summary_at_capture": {
+    "db_query_total_s": 0.002724156998738181,
+    "branch_ops_total_s": 0.05894074499519775,
+    "agent_llm_total_s": 4.98350009299611,
+    "evaluator_llm_total_s": 0,
+    "overhead_s": 0.06941062901023543
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "timestamp": "20260603_003327",
+  "trajectories_dir": "trajectories/wrong_stage_rectification_update/b2b",
+  "parallel": 20,
+  "n_values": [
+    2,
+    10,
+    20,
+    50
+  ],
+  "backends": [
+    "doltgres",
+    "tidb"
+  ],
+  "seed": 42,
+  "org_db": "crmarena_b2b",
+  "selected_trajectory_files": [
+    1298,
+    1284,
+    1324,
+    1319,
+    1316,
+    1305,
+    1297,
+    1367,
+    1292,
+    1347,
+    1285,
+    1378,
+    1370,
+    1315,
+    1317,
+    1360,
+    1366,
+    1377,
+    1295,
+    1336
+  ],
+  "trajectory_corpus_size": 80
+}

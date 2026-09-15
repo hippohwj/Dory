@@ -1,0 +1,5 @@
+{
+  "source_run": "results/cc_live/run_20260729_134318",
+  "aggregation": "best_round_max_throughput",
+  "note": "per (mode,N), the round with the highest throughput of the 3 rounds; NOT the average."
+}

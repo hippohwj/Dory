@@ -1,0 +1,42 @@
+{
+  "task_id": 1308,
+  "task_type": "wrong_stage_rectification",
+  "org_type": "b2b",
+  "trial_idx": 0,
+  "model": "gpt-4o-mini-2024-07-18",
+  "temperature": 0.0,
+  "captured_at": "2026-06-02T11:18:07.893648+00:00",
+  "reward": 1,
+  "num_turns": [
+    0,
+    1
+  ],
+  "queries": [
+    {
+      "order": 0,
+      "sql": "SELECT stagename FROM opportunity WHERE id = '006Wt000007B6ECIA0'",
+      "gap_before_s": 0.0,
+      "duration_s_at_capture": 0.009953852000762708,
+      "status_at_capture": 1,
+      "row_count_at_capture": 1
+    },
+    {
+      "order": 1,
+      "sql": "SELECT DISTINCT stageName FROM task WHERE whatId = '006Wt000007B6ECIA0'",
+      "gap_before_s": 1.7735867640003562,
+      "duration_s_at_capture": 0.002754320994426962,
+      "status_at_capture": 0,
+      "row_count_at_capture": null
+    },
+    {
+      "order": 2,
+      "sql": "SELECT DISTINCT subject FROM task WHERE whatId = '006Wt000007B6ECIA0'",
+      "gap_before_s": 1.6441656110037002,
+      "duration_s_at_capture": 0.004668244000640698,
+      "status_at_capture": 1,
+      "row_count_at_capture": 2
+    }
+  ],
+  "total_wall_seconds_at_capture": 3.4351287919998867,
+  "num_queries": 3
+}

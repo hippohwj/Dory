@@ -1,0 +1,6 @@
+{
+  "source_run": "results/cc_live/run_20260729_134318",
+  "aggregation": "select_round:abort",
+  "selection": "lowest-abort round (ties -> highest throughput)",
+  "note": "per (mode,N), one of the 3 rounds is selected by the criterion above and reported; NOT the average."
+}

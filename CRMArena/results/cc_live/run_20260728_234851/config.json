@@ -1,0 +1,35 @@
+{
+  "timestamp": "20260728_234851",
+  "model": "azure/gpt-4o-mini",
+  "provider": "openai",
+  "org": "b2b",
+  "modes": [
+    "saga",
+    "pcc",
+    "occ"
+  ],
+  "n_values": [
+    1,
+    5,
+    10,
+    15,
+    20
+  ],
+  "rounds": 3,
+  "hot_set_size": 4,
+  "hot_set_idx": [
+    1280,
+    1303,
+    1310,
+    1313
+  ],
+  "zipf_theta": 0.9,
+  "seed": 42,
+  "max_retries": 8,
+  "max_turns": 15,
+  "round_idx_counts": {
+    "1303": 1,
+    "1280": 2
+  },
+  "workflows_per_datapoint": "rounds * N"
+}

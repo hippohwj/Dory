@@ -1,0 +1,88 @@
+{
+  "task_id": 1289,
+  "task_type": "wrong_stage_rectification_update",
+  "org_type": "b2b",
+  "trial_idx": 0,
+  "model": "gpt-4o-mini-2024-07-18",
+  "temperature": 0.0,
+  "captured_at": "2026-06-02T14:24:41.006930+00:00",
+  "reward": 0,
+  "num_turns": [
+    0,
+    1
+  ],
+  "queries": [
+    {
+      "order": 0,
+      "sql": "SELECT stagename FROM opportunity WHERE id = '006Wt000007BBybIAG'",
+      "gap_before_s": 0.0,
+      "duration_s_at_capture": 0.00377869899966754,
+      "status_at_capture": 1,
+      "row_count_at_capture": 1
+    },
+    {
+      "order": 1,
+      "sql": "UPDATE opportunity SET stagename='Negotiation' WHERE id='006Wt000007BBybIAG'",
+      "gap_before_s": 2.506491822998214,
+      "duration_s_at_capture": 0.003656617001979612,
+      "status_at_capture": 1,
+      "row_count_at_capture": 0
+    },
+    {
+      "order": 2,
+      "sql": "SELECT stagename FROM opportunity WHERE id = '006Wt000007BBybIAG'",
+      "gap_before_s": 1.1953007289994275,
+      "duration_s_at_capture": 0.0034476849978091195,
+      "status_at_capture": 1,
+      "row_count_at_capture": 1
+    }
+  ],
+  "total_wall_seconds_at_capture": 3.712675552997098,
+  "num_queries": 3,
+  "llm_calls": [
+    {
+      "purpose": "agent",
+      "model": "gpt-4o-mini-2024-07-18",
+      "started_at_offset_s": 0.08154936699429527,
+      "duration_s": 1.914733208999678,
+      "prompt_tokens": 4199,
+      "completion_tokens": 67
+    },
+    {
+      "purpose": "agent",
+      "model": "gpt-4o-mini-2024-07-18",
+      "started_at_offset_s": 2.000264561997028,
+      "duration_s": 2.5063082159977057,
+      "prompt_tokens": 4290,
+      "completion_tokens": 78
+    },
+    {
+      "purpose": "agent",
+      "model": "gpt-4o-mini-2024-07-18",
+      "started_at_offset_s": 4.51040331999684,
+      "duration_s": 1.195115752001584,
+      "prompt_tokens": 4383,
+      "completion_tokens": 61
+    },
+    {
+      "purpose": "agent",
+      "model": "gpt-4o-mini-2024-07-18",
+      "started_at_offset_s": 5.709155484997609,
+      "duration_s": 1.473973259999184,
+      "prompt_tokens": 4468,
+      "completion_tokens": 54
+    }
+  ],
+  "branch_ops_at_capture": {
+    "create_s": 0.03801501799898688,
+    "destroy_s": 0.028103133001422975
+  },
+  "total_pipeline_seconds": 7.23470927899325,
+  "stage_summary_at_capture": {
+    "db_query_total_s": 0.010883000999456272,
+    "branch_ops_total_s": 0.06611815100040985,
+    "agent_llm_total_s": 7.090130436998152,
+    "evaluator_llm_total_s": 0,
+    "overhead_s": 0.0675776899952325
+  }
+}

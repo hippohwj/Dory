@@ -1,0 +1,72 @@
+{
+  "task_id": 1285,
+  "task_type": "wrong_stage_rectification_update",
+  "org_type": "b2b",
+  "trial_idx": 0,
+  "model": "gpt-4o-mini-2024-07-18",
+  "temperature": 0.0,
+  "captured_at": "2026-06-02T14:24:30.496171+00:00",
+  "reward": 0,
+  "num_turns": [
+    0,
+    1
+  ],
+  "queries": [
+    {
+      "order": 0,
+      "sql": "SELECT stageName FROM opportunity WHERE id = '006Wt000007B5LLIA0'",
+      "gap_before_s": 0.0,
+      "duration_s_at_capture": 0.0033662819987512194,
+      "status_at_capture": 1,
+      "row_count_at_capture": 1
+    },
+    {
+      "order": 1,
+      "sql": "SELECT COUNT(*) FROM task WHERE whatid = '006Wt000007B5LLIA0' AND status IN ('Not Started', 'In Progress')",
+      "gap_before_s": 1.6331778120002127,
+      "duration_s_at_capture": 0.04336134999903152,
+      "status_at_capture": 1,
+      "row_count_at_capture": 1
+    }
+  ],
+  "total_wall_seconds_at_capture": 1.6799054439979955,
+  "num_queries": 2,
+  "llm_calls": [
+    {
+      "purpose": "agent",
+      "model": "gpt-4o-mini-2024-07-18",
+      "started_at_offset_s": 0.5065558450005483,
+      "duration_s": 1.6444121659951634,
+      "prompt_tokens": 4198,
+      "completion_tokens": 59
+    },
+    {
+      "purpose": "agent",
+      "model": "gpt-4o-mini-2024-07-18",
+      "started_at_offset_s": 2.1550045189942466,
+      "duration_s": 1.6329426410011365,
+      "prompt_tokens": 4280,
+      "completion_tokens": 70
+    },
+    {
+      "purpose": "agent",
+      "model": "gpt-4o-mini-2024-07-18",
+      "started_at_offset_s": 3.8315546179946978,
+      "duration_s": 1.2068881040031556,
+      "prompt_tokens": 4370,
+      "completion_tokens": 52
+    }
+  ],
+  "branch_ops_at_capture": {
+    "create_s": 0.4019059130005189,
+    "destroy_s": 0.022252128001127858
+  },
+  "total_pipeline_seconds": 5.076538639994396,
+  "stage_summary_at_capture": {
+    "db_query_total_s": 0.04672763199778274,
+    "branch_ops_total_s": 0.4241580410016468,
+    "agent_llm_total_s": 4.4842429109994555,
+    "evaluator_llm_total_s": 0,
+    "overhead_s": 0.12141005599551136
+  }
+}
