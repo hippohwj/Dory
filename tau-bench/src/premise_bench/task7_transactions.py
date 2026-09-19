@@ -13,8 +13,8 @@ def run_transaction(
       operation: Callable,
   ) -> None:
     
-    pass
-    return
+    
+
     conn = connect_db()
 
 
@@ -43,48 +43,47 @@ def run_transaction(
 
 
 def task7_interference(stop_event: threading.Event) -> None:
-    pass
-    # print("!!!!!!!! INTERFERENCE THREAD STARTED !!!!!!!!")
+    print("!!!!!!!! INTERFERENCE THREAD STARTED !!!!!!!!")
       
 
     
-    # if stop_event.wait(6):
-    #     print("QUIT HERE?????????????????????????????????")
-    #     return
+    if stop_event.wait(6):
+        print("QUIT HERE?????????????????????????????????")
+        return
 
-    # def remove_business_seats(cursor) -> None:
-    #     cursor.execute(
-    #           """
-    #           UPDATE flight_dates
-    #           SET available_business = 0
-    #           WHERE flight_number = %s
-    #             AND date = %s
-    #           """,
-    #           ("HAT005", "2024-05-20"),
-    #       )
+    def remove_business_seats(cursor) -> None:
+        cursor.execute(
+              """
+              UPDATE flight_dates
+              SET available_business = 0
+              WHERE flight_number = %s
+                AND date = %s
+              """,
+              ("HAT005", "2024-05-20"),
+          )
         
-    # print("!!!!!!!! ABOUT TO RUN T2 !!!!!!!!")
-    # run_transaction(
-    #       "remove HAT005 business seats",
-    #       remove_business_seats,
-    #   )
+    print("!!!!!!!! ABOUT TO RUN T2 !!!!!!!!")
+    run_transaction(
+          "remove HAT005 business seats",
+          remove_business_seats,
+      )
 
 
-    # if stop_event.wait(8):
-    #     print("QUIT HERE2?????????????????????????????????")
-    #     return
+    if stop_event.wait(8):
+        print("QUIT HERE2?????????????????????????????????")
+        return
 
-    # def remove_insurance(cursor) -> None:
-    #       cursor.execute(
-    #           """
-    #           UPDATE reservations
-    #           SET insurance = 'no'
-    #           WHERE reservation_id = %s
-    #           """,
-    #           ("59XX6W",),
-    #       )
-    # print("!!!!!!!! ABOUT TO RUN T2 REMOVE INSURANCE !!!!!!!!")
-    # run_transaction(
-    #       "remove insurance from 59XX6W",
-    #       remove_insurance,
-    #   )
+    def remove_insurance(cursor) -> None:
+          cursor.execute(
+              """
+              UPDATE reservations
+              SET insurance = 'no'
+              WHERE reservation_id = %s
+              """,
+              ("59XX6W",),
+          )
+    print("!!!!!!!! ABOUT TO RUN T2 REMOVE INSURANCE !!!!!!!!")
+    run_transaction(
+          "remove insurance from 59XX6W",
+          remove_insurance,
+      )
