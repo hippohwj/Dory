@@ -357,7 +357,7 @@ tau-bench/
 ├── pyproject.toml
 └── uv.lock
 ```
-##Execution Command
+## Execution Command
 uv run tau2 run  --domain airline  --agent llm_agent  --agent-llm openrouter/deepseek/deepseek-v4-flash-0731  --user-llm openrouter/google/gemini-3.5-flash-lite  --task-ids 7  --num-trials 1
 
 Some directory names still reflect earlier premise-based experiments and may be renamed as the OCC implementation stabilizes.
