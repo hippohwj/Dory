@@ -39,6 +39,13 @@ def connect_mysql(
         config["database"] = database
 
     conn = mysql.connector.connect(**config)
+    cursor = conn.cursor()
+    cursor.execute("SELECT CONNECTION_ID()")
+    conn_id = cursor.fetchone()[0]
+    cursor.close()
+    # import traceback
+    # traceback.print_stack(limit=8)
+    print(f"[TRACE] NEW MYSQL CONNECTION conn={conn_id}")
     conn.autocommit = autocommit
 
     return conn
