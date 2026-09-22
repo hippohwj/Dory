@@ -1,92 +1,92 @@
 #!/usr/bin/env python3
-"""Dynamic AoD execution with an IN-MEMORY DAG, Memo, and selective repair.
+"""AoD refund demo: executable DAG, automatic repair, and live buffered SQL.
 
-Python 3.10+, SQLite 3.37+ (STRICT tables); standard library only.
-No API key is needed: RefundModel is a scripted model substitute.
+Python 3.10+, SQLite 3.37+; standard library only; no API key required.
+RefundModel is a reproducible stand-in for three separate LLM calls.
 
     python3 AoD_Refund_DAG_Demo.py
+    python3 AoD_Refund_DAG_Demo.py --concurrent-refund 0
+    python3 AoD_Refund_DAG_Demo.py --concurrent-refund 500
+    python3 AoD_Refund_DAG_Demo.py --plain
     python3 AoD_Refund_DAG_Demo.py --test
-    python3 AoD_Refund_DAG_Demo.py --directory ./my_new_demo
 
-DEFAULT: graph, memo, resume state, and demo business databases all live in RAM.
---directory optionally saves only the BUSINESS databases. The trace has no
-SQLite tables, database connection, files, or automatic durable checkpoint.
-Creating a new Store starts empty; keep the same Store throughout all retries.
-This version provides no durable export/import facility.
+The default run prepares $400, observes another transaction's $400 refund,
+reuses L0/L1, calls only L2 again, and commits $100. Dollar-valued CLI flags
+are converted to integer cents. --plain exposes the stale-decision baseline.
 
-Read in this order:
-    WriteBuffer / BufferedSQL -> Store -> Runtime -> Engine -> agent_driver
-    Then RefundModel, run_demo, and the correctness tests.
+READING ORDER
+1. plain_refund_agent(): original business logic with explicit L0/SQL1/SQL2/L1/L2.
+2. agent_driver(): the same task using Runtime; no manual application resumption.
+3. Operation / Runtime: implementation + argument recipes for pending operations.
+4. Node / Store: immutable per-attempt results, dependencies, and exact-value memo.
+5. Scheduler: bind completed results and execute dependency-ready pending nodes.
+6. Engine: final transaction, rollback on a miss, DAG repair, then fresh validation.
 
-Store() owns native Python objects and dictionaries:
-    nodes          node_id -> immutable Node, including typed parent references
-    children       parent_id -> child IDs, for affected-descendant traversal
-    attempts       attempt_id -> active node IDs, status, output root
-    llm_memo       (workflow, code, logical slot, exact request) -> saved response
-    pure_memo      (workflow, code, implementation, exact inputs) -> saved value
-    resume_states  continuation + kept node IDs + local write-buffer state
-Use store.nodes_for(attempt) to inspect an attempt; binding_status reports KEEP
-when the same Node object has been retained from an earlier attempt. Values are
-frozen Python mappings/tuples; Ref.value returns a mutable copy for the agent.
-Canonical JSON is used for exact cache keys and business receipts, not a trace log.
+APPLICATION DEPENDENCIES
+L0 -> SQL1 evidence -> L1 analysis/recommendation B
+L0 -> SQL2 cumulative refunds X
+(L1, SQL2) -> A = min(B, max(0, 50000-X))
+(L1, A) -> L2 notification -> result -> write commands -> effect completion
+The workflow root includes both the returned value and required database effects.
+L1's complete request excludes X. SQL additionally has conservative order edges.
 
-The graph is discovered while agent_driver runs. Ref arguments create data edges,
-control scopes create control edges, and consecutive SQL calls create conservative
-order edges. Registered PURE functions must be deterministic. The runtime does
-not infer dependencies inside arbitrary Python or an opaque model's reasoning.
-There is no predefined refund DAG. SQL choices come from the model response.
-This file is a standalone prototype, not an installed CRMArena/tau-bench adapter.
+WHAT CHANGED
+Runtime methods now DECLARE operations and return OpRefs to future outputs.
+Operation.args stores nested literals and logical operation references; Node.args
+stores the corresponding executed references. Scheduler.bindings maps operation
+keys to result-node IDs. Unbound operations are pending, so downstream recipes
+survive a missing LLM call without restoring application locals or a Python stack.
+RepairState is captured automatically by the scheduler/Engine, not the application.
 
-Every speculative SQL statement reads the CURRENT committed business database
-with local changes overlaid by BufferedSQL. No database copy, image, retained
-snapshot, CREATE VIEW, or transaction spans a model call. WriteBuffer keeps only
-inserted rows, changed columns, deletions, and ordered write commands. A read-time
-CTE applies these changes BEFORE SQL filtering, joins, and aggregation. Unchanged
-columns/rows are fetched from the live database on each statement.
+NAMING
+Labels combine a descriptive name with a type and stable number: @pure0..7,
+@L0..2, @query1..2, and @sql_each0. The suffix is descriptive, not an execution
+order or code version. rt.pure("refund_amount@pure4", analysis, cumulative)
+uses the SAME label for its registered helper and its default operation key.
+Model-call slots and keys likewise share names, e.g. "analysis@L1". An optional
+key distinguishes multiple uses of one helper. CODE_VERSION versions the entire
+workflow and all memo entries; bump it when implementation semantics change.
+The write-list operation is writes@sql_each0, declared through rt.sql(commands,
+key="writes@sql_each0"). Its children execute the current commands in order.
 
-Final validation starts BEGIN IMMEDIATE and a NEW EMPTY buffer, replays the
-driver with LLM calls disabled, then flushes only this replay's writes. Business
-rows, outbox, and the workflow receipt commit together. A model-cache miss saves
-the continuation and LOCAL buffer in RAM, then releases the transaction. Repair
-resumes the missing LLM without rerunning its prefix; subsequent SQL uses current
-committed data plus the retained buffer. The outbox is never delivered here.
+SQL INTERFACE
+rt.sql(call_or_calls, key=...) declares either one SQL command or a list of
+commands. The scheduler examines the resolved input when it becomes ready:
+a command dictionary yields one observation; a list yields observations in
+command order; an empty list yields []. A one-element list stays a list.
+Lists expand into individual SQL children plus an internal SQL_GROUP completion
+record. Each child's SQL is executed once; the group only collects results and
+completion dependencies. Reads and buffered writes can share an ordered list.
+Every fresh final attempt expands the CURRENT list, so a zero refund removes
+the old refund insert. Historical nodes are separate from the active DAG.
 
-Speculative observations may span different committed states, including during
-repair; they are NOT a serializable read transaction. Only a successful final
-replay's result/effects are authoritative. It reconstructs all decision inputs
-under writer exclusion and never installs an old attempt's buffer. Saved history
-is a record of past observations, not a promise about the database's present state.
+TRANSACTION PROTOCOL
+Preparation and repair use latest per-statement database reads + local buffered
+writes. No database image is retained and no new LLM call holds a transaction.
+Final validation runs a fresh graph with an EMPTY write buffer under BEGIN
+IMMEDIATE. It reruns SQL, resolves pure/LLM memo by exact complete inputs, then
+atomically commits freshly reconstructed writes, outbox, and a workflow receipt.
+A model-cache miss rolls back first. Repair keeps completed graph bindings and
+local writes, executes pending nodes, then another fresh final validation occurs.
+A repair candidate is never itself authorization to publish its retained buffer.
 
-A ResumeState does not truncate the SQL provenance needed for future validation.
-The serial driver has one ready repair call. Affected old-node/effect lists in
-plan_repair are diagnostic and memo candidates, not an arbitrary parallel-DAG
-scheduler. Full history is retained: changed observations normally change later
-model requests even if a model eventually selects the same business action.
+SCOPE
+This is a synchronous, in-memory executable-graph prototype, not transparent
+capture of arbitrary Python control flow or a general distributed agent runtime.
+The fixed refund stages are declared before execution; SQL lists expand at run
+time. Other data-dependent branches/loops need explicit executable operators.
+Pure helpers must be deterministic; model adapters must use only the complete
+request; change CODE_VERSION when semantics change. Exact memoization
+reuses a sampled response to the same logical invocation, not a new LLM sample.
+Unreachable pure/model work is pruned, while all SQL is conservatively rooted
+because its read/write mode may be unknown until execution. Final validation
+still reruns both refund queries: this version does not minimize SQL validation.
 
-Saved LLM responses define one sample per logical slot and exact request; lineage
-alone cannot reproduce that sample. They stay in RAM until Store.release(workflow)
-or Store.close(). Call release only after inspecting results and abandoning any
-further use of that workflow's state. Resume buffers are freed after successful
-repair/commit; graph and cache records remain inspectable until explicit release.
-A process restart loses unfinished progress. Re-register the workflow and prepare
-again; a durable business database's commit receipt still prevents duplicate writes.
-Bump CODE_VERSION when changing driver/operator semantics.
-
-Limits: one synchronous controller per Store, one ready repair node, eight final
-attempts by default, and no guarantee of convergence under continuing conflicts.
-The SQL adapter supports SELECT and single-table INSERT VALUES / UPDATE / DELETE
-on fixed STRICT tables with one explicit TEXT/INTEGER primary key and binary
-collations. Write expressions/predicates use the current row, literals, and
-parameters; subqueries are supported in reads, not DML. Unsupported syntax is
-rejected instead of bypassing the buffer. No
-triggers, generated columns/keys, foreign keys, schema changes, RETURNING, upserts,
-agent CTEs, schema-qualified table access, or arbitrary SQL adapter are provided.
-Column values must match declared TEXT/INTEGER/REAL types (or allowed NULL).
-SQL reads needing stable row order must include ORDER BY. The adapter is a small
-demonstration backend; a general SQL engine integration needs its own equivalent
-read-own-writes buffer, not this parser extended by guesswork.
-No external effects, user simulator, hidden model memory, wall-clock inputs, or
-random SQL are supported. Additional nondeterministic inputs need instrumentation.
+The unchanged SQL adapter supports the demo's SELECTs and bounded single-table
+INSERT/UPDATE/DELETE on declared STRICT tables. It rejects unsupported SQL.
+No remote actions are sent; outbox insertion only prepares a notification.
+Computation state is RAM-only. --directory can retain the business database and
+commit receipt, but cannot recover unfinished computation after process failure.
 """
 from __future__ import annotations
 
@@ -109,8 +109,9 @@ from unittest.mock import patch
 
 # 1. Immutable values and executable recipes ----------------------------------
 
-# Bump when driver/operator semantics change. Also recorded in business receipts.
-CODE_VERSION = "aod-live-buffer-dag@1"
+# One version for helpers, model adapters, drivers, and runtime operators.
+# Bump when their semantics change. Also recorded in business receipts.
+CODE_VERSION = "aod-executable-dag@4"
 CACHE_MISS = object()  # Distinguishes an absent entry from a cached JSON null.
 
 
@@ -199,41 +200,193 @@ def pure_function(name: str):
     return register
 
 
-@pure_function("request@1")
-def build_request(history, config):
-    # This complete object is exactly what the model adapter receives.
-    return {"model": config["model"], "temperature": config["temperature"],
-            "tools": config["tools"], "messages": history}
+
+DRIVERS: dict[str, Callable] = {}
 
 
-@pure_function("decode@1")
-def decode_reply(reply):
-    if reply.get("role") != "assistant":
-        raise ValueError("Model must return an assistant message")
-    calls = reply.get("calls", [])
-    if not isinstance(calls, list):
-        raise ValueError("calls must be a list")
-    return {"finished": not calls, "calls": calls}
+def workflow_driver(name):
+    def register(function):
+        if name in DRIVERS:
+            raise ValueError(f"Driver already registered: {name}")
+        DRIVERS[name] = function
+        return function
+    return register
+
+# 2. Executable operation definitions and per-attempt results -----------------
+
+@dataclass(frozen=True)
+class OpRef:
+    """Reference to a future output, used while declaring a workflow.
+
+    Unlike Ref (a completed execution result), this has no value to inspect.
+    Pass it to recorded operations; put value-dependent logic in a PURE helper
+    or use rt.sql() to execute a deferred list of SQL commands.
+    """
+    key: str
+    owner: object = field(repr=False, compare=False)
 
 
-@pure_function("select_call@1")
-def select_call(decision, index):
-    return decision["calls"][index]
+def op_references(value):
+    if isinstance(value, OpRef):
+        return [value]
+    if isinstance(value, (list, tuple)):
+        return [r for v in value for r in op_references(v)]
+    if isinstance(value, Mapping):
+        return [r for v in value.values() for r in op_references(v)]
+    return []
 
 
-@pure_function("append_turn@1")
-def append_turn(history, reply, observations):
-    return history + [reply] + observations
+def op_recipe(value):
+    """A logical operation key identifies an argument even before it executes."""
+    if isinstance(value, OpRef):
+        return {"ref": value.key}
+    if isinstance(value, (list, tuple)):
+        return {"list": [op_recipe(v) for v in value]}
+    if isinstance(value, Mapping):
+        return {"dict": {k: op_recipe(v) for k, v in value.items()}}
+    return {"literal": value}
 
 
-# 2. In-memory lineage, result caches, and resume states ----------------------
+def bind_recipe(tree, get_ref):
+    """Resolve an argument recipe to completed Refs, retaining their lineage."""
+    if "ref" in tree:
+        return get_ref(tree["ref"])
+    if "list" in tree:
+        return [bind_recipe(v, get_ref) for v in tree["list"]]
+    if "dict" in tree:
+        return {k: bind_recipe(v, get_ref) for k, v in tree["dict"].items()}
+    return thaw(tree["literal"])
+
+
+@dataclass(frozen=True)
+class Operation:
+    """Executable definition, independent of a particular run or saved value."""
+    key: str
+    kind: str
+    impl: str
+    args: Any
+    data_parents: tuple[str, ...] = ()
+    control_parents: tuple[str, ...] = ()
+    order_parents: tuple[str, ...] = ()
+    effect_parents: tuple[str, ...] = ()
+    metadata: Any = field(default_factory=lambda: freeze({}))
+
+    @property
+    def parents(self):
+        return set(self.data_parents + self.control_parents +
+                   self.order_parents + self.effect_parents)
+
+
+@dataclass(frozen=True)
+class ExecutionGraph:
+    operations: Any  # immutable key -> Operation
+    root: str
+
+
+class Runtime:
+    """Application facade: declare executable operations using pending OpRefs.
+
+    These methods do not execute Python helpers, SQL, or models. The complete
+    fixed-stage graph is available before execution reaches a missing model.
+    SQL accepts a single command or a list. The scheduler discovers its shape
+    at execution time and generates children from the current list when needed.
+    """
+    def __init__(self, spec):
+        self.spec = thaw(freeze(spec))
+        self.operations: dict[str, Operation] = {}
+        self._owner = object()
+        self._last_db: OpRef | None = None
+        self._database_ops: list[OpRef] = []
+        self._slots = set()
+        self._root = None
+
+    def _add(self, kind, impl, args, *, key, order=(), effects=(), metadata=None):
+        if self._root is not None:
+            raise ValueError("Declare output last")
+        if not isinstance(key, str) or not key or "/" in key:
+            raise ValueError("Operation keys must be nonempty strings without '/'")
+        if key in self.operations:
+            raise ValueError(f"Duplicate operation key {key!r}; supply a distinct key for another call")
+        refs = op_references(args)
+        for ref in [*refs, *order, *effects]:
+            if not isinstance(ref, OpRef) or ref.owner is not self._owner:
+                raise ValueError("Expected an OpRef from this Runtime")
+            if ref.key not in self.operations:
+                raise ValueError("Operation refers to an undeclared parent")
+        operation = Operation(key, kind, impl, freeze(op_recipe(args)),
+            data_parents=tuple(dict.fromkeys(r.key for r in refs)),
+            order_parents=tuple(r.key for r in order),
+            effect_parents=tuple(r.key for r in effects),
+            metadata=freeze(metadata or {}))
+        self.operations[key] = operation
+        return OpRef(key, self._owner)
+
+    def input(self, value, *, key):
+        # freeze() rejects execution refs and other hidden mutable inputs.
+        return self._add("INPUT", "literal", thaw(freeze(value)), key=key)
+
+    def pure(self, impl, *args, key=None):
+        """Use one label for implementation and node; override key for reuse."""
+        if impl not in PURE:
+            raise ValueError(f"Unregistered pure helper: {impl}")
+        return self._add("PURE", impl, args, key=impl if key is None else key)
+
+    def llm(self, slot, request, *, key=None):
+        """Default the node key to the logical model-call label.
+
+        Distinct intended model calls still need distinct slots, even when
+        requests match. A structured (non-string) slot needs an explicit key.
+        """
+        if not isinstance(request, OpRef):
+            raise TypeError("LLM request must be an OpRef")
+        address = encode(slot)
+        if address in self._slots:
+            raise ValueError("Distinct model invocations require distinct slots")
+        ref = self._add("LLM", "model", [request], key=slot if key is None else key,
+                        metadata={"slot": slot})
+        self._slots.add(address)
+        return ref
+
+    def sql(self, call_or_calls, *, key):
+        """Declare SQL whose input resolves to a command dict or a flat list.
+
+        Return an OpRef to one observation for a dict, or a list of observations
+        for a list (including []). The scheduler preserves order and per-command
+        lineage. All writes are buffered; Engine owns final atomic publication.
+        """
+        if not isinstance(call_or_calls, OpRef):
+            raise TypeError("SQL input must be an OpRef")
+        ref = self._add("SQL", "execute_sql", [call_or_calls], key=key,
+                        order=[] if self._last_db is None else [self._last_db])
+        self._last_db = ref
+        self._database_ops.append(ref)
+        return ref
+
+    def output(self, result, *, key="complete@output"):
+        if not isinstance(result, OpRef):
+            raise TypeError("Output must be an OpRef")
+        # SQL mode is not known at declaration time, so conservatively root all
+        # database operations. Every required write remains reachable even when
+        # its result is not an ordinary argument of the returned business value.
+        ref = self._add("OUTPUT", "return", [result], key=key,
+                        effects=self._database_ops)
+        self._root = ref.key
+        return ref
+
+    def graph(self, root):
+        if (not isinstance(root, OpRef) or root.owner is not self._owner
+                or root.key != self._root):
+            raise ValueError("Driver must return rt.output(...)")
+        return ExecutionGraph(MappingProxyType(dict(self.operations)), root.key)
+
 
 @dataclass(frozen=True)
 class Node:
-    """One immutable operation and its typed upstream dependencies.
+    """Immutable execution result; metadata.op_key links it to its Operation.
 
-    args is the frozen argument recipe; output is a frozen Python value.
-    attempt records creation. Later attempts can retain this same Node object.
+    args references execution node IDs, whereas Operation.args references
+    logical operation keys. A new attempt produces new observations without
+    overwriting history. Repair may retain completed nodes from a failed check.
     """
     id: int
     attempt: int
@@ -246,10 +399,12 @@ class Node:
     data_parents: tuple[int, ...]
     control_parents: tuple[int, ...]
     order_parents: tuple[int, ...]
+    effect_parents: tuple[int, ...]
 
     @property
     def parents(self):
-        return set(self.data_parents + self.control_parents + self.order_parents)
+        return set(self.data_parents + self.control_parents +
+                   self.order_parents + self.effect_parents)
 
     @property
     def value(self):
@@ -267,41 +422,44 @@ class Attempt:
 
 
 @dataclass(frozen=True)
-class ResumeState:
-    """An in-memory continuation and local effects from its executed prefix.
+class RepairState:
+    """Scheduler-owned state, with no Python locals or application stage label.
 
-    This does not truncate validation lineage or survive process termination.
-    No base-database contents are retained. Later reads use current committed data.
+    bindings maps completed operation keys to immutable execution node IDs.
+    All unbound operations remain pending. expansions holds the SQL children
+    actually generated in this attempt. buffer contains local changes only.
     """
     id: int
     workflow: str
     source_attempt: int
-    frame: Any
-    plan: Any
+    operations: tuple[Operation, ...]
+    root: str
+    bindings: Any
+    expansions: Any
+    missing_key: str
     buffer: BufferState | None = field(repr=False)
+    plan: Any
     status: str = "pending"
     result_attempt: int | None = None
 
 
 class Store:
-    """RAM-only execution state, shared by all attempts of a workflow.
+    """RAM-only graphs, immutable observations, exact caches, and repair state.
 
-    No SQLite connection, tables, trace files, or automatic durable checkpoint.
-    Parent references describe lineage; children is an index for invalidation.
-    Caches retain exact sampled LLM responses until explicit workflow release.
-    One synchronous controller owns a Store; concurrent publication would need
-    synchronization. Prepare all fallible values before publishing a node.
+    A single synchronous Engine owns this Store. Nothing here is a database
+    snapshot or a durable execution checkpoint. Only business receipts persist.
     """
     def __init__(self):
         self.workflows: dict[str, Any] = {}
+        self.graphs: dict[str, ExecutionGraph] = {}
         self.nodes: dict[int, Node] = {}
         self.children: dict[int, set[int]] = defaultdict(set)
         self.attempts: dict[int, Attempt] = {}
         self.llm_memo: dict[tuple, Any] = {}
         self.pure_memo: dict[tuple, Any] = {}
-        self.resume_states: dict[int, ResumeState] = {}
+        self.repair_states: dict[int, RepairState] = {}
         self._owner = object()
-        self._next_node = self._next_attempt = self._next_resume = 1
+        self._next_node = self._next_attempt = self._next_repair = 1
 
     def register(self, spec):
         snapshot = freeze(spec)
@@ -312,9 +470,17 @@ class Store:
 
     def load(self, workflow):
         spec = thaw(self.workflows[workflow])
-        if spec["code"] != CODE_VERSION or spec["driver"] != "agent_loop@1":
+        if spec["code"] != CODE_VERSION or spec["driver"] not in DRIVERS:
             raise ValueError("Unsupported workflow code/driver version")
         return spec
+
+    def graph(self, workflow):
+        if workflow not in self.graphs:
+            spec = self.load(workflow)
+            rt = Runtime(spec)
+            root = DRIVERS[spec["driver"]](rt)  # Declare once; no model/SQL calls.
+            self.graphs[workflow] = rt.graph(root)
+        return self.graphs[workflow]
 
     def begin(self, workflow, mode):
         if workflow not in self.workflows:
@@ -345,22 +511,20 @@ class Store:
         return self.pure_memo.get(self.pure_key(spec, impl, inputs), CACHE_MISS)
 
     def record(self, attempt, kind, impl, args, output, status,
-               controls=(), order=(), metadata=None, memo_entry=None, pure_entry=None):
+               controls=(), order=(), effects=(), metadata=None,
+               memo_entry=None, pure_entry=None):
         state = self.attempts[attempt]
         if state.status != "running":
             raise ValueError("Cannot append to a completed attempt")
-        data_refs, control_refs, order_refs = references(args), list(controls), list(order)
-        for ref in data_refs + control_refs + order_refs:
-            if ref.owner is not self._owner or ref.node not in state.active_nodes:
-                raise ValueError("Reference is outside this attempt's retained DAG")
-
-        # Freeze first: application mutation cannot change history or memo values.
+        groups = (references(args), list(controls), list(order), list(effects))
+        for refs in groups:
+            for ref in refs:
+                if ref.owner is not self._owner or ref.node not in state.active_nodes:
+                    raise ValueError("Reference is outside this attempt's retained DAG")
         frozen_output = freeze(output)
+        parents = [tuple(dict.fromkeys(r.node for r in refs)) for refs in groups]
         node = Node(self._next_node, attempt, kind, impl, freeze(recipe(args)),
-                    frozen_output, status, freeze(metadata or {}),
-                    tuple(dict.fromkeys(r.node for r in data_refs)),
-                    tuple(dict.fromkeys(r.node for r in control_refs)),
-                    tuple(dict.fromkeys(r.node for r in order_refs)))
+                    frozen_output, status, freeze(metadata or {}), *parents)
         memo_key = self.llm_key(*memo_entry) if memo_entry is not None else None
         pure_key = self.pure_key(*pure_entry) if pure_entry is not None else None
         for key, cache in ((memo_key, self.llm_memo), (pure_key, self.pure_memo)):
@@ -369,8 +533,6 @@ class Store:
                     raise ValueError("Memo entry belongs to different workflow/code")
                 if key in cache:
                     raise ValueError("Invocation already cached; use its saved response")
-
-        # Publish synchronously. This is ordinary process memory, with no durability.
         self.nodes[node.id] = node
         state.active_nodes.add(node.id)
         for parent in node.parents:
@@ -432,90 +594,53 @@ class Store:
         return max((a.id for a in self.attempts.values()
                     if a.workflow == workflow and a.status == "prepared"), default=None)
 
-    def plan_repair(self, failed_attempt, miss, candidate_attempt, frame):
-        """Describe the affected old DAG and retain the current continuation's closure.
-
-        Position matching covers only the common prefix before the missing LLM.
-        Affected old tails are diagnostic/cache candidates; this serial driver
-        resumes one ready call. It does not schedule arbitrary parallel branches.
-        """
-        current = self.nodes_for(failed_attempt)
-        old = [] if candidate_attempt is None else self.nodes_for(candidate_attempt)
-        by_position = {n.metadata["position"]: n for n in old}
+    def capture_repair(self, scheduler, miss, candidate):
+        """Save pending graph execution, derived entirely from scheduler state."""
+        attempt = scheduler.execution.attempt
+        old = [] if candidate is None else self.nodes_for(candidate)
+        by_key = {n.metadata.get("op_key"): n for n in old}
         changed = []
-        for node in current:
-            previous = by_position.get(node.metadata["position"])
+        for node in self.nodes_for(attempt):
+            previous = by_key.get(node.metadata.get("op_key"))
             if previous is not None and (
-                    node.kind != previous.kind or node.impl != previous.impl
-                    or node.status == "MISS" or encode(node.output) != encode(previous.output)):
+                    node.status == "MISS" or node.kind != previous.kind
+                    or node.impl != previous.impl or encode(node.output) != encode(previous.output)):
                 changed.append(previous.id)
-        affected = [] if candidate_attempt is None else self.descendants(candidate_attempt, changed)
-        affected_set = set(affected)
-        effects = [n.id for n in old if n.kind == "SQL" and n.status == "WRITE"]
-        roots = [frame["history"], frame["config"], frame["request"]] + frame["effect_nodes"]
-        if frame["last_db"] is not None:
-            roots.append(frame["last_db"])
-        kept = sorted({n for root in roots for n in self.ancestors(root)})
-        if miss.node in kept:
-            raise ValueError("An unresolved LLM cannot be an input to its own frontier")
-        return {
-            "candidate_attempt": candidate_attempt,
-            "frontier": [{"node": miss.node, "slot": miss.slot,
-                          "request_node": miss.request_node}],
-            "changed_prior_nodes": changed,
-            "potentially_affected_nodes": affected,
-            "retired_effect_candidates": [n for n in effects if n in affected_set],
-            "unaffected_effect_candidates": [n for n in effects if n not in affected_set],
-            "kept_nodes": kept,  # Observations already made by the failed check.
-        }
-
-    def capture_resume(self, workflow, source_attempt, frame, buffer, plan):
-        source = self.attempts[source_attempt]
-        if source.workflow != workflow or not set(plan["kept_nodes"]) <= source.active_nodes:
-            raise ValueError("Resume state does not match the source attempt")
-        identifier = self._next_resume
-        state = ResumeState(identifier, workflow, source_attempt,
-                            freeze(frame), freeze(plan), buffer)
-        self.resume_states[identifier] = state
-        self._next_resume += 1
-        source.status = "needs_repair"
-        return identifier
-
-    def resume_state(self, identifier):
-        return self.resume_states[identifier]
-
-    def retain_resume(self, attempt, state):
-        # Share the prefix's recorded values, not a preserved database state.
-        if self.resume_states.get(state.id) is not state:
-            raise ValueError("Unknown or superseded resume state")
-        target = self.attempts[attempt]
-        if target.workflow != state.workflow or target.status != "running":
-            raise ValueError("Resume state belongs to a different workflow/attempt")
-        kept = set(state.plan["kept_nodes"])
-        if not kept <= self.nodes.keys():
-            raise ValueError("Required lineage has been released")
-        target.active_nodes.update(kept)  # Share original Node objects.
+        affected = [] if candidate is None else self.descendants(candidate, changed)
+        kept = sorted({n for bound in scheduler.bindings.values() for n in self.ancestors(bound)})
+        pending = [k for k in scheduler.operations if k in scheduler.required
+                   and k not in scheduler.bindings]
+        plan = {"candidate_attempt": candidate,
+                "frontier": [{"key": miss.key, "node": miss.node, "slot": miss.slot,
+                              "request_node": miss.request_node}],
+                "completed_keys": list(scheduler.bindings), "pending_keys": pending,
+                "kept_nodes": kept, "changed_prior_nodes": changed,
+                "potentially_affected_nodes": affected}
+        identifier = self._next_repair
+        state = RepairState(identifier, scheduler.spec["id"], attempt,
+            tuple(scheduler.operations.values()), scheduler.root,
+            freeze(scheduler.bindings), freeze(scheduler.expansions), miss.key,
+            scheduler.execution.buffer.save(), freeze(plan))
+        self.repair_states[identifier] = state
+        self._next_repair += 1
+        self.end(attempt, "needs_repair")
+        return identifier, plan
 
     def complete_repair(self, identifier, attempt, root):
-        state = self.resume_states[identifier]
+        state = self.repair_states[identifier]
         if self.attempts[attempt].workflow != state.workflow:
             raise ValueError("Repair belongs to a different workflow")
         self.end(attempt, "prepared", root)
-        self.resume_states[identifier] = replace(
+        self.repair_states[identifier] = replace(
             state, status="repaired", result_attempt=attempt, buffer=None)
 
     def release_buffers(self, workflow):
-        """After commit, no saved speculative write buffer is needed."""
-        for identifier, state in list(self.resume_states.items()):
+        for identifier, state in list(self.repair_states.items()):
             if state.workflow == workflow and state.buffer is not None:
-                self.resume_states[identifier] = replace(state, buffer=None)
+                self.repair_states[identifier] = replace(state, buffer=None)
 
     def release(self, workflow):
-        """Explicitly discard a completed/abandoned workflow's computation state.
-
-        Call after inspecting results, when no engine will resume this workflow.
-        Business rows and the authoritative commit receipt are unaffected.
-        """
+        """Discard RAM computation after completion/abandonment; keep DB receipts."""
         attempts = {a.id for a in self.attempts.values() if a.workflow == workflow}
         if any(self.attempts[a].status == "running" for a in attempts):
             raise ValueError("Cannot release an executing workflow")
@@ -534,17 +659,17 @@ class Store:
             for key in list(cache):
                 if key[0] == workflow:
                     del cache[key]
-        for identifier, state in list(self.resume_states.items()):
+        for identifier, state in list(self.repair_states.items()):
             if state.workflow == workflow:
-                del self.resume_states[identifier]
+                del self.repair_states[identifier]
+        self.graphs.pop(workflow, None)
         self.workflows.pop(workflow, None)
 
     def close(self):
-        """Discard all RAM state after the owning engines have stopped."""
-        for mapping in (self.workflows, self.nodes, self.children, self.attempts,
-                        self.llm_memo, self.pure_memo, self.resume_states):
+        for mapping in (self.workflows, self.graphs, self.nodes, self.children,
+                        self.attempts, self.llm_memo, self.pure_memo, self.repair_states):
             mapping.clear()
-        # Never recycle IDs; stale Refs cannot alias new nodes in this Store.
+        # IDs are never recycled: old execution refs cannot alias future nodes.
 
 
 # 3. Live SQL plus a local write buffer: no database copies --------------------
@@ -929,37 +1054,46 @@ class BufferedSQL:
         self.buffer.flushed = True
 
 
-# 4. The runtime appends DAG nodes; it is unaware of refund workflows ----------
+# 4. Internal operation execution and dependency-ready scheduling -------------
 
 class NeedsLLM(Exception):
-    def __init__(self, slot, node, request_node):
-        self.slot, self.node, self.request_node = slot, node, request_node
-        super().__init__(f"No saved response matches {slot}")
+    def __init__(self, slot, node, request_node, key):
+        self.slot, self.node, self.request_node, self.key = slot, node, request_node, key
+        super().__init__(f"No saved response matches {slot} at {key}")
 
 
-class Runtime:
+class Evaluator:
+    """Execute one ready operation; Scheduler owns which operation runs next.
+
+    Application code uses Runtime, not this class. SQL observations are never
+    cached; pure/LLM results are memoized by complete input value and code/slot.
+    """
     def __init__(self, store, spec, db, model, *, cache_only, mode):
         self.store, self.spec, self.db, self.model = store, spec, db, model
         self.cache_only = cache_only
         self.attempt = store.begin(spec["id"], mode)
-        self.controls: list[Ref] = []
+        self.operation: Operation | None = None
+        self.controls, self.order, self.effects = [], [], []
         self.last_db: Ref | None = None
         self.used_slots = set()
         self.writes = []
-        self.effect_nodes = []
         self.position = 0
-        self.frame = None
-        self.buffer = WriteBuffer()  # Every attempt starts empty, including final replay.
+        self.buffer = WriteBuffer()
         self._sql_session = None
 
     def _record(self, kind, impl, args, output, status="COMPUTE", **kw):
         metadata = {**kw.pop("metadata", {}), "position": self.position}
+        if self.operation is not None:
+            metadata["op_key"] = self.operation.key
+        order = [*self.order, *kw.pop("order", [])]
+        effects = [*self.effects, *kw.pop("effects", [])]
+        result = self.store.record(self.attempt, kind, impl, args, output, status,
+            controls=self.controls, order=order, effects=effects, metadata=metadata, **kw)
         self.position += 1
-        return self.store.record(self.attempt, kind, impl, args, output, status,
-                                 controls=self.controls, metadata=metadata, **kw)
+        return result
 
     def input(self, value):
-        return self._record("INPUT", "literal@1", value, value)
+        return self._record("INPUT", "literal", value, value)
 
     def pure(self, impl, *args):
         inputs = freeze(resolve(args))
@@ -970,36 +1104,7 @@ class Runtime:
         return self._record("PURE", impl, args, output,
                             pure_entry=(self.spec, impl, inputs))
 
-    def continuation(self, turn, history, config, request):
-        """Save state just BEFORE this logical LLM invocation is attempted."""
-        return {"turn": turn, "history": history.node, "config": config.node,
-                "request": request.node, "position": self.position,
-                "used_slots": sorted(self.used_slots),
-                "last_db": None if self.last_db is None else self.last_db.node,
-                "writes": self.writes.copy(), "effect_nodes": self.effect_nodes.copy()}
-
-    def resume(self, state: ResumeState):
-        if state.buffer is None:
-            raise ValueError("The resume state's write buffer has been released")
-        self.buffer = WriteBuffer.restore(state.buffer)
-        self._sql_session = None
-        self.store.retain_resume(self.attempt, state)
-        frame = thaw(state.frame)
-        self.position, self.used_slots = frame["position"], set(frame["used_slots"])
-        self.last_db = None if frame["last_db"] is None else self.store.ref(frame["last_db"])
-        self.writes, self.effect_nodes = frame["writes"], frame["effect_nodes"]
-        return frame
-
-    @contextmanager
-    def control(self, condition):
-        self.controls.append(condition)
-        try:
-            yield
-        finally:
-            self.controls.pop()
-
     def llm(self, slot, request):
-        """Replay one logical call, not an unrelated new sample of the prompt."""
         address = encode(slot)
         if address in self.used_slots:
             raise ValueError("Two intended calls need distinct logical slots")
@@ -1008,32 +1113,31 @@ class Runtime:
         cached = self.store.lookup(self.spec, slot, current_request)
         if cached is CACHE_MISS:
             if self.cache_only:
-                missing = self._record("LLM", "model@1", [request], None, "MISS",
+                missing = self._record("LLM", "model", [request], None, "MISS",
                                        metadata={"slot": slot})
-                raise NeedsLLM(slot, missing.node, request.node)
+                raise NeedsLLM(slot, missing.node, request.node,
+                               self.operation.key if self.operation else None)
+            if self.db.in_transaction:
+                raise RuntimeError("A new model call cannot hold a database transaction")
             output = self.model(request.value)
-            return self._record("LLM", "model@1", [request], output, "CALL",
+            return self._record("LLM", "model", [request], output, "CALL",
                                 metadata={"slot": slot},
                                 memo_entry=(self.spec, slot, current_request))
-        return self._record("LLM", "model@1", [request],
-                            thaw(cached), "REUSE",
+        return self._record("LLM", "model", [request], thaw(cached), "REUSE",
                             metadata={"slot": slot})
 
     def sql(self, call_ref):
-        """Read current committed rows + own buffer, or stage a local write."""
         call = call_ref.value
         mode, sql, params = call["mode"], call["sql"], call["params"]
         data = self.sql_session().execute(call)
-        observation = {"role": "tool", "name": call.get("label", "sql"),
-                       "result": data}
-        result = self._record("SQL", "execute_sql@1", [call_ref], observation,
-                              "READ" if mode == "read" else "WRITE",
-                              order=[] if self.last_db is None else [self.last_db],
-                              metadata={"sql": sql, "params": params})
+        observation = {"role": "tool", "name": call.get("label", "sql"), "result": data}
+        result = self._record("SQL", "execute_sql", [call_ref], observation,
+            "READ" if mode == "read" else "WRITE",
+            order=[] if self.last_db is None else [self.last_db],
+            metadata={"sql": sql, "params": params})
         self.last_db = result
         if mode == "write":
             self.writes.append(call)
-            self.effect_nodes.append(result.node)
         return result
 
     def sql_session(self):
@@ -1046,39 +1150,148 @@ class Runtime:
             raise RuntimeError("Only final validation may publish buffered writes")
         self.sql_session().flush()
 
-    def output(self, result):
-        return self._record("OUTPUT", "return@1", [result], result.value)
+
+class Scheduler:
+    """Synchronous topological executor, including dynamic SQL-list expansion.
+
+    definitions: operations[key]; completed values: bindings[key] -> Node.id.
+    A pending node is ready once its parents are bound. No Python driver is
+    restarted and no application local variables are restored during repair.
+    Ready nodes are found by a simple stable scan for this small demo; replacing
+    that scan with a dependency-count queue does not change the interface.
+    """
+    def __init__(self, store, spec, db, model, graph, *, cache_only, mode, state=None):
+        self.store, self.spec = store, spec
+        self.operations = dict(graph.operations)
+        self.root = graph.root
+        self.bindings: dict[str, int] = {}
+        self.expansions: dict[str, list[str]] = {}
+        if state is not None:
+            if (cache_only or state.workflow != spec["id"] or state.status != "pending"
+                    or state.buffer is None or store.repair_states.get(state.id) is not state):
+                raise ValueError("Cannot restore this repair state")
+            self.operations = {op.key: op for op in state.operations}
+            self.root = state.root
+            self.bindings = thaw(state.bindings)
+            self.expansions = thaw(state.expansions)
+        self.execution = Evaluator(store, spec, db, model, cache_only=cache_only, mode=mode)
+        if state is not None:
+            # Only completed observations and local writes are retained. The
+            # missed node has no binding and will be executed by the same loop.
+            kept = {n for node in self.bindings.values() for n in store.ancestors(node)}
+            source = store.attempts[state.source_attempt]
+            if source.workflow != spec["id"] or not kept <= source.active_nodes:
+                raise ValueError("Completed bindings do not belong to the source attempt")
+            store.attempts[self.execution.attempt].active_nodes.update(kept)
+            self.execution.buffer = WriteBuffer.restore(state.buffer)
+            nodes = store.nodes_for(self.execution.attempt)
+            self.execution.position = 1 + max((n.metadata["position"] for n in nodes), default=-1)
+            self.execution.used_slots = {encode(n.metadata["slot"]) for n in nodes if n.kind == "LLM"}
+            sql_nodes = [n for n in nodes if n.kind == "SQL"]
+            self.execution.last_db = store.ref(sql_nodes[-1].id) if sql_nodes else None
+            self.execution.writes = store.effect_payloads(self.execution.attempt)
+        self.required = self._required()
+
+    def _required(self):
+        """Backward reachability from the complete value-and-effect outcome."""
+        found, todo = set(), [self.root]
+        while todo:
+            key = todo.pop()
+            if key not in found:
+                found.add(key)
+                todo.extend(self.operations[key].parents)
+                todo.extend(self.expansions.get(key, ()))
+        return found
+
+    def ref(self, key):
+        return self.store.ref(self.bindings[key])
+
+    def ready(self):
+        return [op for key, op in self.operations.items()
+                if key in self.required and key not in self.bindings
+                and op.parents <= self.bindings.keys()
+                and (key not in self.expansions
+                     or all(child in self.bindings for child in self.expansions[key]))]
+
+    def _expand_sql(self, op):
+        """Inspect a ready SQL input; return True if it expands into a group.
+
+        Dictionaries execute directly. Lists, including empty lists, get new
+        per-command children for this attempt. No old execution tail is reused.
+        """
+        command_ref, = bind_recipe(op.args, self.ref)
+        commands = command_ref.value
+        if isinstance(commands, dict):
+            return False
+        if not isinstance(commands, list) or not all(isinstance(c, dict) for c in commands):
+            raise TypeError("SQL input must resolve to one command dict or a flat list of command dicts")
+        children = []
+        previous = op.order_parents
+        for index in range(len(commands)):
+            item_key, sql_key = f"{op.key}/item/{index}", f"{op.key}/sql/{index}"
+            # An executable selection recipe keeps the command's provenance.
+            item = Operation(item_key, "ITEM", "item",
+                freeze({"list": [thaw(op.args["list"][0]), {"literal": index}]}),
+                data_parents=op.data_parents, metadata=freeze({"expansion": op.key}))
+            sql = Operation(sql_key, "SQL", "execute_sql",
+                freeze({"list": [{"ref": item_key}]}), data_parents=(item_key,),
+                control_parents=op.data_parents, order_parents=previous,
+                metadata=freeze({"expansion": op.key}))
+            if item_key in self.operations or sql_key in self.operations:
+                raise ValueError("Expansion collided with an existing operation")
+            self.operations[item_key], self.operations[sql_key] = item, sql
+            children.append(sql_key)
+            previous = (sql_key,)
+        self.expansions[op.key] = children
+        self.required = self._required()
+        return True
+
+    def _execute(self, op):
+        ex = self.execution
+        ex.operation = op
+        ex.controls = [self.ref(k) for k in op.control_parents]
+        ex.order = [self.ref(k) for k in op.order_parents]
+        ex.effects = [self.ref(k) for k in op.effect_parents]
+        args = bind_recipe(op.args, self.ref)
+        if op.kind == "INPUT":
+            return ex.input(args)
+        if op.kind == "PURE":
+            return ex.pure(op.impl, *args)
+        if op.kind == "LLM":
+            return ex.llm(thaw(op.metadata["slot"]), *args)
+        if op.kind == "SQL":
+            if op.key in self.expansions:
+                # Children have already executed. This is only their completion
+                # record, never a second execution or an independent commit.
+                effects = [self.ref(k) for k in self.expansions[op.key]]
+                return ex._record("SQL_GROUP", op.impl, args,
+                                  [r.value for r in effects], effects=effects)
+            return ex.sql(*args)
+        if op.kind == "ITEM":
+            commands, index = args
+            return ex._record("ITEM", op.impl, args, commands.value[index])
+        if op.kind == "OUTPUT":
+            return ex._record("OUTPUT", op.impl, args, args[0].value)
+        raise ValueError(f"Unsupported executable operation: {op.kind}")
+
+    def run(self):
+        while self.root not in self.bindings:
+            ready = self.ready()
+            if not ready:
+                pending = sorted(self.required - self.bindings.keys())
+                raise RuntimeError(f"Unresolved/cyclic operation dependencies: {pending}")
+            op = ready[0]
+            if op.kind == "SQL" and op.key not in self.expansions and self._expand_sql(op):
+                continue
+            self.bindings[op.key] = self._execute(op).node
+        root = self.ref(self.root)
+        # Only the completed outcome's dependency closure belongs to the active
+        # execution DAG. Store.nodes may still retain history from older attempts.
+        self.store.attempts[self.execution.attempt].active_nodes = set(self.store.ancestors(root.node))
+        return root
 
 
-# 5. The replayable control program. No domain-specific graph or decisions. ----
-
-def agent_driver(rt: Runtime, frame=None) -> Ref:
-    if frame is None:
-        history = rt.input(rt.spec["initial_messages"])
-        config = rt.input(rt.spec["config"])
-        start = 0
-    else:
-        # Reuse the captured graph bindings; no prefix queries or builders run.
-        history, config = rt.store.ref(frame["history"]), rt.store.ref(frame["config"])
-        start = frame["turn"]
-    for turn in range(start, rt.spec["max_turns"]):
-        request = (rt.store.ref(frame["request"]) if frame is not None and turn == start
-                   else rt.pure("request@1", history, config))
-        rt.frame = rt.continuation(turn, history, config, request)
-        reply = rt.llm(("agent_loop@1", turn), request)
-        decision = rt.pure("decode@1", reply)
-        with rt.control(decision):
-            if decision.value["finished"]:
-                return rt.output(reply)
-            observations = []
-            for index in range(len(decision.value["calls"])):
-                call = rt.pure("select_call@1", decision, index)
-                observations.append(rt.sql(call))
-            history = rt.pure("append_turn@1", history, reply, observations)
-    raise RuntimeError("Maximum agent turns reached; no commit is allowed")
-
-
-# 6. Speculation and final atomic replay --------------------------------------
+# 5. Concurrency control: preparation, fresh final replay, and DAG repair ------
 
 @dataclass
 class Result:
@@ -1087,16 +1300,16 @@ class Result:
     output: Any = None
     writes: Any = None
     missing_slot: Any = None
-    resume_state: int | None = None
+    repair_state: int | None = None
     repair_plan: Any = None
 
 
 class Engine:
-    """Coordinate live speculation, continuation repair, and atomic final replay.
+    """Only final fresh graph execution can publish writes.
 
-    Store owns DAG/memo/resume state. Each short-lived Runtime owns its own
-    WriteBuffer. Engine never owns a database snapshot or a prepared write set
-    that can be installed without replaying. The business receipt is authoritative.
+    A miss ends the transaction before repair continues the pending DAG. Repair
+    never commits its retained buffer: the next final attempt starts empty and
+    reexecutes SQL, including SQL preceding the repaired model call.
     """
     def __init__(self, store, live_db, model, validator=None):
         self.store, self.live, self.model = store, live_db, model
@@ -1115,73 +1328,68 @@ class Engine:
         return Result(None, "already_committed", json.loads(receipt["output"]))
 
     def prepare(self, workflow):
-        """Live per-statement reads and a new local buffer; model calls allowed."""
         spec = self.store.load(workflow)
         if self.live.in_transaction:
             raise RuntimeError("Preparation requires an idle live connection")
         committed = self._committed_result(spec)
         if committed is not None:
             return committed
-        rt = Runtime(self.store, spec, self.live, self.model,
-                     cache_only=False, mode="live_buffered")
+        scheduler = Scheduler(self.store, spec, self.live, self.model,
+            self.store.graph(workflow), cache_only=False, mode="live_buffered")
+        ex = scheduler.execution
         try:
-            root = agent_driver(rt)
-            self.store.end(rt.attempt, "prepared", root.node)
-            return Result(rt.attempt, "prepared", root.value, rt.writes)
+            root = scheduler.run()
+            self.store.end(ex.attempt, "prepared", root.node)
+            return Result(ex.attempt, "prepared", root.value, ex.writes)
         except BaseException:
-            self.store.end(rt.attempt, "failed")
+            self.store.end(ex.attempt, "failed")
             raise
 
     def try_commit(self, workflow):
-        """Replay under writer exclusion with an EMPTY buffer, then flush atomically."""
         spec = self.store.load(workflow)
         if self.live.in_transaction:
             raise RuntimeError("Commit requires an idle live connection")
+        graph = self.store.graph(workflow)
         candidate = self.store.latest_candidate(workflow)
-        rt = None
+        scheduler = None
         self.live.execute("BEGIN IMMEDIATE")
         try:
             committed = self._committed_result(spec)
             if committed is not None:
                 self.live.rollback()
                 return committed
-            rt = Runtime(self.store, spec, self.live, self.model,
-                         cache_only=True, mode="final_transaction")
-            root = agent_driver(rt)
-            rt.flush()  # Only writes freshly reconstructed under this transaction.
+            scheduler = Scheduler(self.store, spec, self.live, self.model, graph,
+                                  cache_only=True, mode="final_transaction")
+            ex = scheduler.execution  # A NEW empty buffer and no completed bindings.
+            root = scheduler.run()
+            ex.flush()
             self.validator(self.live, spec, root.value)
             self.live.execute("INSERT INTO workflow_commits VALUES (?,?,?)",
                               (workflow, encode(spec), encode(root.value)))
-            self.live.commit()  # business rows + outbox + receipt are atomic
+            self.live.commit()  # business rows + outbox + receipt, all or none
         except NeedsLLM as miss:
+            self.live.rollback()  # Release locks BEFORE any new model invocation.
             try:
-                local_buffer = rt.buffer.save()  # No base rows or DB image copied.
-            finally:
-                self.live.rollback()  # release live locks BEFORE model execution
-            plan = self.store.plan_repair(rt.attempt, miss, candidate, rt.frame)
-            resume_id = self.store.capture_resume(workflow, rt.attempt, rt.frame, local_buffer, plan)
-            return Result(rt.attempt, "needs_repair", missing_slot=miss.slot,
-                          resume_state=resume_id, repair_plan=plan)
+                repair_id, plan = self.store.capture_repair(scheduler, miss, candidate)
+            except BaseException:
+                self.store.end(scheduler.execution.attempt, "failed")
+                raise
+            return Result(ex.attempt, "needs_repair", missing_slot=miss.slot,
+                          repair_state=repair_id, repair_plan=plan)
         except BaseException:
             self.live.rollback()
-            if rt is not None:
-                self.store.end(rt.attempt, "failed")
+            if scheduler is not None:
+                self.store.end(scheduler.execution.attempt, "failed")
             raise
-        # The receipt above is authoritative if a crash happens before this hint.
-        self.store.end(rt.attempt, "committed", root.node)
+        self.store.end(ex.attempt, "committed", root.node)
         self.store.release_buffers(workflow)
-        return Result(rt.attempt, "committed", root.value, rt.writes)
+        return Result(ex.attempt, "committed", root.value, ex.writes)
 
-    def repair(self, resume_id):
-        """Resume the captured continuation in RAM, outside the live transaction."""
+    def repair(self, repair_id):
         if self.live.in_transaction:
             raise RuntimeError("Repair must run outside the live transaction")
-        state = self.store.resume_state(resume_id)
+        state = self.store.repair_states[repair_id]
         spec = self.store.load(state.workflow)
-        plan = thaw(state.plan)
-        frontier = plan["frontier"]
-        if len(frontier) != 1 or frontier[0]["request_node"] != state.frame["request"]:
-            raise ValueError("This serial driver requires one matching ready repair node")
         committed = self._committed_result(spec)
         if committed is not None:
             return committed
@@ -1190,21 +1398,17 @@ class Engine:
             root = self.store.attempts[attempt].root
             return Result(attempt, "repaired", self.store.ref(root).value,
                           self.store.effect_payloads(attempt),
-                          resume_state=resume_id, repair_plan=plan)
-        if state.buffer is None:
-            raise ValueError("The resume state's write buffer has been released")
-        rt = None
+                          repair_state=repair_id, repair_plan=thaw(state.plan))
+        scheduler = Scheduler(self.store, spec, self.live, self.model,
+            self.store.graph(state.workflow), cache_only=False, mode="repair_dag", state=state)
+        ex = scheduler.execution
         try:
-            rt = Runtime(self.store, spec, self.live, self.model,
-                         cache_only=False, mode="repair_frontier")
-            frame = rt.resume(state)
-            root = agent_driver(rt, frame=frame)
-            self.store.complete_repair(resume_id, rt.attempt, root.node)
-            return Result(rt.attempt, "repaired", root.value, rt.writes,
-                          resume_state=resume_id, repair_plan=plan)
+            root = scheduler.run()  # Same generic loop; no stage-specific entry point.
+            self.store.complete_repair(repair_id, ex.attempt, root.node)
+            return Result(ex.attempt, "repaired", root.value, ex.writes,
+                          repair_state=repair_id, repair_plan=thaw(state.plan))
         except BaseException:
-            if rt is not None:
-                self.store.end(rt.attempt, "failed")
+            self.store.end(ex.attempt, "failed")
             raise
 
     def finish(self, workflow, max_attempts=8):
@@ -1213,11 +1417,11 @@ class Engine:
             if result.status != "needs_repair":
                 return result
             if attempt + 1 < max_attempts:
-                self.repair(result.resume_state)  # resumes the captured continuation
+                self.repair(result.repair_state)
         raise RuntimeError("Continued conflicts prevented commit; retry later")
 
 
-# 7. Demo fixture and an EXPLICITLY SIMULATED model ----------------------------
+# 6. Business database fixture and invariant
 
 SCHEMA = """
 CREATE TABLE cases(id TEXT PRIMARY KEY, customer_id TEXT, complaint TEXT,
@@ -1225,12 +1429,10 @@ CREATE TABLE cases(id TEXT PRIMARY KEY, customer_id TEXT, complaint TEXT,
 CREATE TABLE customers(id TEXT PRIMARY KEY, cap_cents INTEGER) STRICT;
 CREATE TABLE refunds(id TEXT PRIMARY KEY, case_id TEXT, customer_id TEXT,
                      amount_cents INTEGER CHECK(amount_cents>=0)) STRICT;
-CREATE TABLE policy_notes(customer_id TEXT PRIMARY KEY, note TEXT) STRICT;
 CREATE TABLE outbox(id TEXT PRIMARY KEY, case_id TEXT, body TEXT) STRICT;
 CREATE TABLE workflow_commits(id TEXT PRIMARY KEY, spec TEXT, output TEXT) STRICT;
 INSERT INTO cases VALUES ('T42','C7','Package arrived late',9,'open','');
 INSERT INTO customers VALUES ('C7',50000);
-INSERT INTO policy_notes VALUES ('C7','Escalate exhausted allowance to a human');
 """
 
 
@@ -1242,100 +1444,6 @@ def connect_business(path, initialize=False):
     return db
 
 
-def make_spec(workflow="refund-T42"):
-    return {
-        "id": workflow, "code": CODE_VERSION, "driver": "agent_loop@1",
-        "max_turns": 12,
-        "tables": ["cases", "customers", "refunds", "policy_notes", "outbox"],
-        "initial_messages": [
-            {"role": "system", "content":
-             "Resolve the complaint using SQL. Recommend up to $400 for a delay "
-             "of at least 7 days. Respect the cumulative refund cap. If the cap "
-             "is exhausted, read policy_notes and escalate. Write a notification "
-             "to outbox. Use stable identifiers from workflow_id. "
-             "Return assistant messages with content and a calls list; each SQL "
-             "call contains mode, sql, params, and a label. Empty calls means done. "
-             "Amounts are integer cents. "
-             "Schema: cases(id,customer_id,complaint,delay_days,status,note); "
-             "customers(id,cap_cents); refunds(id,case_id,customer_id,amount_cents); "
-             "policy_notes(customer_id,note); outbox(id,case_id,body)."},
-            {"role": "user", "content": {"case_id": "T42", "workflow_id": workflow}},
-        ],
-        "config": {"model": "scripted-refund-model@1", "temperature": 0,
-                   "tools": [{"name": "sql", "fields": ["mode", "sql", "params", "label"]}]},
-    }
-
-
-def sql_call(mode, label, sql, *params):
-    return {"mode": mode, "label": label, "sql": sql, "params": list(params)}
-
-
-def model_reply(content, *calls):
-    return {"role": "assistant", "content": content, "calls": list(calls)}
-
-
-class RefundModel:
-    """Input-driven scripted responses. This is NOT the runtime or a real LLM.
-
-    Produces the next SQL call from actual observations, including a previously
-    unseen policy-query branch when allowance becomes exhausted.
-    """
-    def __init__(self, live):
-        self.live = live
-        self.calls = []
-
-    def __call__(self, request):
-        if self.live.in_transaction:
-            raise AssertionError("A model call occurred inside the live transaction")
-        self.calls.append(encode(request))
-        history = request["messages"]
-        task = next(m["content"] for m in history if m["role"] == "user")
-        case, workflow = task["case_id"], task["workflow_id"]
-        seen = {m["name"]: m["result"] for m in history if m["role"] == "tool"}
-        if "ticket" not in seen:
-            return model_reply("Read the complaint.", sql_call("read", "ticket",
-                "SELECT id,customer_id,complaint,delay_days FROM cases WHERE id=?", case))
-        ticket = seen["ticket"]["rows"][0]
-        customer = ticket["customer_id"]
-        if "allowance" not in seen:
-            recommendation = 40000 if ticket["delay_days"] >= 7 else 0
-            return model_reply({"analysis": "Complaint analyzed; check allowance next.",
-                                "recommended_cents": recommendation},
-                sql_call("read", "allowance",
-                "SELECT cap_cents,(SELECT COALESCE(SUM(amount_cents),0) "
-                "FROM refunds WHERE customer_id=?) AS used_cents "
-                "FROM customers WHERE id=?", customer, customer))
-        allowance = seen["allowance"]["rows"][0]
-        remaining = max(0, allowance["cap_cents"] - allowance["used_cents"])
-        # Consume the saved analysis in the history, just as a later LLM would.
-        recommendation = next(m["content"]["recommended_cents"] for m in history
-                              if m["role"] == "assistant"
-                              and isinstance(m["content"], dict)
-                              and "recommended_cents" in m["content"])
-        amount = min(recommendation, remaining)
-        if remaining == 0 and "policy" not in seen:
-            return model_reply("The allowance is exhausted; check escalation policy.",
-                sql_call("read", "policy",
-                         "SELECT note FROM policy_notes WHERE customer_id=?", customer))
-        if "notice" in seen:
-            return model_reply({"outcome": "refund" if amount else "escalated",
-                                "amount_cents": amount})
-        if amount:
-            body = f"Your refund is ${amount / 100:.2f}."
-            return model_reply(f"Refund ${amount / 100:.2f} and prepare a notice.",
-                sql_call("write", "refund",
-                    "INSERT INTO refunds VALUES (?,?,?,?)", workflow + "/refund",
-                    case, customer, amount),
-                sql_call("write", "case_update",
-                    "UPDATE cases SET status=?,note=? WHERE id=?", "resolved", body, case),
-                sql_call("write", "notice",
-                    "INSERT INTO outbox VALUES (?,?,?)", workflow + "/notice", case, body))
-        body = seen.get("policy", {"rows": [{"note": "Escalate for review"}]})["rows"][0]["note"]
-        return model_reply("Escalate this case without issuing a refund.",
-            sql_call("write", "case_update",
-                "UPDATE cases SET status=?,note=? WHERE id=?", "escalated", body, case),
-            sql_call("write", "notice",
-                "INSERT INTO outbox VALUES (?,?,?)", workflow + "/notice", case, body))
 
 
 def check_refund_cap(db, spec, output):
@@ -1357,124 +1465,735 @@ def total_refunded(db):
     return db.execute("SELECT COALESCE(SUM(amount_cents),0) FROM refunds").fetchone()[0]
 
 
-def fixture(directory=None):
+def sql_call(mode, label, sql, *params):
+    return {"mode": mode, "label": label, "sql": sql, "params": list(params)}
+
+
+# 7. Concrete refund task: shared SQL, prompts, and calculations
+
+CAP_CENTS = 50_000
+TASK = {"case_id": "T42", "workflow_id": "refund-T42-staged"}
+CONFIG = {"model": "scripted_refund", "temperature": 0,
+          "response_format": {"type": "json_object"}}
+
+EVIDENCE_SQL = """SELECT id, customer_id, complaint, delay_days
+FROM cases WHERE id=?"""
+
+REFUNDS_SQL = """SELECT COALESCE(SUM(amount_cents), 0) AS used_cents
+FROM refunds WHERE customer_id=(
+    SELECT customer_id FROM cases WHERE id=?
+)"""
+
+
+def request(config, instruction, payload):
+    return {**config, "messages": [
+        {"role": "system", "content": instruction},
+        {"role": "user", "content": json.dumps(payload, sort_keys=True)},
+    ]}
+
+
+@pure_function("plan_request@pure0")
+def plan_request(task, config):
+    return request(config,
+        "L0: Generate a handling plan for this case. Return case_id and steps: "
+        "construct evidence, read cumulative refunds, recommend, cap, notify.", task)
+
+
+@pure_function("case_query@pure1")
+def case_query(plan):
+    return {"mode": "read", "label": "evidence@query1",
+            "sql": EVIDENCE_SQL, "params": [plan["case_id"]]}
+
+
+@pure_function("refunds_query@pure2")
+def refunds_query(plan):
+    return {"mode": "read", "label": "cumulative@query2",
+            "sql": REFUNDS_SQL, "params": [plan["case_id"]]}
+
+
+@pure_function("analysis_request@pure3")
+def analysis_request(evidence, config):
+    return request(config,
+        "L1: Analyze this case evidence and recommend B in cents. "
+        "Recommend $400 for a delay of at least 7 days, otherwise $0. "
+        "Return case_id, customer_id, analysis, recommended_cents.",
+        evidence["result"]["rows"][0])
+
+
+@pure_function("refund_amount@pure4")
+def refund_amount(analysis, cumulative):
+    B = analysis["recommended_cents"]
+    X = cumulative["result"]["rows"][0]["used_cents"]
+    if type(B) is not int or type(X) is not int or min(B, X) < 0:
+        raise ValueError("B and X must be nonnegative integer cents")
+    return min(B, max(0, CAP_CENTS - X))
+
+
+@pure_function("notice_request@pure5")
+def notice_request(analysis, amount, config):
+    return request(config,
+        "L2: Generate a customer notification explaining the analysis and "
+        "the actual refund A. Return a JSON object with body.",
+        {"analysis": analysis, "amount_cents": amount})
+
+
+@pure_function("refund_result@pure6")
+def refund_result(task, analysis, amount, notice):
+    if analysis["case_id"] != task["case_id"]:
+        raise ValueError("Analysis belongs to a different case")
+    if type(notice.get("body")) is not str:
+        raise ValueError("Notification must contain a body string")
+    return {"workflow_id": task["workflow_id"], "case_id": task["case_id"],
+            "customer_id": analysis["customer_id"], "amount_cents": amount,
+            "notification": notice["body"],
+            "status": "resolved" if amount else "review_required"}
+
+
+@pure_function("refund_writes@pure7")
+def refund_writes(result):
+    workflow, case = result["workflow_id"], result["case_id"]
+    amount, body = result["amount_cents"], result["notification"]
+    commands = []
+    if amount > 0:
+        commands.append({"mode": "write", "label": "refund",
+            "sql": "INSERT INTO refunds VALUES (?,?,?,?)",
+            "params": [workflow + "/refund", case, result["customer_id"], amount]})
+    return commands + [
+        {"mode": "write", "label": "case_update",
+         "sql": "UPDATE cases SET status=?, note=? WHERE id=?",
+         "params": [result["status"], body, case]},
+        {"mode": "write", "label": "notice",
+         "sql": "INSERT INTO outbox VALUES (?,?,?)",
+         "params": [workflow + "/notice", case, body]},
+    ]
+
+
+class RefundModel:
+    """Deterministic stand-in for three separate LLM calls; no API key needed."""
+    def __init__(self, db, before_call=None):
+        self.db, self.before_call, self.calls = db, before_call, []
+
+    def __call__(self, req):
+        if self.db.in_transaction:
+            raise AssertionError("A new LLM call ran inside the final transaction")
+        stage = req["messages"][0]["content"].split(":", 1)[0]
+        if self.before_call:
+            self.before_call(stage, req)
+        self.calls.append({"stage": stage, "request": req})
+        payload = json.loads(req["messages"][1]["content"])
+        if stage == "L0":
+            return {"case_id": payload["case_id"], "steps": [
+                "construct evidence", "read cumulative refunds", "recommend",
+                "cap", "notify"]}
+        if stage == "L1":
+            days = payload["delay_days"]
+            return {"case_id": payload["id"], "customer_id": payload["customer_id"],
+                    "analysis": f"{payload['complaint']}; delay: {days} days.",
+                    "recommended_cents": 40_000 if days >= 7 else 0}
+        if stage == "L2":
+            amount = payload["amount_cents"]
+            return {"body": f"{payload['analysis']['analysis']} "
+                            f"Your refund is ${amount / 100:.2f}."}
+        raise ValueError(f"Unknown model stage: {stage}")
+
+
+def new_database(prior_cents=0, directory=None):
     path = ":memory:"
     if directory is not None:
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / "business.sqlite"
         if path.exists():
-            raise ValueError("Use a new directory; existing demo data will not be overwritten")
-    live = connect_business(path, initialize=True)
-    store = Store()  # No path; reused throughout the workflow's retries.
-    model = RefundModel(live)
-    engine = Engine(store, live, model, check_refund_cap)
-    spec = make_spec()
+            raise ValueError("Use a new directory; existing demo data is not overwritten")
+    db = connect_business(path, initialize=True)
+    if prior_cents:
+        external_refund(db, prior_cents, "prior")
+    return db
+
+
+def business_rows(db):
+    return {name: [dict(row) for row in db.execute(f"SELECT * FROM {name} ORDER BY id")]
+            for name in ("cases", "refunds", "outbox")}
+
+
+# 8. BEFORE: plain application and atomic publication
+
+def read_sql(db, call):
+    rows = [dict(row) for row in db.execute(call["sql"], call["params"])]
+    return {"role": "tool", "name": call["label"], "result": {"rows": rows}}
+
+
+def plain_refund_agent(db, model, task, config):
+    # L0 -> two concrete database reads.
+    plan = model(plan_request(task, config))
+    evidence = read_sql(db, case_query(plan))                  # SQL1
+    cumulative = read_sql(db, refunds_query(plan))             # SQL2: X
+
+    # SQL1 -> L1; L1 + SQL2 -> deterministic A.
+    analysis = model(analysis_request(evidence, config))       # L1: B
+    amount = refund_amount(analysis, cumulative)               # A
+
+    # L1 + A -> L2. No accumulated conversation history.
+    notice = model(notice_request(analysis, amount, config))   # L2
+    result = refund_result(task, analysis, amount, notice)
+    commands = refund_writes(result)
+    return result, commands
+
+
+def commit_commands(db, commands):
+    # Atomic writes alone do not revalidate the earlier reads/decisions.
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        for command in commands:
+            db.execute(command["sql"], command["params"])
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
+def run_plain_refund_agent(db, model=None, after_prepare=None):
+    model = model or RefundModel(db)
+    result, commands = plain_refund_agent(db, model, TASK, CONFIG)
+    if after_prepare:
+        after_prepare()
+    commit_commands(db, commands)
+    return {"output": result, "model": model, "rows": business_rows(db)}
+
+
+# 9. AFTER: declare the same concrete application as executable operations -----
+
+@workflow_driver("refund_dag")
+def agent_driver(rt):
+    """Same stages as plain_refund_agent; all locals below are pending OpRefs.
+
+    Each operation stores its implementation and arguments. The scheduler can
+    therefore execute the remaining graph after a miss without reentering this
+    function. No resume stages, saved locals, or manual continuation calls.
+    """
+    task = rt.input(rt.spec["task"], key="task@input")
+    config = rt.input(rt.spec["config"], key="config@input")
+
+    # L0 -> SQL1 and SQL2. These calls declare work; no model/SQL runs yet.
+    plan_prompt = rt.pure("plan_request@pure0", task, config)
+    plan = rt.llm("plan@L0", plan_prompt)
+    evidence = rt.sql(rt.pure("case_query@pure1", plan),
+                      key="evidence@query1")
+    cumulative = rt.sql(rt.pure("refunds_query@pure2", plan),
+                        key="cumulative@query2")
+
+    # L1 sees evidence only; cumulative X is a separate input to amount A.
+    analysis_prompt = rt.pure("analysis_request@pure3", evidence, config)
+    analysis = rt.llm("analysis@L1", analysis_prompt)
+    amount = rt.pure("refund_amount@pure4", analysis, cumulative)
+
+    # L2 and the downstream operations exist even while notice is still pending.
+    notice_prompt = rt.pure("notice_request@pure5", analysis, amount, config)
+    notice = rt.llm("notice@L2", notice_prompt)
+    result = rt.pure("refund_result@pure6", task, analysis, amount, notice)
+    commands = rt.pure("refund_writes@pure7", result)
+    rt.sql(commands, key="writes@sql_each0")  # Current list: 3 writes if A>0, else 2.
+    return rt.output(result)  # Automatically depends on all required SQL effects.
+
+
+# 10. Application setup and trace inspection
+
+def make_spec():
+    return {"id": TASK["workflow_id"], "code": CODE_VERSION,
+            "driver": "refund_dag", "task": TASK, "config": CONFIG,
+            "tables": ["cases", "customers", "refunds", "outbox"]}
+
+
+def make_engine(db, model=None):
+    model = model or RefundModel(db)
+    spec, store = make_spec(), Store()
     store.register(spec)
-    return store, live, model, engine, spec["id"]
+    engine = Engine(store, db, model, check_refund_cap)
+    return engine, store, model, spec["id"]
 
 
-# 8. Executable walkthrough ---------------------------------------------------
-
-def show(store, label, result):
-    print(f"\n{label}: {result.status}")
-    if result.repair_plan:
-        plan = result.repair_plan
-        print("  Frontier:", [n["slot"] for n in plan["frontier"]])
-        print("  Retained DAG nodes:", len(plan["kept_nodes"]))
-    if result.attempt is not None:
-        for node in store.nodes_for(result.attempt):
-            status = store.binding_status(result.attempt, node)
-            if node.kind == "LLM":
-                print(f"  L{node.metadata['slot'][1]}: {status}")
-            elif node.kind == "SQL":
-                observation = node.value
-                print(f"  SQL {observation['name']}: {status} {observation['result']}")
-    if result.output:
-        print("  Result:", result.output["content"])
+def attempt_report(store):
+    report = []
+    for attempt in store.attempts.values():
+        report.append({"attempt": attempt.id, "mode": attempt.mode,
+            "status": attempt.status,
+            "llm": [{"slot": thaw(node.metadata["slot"]),
+                     "status": store.binding_status(attempt.id, node)}
+                    for node in store.nodes_for(attempt.id) if node.kind == "LLM"],
+            "new_sql_reads": [node.metadata["sql"]
+                              for node in store.new_nodes(attempt.id)
+                              if node.kind == "SQL" and node.status == "READ"]})
+    return report
 
 
-def run_demo(directory=None):
-    print("Store: native Python graph, Memo, and ResumeState objects in RAM.")
-    print("Business DB:", "RAM" if directory is None else str(directory))
-    print("SQL: current committed rows + local write buffer; no database images.")
-    print("WRITE means staged; only a completed final replay flushes to the database.")
-    store, live, model, engine, workflow = fixture(directory)
-    try:
-        first = engine.prepare(workflow)
-        show(store, "Initial speculative execution", first)
-        assert total_refunded(live) == 0
-        external_refund(live, 40000)
-        failed = engine.try_commit(workflow)
-        show(store, "Final check after concurrent $400 refund", failed)
+def run_refund_agent(db, model=None, after_prepare=None):
+    engine, store, model, workflow = make_engine(db, model)
+    prepared = engine.prepare(workflow)
+    if after_prepare:
+        after_prepare()
+    result = engine.finish(workflow)
+    return {"output": result.output, "prepared": prepared.output,
+            "model": model, "store": store, "engine": engine,
+            "attempts": attempt_report(store), "rows": business_rows(db)}
 
-        # A new Engine reuses the SAME Store; this is not a process restart.
-        model = RefundModel(live)
-        engine = Engine(store, live, model, check_refund_cap)
-        repaired = engine.repair(failed.resume_state)
-        show(store, "Resume at L2 using retained RAM state", repaired)
-        show(store, "Final atomic replay", engine.try_commit(workflow))
-        show(store, "Idempotent commit retry", engine.try_commit(workflow))
-        assert total_refunded(live) == 50000
-        print("\nCommitted cumulative refunds: $500.00")
-        print("New model calls during repair:", len(model.calls), "(L2 and L3)")
-        print("RAM trace:", len(store.nodes), "nodes;", len(store.llm_memo), "LLM entries")
-        store.release(workflow)  # Once results have been inspected.
-        assert not store.nodes and not store.llm_memo and not store.resume_states
-    finally:
-        store.close()
-        live.close()
 
-    branch_directory = None if directory is None else Path(directory) / "branch_change"
-    store, live, model, engine, workflow = fixture(branch_directory)
-    try:
+def fixture(directory=None):
+    live = new_database(directory=directory)
+    engine, store, model, workflow = make_engine(live)
+    return store, live, model, engine, workflow
+
+
+# 11. Behavioral and SQL-buffer checks
+
+REPORT = []
+
+
+def stages(model):
+    return [call['stage'] for call in model.calls]
+
+
+def remember(name, run):
+    REPORT.append({'case': name, 'amount_cents': run['output']['amount_cents'],
+                   'new_llm_calls': stages(run['model']), 'attempts': run['attempts']})
+
+
+class ConcreteRefundTests(unittest.TestCase):
+    def database(self, prior=0):
+        db = new_database(prior)
+        self.addCleanup(db.close)
+        return db
+
+    def test_same_application_without_conflicts(self):
+        for prior, amount in ((0, 40000), (40000, 10000), (50000, 0)):
+            with self.subTest(prior=prior):
+                plain = run_plain_refund_agent(self.database(prior))
+                protected = run_refund_agent(self.database(prior))
+                self.assertEqual(plain['output'], protected['output'])
+                self.assertEqual(plain['rows'], protected['rows'])
+                self.assertEqual(plain['model'].calls, protected['model'].calls)
+                self.assertEqual(protected['output']['amount_cents'], amount)
+                self.assertEqual(stages(protected['model']), ['L0', 'L1', 'L2'])
+                remember(f'No conflict; prior refunds ${prior // 100}', protected)
+
+    def test_changed_x_reuses_l1_and_repairs_only_l2(self):
+        db = self.database()
+        run = run_refund_agent(db, after_prepare=lambda: external_refund(db, 40000))
+        self.assertEqual(run['prepared']['amount_cents'], 40000)
+        self.assertEqual(run['output']['amount_cents'], 10000)
+        self.assertEqual(total_refunded(db), 50000)
+        self.assertEqual(stages(run['model']), ['L0', 'L1', 'L2', 'L2'])
+        self.assertEqual([x['status'] for x in run['attempts'][1]['llm']],
+                         ['REUSE', 'REUSE', 'MISS'])
+        self.assertEqual(run['attempts'][2]['new_sql_reads'], [])
+        self.assertEqual(len(run['attempts'][-1]['new_sql_reads']), 2)
+        self.assertIn('$100.00', db.execute('SELECT body FROM outbox').fetchone()[0])
+        remember('X changes $0 -> $400; only L2 is called again', run)
+
+    def test_plain_atomic_writes_do_not_validate_stale_decisions(self):
+        db = self.database()
+        run = run_plain_refund_agent(db, after_prepare=lambda: external_refund(db, 40000))
+        self.assertEqual(run['output']['amount_cents'], 40000)
+        self.assertEqual(total_refunded(db), 80000)
+
+    def test_changed_x_same_a_reuses_all_llms(self):
+        db = self.database()
+        run = run_refund_agent(db, after_prepare=lambda: external_refund(db, 5000))
+        self.assertEqual(run['output']['amount_cents'], 40000)
+        self.assertEqual(total_refunded(db), 45000)
+        self.assertEqual(stages(run['model']), ['L0', 'L1', 'L2'])
+        self.assertEqual(len(run['attempts']), 2)
+        remember('X changes $0 -> $50; A stays $400; no new LLM calls', run)
+
+    def test_evidence_change_repairs_l1_and_l2(self):
+        db = self.database()
+        run = run_refund_agent(db, after_prepare=lambda: db.execute(
+            "UPDATE cases SET delay_days=2 WHERE id='T42'"))
+        self.assertEqual(run['output']['amount_cents'], 0)
+        self.assertEqual(stages(run['model']), ['L0', 'L1', 'L2', 'L1', 'L2'])
+        self.assertEqual(run['attempts'][1]['llm'][-1]['slot'], 'analysis@L1')
+        self.assertEqual(run['attempts'][2]['new_sql_reads'], [])
+        remember('Evidence changes; L1 and L2 are called again', run)
+
+    def test_l0_miss_without_preparation(self):
+        db = self.database()
+        engine, store, model, workflow = make_engine(db)
+        result = engine.try_commit(workflow)
+        self.assertEqual(result.status, 'needs_repair')
+        self.assertEqual(result.missing_slot, 'plan@L0')
+        self.assertEqual(stages(model), [])
+        engine.repair(result.repair_state)
+        final = engine.finish(workflow)
+        self.assertEqual(final.output['amount_cents'], 40000)
+        self.assertEqual(stages(model), ['L0', 'L1', 'L2'])
+
+    def test_graph_has_no_x_to_l1_dependency(self):
+        db = self.database()
+        engine, store, model, workflow = make_engine(db)
+        prepared = engine.prepare(workflow)
+        nodes = store.nodes_for(prepared.attempt)
+        by_slot = {n.metadata['slot']: n for n in nodes if n.kind == 'LLM'}
+        queries = {n.output['name']: n for n in nodes if n.kind == 'SQL' and n.status == 'READ'}
+        sql1, sql2 = queries['evidence@query1'], queries['cumulative@query2']
+        L0, L1, L2 = (by_slot[name] for name in ('plan@L0', 'analysis@L1', 'notice@L2'))
+        A = next(n for n in nodes if n.impl == 'refund_amount@pure4')
+        self.assertIn(L0.id, store.ancestors(sql1.id))
+        self.assertIn(L0.id, store.ancestors(sql2.id))
+        self.assertIn(sql1.id, store.ancestors(L1.id))
+        self.assertNotIn(sql2.id, store.ancestors(L1.id))
+        self.assertIn(sql2.id, store.ancestors(A.id))
+        self.assertIn(L1.id, store.ancestors(A.id))
+        self.assertIn(L1.id, store.ancestors(L2.id))
+        self.assertIn(A.id, store.ancestors(L2.id))
+        l1_payload = json.loads(model.calls[1]['request']['messages'][1]['content'])
+        self.assertNotIn('used_cents', l1_payload)
+        self.assertEqual(set(l1_payload), {'id', 'customer_id', 'complaint', 'delay_days'})
+        self.assertEqual(total_refunded(db), 0)  # prepare has only buffered effects
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM outbox').fetchone()[0], 0)
+
+    def test_sql2_sees_a_commit_after_sql1(self):
+        db = self.database()
+        original = Evaluator.sql
+        injected = False
+        def interleave(rt, call_ref):
+            nonlocal injected
+            result = original(rt, call_ref)
+            if not injected and call_ref.value['label'] == 'evidence@query1':
+                self.assertFalse(db.in_transaction)
+                external_refund(db, 40000)
+                injected = True
+            return result
+        with patch.object(Evaluator, 'sql', interleave):
+            run = run_refund_agent(db)
+        self.assertEqual(run['prepared']['amount_cents'], 10000)
+        self.assertEqual(stages(run['model']), ['L0', 'L1', 'L2'])
+        remember('Commit between SQL1 and SQL2 is visible immediately', run)
+
+    def test_failed_flush_rolls_back_all_effects(self):
+        db = self.database()
+        engine, store, model, workflow = make_engine(db)
         engine.prepare(workflow)
-        external_refund(live, 50000)
-        failed = engine.try_commit(workflow)
-        changed = engine.repair(failed.resume_state)
-        show(store, "New branch after allowance becomes exhausted", changed)
-        show(store, "Commit escalation branch", engine.try_commit(workflow))
-        assert live.execute("SELECT COUNT(*) FROM refunds WHERE case_id='T42'").fetchone()[0] == 0
-        print("\nThe new DAG contains a policy query; the old refund was discarded.")
-    finally:
-        store.close()
-        live.close()
+        db.execute('INSERT INTO outbox VALUES (?,?,?)',
+                   (workflow + '/notice', 'other', 'existing message'))
+        import sqlite3
+        with self.assertRaises(sqlite3.IntegrityError):
+            engine.try_commit(workflow)
+        self.assertEqual(total_refunded(db), 0)
+        self.assertEqual(db.execute('SELECT status FROM cases').fetchone()[0], 'open')
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM workflow_commits').fetchone()[0], 0)
+        self.assertFalse(db.in_transaction)
 
-    # A commit can become visible halfway through the FIRST execution too.
-    # The callback represents another committed business transaction between SQL
-    # statements; the tests also exercise this using a separate DB connection.
-    interleaved_directory = None if directory is None else Path(directory) / "live_reads"
-    store, live, model, engine, workflow = fixture(interleaved_directory)
-    injected = False
-
-    def interleaved_model(request):
-        nonlocal injected
-        response = model(request)
-        if not injected and any(m.get("name") == "ticket" for m in request["messages"]):
-            external_refund(live, 40000)
-            injected = True
-        return response
-
-    try:
-        engine = Engine(store, live, interleaved_model, check_refund_cap)
-        current = engine.prepare(workflow)
-        show(store, "A $400 commit between ticket and allowance SQL during preparation", current)
-        assert current.output["content"]["amount_cents"] == 10000
-        assert total_refunded(live) == 40000
-        show(store, "Commit using a fresh empty buffer", engine.try_commit(workflow))
-        assert total_refunded(live) == 50000
-        assert len(model.calls) == 4
-    finally:
-        store.close()
-        live.close()
-    print("\nExecution state released; no trace/checkpoint files were written.")
-    if directory is not None:
-        print("Only the business databases remain in:", directory)
+    def test_receipt_prevents_duplicate_publication(self):
+        db = self.database()
+        run = run_refund_agent(db)
+        old_rows = business_rows(db)
+        repeated = run['engine'].finish(TASK['workflow_id'])
+        self.assertEqual(repeated.status, 'already_committed')
+        self.assertEqual(business_rows(db), old_rows)
+        self.assertEqual(stages(run['model']), ['L0', 'L1', 'L2'])
 
 
-# 9. Correctness checks for concrete recovery/commit risks ---------------------
 
-class RuntimeTests(unittest.TestCase):
+
+class ExecutableDAGTests(unittest.TestCase):
+    """Changes that exercise executable topology rather than saved Python locals."""
+    def database(self):
+        db = new_database()
+        self.addCleanup(db.close)
+        return db
+
+    def custom_engine(self, db, builder, model):
+        registration = patch.dict(DRIVERS, {"test_graph": builder})
+        registration.start()
+        self.addCleanup(registration.stop)
+        spec = {**make_spec(), "driver": "test_graph"}
+        store = Store()
+        self.addCleanup(store.close)
+        store.register(spec)
+        return Engine(store, db, model), store, spec["id"]
+
+    def test_pending_tail_executes_without_reinvoking_application(self):
+        db = self.database()
+        builds = []
+
+        def builder(rt):
+            builds.append(1)
+            return agent_driver(rt)
+
+        model = RefundModel(db)
+        engine, store, workflow = self.custom_engine(db, builder, model)
+        engine.prepare(workflow)
+        external_refund(db, 40000)
+        missing = engine.try_commit(workflow)
+        state = store.repair_states[missing.repair_state]
+        definitions = {op.key: op for op in state.operations}
+        self.assertIn("analysis@L1", state.bindings)
+        self.assertNotIn("notice@L2", state.bindings)
+        for key in ("notice@L2", "refund_result@pure6", "refund_writes@pure7", "writes@sql_each0", "complete@output"):
+            self.assertIn(key, definitions)  # Future recipes exist at the miss.
+        repair = engine.repair(missing.repair_state)
+        self.assertEqual(repair.output["amount_cents"], 10000)
+        self.assertEqual(engine.finish(workflow).output["amount_cents"], 10000)
+        self.assertEqual(builds, [1])
+        self.assertEqual(stages(model), ["L0", "L1", "L2", "L2"])
+        # Retried repair is idempotent and does not run the model again.
+        self.assertEqual(engine.repair(missing.repair_state).status, "already_committed")
+
+    def test_changed_branch_removes_old_refund_and_keeps_required_effects(self):
+        db = self.database()
+        run = run_refund_agent(db, after_prepare=lambda: external_refund(db, 50000))
+        self.assertEqual(run["prepared"]["amount_cents"], 40000)
+        self.assertEqual(run["output"]["amount_cents"], 0)
+        self.assertEqual(total_refunded(db), 50000)
+        store = run["store"]
+        first, final = min(store.attempts), max(store.attempts)
+        old_writes = [n for n in store.nodes_for(first) if n.status == "WRITE"]
+        writes = [n for n in store.nodes_for(final) if n.status == "WRITE"]
+        self.assertEqual(len(old_writes), 3)
+        self.assertEqual([n.output["name"] for n in writes], ["case_update", "notice"])
+        self.assertFalse({n.id for n in old_writes} & store.attempts[final].active_nodes)
+        closure = set(store.ancestors(store.attempts[final].root))
+        self.assertTrue({n.id for n in writes} <= closure)
+        self.assertEqual(closure, store.attempts[final].active_nodes)
+        self.assertEqual(db.execute("SELECT status FROM cases").fetchone()[0], "review_required")
+
+    def test_branch_can_expand_back_to_three_writes_on_fresh_validation(self):
+        db = self.database()
+
+        def remove_external_on_zero_notice(stage, req):
+            if stage == "L2" and json.loads(req["messages"][1]["content"])["amount_cents"] == 0:
+                db.execute("DELETE FROM refunds WHERE id='external'")
+
+        model = RefundModel(db, before_call=remove_external_on_zero_notice)
+        run = run_refund_agent(db, model, after_prepare=lambda: external_refund(db, 50000))
+        # The repair built a 2-write candidate; final validation freshly expands
+        # 3 writes and reuses the original $400 notification's exact memo entry.
+        self.assertEqual(run["output"]["amount_cents"], 40000)
+        self.assertEqual(stages(model), ["L0", "L1", "L2", "L2"])
+        store = run["store"]
+        repaired = next(a for a in store.attempts.values() if a.mode == "repair_dag")
+        self.assertEqual(len(store.effect_payloads(repaired.id)), 2)
+        self.assertEqual(len(store.effect_payloads(max(store.attempts))), 3)
+        self.assertEqual(total_refunded(db), 40000)
+
+    def test_change_during_repair_requires_another_fresh_validation(self):
+        db = self.database()
+
+        def another_commit(stage, req):
+            if stage == "L2" and json.loads(req["messages"][1]["content"])["amount_cents"] == 30000:
+                external_refund(db, 20000, "second-external")
+
+        model = RefundModel(db, before_call=another_commit)
+        run = run_refund_agent(db, model, after_prepare=lambda: external_refund(db, 20000))
+        self.assertEqual(run["output"]["amount_cents"], 10000)
+        self.assertEqual(total_refunded(db), 50000)
+        self.assertEqual(stages(model), ["L0", "L1", "L2", "L2", "L2"])
+        amounts = [json.loads(c["request"]["messages"][1]["content"])["amount_cents"]
+                   for c in model.calls if c["stage"] == "L2"]
+        self.assertEqual(amounts, [40000, 30000, 10000])
+
+    def test_expanded_writes_before_a_missing_llm_survive_failed_repair_retry(self):
+        db = self.database()
+        calls = []
+
+        def builder(rt):
+            commands = rt.input([
+                sql_call("write", "early1", "UPDATE cases SET status=?,delay_days=delay_days+? WHERE id=?",
+                         "pending", 1, "T42"),
+                sql_call("write", "early2", "UPDATE cases SET note=? WHERE id=?", "buffered", "T42"),
+            ], key="commands")
+            rt.sql(commands, key="early_writes")
+            observation = rt.sql(rt.input(sql_call("read", "own_writes",
+                "SELECT status,note,delay_days FROM cases WHERE id=?", "T42"), key="query"), key="read")
+            reply = rt.llm("echo@L0", observation)
+            return rt.output(reply)
+
+        def model(req):
+            self.assertFalse(db.in_transaction)
+            calls.append(req)
+            if len(calls) == 1:
+                raise ValueError("temporary model failure")
+            return req["result"]["rows"][0]
+
+        engine, store, workflow = self.custom_engine(db, builder, model)
+        miss = engine.try_commit(workflow)  # Expands and buffers writes before miss.
+        self.assertEqual(miss.status, "needs_repair")
+        state = store.repair_states[miss.repair_state]
+        self.assertEqual(len(state.expansions["early_writes"]), 2)
+        self.assertEqual(db.execute("SELECT delay_days FROM cases").fetchone()[0], 9)
+        with self.assertRaisesRegex(ValueError, "temporary model failure"):
+            engine.repair(miss.repair_state)
+        self.assertEqual(db.execute("SELECT status FROM cases").fetchone()[0], "open")
+        repaired = engine.repair(miss.repair_state)
+        self.assertFalse(any(n.kind == "SQL" for n in store.new_nodes(repaired.attempt)))
+        self.assertEqual(repaired.output, {"status": "pending", "note": "buffered", "delay_days": 10})
+        repeated = engine.repair(miss.repair_state)
+        self.assertEqual(repeated.attempt, repaired.attempt)
+        final = engine.finish(workflow)
+        self.assertEqual(final.output, repaired.output)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(db.execute("SELECT delay_days FROM cases").fetchone()[0], 10)
+        self.assertEqual(len(store.effect_payloads(final.attempt)), 2)
+
+    def test_empty_expansion_and_unreturned_effects(self):
+        for commands in ([], [sql_call("write", "side_effect",
+                "UPDATE cases SET status=? WHERE id=?", "done", "T42")]):
+            with self.subTest(commands=commands):
+                db = self.database()
+
+                def builder(rt):
+                    rt.sql(rt.input(commands, key="commands"), key="effects")
+                    return rt.output(rt.input({"ok": True}, key="value"))
+
+                def no_model(_):
+                    self.fail("This workflow has no model calls")
+
+                engine, store, workflow = self.custom_engine(db, builder, no_model)
+                result = engine.finish(workflow)
+                self.assertEqual(result.output, {"ok": True})
+                self.assertEqual(db.execute("SELECT status FROM cases").fetchone()[0],
+                                 "done" if commands else "open")
+                self.assertEqual(len(store.effect_payloads(result.attempt)), len(commands))
+
+    def test_sql_preserves_single_list_and_empty_result_shapes(self):
+        call = sql_call("read", "status@query0", "SELECT status FROM cases WHERE id=?", "T42")
+        observation = {"role": "tool", "name": "status@query0",
+                       "result": {"rows": [{"status": "open"}]}}
+        for payload, expected in ((call, observation), ([call], [observation]), ([], [])):
+            with self.subTest(payload=payload):
+                db = self.database()
+
+                def builder(rt):
+                    result = rt.sql(rt.input(payload, key="calls@input"), key="status@query0")
+                    return rt.output(result)
+
+                def no_model(_):
+                    self.fail("SQL-only workflow must not invoke a model")
+
+                engine, _, workflow = self.custom_engine(db, builder, no_model)
+                self.assertEqual(engine.finish(workflow).output, expected)
+
+    def test_sql_list_preserves_mixed_read_write_order_and_executes_once(self):
+        db = self.database()
+        commands = [
+            sql_call("write", "increment@write0", "UPDATE cases SET delay_days=delay_days+? WHERE id=?",
+                     1, "T42"),
+            sql_call("read", "middle@query0", "SELECT delay_days FROM cases WHERE id=?", "T42"),
+            sql_call("write", "increment_again@write1", "UPDATE cases SET delay_days=delay_days+? WHERE id=?",
+                     2, "T42"),
+            sql_call("read", "after@query1", "SELECT delay_days FROM cases WHERE id=?", "T42"),
+        ]
+
+        def builder(rt):
+            results = rt.sql(rt.input(commands, key="commands@input"), key="sequence@sql0")
+            return rt.output(results)
+
+        def no_model(_):
+            self.fail("SQL-only workflow must not invoke a model")
+
+        engine, _, workflow = self.custom_engine(db, builder, no_model)
+        prepared = engine.prepare(workflow)
+        self.assertEqual(db.execute("SELECT delay_days FROM cases").fetchone()[0], 9)
+        final = engine.finish(workflow)
+        self.assertEqual(final.output, prepared.output)
+        self.assertEqual([r["name"] for r in final.output], [c["label"] for c in commands])
+        self.assertEqual(final.output[1]["result"]["rows"], [{"delay_days": 10}])
+        self.assertEqual(final.output[3]["result"]["rows"], [{"delay_days": 12}])
+        self.assertEqual(db.execute("SELECT delay_days FROM cases").fetchone()[0], 12)
+
+    def test_sql_shape_can_change_in_either_direction_before_repair(self):
+        for initial_days, changed_days in ((9, 2), (2, 9)):
+            with self.subTest(initial=initial_days, changed=changed_days):
+                db = self.database()
+                db.execute("UPDATE cases SET delay_days=?", (initial_days,))
+                model_calls = []
+
+                def choose_calls(evidence):
+                    status = sql_call("read", "status@query1", "SELECT status FROM cases WHERE id=?", "T42")
+                    if evidence["result"]["rows"][0]["delay_days"] >= 7:
+                        return status
+                    return [status, sql_call("read", "days@query2",
+                                            "SELECT delay_days FROM cases WHERE id=?", "T42")]
+
+                helpers = patch.dict(PURE, {"choose_calls@pure0": choose_calls})
+                helpers.start()
+                self.addCleanup(helpers.stop)
+
+                def builder(rt):
+                    probe = rt.sql(rt.input(sql_call("read", "probe@query0",
+                        "SELECT delay_days FROM cases WHERE id=?", "T42"), key="probe@input"),
+                        key="probe@query0")
+                    calls = rt.pure("choose_calls@pure0", probe)
+                    observations = rt.sql(calls, key="dynamic@sql0")
+                    return rt.output(rt.llm("echo@L0", observations))
+
+                def model(observations):
+                    self.assertFalse(db.in_transaction)
+                    model_calls.append(observations)
+                    return observations
+
+                engine, store, workflow = self.custom_engine(db, builder, model)
+                prepared = engine.prepare(workflow)
+                db.execute("UPDATE cases SET delay_days=?", (changed_days,))
+                miss = engine.try_commit(workflow)
+                self.assertEqual(miss.status, "needs_repair")
+                repaired = engine.repair(miss.repair_state)
+                self.assertFalse(any(n.kind == "SQL" for n in store.new_nodes(repaired.attempt)))
+                final = engine.finish(workflow)
+                self.assertEqual(final.output, repaired.output)
+                self.assertIsInstance(prepared.output, dict if initial_days >= 7 else list)
+                self.assertIsInstance(final.output, dict if changed_days >= 7 else list)
+                self.assertEqual(len(model_calls), 2)
+                if changed_days < 7:
+                    self.assertEqual(final.output[1]["result"]["rows"], [{"delay_days": changed_days}])
+
+    def test_unreachable_model_work_is_not_scheduled(self):
+        db = self.database()
+
+        def builder(rt):
+            unused = rt.input({"prompt": "not needed"}, key="unused_request")
+            rt.llm("unused@L0", unused)
+            return rt.output(rt.input(42, key="answer"))
+
+        def no_model(_):
+            self.fail("Unreachable model work must be pruned")
+
+        engine, store, workflow = self.custom_engine(db, builder, no_model)
+        result = engine.finish(workflow)
+        self.assertEqual(result.output, 42)
+        self.assertFalse(any(n.kind == "LLM" for n in store.nodes_for(result.attempt)))
+
+    def test_nested_recipes_preserve_literals_argument_order_and_distinct_llm_slots(self):
+        db = self.database()
+        calls = []
+
+        def combine(nested, second, literal):
+            return {"nested": nested, "second": second, "literal": literal}
+
+        helpers = patch.dict(PURE, {"combine_test@pure0": combine})
+        helpers.start()
+        self.addCleanup(helpers.stop)
+
+        def builder(rt):
+            prompt = rt.input({"prompt": "identical request"}, key="prompt")
+            first = rt.llm("first@L0", prompt)
+            second = rt.llm("second@L1", prompt)
+            combined = rt.pure("combine_test@pure0", {"items": [first, second, first]},
+                second, {"ref": "literal, not a dependency"})
+            return rt.output(combined)
+
+        def model(req):
+            self.assertFalse(db.in_transaction)
+            calls.append(req)
+            return len(calls)
+
+        engine, store, workflow = self.custom_engine(db, builder, model)
+        result = engine.finish(workflow)  # Starts at first miss; future second exists.
+        self.assertEqual(result.output, {"nested": {"items": [1, 2, 1]}, "second": 2,
+                                         "literal": {"ref": "literal, not a dependency"}})
+        self.assertEqual(len(calls), 2)
+
+
+class BufferedSQLTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.store, self.live, self.model, self.engine, self.workflow = fixture(self.tmp.name)
@@ -1484,371 +2203,9 @@ class RuntimeTests(unittest.TestCase):
         self.live.close()
         self.tmp.cleanup()
 
-    def drop_llm_slot(self, workflow, turn):
-        """Fault injection only: normal cache entries live until workflow release."""
-        for key in list(self.store.llm_memo):
-            if key[0] == workflow and key[2] == encode(["agent_loop@1", turn]):
-                del self.store.llm_memo[key]
-
-    def test_selective_repair_and_atomic_commit(self):
-        self.engine.prepare(self.workflow)
-        self.assertEqual(len(self.model.calls), 4)
-        self.assertEqual(total_refunded(self.live), 0)
-        external_refund(self.live, 40000)
-        check = self.engine.try_commit(self.workflow)
-        self.assertEqual(check.status, "needs_repair")
-        self.assertEqual(len(self.model.calls), 4)
-        retained = {n: self.store.nodes[n] for n in check.repair_plan["kept_nodes"]}
-        # Fail the test if the old recovery entry point is used.
-        with patch.object(self.engine, "prepare", side_effect=AssertionError("Restarted from entry")):
-            repair = self.engine.repair(check.resume_state)
-        self.assertEqual(self.store.llm_statuses(repair.attempt), ["KEEP", "KEEP", "CALL", "CALL"])
-        executed = self.store.new_nodes(repair.attempt)
-        sql_names = [n.value["name"] for n in executed if n.kind == "SQL"]
-        self.assertEqual(sql_names, ["refund", "case_update", "notice"])
-        self.assertFalse(any(n.kind == "INPUT" for n in executed))
-        # Only L3's request is built; L2 uses the captured request directly.
-        self.assertEqual(sum(n.impl == "request@1" for n in executed), 1)
-        active = {n.id for n in self.store.nodes_for(repair.attempt)}
-        self.assertTrue(set(check.repair_plan["kept_nodes"]).issubset(active))
-        for n, original in retained.items():
-            self.assertIs(self.store.nodes[n], original)
-        self.assertIsNone(self.store.resume_state(check.resume_state).buffer)
-        result = self.engine.try_commit(self.workflow)
-        self.assertEqual(result.output["content"]["amount_cents"], 10000)
-        self.assertEqual(total_refunded(self.live), 50000)
-        self.assertEqual(self.engine.try_commit(self.workflow).status, "already_committed")
-        self.assertEqual(self.engine.prepare(self.workflow).status, "already_committed")
-        self.assertEqual(len(self.model.calls), 6)
-        self.assertEqual(self.live.execute("SELECT COUNT(*) FROM outbox").fetchone()[0], 1)
-
-    def test_new_branch_discards_old_writes(self):
-        self.engine.prepare(self.workflow)
-        external_refund(self.live, 50000)
-        failed = self.engine.try_commit(self.workflow)
-        result = self.engine.repair(failed.resume_state)
-        names = [n.value["name"] for n in self.store.nodes_for(result.attempt)
-                 if n.kind == "SQL"]
-        self.assertIn("policy", names)
-        self.assertNotIn("refund", names)
-        self.assertEqual(self.store.llm_statuses(result.attempt), ["KEEP", "KEEP", "CALL", "CALL", "CALL"])
-        self.assertEqual(len(failed.repair_plan["retired_effect_candidates"]), 3)
-        self.engine.finish(self.workflow)
-        self.assertEqual(self.live.execute("SELECT status FROM cases").fetchone()[0], "escalated")
-        self.assertEqual(total_refunded(self.live), 50000)
-
-    def test_full_history_change_reruns_later_calls_even_if_amount_is_same(self):
-        self.engine.prepare(self.workflow)
-        external_refund(self.live, 5000)
-        failed = self.engine.try_commit(self.workflow)
-        repair = self.engine.repair(failed.resume_state)
-        self.assertEqual(repair.output["content"]["amount_cents"], 40000)
-        self.assertEqual(self.store.llm_statuses(repair.attempt), ["KEEP", "KEEP", "CALL", "CALL"])
-
-    def test_same_llm_output_does_not_hide_changed_earlier_history(self):
-        self.engine.prepare(self.workflow)
-        self.live.execute("UPDATE cases SET delay_days=10 WHERE id='T42'")
-        failed = self.engine.try_commit(self.workflow)
-        repair = self.engine.repair(failed.resume_state)
-        # L1 returns the same action, but all later histories still contain 10, not 9.
-        self.assertEqual(self.store.llm_statuses(repair.attempt), ["KEEP", "CALL", "CALL", "CALL"])
-
-    def test_irrelevant_column_and_new_engine_reuse_the_same_store(self):
-        self.engine.prepare(self.workflow)
-        self.live.execute("UPDATE cases SET note='unread field'")
-        # The same Store owns all retained results across Engine instances.
-        self.model = RefundModel(self.live)
-        self.engine = Engine(self.store, self.live, self.model, check_refund_cap)
-        result = self.engine.prepare(self.workflow)
-        self.assertEqual(self.store.llm_statuses(result.attempt), ["REUSE"] * 4)
-        self.assertEqual(self.model.calls, [])
-        self.engine.finish(self.workflow)
-
-    def test_cache_miss_after_staging_preserves_buffer_and_publishes_nothing(self):
-        self.engine.prepare(self.workflow)
-        # Inject a cache miss after the writes; normal execution pins active samples.
-        self.drop_llm_slot(self.workflow, 3)
-        result = self.engine.try_commit(self.workflow)
-        self.assertEqual(result.status, "needs_repair")
-        self.assertEqual(total_refunded(self.live), 0)
-        self.assertEqual(self.live.execute("SELECT COUNT(*) FROM outbox").fetchone()[0], 0)
-        self.assertEqual(self.live.execute("SELECT status FROM cases").fetchone()[0], "open")
-        self.assertEqual(self.live.execute("SELECT COUNT(*) FROM workflow_commits").fetchone()[0], 0)
-        self.assertEqual(len(self.model.calls), 4)
-        state = self.store.resume_state(result.resume_state)
-        buffer = WriteBuffer.restore(state.buffer)
-        session = BufferedSQL(self.live, self.store.load(self.workflow)["tables"], buffer)
-        self.assertEqual(session.read("SELECT SUM(amount_cents) AS total FROM refunds"),
-                         [{"total": 40000}])
-        self.assertEqual(session.read("SELECT COUNT(*) AS n FROM outbox"), [{"n": 1}])
-        self.assertEqual(len(state.buffer.commands), 3)
-        # Only own insert rows / changed columns exist in the saved write buffer.
-        self.assertEqual(thaw(state.buffer.updated[0][2]),
-                         {"status": "resolved", "note": "Your refund is $400.00."})
-        # Prefix effects survive as local changes; recovery does not execute them again.
-        with patch.object(Runtime, "sql", side_effect=AssertionError("Reexecuted prefix SQL")):
-            repaired = self.engine.repair(result.resume_state)
-        self.assertEqual(len(repaired.writes), 3)
-        self.assertEqual(len(result.repair_plan["unaffected_effect_candidates"]), 3)
-        self.assertEqual(result.repair_plan["retired_effect_candidates"], [])
-        kept_effects = set(state.frame["effect_nodes"])
-        self.assertTrue(kept_effects.issubset({n.id for n in self.store.nodes_for(repaired.attempt)}))
-        self.assertFalse(any(n.impl == "request@1" for n in self.store.new_nodes(repaired.attempt)))
-        self.assertEqual(self.engine.repair(result.resume_state).attempt, repaired.attempt)
-        self.engine.finish(self.workflow)
-        self.assertEqual(len(self.model.calls), 5)
-
-    def test_resume_state_survives_connection_and_engine_recreation_with_same_store(self):
-        self.engine.prepare(self.workflow)
-        external_refund(self.live, 40000)
-        failed = self.engine.try_commit(self.workflow)
-        # Reopen only the business connection; the Store remains in RAM.
-        self.live.close()
-        self.live = connect_business(Path(self.tmp.name) / "business.sqlite")
-        self.model = RefundModel(self.live)
-        self.engine = Engine(self.store, self.live, self.model, check_refund_cap)
-        repaired = self.engine.repair(failed.resume_state)
-        self.assertEqual(repaired.output["content"]["amount_cents"], 10000)
-        self.assertEqual(len(self.model.calls), 2)
-        self.engine.finish(self.workflow)
-        self.assertEqual(total_refunded(self.live), 50000)
-
-    def test_updates_after_capture_are_detected_by_next_final_transaction(self):
-        self.engine.prepare(self.workflow)
-        external_refund(self.live, 40000)
-        first = self.engine.try_commit(self.workflow)
-        external_refund(self.live, 5000, "another-external")
-        repair = self.engine.repair(first.resume_state)
-        # The saved L2 request still contains the earlier observation. Repair is
-        # speculative; final replay must certify it again against current data.
-        self.assertEqual(repair.output["content"]["amount_cents"], 10000)
-        second = self.engine.try_commit(self.workflow)
-        self.assertEqual(second.status, "needs_repair")
-        self.assertEqual(total_refunded(self.live), 45000)
-        repair = self.engine.repair(second.resume_state)
-        self.assertEqual(repair.output["content"]["amount_cents"], 5000)
-        self.engine.finish(self.workflow)
-        self.assertEqual(total_refunded(self.live), 50000)
-
-    def test_new_reads_after_resume_see_latest_commits_and_retained_prefix_writes(self):
-        class ReadAfterWriteModel(RefundModel):
-            def __call__(self, request):
-                response = super().__call__(request)
-                history = request["messages"]
-                verified = any(m.get("name") == "verify_refund" for m in history)
-                if response["calls"] or verified:
-                    return response
-                task = next(m["content"] for m in history if m["role"] == "user")
-                return model_reply("Read back the staged refund.", sql_call(
-                    "read", "verify_refund", "SELECT amount_cents, "
-                    "(SELECT SUM(amount_cents) FROM refunds) AS total_cents "
-                    "FROM refunds WHERE id=?",
-                    task["workflow_id"] + "/refund"))
-
-        spec = make_spec("post-write-read")
-        spec["config"]["model"] = "read-after-write-model@1"
-        self.store.register(spec)
-        model = ReadAfterWriteModel(self.live)
-        engine = Engine(self.store, self.live, model, check_refund_cap)
-        engine.prepare(spec["id"])
-        self.drop_llm_slot(spec["id"], 3)
-        failed = engine.try_commit(spec["id"])
-        self.assertEqual(total_refunded(self.live), 0)
-        external_refund(self.live, 5000, "committed-after-resume-capture")
-        repaired = engine.repair(failed.resume_state)
-        sql = [n for n in self.store.new_nodes(repaired.attempt) if n.kind == "SQL"]
-        self.assertEqual(len(sql), 1)
-        self.assertEqual(sql[0].value["result"]["rows"],
-                         [{"amount_cents": 40000, "total_cents": 45000}])
-        engine.finish(spec["id"])
-        self.assertEqual(total_refunded(self.live), 45000)
-
-    def test_two_speculative_workflows_cannot_exceed_cap(self):
-        self.live.execute("INSERT INTO cases VALUES (?,?,?,?,?,?)",
-                          ("T43", "C7", "Another delayed package", 9, "open", ""))
-        second = make_spec("second-agent")
-        second["initial_messages"][1]["content"]["case_id"] = "T43"
-        self.store.register(second)
-        self.engine.prepare(self.workflow)
-        self.engine.prepare(second["id"])
-        self.engine.finish(self.workflow)
-        self.assertEqual(self.engine.try_commit(second["id"]).status, "needs_repair")
-        self.engine.finish(second["id"])
-        self.assertEqual(total_refunded(self.live), 50000)
-
-    def test_read_own_writes_and_recorded_closure(self):
-        rt = Runtime(self.store, self.store.load(self.workflow), self.live, self.model,
-                     cache_only=False, mode="test")
-        decision = rt.input({"branch": "write_then_read"})
-        with rt.control(decision):
-            write = rt.sql(rt.input(sql_call("write", "write",
-                "UPDATE cases SET status=? WHERE id=?", "pending", "T42")))
-            read = rt.sql(rt.input(sql_call("read", "read",
-                "SELECT status FROM cases WHERE id=?", "T42")))
-        self.assertEqual(read.value["result"]["rows"][0]["status"], "pending")
-        self.assertEqual(self.live.execute("SELECT status FROM cases").fetchone()[0], "open")
-        closure = self.store.ancestors(read.node)
-        self.assertIn(write.node, closure)
-        self.assertIn(decision.node, closure)
-        node = self.store.nodes[read.node]
-        self.assertIn(write.node, node.order_parents)
-        self.assertIn(decision.node, node.control_parents)
-        self.assertIn(read.node, self.store.children[write.node])
-
-    def test_distinct_samples_and_changed_config_do_not_alias(self):
-        spec = self.store.load(self.workflow)
-        rt = Runtime(self.store, spec, self.live, self.model, cache_only=False, mode="test")
-        request = rt.input(build_request(spec["initial_messages"], spec["config"]))
-        rt.llm(("sample", 0), request)
-        rt.llm(("sample", 1), request)
-        with self.assertRaises(ValueError):
-            rt.llm(("sample", 1), request)
-        rt2 = Runtime(self.store, spec, self.live, self.model, cache_only=False, mode="test")
-        changed = request.value
-        changed["temperature"] = 1
-        rt2.llm(("sample", 0), rt2.input(changed))
-        self.assertEqual(len(self.model.calls), 3)
-
-    def test_store_recording_and_graph_queries_need_no_sqlite_or_file_io(self):
-        spec = make_spec("ram-only")
-        with patch.object(sqlite3, "connect", side_effect=AssertionError("Trace used SQLite")), \
-             patch("builtins.open", side_effect=AssertionError("Trace opened a file")):
-            store = Store()
-            store.register(spec)
-            rt = Runtime(store, spec, None, lambda request: model_reply("done"),
-                         cache_only=False, mode="test")
-            history = rt.input(spec["initial_messages"])
-            config = rt.input(spec["config"])
-            request = rt.pure("request@1", history, config)
-            reply = rt.llm(("agent_loop@1", 0), request)
-            self.assertIn(request.node, store.ancestors(reply.node))
-            self.assertIn(reply.node, store.descendants(rt.attempt, [history.node]))
-            self.assertIsNot(store.lookup(spec, ("agent_loop@1", 0), request.value), CACHE_MISS)
-            store.close()
-
-    def test_new_store_loses_unfinished_progress_and_restarts_preparation(self):
-        spec = self.store.load(self.workflow)
-        self.engine.prepare(self.workflow)
-        external_refund(self.live, 40000)
-        failed = self.engine.try_commit(self.workflow)
-        self.store.close()
-        self.store = Store()
-        self.assertEqual(self.store.nodes, {})
-        self.assertEqual(self.store.llm_memo, {})
-        self.store.register(spec)
-        self.model = RefundModel(self.live)
-        self.engine = Engine(self.store, self.live, self.model, check_refund_cap)
-        with self.assertRaises(KeyError):
-            self.engine.repair(failed.resume_state)
-        prepared = self.engine.prepare(self.workflow)
-        self.assertEqual(self.store.llm_statuses(prepared.attempt), ["CALL"] * 4)
-        self.assertEqual(prepared.output["content"]["amount_cents"], 10000)
-        self.engine.finish(self.workflow)
-        self.assertEqual(total_refunded(self.live), 50000)
-
-    def test_business_receipt_prevents_duplicates_after_all_ram_state_is_lost(self):
-        spec = self.store.load(self.workflow)
-        self.engine.prepare(self.workflow)
-        self.engine.finish(self.workflow)
-        self.store.close()
-        self.live.close()
-        self.store = Store()
-        self.store.register(spec)
-        self.live = connect_business(Path(self.tmp.name) / "business.sqlite")
-        self.model = RefundModel(self.live)
-        self.engine = Engine(self.store, self.live, self.model, check_refund_cap)
-        self.assertEqual(self.engine.prepare(self.workflow).status, "already_committed")
-        self.assertEqual(self.engine.try_commit(self.workflow).status, "already_committed")
-        self.assertEqual(total_refunded(self.live), 40000)
-        self.assertEqual(self.live.execute("SELECT COUNT(*) FROM outbox").fetchone()[0], 1)
-        self.assertEqual(self.model.calls, [])
-
-    def test_mutating_application_values_cannot_change_nodes_or_memo(self):
-        spec = self.store.load(self.workflow)
-        shared_reply = model_reply({"items": [1]})
-        rt = Runtime(self.store, spec, self.live, lambda request: shared_reply,
-                     cache_only=False, mode="test")
-        original = build_request(spec["initial_messages"], spec["config"])
-        request = rt.input(original)
-        original["messages"].clear()
-        self.assertTrue(request.value["messages"])
-        result = rt.llm(("sample", 0), request)
-        shared_reply["content"]["items"].append(2)
-        exposed = result.value
-        exposed["content"]["items"].append(3)
-        self.assertEqual(result.value["content"], {"items": [1]})
-        with self.assertRaises(TypeError):
-            self.store.nodes[result.node].output["content"]["items"] = ()
-        rt2 = Runtime(self.store, spec, self.live,
-                      lambda request: self.fail("Lost saved model sample"),
-                      cache_only=False, mode="test")
-        reused = rt2.llm(("sample", 0), rt2.input(request.value))
-        self.assertEqual(reused.value["content"], {"items": [1]})
-
-    def test_cached_null_is_a_value_and_can_be_reused(self):
-        spec = self.store.load(self.workflow)
-        calls = []
-
-        def returns_none(value):
-            calls.append(value)
-            return None
-
-        with patch.dict(PURE, {"returns_none@test": returns_none}):
-            rt = Runtime(self.store, spec, self.live, self.model,
-                         cache_only=False, mode="test")
-            one = rt.pure("returns_none@test", rt.input(1))
-            two = rt.pure("returns_none@test", rt.input(1))
-            self.assertIsNone(one.value)
-            self.assertIsNone(two.value)
-            self.assertEqual(calls, [1])
-            self.assertEqual(self.store.nodes[two.node].status, "REUSE")
-
-    def test_unretained_and_foreign_refs_cannot_enter_an_attempt(self):
-        spec = self.store.load(self.workflow)
-        rt = Runtime(self.store, spec, self.live, self.model,
-                     cache_only=False, mode="test")
-        ref = rt.input(model_reply("done"))
-        other = Runtime(self.store, spec, self.live, self.model,
-                        cache_only=False, mode="test")
-        before = len(self.store.nodes), len(self.store.pure_memo)
-        with self.assertRaises(ValueError):
-            other.pure("decode@1", ref)
-        self.assertEqual((len(self.store.nodes), len(self.store.pure_memo)), before)
-        foreign_store = Store()
-        foreign_store.register(spec)
-        foreign = Runtime(foreign_store, spec, self.live, self.model,
-                          cache_only=False, mode="test")
-        foreign_ref = foreign.input(model_reply("foreign"))
-        self.assertEqual(ref.node, foreign_ref.node)  # IDs alone are insufficient.
-        with self.assertRaises(ValueError):
-            rt.pure("decode@1", foreign_ref)
-        foreign_store.close()
-
-    def test_release_drops_one_workflows_ram_state_and_preserves_another(self):
-        self.engine.prepare(self.workflow)
-        external_refund(self.live, 40000)
-        failed = self.engine.try_commit(self.workflow)
-        self.engine.repair(failed.resume_state)
-        self.engine.finish(self.workflow)
-        second = make_spec("other-workflow")
-        self.store.register(second)
-        other = self.engine.prepare(second["id"])
-        other_nodes = self.store.attempts[other.attempt].active_nodes.copy()
-        self.store.release(self.workflow)
-        self.assertNotIn(self.workflow, self.store.workflows)
-        self.assertEqual(set(self.store.nodes), other_nodes)
-        self.assertTrue(all(k[0] == second["id"] for k in self.store.llm_memo))
-        self.assertEqual(self.store.resume_states, {})
-        for n in self.store.nodes.values():
-            self.assertTrue(n.parents <= other_nodes)
-        self.assertEqual(total_refunded(self.live), 50000)
-        # Re-registering the released task still finds the business commit receipt.
-        self.store.register(make_spec(self.workflow))
-        self.assertEqual(self.engine.try_commit(self.workflow).status, "already_committed")
-
     def test_agent_sql_cannot_end_transaction_or_write_runtime_receipt(self):
         spec = self.store.load(self.workflow)
-        rt = Runtime(self.store, spec, self.live, self.model, cache_only=True, mode="test")
+        rt = Evaluator(self.store, spec, self.live, self.model, cache_only=True, mode="test")
         self.live.execute("BEGIN IMMEDIATE")
         try:
             for sql in ["COMMIT", "DELETE FROM workflow_commits"]:
@@ -1859,7 +2216,7 @@ class RuntimeTests(unittest.TestCase):
             self.live.rollback()
 
     def test_live_reads_see_concurrent_changes_to_unmodified_columns(self):
-        rt = Runtime(self.store, self.store.load(self.workflow), self.live, self.model,
+        rt = Evaluator(self.store, self.store.load(self.workflow), self.live, self.model,
                      cache_only=False, mode="test")
         rt.sql(rt.input(sql_call("write", "local", "UPDATE cases SET status=? WHERE id=?",
                                 "pending", "T42")))
@@ -1876,46 +2233,6 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(rt.buffer.updated["cases"]["T42"], {"status": "pending"})
         finally:
             peer.close()
-
-    def test_initial_execution_reads_commits_between_model_calls(self):
-        peer = connect_business(Path(self.tmp.name) / "business.sqlite")
-
-        class InterleavedModel(RefundModel):
-            injected = False
-
-            def __call__(model, request):
-                response = super().__call__(request)
-                if not model.injected and any(m.get("name") == "ticket" for m in request["messages"]):
-                    external_refund(peer, 40000)
-                    model.injected = True
-                return response
-
-        try:
-            model = InterleavedModel(self.live)
-            engine = Engine(self.store, self.live, model, check_refund_cap)
-            prepared = engine.prepare(self.workflow)
-            # Ticket was read before the peer committed, allowance after it.
-            self.assertEqual(prepared.output["content"]["amount_cents"], 10000)
-            self.assertEqual(total_refunded(peer), 40000)  # No local refund published.
-            self.assertEqual(len(model.calls), 4)
-            committed = engine.try_commit(self.workflow)
-            self.assertEqual(committed.status, "committed")
-            self.assertEqual(total_refunded(peer), 50000)
-            self.assertEqual(len(model.calls), 4)
-        finally:
-            peer.close()
-
-    def test_empty_final_buffer_rebuilds_writes_once_without_extra_llm_calls(self):
-        self.engine.prepare(self.workflow)
-        self.assertEqual(total_refunded(self.live), 0)
-        final = self.engine.try_commit(self.workflow)
-        # Preinstalling the completed preparation buffer would make the allowance
-        # read include our own future refund and break this exact-request replay.
-        self.assertEqual(final.status, "committed")
-        self.assertEqual(self.store.llm_statuses(final.attempt), ["REUSE"] * 4)
-        self.assertEqual(total_refunded(self.live), 40000)
-        self.assertEqual(len(self.model.calls), 4)
-        self.assertEqual(self.live.execute("SELECT COUNT(*) FROM outbox").fetchone()[0], 1)
 
     def test_buffered_sql_matches_native_sql_for_predicates_joins_and_write_sequences(self):
         native = connect_business(":memory:", initialize=True)
@@ -1961,31 +2278,6 @@ class RuntimeTests(unittest.TestCase):
             self.live.rollback()
             native.close()
 
-    def test_predicate_read_detects_a_new_matching_row_during_final_replay(self):
-        def model(request):
-            self.assertFalse(self.live.in_transaction)
-            seen = {m["name"]: m["result"] for m in request["messages"] if m["role"] == "tool"}
-            if "matching" not in seen:
-                return model_reply("Check for refunds", sql_call("read", "matching",
-                    "SELECT id FROM refunds WHERE customer_id=? AND amount_cents>? ORDER BY id", "C7", 0))
-            if "note" not in seen:
-                note = "present" if seen["matching"]["rows"] else "absent"
-                return model_reply(note, sql_call("write", "note", "UPDATE cases SET note=? WHERE id=?",
-                                                  note, "T42"))
-            return model_reply("complete")
-
-        spec = make_spec("predicate-reader")
-        self.store.register(spec)
-        engine = Engine(self.store, self.live, model)
-        engine.prepare(spec["id"])
-        external_refund(self.live, 1000)
-        failed = engine.try_commit(spec["id"])
-        self.assertEqual(failed.status, "needs_repair")
-        self.assertEqual(failed.missing_slot, ("agent_loop@1", 1))
-        engine.repair(failed.resume_state)
-        engine.finish(spec["id"])
-        self.assertEqual(self.live.execute("SELECT note FROM cases").fetchone()[0], "present")
-
     def test_final_transaction_excludes_writers_and_hides_uncommitted_effects(self):
         self.engine.prepare(self.workflow)
         peer = connect_business(Path(self.tmp.name) / "business.sqlite")
@@ -2006,26 +2298,6 @@ class RuntimeTests(unittest.TestCase):
         finally:
             peer.close()
 
-    def test_constraint_failure_during_flush_rolls_back_earlier_writes(self):
-        def model(request):
-            self.assertFalse(self.live.in_transaction)
-            if any(m["role"] == "tool" for m in request["messages"]):
-                return model_reply("complete")
-            return model_reply("Stage two writes",
-                sql_call("write", "first", "INSERT INTO outbox VALUES (?,?,?)", "first", "T42", "text"),
-                sql_call("write", "invalid", "INSERT INTO refunds VALUES (?,?,?,?)", "bad", "T42", "C7", -1))
-
-        spec = make_spec("constraint-failure")
-        self.store.register(spec)
-        engine = Engine(self.store, self.live, model)
-        engine.prepare(spec["id"])
-        with self.assertRaises(sqlite3.IntegrityError):
-            engine.try_commit(spec["id"])
-        self.assertFalse(self.live.in_transaction)
-        self.assertEqual(self.live.execute("SELECT COUNT(*) FROM outbox").fetchone()[0], 0)
-        self.assertEqual(total_refunded(self.live), 0)
-        self.assertEqual(self.live.execute("SELECT COUNT(*) FROM workflow_commits").fetchone()[0], 0)
-
     def test_unsupported_sql_cannot_bypass_buffer_or_invoke_hidden_inputs(self):
         session = BufferedSQL(self.live, self.store.load(self.workflow)["tables"], WriteBuffer())
         reads = ["SELECT * FROM main.cases", "SELECT * FROM [main].cases",
@@ -2044,13 +2316,52 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.live.execute("SELECT COUNT(*) FROM cases").fetchone()[0], 1)
 
 
-if __name__ == "__main__":
+# 12. Command-line demo
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--test", action="store_true", help="Run correctness checks")
-    parser.add_argument("--directory", type=Path, help="Optional new directory for business databases only; Store always stays in RAM")
+    parser.add_argument("--test", action="store_true", help="Run all embedded behavioral and scheduler tests")
+    parser.add_argument("--plain", action="store_true", help="Run the baseline without AoD")
+    parser.add_argument("--prior-refund", type=int, default=0, help="Prior refunds, in dollars")
+    parser.add_argument("--concurrent-refund", type=int, default=400,
+                        help="Refund committed after preparation, in dollars (default: 400)")
+    parser.add_argument("--directory", help="New directory for an optional business.sqlite file")
     args = parser.parse_args()
     if args.test:
-        unittest.main(argv=[__file__], verbosity=2)
-    else:
-        run_demo(args.directory)
+        loader = unittest.TestLoader()
+        suite = unittest.TestSuite([loader.loadTestsFromTestCase(ConcreteRefundTests),
+                                   loader.loadTestsFromTestCase(ExecutableDAGTests),
+                                   loader.loadTestsFromTestCase(BufferedSQLTests)])
+        result = unittest.TextTestRunner(verbosity=2).run(suite)
+        return 0 if result.wasSuccessful() else 1
+    if min(args.prior_refund, args.concurrent_refund) < 0:
+        parser.error("Refund amounts must be nonnegative")
+    db = new_database(args.prior_refund * 100, args.directory)
+    run = None
+    try:
+        concurrent = (lambda: external_refund(db, args.concurrent_refund * 100))
+        hook = concurrent if args.concurrent_refund else None
+        if args.plain:
+            run = run_plain_refund_agent(db, after_prepare=hook)
+            print("Plain application: candidate writes commit without replaying decisions.")
+        else:
+            run = run_refund_agent(db, after_prepare=hook)
+            print(f"Prepared amount: ${run['prepared']['amount_cents'] / 100:.2f}")
+            for attempt in run['attempts']:
+                print(f"Attempt {attempt['attempt']} ({attempt['mode']}): {attempt['status']}")
+                print("  " + ", ".join(f"{x['slot']}: {x['status']}" for x in attempt['llm']))
+                print(f"  SQL reads executed: {len(attempt['new_sql_reads'])}")
+        print(f"Committed amount: ${run['output']['amount_cents'] / 100:.2f}")
+        print(f"Total refunds: ${total_refunded(db) / 100:.2f}")
+        print("New model calls: " + ", ".join(x['stage'] for x in run['model'].calls))
+        print("Notification: " + run['output']['notification'])
+        return 0
+    finally:
+        if run is not None and 'store' in run:
+            run['store'].close()
+        db.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
