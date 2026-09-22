@@ -99,12 +99,16 @@ def run_transaction(
     name: str,
     operation: Callable,
     reasoning_delay: float,
+    stats: dict,
+    stats_lock: threading.Lock,
     max_retries: int = 3,
 ) -> None:
 
     total_start = time.monotonic()
 
     for attempt in range(max_retries + 1):
+        with stats_lock:
+            stats["attempts"] += 1
         conn = connect_db()
         cursor = conn.cursor(dictionary=True)
 
@@ -122,7 +126,8 @@ def run_transaction(
             operation(cursor, reasoning_delay)
 
             conn.commit()
-
+            with stats_lock:
+                stats["commits"] += 1
             end = time.monotonic()
 
             print(
@@ -137,6 +142,8 @@ def run_transaction(
 
         except Exception as e:
             conn.rollback()
+            with stats_lock:
+                stats["aborts"] += 1
 
             end = time.monotonic()
 
@@ -155,6 +162,8 @@ def run_transaction(
                     f"attempts={attempt + 1}; "
                     f"total_elapsed={end - total_start:.3f}s"
                 )
+                with stats_lock:
+                    stats["giveups"] += 1
                 return
 
         finally:
@@ -165,6 +174,8 @@ def run_transaction(
 def task7_interference(
     reasoning_delay: float,
     concurrency: int,
+    stats: dict,
+    stats_lock: threading.Lock
 ) -> None:
 
     def remove_business_seats(
@@ -301,6 +312,7 @@ def task7_interference(
         f"reasoning_delay={reasoning_delay}; "
         f"t={start:.6f}"
     )
+    
 
     # concurrency = TOTAL number of concurrent transactions.
     # Operations are assigned round-robin.
@@ -313,6 +325,8 @@ def task7_interference(
                 name,
                 operation,
                 reasoning_delay,
+                stats, 
+                stats_lock,
             ),
             name=f"task7-transaction-{index}",
         )
