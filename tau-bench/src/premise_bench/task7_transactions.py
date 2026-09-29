@@ -94,6 +94,59 @@ from collections.abc import Callable
 
 from premise_bench.db_connect import connect_db
 
+import random
+
+def load_keys():
+    conn = connect_db()
+    cursor = conn.cursor(dictionary=True)
+
+    cursor.execute("""
+        SELECT flight_number, date
+        FROM flight_dates
+        WHERE available_business IS NOT NULL
+        AND available_business > 0
+        AND price_business IS NOT NULL
+    """)
+    flight_keys = [
+        (row["flight_number"], row["date"])
+        for row in cursor.fetchall()
+    ]
+
+    cursor.execute("""
+        SELECT reservation_id
+        FROM reservations
+        WHERE insurance != 'no'
+    """)
+    reservation_keys = [
+        row["reservation_id"]
+        for row in cursor.fetchall()
+    ]
+
+    cursor.close()
+    conn.close()
+
+    return flight_keys, reservation_keys
+
+def prioritize_key(keys, target):
+    return [
+        target,
+        *[key for key in keys if key != target],
+    ]
+
+def make_zipf_weights(n: int, theta: float) -> list[float]:
+    return [
+        1.0 / ((rank + 1) ** theta)
+        for rank in range(n)
+    ]
+
+
+
+def sample_key(keys, weights):
+    return random.choices(
+        keys,
+        weights=weights,
+        k=1,
+    )[0]
 
 def run_transaction(
     name: str,
@@ -177,7 +230,31 @@ def task7_interference(
     stats: dict,
     stats_lock: threading.Lock
 ) -> None:
+    flight_keys, reservation_keys = load_keys()
+    flight_keys = prioritize_key(
+        flight_keys,
+        ("HAT005", "2024-05-20"),
+    )
 
+    reservation_keys = prioritize_key(
+        reservation_keys,
+        "59XX6W",
+    )
+    theta = 1.2
+
+    flight_weights = make_zipf_weights(
+        len(flight_keys),
+        theta,
+    )
+
+    reservation_weights = make_zipf_weights(
+        len(reservation_keys),
+        theta,
+    )
+    flight_key = sample_key(flight_keys, flight_weights)
+    reservation_key = sample_key(reservation_keys, reservation_weights)
+    flight_numer, flight_date = flight_key
+    
     def remove_business_seats(
         cursor,
         delay: float,
@@ -191,7 +268,7 @@ def task7_interference(
             WHERE flight_number = %s
               AND date = %s
             """,
-            ("HAT005", "2024-05-20"),
+            (flight_numer, flight_date),
         )
         flight = cursor.fetchone()
 
@@ -213,7 +290,7 @@ def task7_interference(
             WHERE flight_number = %s
               AND date = %s
             """,
-            ("HAT005", "2024-05-20"),
+            (flight_numer, flight_date),
         )
         reservations = cursor.fetchall()
 
@@ -233,7 +310,7 @@ def task7_interference(
             WHERE flight_number = %s
               AND date = %s
             """,
-            ("HAT005", "2024-05-20"),
+            (flight_numer, flight_date),
         )
 
     def remove_insurance(
@@ -248,7 +325,7 @@ def task7_interference(
             FROM reservations
             WHERE reservation_id = %s
             """,
-            ("59XX6W",),
+            (reservation_key,),
         )
         reservation = cursor.fetchone()
 
@@ -269,7 +346,7 @@ def task7_interference(
             FROM reservation_flights
             WHERE reservation_id = %s
             """,
-            ("59XX6W",),
+            (reservation_key,),
         )
         flights = cursor.fetchall()
 
@@ -288,16 +365,16 @@ def task7_interference(
             SET insurance = 'no'
             WHERE reservation_id = %s
             """,
-            ("59XX6W",),
+            (reservation_key,),
         )
 
     operations = [
         (
-            "remove HAT005 business seats",
+            "remove business seats",
             remove_business_seats,
         ),
         (
-            "remove insurance from 59XX6W",
+            "remove insurance",
             remove_insurance,
         ),
     ]
