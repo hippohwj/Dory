@@ -1,0 +1,189 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AoD application integration · refund before and after</title><style>
+:root{color-scheme:light;--ink:#172a3a;--muted:#526373;--line:#dbe3e8;--green:#076344;--green-bg:#d8f4e5;--pale:#f2fbf6;--slate:#f5f7f9}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#fff;color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}main{max-width:1480px;padding:42px 34px 80px;margin:auto}.eyebrow{font-size:12px;font-weight:750;letter-spacing:.14em;color:var(--green);margin:0 0 12px}h1{font-size:38px;line-height:1.16;letter-spacing:-.035em;margin:0 0 18px}h2{font-size:26px;line-height:1.25;margin:0 0 18px;letter-spacing:-.025em}h3{font-size:16px;line-height:1.35;margin:0}p{margin:10px 0 16px}.lede{max-width:1080px;font-size:18px;color:var(--muted)}.legend{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:14px;margin:22px 0}mark{background:var(--green-bg);color:#075637;border-radius:3px;padding:1px 0;font-weight:650}.swatch{display:inline-block;width:16px;height:16px;background:var(--green-bg);border-left:3px solid var(--green);vertical-align:middle}nav{display:flex;gap:20px;flex-wrap:wrap;padding:15px 0 23px;border-bottom:1px solid var(--line);font-size:14px}a{color:#075a88;text-underline-offset:3px}article{margin-top:38px;scroll-margin-top:20px}.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}.pair-head{margin-top:20px;padding-bottom:15px;border-bottom:2px solid var(--line)}.pair-head>div{padding:0 17px}.pair-head strong{display:block;font-size:17px;letter-spacing:.035em}.pair-head>div:last-child strong{color:var(--green)}.pair-head span{display:block;color:var(--muted);font-size:13px;margin-top:3px}.step{border-bottom:1px solid var(--line);padding:17px 0 16px}.step h3{margin-bottom:12px}.before,.after{min-width:0;background:var(--slate);padding:13px 16px;border-left:3px solid #b6c3cd}.after{background:var(--pale);border-color:#108b5c}.step-note{font-size:14px;color:var(--muted);margin:10px 0 0;max-width:1200px}pre{font:14px/1.65 "DejaVu Sans Mono",Consolas,monospace;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}code{font-family:"DejaVu Sans Mono",Consolas,monospace;font-size:.9em}pre code{font-size:inherit}p code,td code{background:#f0f4f6;padding:1px 4px;border-radius:3px}.note{border-left:3px solid #14865c;padding:12px 18px;background:var(--pale);margin:22px 0;font-size:15px}.note p:last-child{margin-bottom:0}.table-wrap{width:100%;overflow-x:auto}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}th{font-size:13px;color:var(--muted);background:#f5f7f9}th,td{padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top}.source-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}.source-grid>div{min-width:0}.source-grid pre,.block{padding:18px;background:#f5f7f9;border:1px solid var(--line)}.source-grid h3{margin-bottom:10px}.full-source{font-size:12px}details{border-bottom:1px solid var(--line);padding:16px 0}summary{font-weight:650;cursor:pointer}details>div{margin-top:15px}.foot{margin-top:40px;padding-top:20px;border-top:1px solid var(--line);font-size:12px;color:var(--muted);overflow-wrap:anywhere}.pill{display:inline-block;padding:3px 9px;background:var(--pale);color:var(--green);font-size:12px;border:1px solid #cae5d8;border-radius:4px}.split-prose{display:grid;grid-template-columns:1fr 1fr;gap:30px}li{margin:7px 0}.figure-link{font-size:13px;color:var(--muted)}
+@media(min-width:1350px){.comparison pre{font-size:15px}}@media(max-width:760px){main{padding:25px 18px 55px}h1{font-size:29px}.pair,.source-grid,.split-prose{grid-template-columns:1fr}.pair-head{display:none}.before::before,.after::before{display:block;font:700 11px/1.3 Arial,sans-serif;letter-spacing:.08em;margin-bottom:10px;color:var(--muted)}.before::before{content:"WITHOUT AoD"}.after::before{content:"WITH AoD";color:var(--green)}pre{font-size:12px}.lede{font-size:16px}nav{gap:10px 18px}th,td{padding:9px 8px}.step{padding:20px 0}h2{font-size:23px}}
+@media print{nav,.figure-link{display:none}main{padding:12px;max-width:none}article{break-before:auto}h2,h3{break-after:avoid}.step{break-inside:avoid}.pair,.source-grid{grid-template-columns:1fr 1fr;gap:12px}pre{font-size:9px}mark,.after,.note{-webkit-print-color-adjust:exact;print-color-adjust:exact}details>div{display:block}}
+</style></head><body><main><header><p class="eyebrow">ACT-ON-DATA AGENTS · COLLABORATOR GUIDE</p><h1>The refund agent, before and after AoD</h1><p class="lede">Follow the same concrete L0 → two SQL reads → L1 → refund calculation → L2 workflow on both sides. Green calls and labels show the application changes needed to declare executable work through Runtime.</p><p>Case T42 has a nine-day delay. L1 recommends <strong>B = $400</strong>; SQL returns cumulative refunds <strong>X</strong>; application code computes <strong>A = min(B, max(0, $500 − X))</strong>. L2 generates the notification for A. Code uses integer cents.</p><div class="legend"><span class="swatch" aria-hidden="true"></span><span><strong>Green = AoD integration calls, registration, and identifiers.</strong> Helper names expose the same business operations.</span></div><nav aria-label="Guide sections"><a href="#calls">Task call sites</a><a href="#helpers">Helper registration</a><a href="#launch">Caller and setup</a><a href="#transfer">Adapt another task</a><a href="#verify">Behavior and validation</a><a href="#source">Complete source</a></nav></header><article id="calls"><h2>Change the task call sites</h2><p>The excerpts below preserve the exact function logic in the current source. Comments and the driver docstring are omitted; line breaks are adjusted for alignment. Read the rows from top to bottom to reconstruct each function.</p><div class="comparison"><div class="pair pair-head"><div><strong>WITHOUT AoD</strong><span>Execute now · local variables hold values</span></div><div><strong>WITH AoD</strong><span>Declare work · local variables hold OpRefs</span></div></div><section class="step"><h3>1. Register the driver and capture its inputs</h3><div class="pair"><div class="before"><pre><code>def plain_refund_agent(db, model, task, config):</code></pre></div><div class="after"><pre><code><mark>@workflow_driver(&quot;refund_dag&quot;)</mark>
+def agent_driver(rt):
+    task = <mark>rt.input</mark>(<mark>rt.spec</mark>[&quot;task&quot;], <mark>key=</mark><mark>&quot;task@input&quot;</mark>)
+    config = <mark>rt.input</mark>(<mark>rt.spec</mark>[&quot;config&quot;], <mark>key=</mark><mark>&quot;config@input&quot;</mark>)</code></pre></div></div><p class="step-note">The plain arguments are values. The two rt.input calls declare graph inputs and return pending OpRefs.</p></section><section class="step"><h3>2. L0: generate the handling plan</h3><div class="pair"><div class="before"><pre><code>    plan = model(plan_request(task, config))</code></pre></div><div class="after"><pre><code>    plan_prompt = <mark>rt.pure</mark>(<mark>&quot;plan_request@pure0&quot;</mark>, task, config)
+    plan = <mark>rt.llm</mark>(<mark>&quot;plan@L0&quot;</mark>, plan_prompt)</code></pre></div></div><p class="step-note">Register the prompt builder, then give the model invocation a stable label. Both calls declare work.</p></section><section class="step"><h3>3. Read case evidence and cumulative refunds X</h3><div class="pair"><div class="before"><pre><code>    evidence = read_sql(db, case_query(plan))
+    cumulative = read_sql(db, refunds_query(plan))</code></pre></div><div class="after"><pre><code>    evidence = <mark>rt.sql</mark>(
+        <mark>rt.pure</mark>(<mark>&quot;case_query@pure1&quot;</mark>, plan),
+        <mark>key=</mark><mark>&quot;evidence@query1&quot;</mark>)
+    cumulative = <mark>rt.sql</mark>(
+        <mark>rt.pure</mark>(<mark>&quot;refunds_query@pure2&quot;</mark>, plan),
+        <mark>key=</mark><mark>&quot;cumulative@query2&quot;</mark>)</code></pre></div></div><p class="step-note">Query builders preserve the dependency on plan. The SQL executes later; each fresh final validation rereads it.</p></section><section class="step"><h3>4. L1: analyze evidence and recommend B</h3><div class="pair"><div class="before"><pre><code>    analysis = model(analysis_request(evidence, config))</code></pre></div><div class="after"><pre><code>    analysis_prompt = <mark>rt.pure</mark>(
+        <mark>&quot;analysis_request@pure3&quot;</mark>, evidence, config)
+    analysis = <mark>rt.llm</mark>(<mark>&quot;analysis@L1&quot;</mark>, analysis_prompt)</code></pre></div></div><p class="step-note">L1 receives evidence and configuration. Cumulative refunds X remain a separate input to the calculation below.</p></section><section class="step"><h3>5. Application calculation: A = min(B, max(0, $500 - X))</h3><div class="pair"><div class="before"><pre><code>    amount = refund_amount(analysis, cumulative)</code></pre></div><div class="after"><pre><code>    amount = <mark>rt.pure</mark>(
+        <mark>&quot;refund_amount@pure4&quot;</mark>, analysis, cumulative)</code></pre></div></div><p class="step-note">The calculation is the same. Passing both OpRefs declares both data dependencies.</p></section><section class="step"><h3>6. L2: generate the notification using analysis and A</h3><div class="pair"><div class="before"><pre><code>    notice = model(notice_request(analysis, amount, config))</code></pre></div><div class="after"><pre><code>    notice_prompt = <mark>rt.pure</mark>(
+        <mark>&quot;notice_request@pure5&quot;</mark>, analysis, amount, config)
+    notice = <mark>rt.llm</mark>(<mark>&quot;notice@L2&quot;</mark>, notice_prompt)</code></pre></div></div><p class="step-note">A changed amount changes the complete L2 request. L1 can still reuse its evidence-based response.</p></section><section class="step"><h3>7. Construct the business result and SQL commands</h3><div class="pair"><div class="before"><pre><code>    result = refund_result(task, analysis, amount, notice)
+    commands = refund_writes(result)</code></pre></div><div class="after"><pre><code>    result = <mark>rt.pure</mark>(
+        <mark>&quot;refund_result@pure6&quot;</mark>, task, analysis, amount, notice)
+    commands = <mark>rt.pure</mark>(<mark>&quot;refund_writes@pure7&quot;</mark>, result)</code></pre></div></div><p class="step-note">These helpers receive ordinary values when scheduled. refund_writes returns command descriptions.</p></section><section class="step"><h3>8. Declare the required writes and workflow completion</h3><div class="pair"><div class="before"><pre><code>    return result, commands</code></pre></div><div class="after"><pre><code>    <mark>rt.sql</mark>(commands, <mark>key=</mark><mark>&quot;writes@sql_each0&quot;</mark>)
+    return <mark>rt.output</mark>(result)</code></pre></div></div><p class="step-note">rt.sql expands the current command list. Completion includes its effects; Engine owns atomic publication.</p></section></div><div class="note"><strong>What an application author must account for:</strong> the right-hand function declares operations and returns a pending output reference. Runtime calls do not execute the model, SQL, or helpers immediately. The scheduler resolves their inputs and runs them later; registered helpers receive ordinary Python values.</div><p class="figure-link">The bundle includes the same comparison as PNG and editable SVG.</p></article><article id="helpers"><h2>Register the deterministic helpers</h2><div class="comparison"><section class="step"><h3>Add the registration decorator; keep the calculation body</h3><div class="pair"><div class="before"><pre><code>def refund_amount(analysis, cumulative):
+    B = analysis[&quot;recommended_cents&quot;]
+    X = cumulative[&quot;result&quot;][&quot;rows&quot;][0][&quot;used_cents&quot;]
+    if type(B) is not int or type(X) is not int or min(B, X) &lt; 0:
+        raise ValueError(&quot;B and X must be nonnegative integer cents&quot;)
+    return min(B, max(0, CAP_CENTS - X))</code></pre></div><div class="after"><pre><code><mark>@pure_function(&quot;refund_amount@pure4&quot;)</mark>
+def refund_amount(analysis, cumulative):
+    B = analysis[&quot;recommended_cents&quot;]
+    X = cumulative[&quot;result&quot;][&quot;rows&quot;][0][&quot;used_cents&quot;]
+    if type(B) is not int or type(X) is not int or min(B, X) &lt; 0:
+        raise ValueError(&quot;B and X must be nonnegative integer cents&quot;)
+    return min(B, max(0, CAP_CENTS - X))</code></pre></div></div><p class="step-note">The decorator registers this same Python function. Direct calls in the plain baseline continue to work.</p></section></div><p>Register all eight helpers used by this task. Their bodies are shared with the plain baseline. For each <code>rt.pure(label, ...)</code>, the label is both the implementation lookup name and the default operation key.</p><div class="table-wrap"><table><thead><tr><th>Helper</th><th>Registered label / default key</th><th>Inputs</th></tr></thead><tbody><tr><td><code>plan_request</code></td><td><code>plan_request@pure0</code></td><td>Task + model configuration</td></tr><tr><td><code>case_query</code></td><td><code>case_query@pure1</code></td><td>Plan</td></tr><tr><td><code>refunds_query</code></td><td><code>refunds_query@pure2</code></td><td>Plan</td></tr><tr><td><code>analysis_request</code></td><td><code>analysis_request@pure3</code></td><td>Case evidence + configuration</td></tr><tr><td><code>refund_amount</code></td><td><code>refund_amount@pure4</code></td><td>Analysis B + cumulative refunds X</td></tr><tr><td><code>notice_request</code></td><td><code>notice_request@pure5</code></td><td>Analysis + actual amount A + configuration</td></tr><tr><td><code>refund_result</code></td><td><code>refund_result@pure6</code></td><td>Task + analysis + A + notification</td></tr><tr><td><code>refund_writes</code></td><td><code>refund_writes@pure7</code></td><td>Business result</td></tr></tbody></table></div><p>Suffix numbers identify operations; graph dependencies determine execution order. <code>CODE_VERSION</code> versions the workflow centrally. Repeated calls to the same helper need distinct <code>key=</code> overrides. Distinct model invocations need distinct logical call slots.</p><details><summary>See the concrete SQL and shared write-command builder</summary><div><div class="source-grid"><div><h3>Evidence query · evidence@query1</h3><pre><code>SELECT id, customer_id, complaint, delay_days
+FROM cases WHERE id=?</code></pre></div><div><h3>Cumulative query · cumulative@query2</h3><pre><code>SELECT COALESCE(SUM(amount_cents), 0) AS used_cents
+FROM refunds WHERE customer_id=(
+    SELECT customer_id FROM cases WHERE id=?
+)</code></pre></div></div><p>Both queries use the case ID selected by the plan. The SQL command dictionaries also carry <code>mode</code>, <code>label</code>, and <code>params</code>.</p><pre><code><mark>@pure_function(&quot;refund_writes@pure7&quot;)</mark>
+def refund_writes(result):
+    workflow, case = result[&quot;workflow_id&quot;], result[&quot;case_id&quot;]
+    amount, body = result[&quot;amount_cents&quot;], result[&quot;notification&quot;]
+    commands = []
+    if amount &gt; 0:
+        commands.append({&quot;mode&quot;: &quot;write&quot;, &quot;label&quot;: &quot;refund&quot;,
+            &quot;sql&quot;: &quot;INSERT INTO refunds VALUES (?,?,?,?)&quot;,
+            &quot;params&quot;: [workflow + &quot;/refund&quot;, case, result[&quot;customer_id&quot;], amount]})
+    return commands + [
+        {&quot;mode&quot;: &quot;write&quot;, &quot;label&quot;: &quot;case_update&quot;,
+         &quot;sql&quot;: &quot;UPDATE cases SET status=?, note=? WHERE id=?&quot;,
+         &quot;params&quot;: [result[&quot;status&quot;], body, case]},
+        {&quot;mode&quot;: &quot;write&quot;, &quot;label&quot;: &quot;notice&quot;,
+         &quot;sql&quot;: &quot;INSERT INTO outbox VALUES (?,?,?)&quot;,
+         &quot;params&quot;: [workflow + &quot;/notice&quot;, case, body]},
+    ]</code></pre><p>The conditional executes inside the scheduled helper, where <code>result</code> is an ordinary dictionary. It returns three commands when A is positive and two when A is zero. <code>rt.sql(commands, key="writes@sql_each0")</code> expands and stages that current list.</p></div></details></article><article id="launch"><h2>Use Engine from the caller</h2><div class="comparison"><div class="pair pair-head"><div><strong>WITHOUT AoD</strong><span>Execute now · local variables hold values</span></div><div><strong>WITH AoD</strong><span>Declare work · local variables hold OpRefs</span></div></div><section class="step"><h3>9. Caller: execute the task and publish its writes</h3><div class="pair"><div class="before"><pre><code>result, commands = plain_refund_agent(
+    db, model, TASK, CONFIG)
+commit_commands(db, commands)</code></pre></div><div class="after"><pre><code>engine, store, model, workflow = <mark>make_engine</mark>(db, model)
+prepared = <mark>engine.prepare</mark>(workflow)
+result = <mark>engine.finish</mark>(workflow)</code></pre></div></div><p class="step-note">The plain caller commits its candidate. Engine performs fresh validation, automatic repair when needed, and commit.</p></section></div><div class="source-grid" style="margin-top:24px"><div><h3>Workflow specification · current source</h3><pre><code>def make_spec():
+    return {&quot;id&quot;: TASK[&quot;workflow_id&quot;], &quot;code&quot;: CODE_VERSION,
+            &quot;driver&quot;: &quot;refund_dag&quot;, &quot;task&quot;: TASK, &quot;config&quot;: CONFIG,
+            &quot;tables&quot;: [&quot;cases&quot;, &quot;customers&quot;, &quot;refunds&quot;, &quot;outbox&quot;]}</code></pre></div><div><h3>Reusable setup · current source</h3><pre><code>def make_engine(db, model=None):
+    model = model or RefundModel(db)
+    spec, store = make_spec(), Store()
+    store.register(spec)
+    engine = Engine(store, db, model, check_refund_cap)
+    return engine, store, model, spec[&quot;id&quot;]</code></pre></div></div><p><code>make_engine()</code> creates the model adapter, registers the workflow in Store, and constructs Engine with the demo’s refund-cap validator. Keep the same Store through preparation, repair, and final commit. The plain <code>commit_commands()</code> helper uses an atomic database transaction, but does not revalidate the earlier decisions.</p><div class="note"><strong>Continuation is automatic in this version.</strong> The driver contains no application checkpoint calls, saved-local restoration, or resume branches. The scheduler retains operation definitions, completed bindings, expansion state, and the local buffer. A missing model response during final validation ends that transaction; Engine continues the pending work outside it, then validates again with a fresh empty buffer.</div></article><article id="transfer"><h2>Apply the same edits to another agent task</h2><p>Start from the real application’s task and tool boundaries. The comparison above gives the recurring edits; the task-specific SQL and model adapters supply the concrete behavior.</p><div class="table-wrap"><table><thead><tr><th>Existing application part</th><th>Change to make</th><th>Where it belongs</th></tr></thead><tbody><tr><td>Initial task and configuration</td><td>Capture with <code>rt.input(..., key=...)</code>. Keep workflow IDs stable for retries and distinct for separate tasks.</td><td>Application</td></tr><tr><td>Prompt, query, and result construction</td><td>Put deterministic transformations in registered helpers; call them with <code>rt.pure(label, *refs)</code>. Helpers receive resolved values.</td><td>Application</td></tr><tr><td>Model invocation</td><td>Build its complete request from the actual inputs, then call <code>rt.llm(slot, request_ref)</code>. Each intended invocation needs a distinct stable slot.</td><td>Application + model adapter</td></tr><tr><td>Database reads and writes</td><td>Represent the SQL and parameters as a command; pass its reference to <code>rt.sql(..., key=...)</code>. Use an adapter that supports the target database and operations.</td><td>Application + SQL adapter</td></tr><tr><td>Variable-length SQL writes</td><td>Have a pure helper return the current command list; declare one <code>rt.sql(commands_ref, key=...)</code>. The scheduler creates the current children in order.</td><td>Application</td></tr><tr><td>Completion</td><td>Return <code>rt.output(result_ref)</code>. Route all required database effects through Runtime so completion can retain them.</td><td>Application</td></tr><tr><td>Execution lifecycle</td><td>Register the workflow in one Store, then use <code>engine.prepare(workflow)</code> and <code>engine.finish(workflow)</code>. Keep that Store alive through repair.</td><td>Shared launcher</td></tr></tbody></table></div><h3 style="margin:26px 0 12px">Decisions collaborators should make explicitly</h3><div class="table-wrap"><table><thead><tr><th>Situation</th><th>Integration requirement</th></tr></thead><tbody><tr><td>Use a result in a Python expression</td><td>Inside a registered helper, index dictionaries, compare values, and use ordinary loops. During graph declaration, an OpRef has no resolved value to inspect.</td></tr><tr><td>Branch after seeing an LLM tool choice</td><td>This demo declares its fixed L0/L1/L2 graph up front and dynamically expands SQL lists. Other value-dependent tool branches and agent loops require executable branch/expansion operators beyond this prototype.</td></tr><tr><td>Track the true model inputs</td><td>If the real model consumes conversation history, retrieval results, configuration, or tool observations, include them in its recorded request. The refund task intentionally gives L1 only evidence and configuration.</td></tr><tr><td>Read time, randomness, files, or services inside a helper</td><td>A pure helper must be deterministic. Capture fixed inputs explicitly, or add a recorded operation and the appropriate validation semantics for external observations.</td></tr><tr><td>Call a payment, CRM, or notification API</td><td>The demo buffers SQL writes and inserts an outbox row. Non-SQL effects require an adapter and publication/idempotency protocol; wrapping a live API call in rt.pure does not make it transactional.</td></tr><tr><td>Port to another database or benchmark environment</td><td>Reuse the Runtime/Scheduler/Engine pattern. Adapt state access, SQL semantics, transaction protection, schemas, result envelopes, and required effects. The provided SQLite adapter supports a bounded SQL subset.</td></tr></tbody></table></div><p>This prototype supports a fixed declared graph with dynamic SQL-list expansion. A general reactive agent in a benchmark may require additional executable control-flow operators. The current interface is a concrete integration pattern for such tasks, rather than transparent capture of arbitrary Python execution.</p></article><article id="verify"><h2>Check that the dependency boundaries do the intended work</h2><p>In this refund task, L1’s complete request depends on case evidence and configuration. A depends on L1 and X. L2’s request depends on analysis, A, and configuration. Those actual inputs determine exact reuse.</p><div class="table-wrap"><table><thead><tr><th>Concurrent change after preparation</th><th>Plain committed refund</th><th>AoD committed refund</th><th>AoD total refunds</th><th>AoD behavior</th></tr></thead><tbody><tr><td>No concurrent change</td><td>$400</td><td>$400</td><td>$400</td><td>No extra model calls</td></tr><tr><td>Another transaction refunds $400</td><td>$400; total $800</td><td>$100</td><td>$500</td><td>Only L2 runs again</td></tr><tr><td>Another transaction refunds $500</td><td>—</td><td>$0</td><td>$500</td><td>Refund insert omitted; case + outbox writes remain</td></tr></tbody></table></div><p><strong>Verified: 26 existing tests pass.</strong> The displayed function bodies match the source AST. Without a conflict, the plain and AoD business results match. The $400 conflict calls only L2 again and commits $100; the zero-refund case retains the case update and outbox insert.</p><div class="block"><pre><code>python3 AoD_Refund_DAG_Demo.py --plain
+python3 AoD_Refund_DAG_Demo.py
+python3 AoD_Refund_DAG_Demo.py --concurrent-refund 0
+python3 AoD_Refund_DAG_Demo.py --concurrent-refund 500
+python3 AoD_Refund_DAG_Demo.py --test</code></pre></div><p>Python 3.10+, SQLite 3.37+, standard library only. The included RefundModel is a reproducible stand-in for the three LLM calls; no API key is required. Final validation reruns the required SQL graph. This demo does not select a minimal validation-query subset, and its computation state is in memory.</p></article><article id="source"><h2>Complete application functions from the current source</h2><p>These listings include the original comments, decorator, and docstring. The runnable bundle contains the complete backend and shared helpers in <code>AoD_Refund_DAG_Demo.py</code>.</p><div class="source-grid"><div><h3>plain_refund_agent()</h3><pre><code>def plain_refund_agent(db, model, task, config):
+    # L0 -&gt; two concrete database reads.
+    plan = model(plan_request(task, config))
+    evidence = read_sql(db, case_query(plan))                  # SQL1
+    cumulative = read_sql(db, refunds_query(plan))             # SQL2: X
+
+    # SQL1 -&gt; L1; L1 + SQL2 -&gt; deterministic A.
+    analysis = model(analysis_request(evidence, config))       # L1: B
+    amount = refund_amount(analysis, cumulative)               # A
+
+    # L1 + A -&gt; L2. No accumulated conversation history.
+    notice = model(notice_request(analysis, amount, config))   # L2
+    result = refund_result(task, analysis, amount, notice)
+    commands = refund_writes(result)
+    return result, commands</code></pre></div><div><h3>agent_driver()</h3><pre><code><mark>@workflow_driver(&quot;refund_dag&quot;)</mark>
+def agent_driver(rt):
+    &quot;&quot;&quot;Same stages as plain_refund_agent; all locals below are pending OpRefs.
+
+    Each operation stores its implementation and arguments. The scheduler can
+    therefore execute the remaining graph after a miss without reentering this
+    function. No resume stages, saved locals, or manual continuation calls.
+    &quot;&quot;&quot;
+    task = <mark>rt.input</mark>(<mark>rt.spec</mark>[&quot;task&quot;], <mark>key=</mark><mark>&quot;task@input&quot;</mark>)
+    config = <mark>rt.input</mark>(<mark>rt.spec</mark>[&quot;config&quot;], <mark>key=</mark><mark>&quot;config@input&quot;</mark>)
+
+    # L0 -&gt; SQL1 and SQL2. These calls declare work; no model/SQL runs yet.
+    plan_prompt = <mark>rt.pure</mark>(<mark>&quot;plan_request@pure0&quot;</mark>, task, config)
+    plan = <mark>rt.llm</mark>(<mark>&quot;plan@L0&quot;</mark>, plan_prompt)
+    evidence = <mark>rt.sql</mark>(<mark>rt.pure</mark>(<mark>&quot;case_query@pure1&quot;</mark>, plan),
+                      <mark>key=</mark><mark>&quot;evidence@query1&quot;</mark>)
+    cumulative = <mark>rt.sql</mark>(<mark>rt.pure</mark>(<mark>&quot;refunds_query@pure2&quot;</mark>, plan),
+                        <mark>key=</mark><mark>&quot;cumulative@query2&quot;</mark>)
+
+    # L1 sees evidence only; cumulative X is a separate input to amount A.
+    analysis_prompt = <mark>rt.pure</mark>(<mark>&quot;analysis_request@pure3&quot;</mark>, evidence, config)
+    analysis = <mark>rt.llm</mark>(<mark>&quot;analysis@L1&quot;</mark>, analysis_prompt)
+    amount = <mark>rt.pure</mark>(<mark>&quot;refund_amount@pure4&quot;</mark>, analysis, cumulative)
+
+    # L2 and the downstream operations exist even while notice is still pending.
+    notice_prompt = <mark>rt.pure</mark>(<mark>&quot;notice_request@pure5&quot;</mark>, analysis, amount, config)
+    notice = <mark>rt.llm</mark>(<mark>&quot;notice@L2&quot;</mark>, notice_prompt)
+    result = <mark>rt.pure</mark>(<mark>&quot;refund_result@pure6&quot;</mark>, task, analysis, amount, notice)
+    commands = <mark>rt.pure</mark>(<mark>&quot;refund_writes@pure7&quot;</mark>, result)
+    <mark>rt.sql</mark>(commands, <mark>key=</mark><mark>&quot;writes@sql_each0&quot;</mark>)  # Current list: 3 writes if A&gt;0, else 2.
+    return <mark>rt.output</mark>(result)  # Automatically depends on all required SQL effects.</code></pre></div></div><details><summary>All shared helper implementations</summary><div><pre><code><mark>@pure_function(&quot;plan_request@pure0&quot;)</mark>
+def plan_request(task, config):
+    return request(config,
+        &quot;L0: Generate a handling plan for this case. Return case_id and steps: &quot;
+        &quot;construct evidence, read cumulative refunds, recommend, cap, notify.&quot;, task)
+
+
+<mark>@pure_function(&quot;case_query@pure1&quot;)</mark>
+def case_query(plan):
+    return {&quot;mode&quot;: &quot;read&quot;, &quot;label&quot;: <mark>&quot;evidence@query1&quot;</mark>,
+            &quot;sql&quot;: EVIDENCE_SQL, &quot;params&quot;: [plan[&quot;case_id&quot;]]}
+
+
+<mark>@pure_function(&quot;refunds_query@pure2&quot;)</mark>
+def refunds_query(plan):
+    return {&quot;mode&quot;: &quot;read&quot;, &quot;label&quot;: <mark>&quot;cumulative@query2&quot;</mark>,
+            &quot;sql&quot;: REFUNDS_SQL, &quot;params&quot;: [plan[&quot;case_id&quot;]]}
+
+
+<mark>@pure_function(&quot;analysis_request@pure3&quot;)</mark>
+def analysis_request(evidence, config):
+    return request(config,
+        &quot;L1: Analyze this case evidence and recommend B in cents. &quot;
+        &quot;Recommend $400 for a delay of at least 7 days, otherwise $0. &quot;
+        &quot;Return case_id, customer_id, analysis, recommended_cents.&quot;,
+        evidence[&quot;result&quot;][&quot;rows&quot;][0])
+
+
+<mark>@pure_function(&quot;refund_amount@pure4&quot;)</mark>
+def refund_amount(analysis, cumulative):
+    B = analysis[&quot;recommended_cents&quot;]
+    X = cumulative[&quot;result&quot;][&quot;rows&quot;][0][&quot;used_cents&quot;]
+    if type(B) is not int or type(X) is not int or min(B, X) &lt; 0:
+        raise ValueError(&quot;B and X must be nonnegative integer cents&quot;)
+    return min(B, max(0, CAP_CENTS - X))
+
+
+<mark>@pure_function(&quot;notice_request@pure5&quot;)</mark>
+def notice_request(analysis, amount, config):
+    return request(config,
+        &quot;L2: Generate a customer notification explaining the analysis and &quot;
+        &quot;the actual refund A. Return a JSON object with body.&quot;,
+        {&quot;analysis&quot;: analysis, &quot;amount_cents&quot;: amount})
+
+
+<mark>@pure_function(&quot;refund_result@pure6&quot;)</mark>
+def refund_result(task, analysis, amount, notice):
+    if analysis[&quot;case_id&quot;] != task[&quot;case_id&quot;]:
+        raise ValueError(&quot;Analysis belongs to a different case&quot;)
+    if type(notice.get(&quot;body&quot;)) is not str:
+        raise ValueError(&quot;Notification must contain a body string&quot;)
+    return {&quot;workflow_id&quot;: task[&quot;workflow_id&quot;], &quot;case_id&quot;: task[&quot;case_id&quot;],
+            &quot;customer_id&quot;: analysis[&quot;customer_id&quot;], &quot;amount_cents&quot;: amount,
+            &quot;notification&quot;: notice[&quot;body&quot;],
+            &quot;status&quot;: &quot;resolved&quot; if amount else &quot;review_required&quot;}
+
+
+<mark>@pure_function(&quot;refund_writes@pure7&quot;)</mark>
+def refund_writes(result):
+    workflow, case = result[&quot;workflow_id&quot;], result[&quot;case_id&quot;]
+    amount, body = result[&quot;amount_cents&quot;], result[&quot;notification&quot;]
+    commands = []
+    if amount &gt; 0:
+        commands.append({&quot;mode&quot;: &quot;write&quot;, &quot;label&quot;: &quot;refund&quot;,
+            &quot;sql&quot;: &quot;INSERT INTO refunds VALUES (?,?,?,?)&quot;,
+            &quot;params&quot;: [workflow + &quot;/refund&quot;, case, result[&quot;customer_id&quot;], amount]})
+    return commands + [
+        {&quot;mode&quot;: &quot;write&quot;, &quot;label&quot;: &quot;case_update&quot;,
+         &quot;sql&quot;: &quot;UPDATE cases SET status=?, note=? WHERE id=?&quot;,
+         &quot;params&quot;: [result[&quot;status&quot;], body, case]},
+        {&quot;mode&quot;: &quot;write&quot;, &quot;label&quot;: &quot;notice&quot;,
+         &quot;sql&quot;: &quot;INSERT INTO outbox VALUES (?,?,?)&quot;,
+         &quot;params&quot;: [workflow + &quot;/notice&quot;, case, body]},
+    ]</code></pre></div></details></article><footer class="foot">Source: AoD_Refund_DAG_Demo.py · version 9 · aod-executable-dag@4<br>SHA-256: 2ed4a433986a6759126c864747d9f11b7718464da876c5424c59da3ec5324ee0<br>Code examples use the current rt.sql command-or-list interface. writes@sql_each0 is the group’s operation label.</footer></main></body></html>
