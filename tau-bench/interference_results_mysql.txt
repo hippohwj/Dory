@@ -1,0 +1,12 @@
+concurrency=2 reasoning_delay=35.0 elapsed=112.647 attempts=4 aborts=0 commits=2 giveups=0
+concurrency=4 reasoning_delay=35.0 elapsed=142.147 attempts=11 aborts=1 commits=6 giveups=0
+concurrency=8 reasoning_delay=35.0 elapsed=85.548 attempts=16 aborts=2 commits=6 giveups=0
+concurrency=16 reasoning_delay=35.0 elapsed=220.011 attempts=56 aborts=15 commits=25 giveups=0
+concurrency=2 reasoning_delay=45.0 elapsed=120.330 attempts=4 aborts=0 commits=2 giveups=0
+concurrency=4 reasoning_delay=45.0 elapsed=65.962 attempts=4 aborts=0 commits=0 giveups=0
+concurrency=8 reasoning_delay=45.0 elapsed=117.159 attempts=16 aborts=2 commits=6 giveups=0
+concurrency=16 reasoning_delay=45.0 elapsed=627.921 attempts=100 aborts=44 commits=40 giveups=6
+concurrency=2 reasoning_delay=55.0 elapsed=91.824 attempts=2 aborts=0 commits=0 giveups=0
+concurrency=4 reasoning_delay=55.0 elapsed=98.991 attempts=4 aborts=0 commits=0 giveups=0
+concurrency=8 reasoning_delay=55.0 elapsed=112.124 attempts=16 aborts=2 commits=6 giveups=0
+concurrency=16 reasoning_delay=55.0 elapsed=112.031 attempts=32 aborts=4 commits=12 giveups=0
