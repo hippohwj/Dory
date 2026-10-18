@@ -1,7 +1,7 @@
 import math
 import os
 import re
-from typing import Any, Dict, List, Literal, Optional, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, TypedDict, cast
 
 import sqlalchemy as sa
 import yaml
@@ -10,6 +10,9 @@ from sqlalchemy import make_url
 from dbos._serialization import Serializer
 
 from ._error import DBOSInitializationError
+
+if TYPE_CHECKING:
+    from ._aod import AodSettings
 
 DBOS_CONFIG_PATH = "dbos-config.yaml"
 
@@ -53,6 +56,8 @@ class DBOSConfig(TypedDict, total=False):
             compatibility with existing dashboards and the TypeScript Transact SDK. "semconv" emits the
             OpenTelemetry-style equivalents under the dbos.* namespace (e.g. dbos.operation.workflow_id,
             dbos.application.id), per https://opentelemetry.io/docs/specs/semconv/general/attribute-naming/.
+        aod (AodSettings): Enables AoD workflows (@DBOS.workflow(aod=True)): the business database
+            ("database_url"), the tenant ("tenant_id"), and optional budgets and timeouts.
     """
 
     name: str
@@ -87,6 +92,7 @@ class DBOSConfig(TypedDict, total=False):
     scheduler_polling_interval_sec: Optional[float]
     kafka_queue_polling_interval_sec: Optional[float]
     otel_attribute_format: Optional[Literal["legacy", "semconv"]]
+    aod: Optional["AodSettings"]
 
 
 class RuntimeConfig(TypedDict, total=False):

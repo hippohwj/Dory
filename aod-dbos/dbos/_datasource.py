@@ -861,6 +861,11 @@ class SQLAlchemyDatasource(ABC):
             )
 
         ctx = get_local_dbos_context()
+        if ctx is not None and ctx.aod is not None:
+            # In an AoD round: a db step, run by AoD in a savepoint of V or of
+            # the local write buffer, with ds.sql_session() bound to it. No
+            # transaction of its own and no checkpoint (AoD design §6.1).
+            return cast(R, ctx.aod.call_db(self.engine, name, func, args, kwargs))
         in_wf = ctx is not None and ctx.is_workflow()
         if ctx is not None and in_wf and self not in ctx.used_datasources:
             # Recorded even on replay, so completion also clears an earlier execution's rows.

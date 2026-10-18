@@ -1,10 +1,13 @@
-"""The refund agent of design §5, written against the AoD API.
+"""The refund agent of design §5: an ordinary DBOS application with AoD on.
 
-Only the decorators differ from a plain DBOS application: @aod.workflow()
-for the agent, @aod.compute(...) for model calls and @aod.transaction() with
-aod.sql_session() for database transactions. The scripted model
-reproduces §5's answers: propose 40000, then review against the customer's
-cumulative refunds under a 50000 cap.
+Compared with a plain DBOS application, three things differ:
+DBOSConfig["aod"], @DBOS.workflow(aod=True) on the agent, and
+aod={"kind": "compute", ...} on the model steps. Database access is DBOS's
+own @ds.transaction() with ds.sql_session(). The scripted model reproduces
+§5's answers: propose 40000, then review against the customer's cumulative
+refunds under a 50000 cap.
+
+Needs the DBOS with AoD in this directory: pip install -e aod-dbos.
 """
 
 from __future__ import annotations
@@ -12,42 +15,40 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from dbos import DBOS, DBOSClient, SetWorkflowID, SQLAlchemyDatasource
+from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 from sqlalchemy import text
-
-from aod.dbos import DbosAoD
 
 CAP_CENTS = 50_000
 SYS_DB = os.environ.get("AOD_SYSTEM_DATABASE_URL", "sqlite:///refund_sys.sqlite")
 DSN = os.environ.get("AOD_DATABASE_URL", "sqlite:///refund_business.sqlite")
 
-DBOS(config={"name": "refund-agent", "system_database_url": SYS_DB})
-business_db = SQLAlchemyDatasource.create(DSN)
-aod = DbosAoD(
-    datasource=business_db,
-    dbos_client=DBOSClient(system_database_url=SYS_DB),
-    tenant_id="shop",
-    max_rounds=5,
+DBOS(
+    config={
+        "name": "refund-agent",
+        "system_database_url": SYS_DB,
+        "aod": {"database_url": DSN, "tenant_id": "shop", "max_rounds": 5},
+    }
 )
+ds = SQLAlchemyDatasource.create(DSN)
 
 
-@aod.transaction()
+@ds.transaction()
 def read_order(order_id: str) -> dict[str, Any]:
-    row = aod.sql_session().execute(
+    row = ds.sql_session().execute(
         text("SELECT customer_id, amount_cents FROM orders WHERE id = :id"),
         {"id": order_id},
     ).one()
     return row._asdict()
 
 
-@aod.compute(version="proposal-v1")
+@DBOS.step(aod={"kind": "compute", "version": "proposal-v1"})
 def propose_refund(order: dict[str, Any]) -> dict[str, Any]:
     return {"amount_cents": order["amount_cents"]}  # stand-in for an LLM call
 
 
-@aod.transaction()
+@ds.transaction()
 def create_refund(request_id: str, customer_id: str, amount_cents: int) -> None:
-    aod.sql_session().execute(
+    ds.sql_session().execute(
         text(
             "INSERT INTO refunds (request_id, customer_id, amount_cents)"
             " VALUES (:r, :c, :a)"
@@ -56,10 +57,10 @@ def create_refund(request_id: str, customer_id: str, amount_cents: int) -> None:
     )
 
 
-@aod.transaction()
+@ds.transaction()
 def read_refund_total(customer_id: str) -> int:
     return int(
-        aod.sql_session()
+        ds.sql_session()
         .execute(
             text(
                 "SELECT COALESCE(SUM(amount_cents), 0) FROM refunds"
@@ -71,24 +72,25 @@ def read_refund_total(customer_id: str) -> int:
     )
 
 
-@aod.compute(version="review-v1")
+@DBOS.step(aod={"kind": "compute", "version": "review-v1"})
 def review_refund(proposal: dict[str, Any], total_cents: int) -> dict[str, Any]:
     # total_cents already includes this request's own proposed refund.
     others = total_cents - proposal["amount_cents"]
     return {"amount_cents": max(0, min(proposal["amount_cents"], CAP_CENTS - others))}
 
 
-@aod.transaction()
+@ds.transaction()
 def adjust_refund(request_id: str, amount_cents: int) -> None:
-    aod.sql_session().execute(
+    ds.sql_session().execute(
         text("UPDATE refunds SET amount_cents = :a WHERE request_id = :r"),
         {"a": amount_cents, "r": request_id},
     )
 
 
-@aod.workflow()
+@DBOS.workflow(aod=True)
 def refund_agent(customer_id: str, order_id: str) -> dict[str, Any]:
-    rid = aod.request_id()
+    rid = DBOS.workflow_id
+    assert rid is not None
     order = read_order(order_id)  # S1 db
     proposal = propose_refund(order)  # S2 compute
     create_refund(rid, customer_id, proposal["amount_cents"])  # S3 db, write
@@ -100,7 +102,7 @@ def refund_agent(customer_id: str, order_id: str) -> dict[str, Any]:
 
 
 def create_schema() -> None:
-    with business_db.engine.begin() as conn:
+    with ds.engine.begin() as conn:
         conn.execute(text("DROP TABLE IF EXISTS refunds"))
         conn.execute(text("DROP TABLE IF EXISTS orders"))
         conn.execute(

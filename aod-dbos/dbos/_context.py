@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from opentelemetry.context import Context as OtelContext
     from opentelemetry.trace import Span
 
+    from dbos._aod._round import Round
     from dbos._datasource import AsyncSQLAlchemyDatasource, SQLAlchemyDatasource
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -116,7 +117,10 @@ class DBOSContext:
         self.parent_workflow_id: str = ""
         self.parent_workflow_fid: int = -1
         self.workflow_id: str = ""
-        self.function_id: int = -1
+        # The AoD round running in this workflow, if any: the AoD dispatch
+        # points send @ds.transaction() and compute-step calls to it.
+        self.aod: Optional[Round] = None
+        self._function_id: int = -1
         # Token this execution wrote to the row's owner_xid; checkpoints land only while it still matches.
         self.owner_xid: Optional[str] = None
 
@@ -166,6 +170,21 @@ class DBOSContext:
         self.is_debounced: bool = False
         # The application the next debounced enqueue acts for; None means this one.
         self.debounce_application_name: Optional[str] = None
+
+    @property
+    def function_id(self) -> int:
+        return self._function_id
+
+    @function_id.setter
+    def function_id(self, value: int) -> None:
+        # Every durable DBOS operation in a workflow (a step, a datasource
+        # transaction, a child workflow, enqueue, send, recv, sleep,
+        # set_event, ...) takes a function id first. An AoD workflow takes
+        # none, so taking one during an AoD round is refused here, before
+        # the operation has any effect (AoD Appendix A.4).
+        if self.aod is not None:
+            self.aod.refuse_dbos_operation()
+        self._function_id = value
 
     def create_child(self, *, is_for_workflow: bool) -> DBOSContext:
         rv = DBOSContext()

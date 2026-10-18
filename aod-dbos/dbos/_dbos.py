@@ -50,6 +50,8 @@ from dbos._sys_db import SystemDatabase, WorkflowStatus
 from dbos._utils import INTERNAL_QUEUE_NAME, GlobalParams, generate_uuid
 from dbos._workflow_commands import fork_workflow, rewind_workflow
 
+from ._aod._runtime import AodRuntime
+from ._aod._types import AodStepOptions, AodWorkflowOptions
 from ._classproperty import classproperty
 from ._core import (
     DEFAULT_POLLING_INTERVAL,
@@ -187,6 +189,16 @@ def _get_dbos_instance() -> DBOS:
     if _dbos_global_instance is not None:
         return _dbos_global_instance
     raise DBOSException("No DBOS was created yet")
+
+
+def _cancel_aod_requests(workflow_ids: List[str]) -> None:
+    """Cancelling an AoD workflow bumps its request's epoch first: that, not
+    the DBOS status, is what stops a running executor from committing (AoD
+    design §8.2). Workflows that are not AoD requests are left alone."""
+    runtime = _get_dbos_instance()._aod_runtime
+    if runtime is not None:
+        for workflow_id in workflow_ids:
+            runtime.cancel(workflow_id)
 
 
 def _get_or_create_dbos_registry() -> DBOSRegistry:
@@ -511,6 +523,9 @@ class DBOS:
         self._conductor_metadata_only_mode = (
             config.get("conductor_metadata_only_mode") == True
         )
+        # AoD (DBOSConfig["aod"]): the runtime is created at launch.
+        self._aod_settings = config.get("aod")
+        self._aod_runtime: Optional[AodRuntime] = None
 
         # Reset global configuration. If reconfigured, it is set at launch.
         GlobalParams.app_version = os.environ.get("DBOS__APPVERSION", "")
@@ -557,6 +572,14 @@ class DBOS:
             raise DBOSException("Executor accessed before DBOS was launched")
         rv: ThreadPoolExecutor = self._executor_field
         return rv
+
+    @property
+    def _aod(self) -> AodRuntime:
+        if self._aod_runtime is None:
+            raise DBOSException(
+                "An AoD workflow ran, but DBOSConfig has no aod entry or DBOS was not launched"
+            )
+        return self._aod_runtime
 
     @property
     def _sys_db(self) -> SystemDatabase:
@@ -689,6 +712,13 @@ class DBOS:
                 # be allowed to run DDL, but it still requires an up-to-date schema.
                 dbos_logger.debug("Verifying system database migrations")
                 self._sys_db.verify_migrations()
+
+            # Before recovery, which may rerun AoD workflows.
+            if self._aod_settings is not None:
+                dbos_logger.debug("Starting the AoD runtime")
+                self._aod_runtime = AodRuntime(
+                    self._aod_settings, executor_id=GlobalParams.executor_id
+                )
 
             # Register the current application version
             self._sys_db.create_application_version(GlobalParams.app_version)
@@ -944,6 +974,9 @@ class DBOS:
         if self._sys_db_field is not None:
             self._sys_db_field.destroy()
             self._sys_db_field = None
+        if self._aod_runtime is not None:
+            self._aod_runtime.destroy()
+            self._aod_runtime = None
 
     @classmethod
     def register_queue(
@@ -1156,14 +1189,26 @@ class DBOS:
         max_recovery_attempts: Optional[int] = DEFAULT_MAX_RECOVERY_ATTEMPTS,
         serialization_type: Optional[WorkflowSerializationFormat] = None,
         validate_args: Optional["ValidateArgsCallable"] = None,
+        aod: Union[bool, AodWorkflowOptions] = False,
     ) -> Callable[[Callable[P, R]], Callable[P, R]]:
-        """Decorate a function for use as a DBOS workflow."""
+        """Decorate a function for use as a DBOS workflow.
+
+        aod=True (or AodWorkflowOptions) makes it an AoD workflow: everything
+        its @ds.transaction() functions write commits once, in one
+        SERIALIZABLE transaction, after AoD has validated it. Inside it only
+        @ds.transaction() functions on the AoD database and steps declared
+        with aod={"kind": "compute", ...} may run. Needs DBOSConfig["aod"].
+        """
+        aod_options: Optional[AodWorkflowOptions] = (
+            {} if aod is True else None if aod is False else aod
+        )
         return decorate_workflow(
             _get_or_create_dbos_registry(),
             name,
             max_recovery_attempts,
             serialization_type=serialization_type,
             validate_args=validate_args,
+            aod=aod_options,
         )
 
     @classmethod
@@ -1180,6 +1225,7 @@ class DBOS:
         ] = None,
         preemptible: bool = False,
         timeout_seconds: Optional[float] = None,
+        aod: Optional[AodStepOptions] = None,
     ) -> Callable[[Callable[P, R]], Callable[P, R]]:
         """
         Decorate and configure a function for use as a DBOS step.
@@ -1201,6 +1247,11 @@ class DBOS:
                 supported for async steps. Each retry attempt gets a fresh timeout. The
                 timeout is inert outside a workflow, where the step runs as a normal
                 function call.
+            aod(Optional[AodStepOptions]): {"kind": "compute", "version": v} declares a
+                compute step for AoD workflows, usually one model call. In an AoD
+                workflow it is reused while its complete input is unchanged and runs
+                again when the input or v changes, so it must compute from its
+                arguments only, with no side effects. Elsewhere it is an ordinary step.
 
         """
 
@@ -1214,6 +1265,7 @@ class DBOS:
             should_retry=should_retry,
             preemptible=preemptible,
             timeout_seconds=timeout_seconds,
+            aod=aod,
         )
 
     @classmethod
@@ -2121,6 +2173,7 @@ class DBOS:
 
         def fn() -> None:
             dbos_logger.info(f"Cancelling workflow(s): {workflow_ids}")
+            _cancel_aod_requests(workflow_ids)
             _get_dbos_instance()._sys_db.cancel_workflows(
                 workflow_ids, cancel_children=cancel_children
             )
@@ -2142,6 +2195,7 @@ class DBOS:
 
         def fn() -> None:
             dbos_logger.info(f"Cancelling workflow(s): {workflow_ids}")
+            _cancel_aod_requests(workflow_ids)
             _get_dbos_instance()._sys_db.cancel_workflows(
                 workflow_ids, cancel_children=cancel_children
             )

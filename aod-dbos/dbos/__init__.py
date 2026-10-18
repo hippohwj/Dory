@@ -1,3 +1,4 @@
+from . import _aod as aod
 from . import _error as error
 from ._client import DBOSClient, EnqueueOptions
 from ._context import (
@@ -72,6 +73,7 @@ __all__ = [
     "VersionInfo",
     "WorkflowStatus",
     "WorkflowStatusString",
+    "aod",
     "error",
     "Queue",
     "Debouncer",

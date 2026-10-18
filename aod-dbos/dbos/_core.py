@@ -38,6 +38,7 @@ from typing import (
 from dbos._outcome import DeferredResult, Immediate, NoResult, Outcome, Pending
 from dbos._utils import GlobalParams
 
+from ._aod._types import AodStepOptions, AodWorkflowOptions, RetryPolicy
 from ._context import (
     OTEL_CARRIER_ATTRIBUTE,
     DBOSAssumeRole,
@@ -406,6 +407,10 @@ class StepOptions(TypedDict, total=False):
             runs for longer than this many seconds. Only supported for async
             steps. Each retry attempt gets a fresh timeout. Inert outside a
             workflow, where the step runs as a normal function call.
+
+        aod:
+            {"kind": "compute", "version": v} makes the step a compute step
+            of an AoD workflow. Only such steps may run in AoD workflows.
     """
 
     name: Optional[str]
@@ -416,6 +421,7 @@ class StepOptions(TypedDict, total=False):
     should_retry: Optional[Callable[[BaseException], Union[bool, Awaitable[bool]]]]
     preemptible: bool
     timeout_seconds: Optional[float]
+    aod: Optional[AodStepOptions]
 
 
 DEFAULT_STEP_OPTIONS: StepOptions = {
@@ -427,6 +433,7 @@ DEFAULT_STEP_OPTIONS: StepOptions = {
     "should_retry": None,
     "preemptible": False,
     "timeout_seconds": None,
+    "aod": None,
 }
 
 
@@ -822,6 +829,32 @@ def _dropping_datasource_checkpoints(
     return run
 
 
+def _workflow_body(
+    dbos: "DBOS",
+    func: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Callable[[], Any]:
+    """The body as DBOS runs it, called or started, enqueued or recovered.
+    The body of an AoD workflow goes to the AoD runtime, which runs it in
+    rounds and commits it once; DBOS writes no step checkpoints for it
+    (AoD design §6.1)."""
+    fi = get_func_info(func)
+    if fi is not None and fi.aod is not None:
+        options = fi.aod
+
+        def run_aod() -> Any:
+            ctx = assert_current_dbos_context()
+            return dbos._aod.run(
+                ctx, get_dbos_func_name(func), func, options, args, kwargs
+            )
+
+        return run_aod
+    return _dropping_datasource_checkpoints(
+        dbos, functools.partial(func, *args, **kwargs)
+    )
+
+
 def _get_wf_invoke_func(
     dbos: "DBOS",
     status: WorkflowStatusInternal,
@@ -1124,9 +1157,7 @@ def _execute_workflow_wthread(
             )
             try:
                 return Immediate[R](
-                    _dropping_datasource_checkpoints(
-                        dbos, functools.partial(func, *args, **kwargs)
-                    )
+                    _workflow_body(dbos, func, args, kwargs)
                 ).then(_get_wf_invoke_func(dbos, status, entry.release))()
             except Exception as e:
                 # This path runs on the executor thread pool, not the event loop.
@@ -1914,6 +1945,7 @@ def workflow_wrapper(
     *,
     serialization_type: WorkflowSerializationFormat = WorkflowSerializationFormat.DEFAULT,
     validate_args: Optional["ValidateArgsCallable"] = None,
+    aod: Optional[AodWorkflowOptions] = None,
 ) -> Callable[P, R]:
     func.__orig_func = func  # type: ignore
 
@@ -1921,6 +1953,7 @@ def workflow_wrapper(
     fi.max_recovery_attempts = max_recovery_attempts
     fi.serialization_type = serialization_type
     fi.validate_args = validate_args
+    fi.aod = aod
 
     @wraps(func)
     def wrapper(*args: Any, **kwargs: Any) -> R:
@@ -1958,11 +1991,7 @@ def workflow_wrapper(
             cctx, queue=None
         )
 
-        wfOutcome = Outcome[R].make(
-            _dropping_datasource_checkpoints(
-                dbos, functools.partial(func, *args, **kwargs)
-            )
-        )
+        wfOutcome = Outcome[R].make(_workflow_body(dbos, func, args, kwargs))
 
         workflow_id = None
         # Holds the initialized status so the invoke step can be built once the workflow is cleared to execute.
@@ -2090,11 +2119,16 @@ def decorate_workflow(
     *,
     serialization_type: Optional[WorkflowSerializationFormat] = None,
     validate_args: Optional["ValidateArgsCallable"] = None,
+    aod: Optional[AodWorkflowOptions] = None,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     if serialization_type is None:
         serialization_type = WorkflowSerializationFormat.DEFAULT
 
     def _workflow_decorator(func: Callable[P, R]) -> Callable[P, R]:
+        if aod is not None and inspect.iscoroutinefunction(func):
+            raise DBOSException(
+                f"Workflow {name or func.__qualname__} is async; AoD workflows must be sync"
+            )
         resolved_validate_args = validate_args
         # If pydantic_args_validator sentinel is passed, build a real validator
         # from the function's type hints at decoration time
@@ -2111,6 +2145,7 @@ def decorate_workflow(
             max_recovery_attempts,
             serialization_type=serialization_type,
             validate_args=resolved_validate_args,
+            aod=aod,
         )
         func_name = name if name is not None else func.__qualname__
         set_dbos_func_name(func, func_name)
@@ -2402,6 +2437,19 @@ def run_step(
     # If the step is called from a workflow, run it as a step.
     # Otherwise, run it as a normal function.
     ctx = get_local_dbos_context()
+    if ctx and ctx.aod is not None:
+        # In an AoD round the AoD runtime runs the step, not DBOS (AoD design §6.1).
+        return cast(
+            R,
+            ctx.aod.call_compute(
+                options["name"] or func.__qualname__,
+                options.get("aod"),
+                func,
+                args,
+                kwargs,
+                _retry_policy(options),
+            ),
+        )
     if ctx and ctx.is_workflow():
         outcome = invoke_step(
             dbos,
@@ -2484,6 +2532,19 @@ async def run_step_async(
             )
 
 
+def _retry_policy(options: StepOptions) -> RetryPolicy:
+    """The retry options of a step, for AoD to apply to a compute step."""
+    return RetryPolicy(
+        retries_allowed=options["retries_allowed"],
+        interval_seconds=options["interval_seconds"],
+        max_attempts=options["max_attempts"],
+        backoff_rate=options["backoff_rate"],
+        should_retry=cast(
+            Optional[Callable[[BaseException], bool]], options["should_retry"]
+        ),
+    )
+
+
 def decorate_step(
     dbosreg: "DBOSRegistry",
     *,
@@ -2497,7 +2558,18 @@ def decorate_step(
     ] = None,
     preemptible: bool = False,
     timeout_seconds: Optional[float] = None,
+    aod: Optional[AodStepOptions] = None,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    retry = _retry_policy(
+        {
+            "retries_allowed": retries_allowed,
+            "interval_seconds": interval_seconds,
+            "max_attempts": max_attempts,
+            "backoff_rate": backoff_rate,
+            "should_retry": should_retry,
+        }
+    )
+
     def decorator(func: Callable[P, R]) -> Callable[P, R]:
         if preemptible and not inspect.iscoroutinefunction(func):
             raise DBOSException(
@@ -2525,6 +2597,11 @@ def decorate_step(
             # If the step is called from a workflow, run it as a step.
             # Otherwise, run it as a normal function.
             ctx = get_local_dbos_context()
+            if ctx and ctx.aod is not None:
+                # In an AoD round the AoD runtime runs the step, not DBOS
+                # (AoD design §6.1). Checked before snapshot_step_ctx, which
+                # would take a function id.
+                return ctx.aod.call_compute(step_name, aod, func, args, kwargs, retry)
             if ctx and ctx.is_workflow():
                 if dbosreg.dbos is None:
                     raise DBOSException(
