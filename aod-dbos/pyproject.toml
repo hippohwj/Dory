@@ -1,0 +1,23 @@
+[project]
+name = "aod-dbos"
+version = "0.1.0.dev0"
+description = "AoD: speculative agent transactions on PostgreSQL, with DBOS and LangGraph integrations"
+requires-python = ">=3.10"
+# The core needs no database library; install the one the business database uses.
+dependencies = []
+
+[project.optional-dependencies]
+sqlalchemy = ["sqlalchemy>=2.0"]
+# aod.dbos. Developed against dbos-transact-py 61426cb (3.2.0-9); public DBOS APIs only.
+dbos = ["dbos>=3.2.0"]
+# aod.langgraph. Developed against langgraph 1.2.16.
+langgraph = ["langgraph>=1.2,<2"]
+postgres = ["psycopg[binary]>=3.1"]
+test = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
