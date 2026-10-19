@@ -6,10 +6,10 @@ An application writes ordinary DBOS code and marks two things:
                  "aod": {"database_url": DSN, "tenant_id": "shop"}})
     ds = SQLAlchemyDatasource.create(DSN)
 
-    @ds.transaction()                                    # unchanged: a db step
+    @ds.transaction()                         # unchanged: a transaction
     def read_order(order_id): ... ds.sql_session() ...
 
-    @DBOS.step(aod={"kind": "compute", "version": "review-v1"})   # a compute step
+    @DBOS.step(aod={"version": "review-v1"})  # a step, usually one model call
     def review_refund(order): ...
 
     @DBOS.workflow(aod=True)                             # one AoD transaction

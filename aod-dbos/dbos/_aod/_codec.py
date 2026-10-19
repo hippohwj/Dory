@@ -145,7 +145,7 @@ class Projector:
         if v is None or isinstance(v, (bool, int, float, str, bytes)):
             return v
         if hasattr(v, "_sa_instance_state"):
-            # ORM entities must not leave a db step (Appendix A.3).
+            # ORM entities must not leave a transaction (Appendix A.3).
             raise AodError(Reason.UNSUPPORTED, "ORM entity crossed a step boundary")
         if hasattr(v, "_asdict") and hasattr(v, "_mapping"):  # sqlalchemy Row
             return {k: self.project(x) for k, x in v._asdict().items()}
@@ -168,7 +168,7 @@ class Projector:
 
 class Canonicalizer:
     """Projection + codec + size limits: what every step input and result
-    passes through before it is logged, compared or memoized."""
+    passes through before it is logged, compared or recorded."""
 
     def __init__(
         self,

@@ -12,15 +12,16 @@ _NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "aod:stable_id")
 
 
 def stable_id(label: str) -> uuid.UUID:
-    """A UUID derived from tenant, request, the running db step's key and
-    label. The same in every round and every replay, unlike uuid4()."""
+    """A UUID derived from tenant, workflow ID, the running transaction's
+    step key and label. The same in every run of the workflow function,
+    unlike uuid4()."""
     ctx = get_local_dbos_context()
-    rnd = ctx.aod if ctx is not None else None
-    call = rnd.executing if rnd is not None else None
-    if rnd is None or call is None or call.kind is not StepKind.DB:
-        raise AodError(Reason.UNSUPPORTED, "stable_id() outside a db step of an AoD workflow")
-    handle = rnd.handle
+    attempt = ctx.aod if ctx is not None else None
+    call = attempt.executing if attempt is not None else None
+    if attempt is None or call is None or call.kind is not StepKind.TRANSACTION:
+        raise AodError(Reason.UNSUPPORTED, "stable_id() outside a transaction of an AoD workflow")
+    execution = attempt.execution
     return uuid.uuid5(
         _NAMESPACE,
-        "\x1f".join((handle.tenant_id, handle.request_id, str(call.key), label)),
+        "\x1f".join((execution.tenant_id, execution.workflow_id, str(call.key), label)),
     )

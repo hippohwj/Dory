@@ -2,7 +2,7 @@
 
 Compared with a plain DBOS application, three things differ:
 DBOSConfig["aod"], @DBOS.workflow(aod=True) on the agent, and
-aod={"kind": "compute", ...} on the model steps. Database access is DBOS's
+aod={"version": ...} on the model steps. Database access is DBOS's
 own @ds.transaction() with ds.sql_session(). The scripted model reproduces
 §5's answers: propose 40000, then review against the customer's cumulative
 refunds under a 50000 cap.
@@ -26,7 +26,7 @@ DBOS(
     config={
         "name": "refund-agent",
         "system_database_url": SYS_DB,
-        "aod": {"database_url": DSN, "tenant_id": "shop", "max_rounds": 5},
+        "aod": {"database_url": DSN, "tenant_id": "shop", "max_attempts": 3},
     }
 )
 ds = SQLAlchemyDatasource.create(DSN)
@@ -41,19 +41,19 @@ def read_order(order_id: str) -> dict[str, Any]:
     return row._asdict()
 
 
-@DBOS.step(aod={"kind": "compute", "version": "proposal-v1"})
+@DBOS.step(aod={"version": "proposal-v1"})
 def propose_refund(order: dict[str, Any]) -> dict[str, Any]:
     return {"amount_cents": order["amount_cents"]}  # stand-in for an LLM call
 
 
 @ds.transaction()
-def create_refund(request_id: str, customer_id: str, amount_cents: int) -> None:
+def create_refund(workflow_id: str, customer_id: str, amount_cents: int) -> None:
     ds.sql_session().execute(
         text(
-            "INSERT INTO refunds (request_id, customer_id, amount_cents)"
-            " VALUES (:r, :c, :a)"
+            "INSERT INTO refunds (workflow_id, customer_id, amount_cents)"
+            " VALUES (:w, :c, :a)"
         ),
-        {"r": request_id, "c": customer_id, "a": amount_cents},
+        {"w": workflow_id, "c": customer_id, "a": amount_cents},
     )
 
 
@@ -72,32 +72,32 @@ def read_refund_total(customer_id: str) -> int:
     )
 
 
-@DBOS.step(aod={"kind": "compute", "version": "review-v1"})
+@DBOS.step(aod={"version": "review-v1"})
 def review_refund(proposal: dict[str, Any], total_cents: int) -> dict[str, Any]:
-    # total_cents already includes this request's own proposed refund.
+    # total_cents already includes this workflow's own proposed refund.
     others = total_cents - proposal["amount_cents"]
     return {"amount_cents": max(0, min(proposal["amount_cents"], CAP_CENTS - others))}
 
 
 @ds.transaction()
-def adjust_refund(request_id: str, amount_cents: int) -> None:
+def adjust_refund(workflow_id: str, amount_cents: int) -> None:
     ds.sql_session().execute(
-        text("UPDATE refunds SET amount_cents = :a WHERE request_id = :r"),
-        {"a": amount_cents, "r": request_id},
+        text("UPDATE refunds SET amount_cents = :a WHERE workflow_id = :w"),
+        {"a": amount_cents, "w": workflow_id},
     )
 
 
 @DBOS.workflow(aod=True)
 def refund_agent(customer_id: str, order_id: str) -> dict[str, Any]:
-    rid = DBOS.workflow_id
-    assert rid is not None
-    order = read_order(order_id)  # S1 db
-    proposal = propose_refund(order)  # S2 compute
-    create_refund(rid, customer_id, proposal["amount_cents"])  # S3 db, write
-    total = read_refund_total(customer_id)  # S4 db
-    decision = review_refund(proposal, total)  # S5 compute
+    wid = DBOS.workflow_id
+    assert wid is not None
+    order = read_order(order_id)  # S1 transaction
+    proposal = propose_refund(order)  # S2 step
+    create_refund(wid, customer_id, proposal["amount_cents"])  # S3 transaction, write
+    total = read_refund_total(customer_id)  # S4 transaction
+    decision = review_refund(proposal, total)  # S5 step
     if decision["amount_cents"] != proposal["amount_cents"]:
-        adjust_refund(rid, decision["amount_cents"])  # S6 db, write
+        adjust_refund(wid, decision["amount_cents"])  # S6 transaction, write
     return decision
 
 
@@ -113,7 +113,7 @@ def create_schema() -> None:
         )
         conn.execute(
             text(
-                "CREATE TABLE refunds (request_id TEXT PRIMARY KEY,"
+                "CREATE TABLE refunds (workflow_id TEXT PRIMARY KEY,"
                 " customer_id TEXT NOT NULL, amount_cents INTEGER NOT NULL)"
             )
         )

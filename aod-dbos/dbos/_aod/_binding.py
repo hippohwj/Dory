@@ -3,13 +3,16 @@ transactions (design §2.4, §4.6, §8.3), and the controlled session that
 ds.sql_session() returns inside an AoD workflow (Appendix A.3).
 
 It works on its own SQLAlchemy engine for the business database
-(DBOSConfig["aod"]["database_url"]). V is one SERIALIZABLE transaction;
-the local write buffer is built from REPEATABLE READ transactions that are
-always rolled back. Every db step runs in a savepoint of one of them.
+(DBOSConfig["aod"]["database_url"]). V is one SERIALIZABLE transaction.
+In prepare and repair each transaction runs outside V, in a REPEATABLE READ
+transaction of its own that first re-executes this run's earlier
+transactions and is always rolled back (§4.5). Every transaction the
+workflow function calls runs in a savepoint of one of them.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
@@ -22,23 +25,24 @@ from ._config import AodConfig
 from ._errors import (
     AodError,
     CanonicalError,
-    EndRound,
     Reason,
     RetryableDbError,
-    RoundSignal,
+    AodSignal,
+    ValidationConflict,
 )
-from ._requests import RequestManager
+from ._status import WorkflowStatusStore
 from ._schema import DDL
 from ._types import (
     IsolationLevel,
     Outcome,
-    RequestHandle,
-    RequestStatus,
+    WorkflowExecution,
+    WorkflowStatusString,
     StepCall,
     StepResult,
 )
 
-# Runs the step function with its controlled session bound (see Round.execute_db).
+# Runs the transaction's function with its controlled session bound (see
+# Attempt.execute_transaction).
 StepRunner = Callable[[Session], Any]
 
 _CONFLICT = frozenset({"40001", "40P01"})
@@ -46,7 +50,8 @@ _TIMING = frozenset({"55P03", "57014"})
 
 
 def is_retryable_sqlstate(sqlstate: str) -> bool:
-    """Not step results: they end the round (§4.6)."""
+    """Not step results: in V they end the validation, outside V the
+    execution is tried again (§4.5, §4.6)."""
     return sqlstate in _CONFLICT or sqlstate in _TIMING or sqlstate.startswith("53")
 
 
@@ -56,10 +61,9 @@ def is_conflict_sqlstate(sqlstate: str) -> bool:
 
 @dataclass(eq=False)
 class BusinessTx:
-    """One physical business transaction: V, or one segment of the local
-    write buffer."""
+    """One physical business transaction: V, or one transaction outside V."""
 
-    label: str  # "V", "W1", "W2", ...
+    label: str  # "V" or "outside-V"
     level: IsolationLevel
     connection: Connection
     transaction: Transaction
@@ -69,9 +73,9 @@ class BusinessTx:
 
 
 class ControlledSession(Session):
-    """What ds.sql_session() returns inside a db step of an AoD workflow.
+    """What ds.sql_session() returns inside a transaction of an AoD workflow.
 
-    Bound to V or the write buffer with join_transaction_mode=
+    Bound to V or a transaction outside V with join_transaction_mode=
     "create_savepoint", so the session's own transaction is the step's
     savepoint. Transaction control is refused; only the runtime ends it.
     """
@@ -111,10 +115,8 @@ class ControlledSession(Session):
 
 class DatabaseBinding:
     """FAKE on SQLite: one isolation level (V uses BEGIN IMMEDIATE for writer
-    exclusion), no SET LOCAL, no deferred-constraint check, "database is
-    locked" stands in for 55P03, and writes are detected with total_changes().
-    On PostgreSQL every db step counts as a write until write detection is
-    designed, which only costs extra replay into the write buffer (§4.5).
+    exclusion), no SET LOCAL, no deferred-constraint check, and "database is
+    locked" stands in for 55P03.
     """
 
     def __init__(
@@ -122,11 +124,11 @@ class DatabaseBinding:
         config: AodConfig,
         *,
         canon: Canonicalizer,
-        requests: RequestManager,
+        status: WorkflowStatusStore,
     ) -> None:
         self.engine: Engine = sa.create_engine(config.database_url)
         self._canon = canon
-        self._requests = requests
+        self._status = status
         self._config = config
         self._sqlite = self.engine.dialect.name == "sqlite"
 
@@ -153,34 +155,52 @@ class DatabaseBinding:
                 trans = conn.begin()
                 if level is IsolationLevel.REPEATABLE_READ:
                     conn.exec_driver_sql(
-                        f"SET LOCAL lock_timeout = {int(self._config.w_lock_timeout_ms)}"
+                        f"SET LOCAL lock_timeout = {int(self._config.outside_v_lock_timeout_ms)}"
                     )
                     conn.exec_driver_sql(
                         "SET LOCAL statement_timeout = "
-                        f"{int(self._config.w_statement_timeout_ms)}"
+                        f"{int(self._config.outside_v_statement_timeout_ms)}"
                     )
         except Exception:
             conn.close()
             raise
         return BusinessTx(label, level, conn, trans)
 
+    def run_outside_v(
+        self,
+        prior: Sequence[StepCall],
+        call: StepCall,
+        runner_for: Callable[[StepCall], StepRunner],
+    ) -> StepResult:
+        """Run a transaction of prepare or repair outside V (§4.5): in a new
+        transaction, re-execute this run's earlier transactions in order so
+        that their writes are visible, run the call, then roll everything
+        back. The re-executed results are not used; validate checks the
+        trace. Conflict and timing errors raise RetryableDbError."""
+        tx = self.begin(IsolationLevel.REPEATABLE_READ, label="outside-V")
+        try:
+            for earlier in prior:
+                self.run_in_savepoint(tx, earlier, runner_for(earlier))
+            return self.run_in_savepoint(tx, call, runner_for(call))
+        finally:
+            self.rollback(tx)
+
     def run_in_savepoint(
         self, tx: BusinessTx, call: StepCall, runner: StepRunner
     ) -> StepResult:
-        """Run one db step in its own savepoint. Step errors roll back the
+        """Run one transaction in its own savepoint. Its errors roll back the
         savepoint and come back as error results; conflict and timing errors
         raise RetryableDbError (§4.6)."""
         session = ControlledSession(
             bind=tx.connection, join_transaction_mode="create_savepoint"
         )
-        before = self._write_marker(tx)
         try:
             value = runner(session)
             session.flush()  # unflushed ORM writes are invisible to SQL (Appendix A.3)
             self._check_deferred_constraints(session)
             payload = self._canon.result_bytes(value)
             session._aod_release()
-        except (RoundSignal, AodError):
+        except (AodSignal, AodError):
             session._aod_abort()
             raise
         except Exception as exc:
@@ -191,9 +211,7 @@ class DatabaseBinding:
             return StepResult(error=canonical_error(exc, sqlstate))
         finally:
             session._aod_close()
-        after = self._write_marker(tx)
-        wrote = before is None or after is None or after != before
-        return StepResult(value=payload, wrote=wrote)
+        return StepResult(output=payload)
 
     def savepoint(self, tx: BusinessTx, name: str) -> None:
         tx.savepoints[name] = tx.connection.begin_nested()
@@ -202,7 +220,7 @@ class DatabaseBinding:
         tx.savepoints.pop(name).rollback()
 
     def rollback(self, tx: BusinessTx) -> None:
-        """Best effort: the write buffer, or an abandoned V."""
+        """Best effort: a transaction outside V, or an abandoned V."""
         if not tx.active:
             return
         tx.active = False
@@ -214,8 +232,8 @@ class DatabaseBinding:
             tx.connection.close()
 
     def rollback_confirmed(self, tx: BusinessTx) -> None:
-        """Roll V back before a real compute; raise UNKNOWN_OUTCOME when the
-        rollback cannot be confirmed (§4.4, §8.5)."""
+        """Roll V back before repair may execute a step; raise
+        UNKNOWN_OUTCOME when the rollback cannot be confirmed (§4.4, §8.5)."""
         if not tx.active:
             return
         tx.active = False
@@ -232,14 +250,15 @@ class DatabaseBinding:
     def commit(
         self,
         tx: BusinessTx,
-        handle: RequestHandle,
-        status: RequestStatus,
+        execution: WorkflowExecution,
+        status: WorkflowStatusString,
         outcome: Outcome,
-        failure_reason: Optional[Reason] = None,
+        error_reason: Optional[Reason] = None,
     ) -> None:
-        """Check the epoch, write the terminal state and COMMIT, all in V (§8.3)."""
+        """Check the owner_xid, write the workflow's outcome and COMMIT, all
+        in V (§8.3)."""
         try:
-            self._requests.finalize_in(tx, handle, status, outcome, failure_reason)
+            self._status.update_outcome_in(tx, execution, status, outcome, error_reason)
             for sp in reversed(list(tx.savepoints.values())):
                 if sp.is_active:
                     sp.commit()
@@ -250,7 +269,7 @@ class DatabaseBinding:
             self.rollback(tx)
             sqlstate = sqlstate_of(exc)
             if sqlstate is not None and is_conflict_sqlstate(sqlstate):
-                raise EndRound(sqlstate) from exc
+                raise ValidationConflict(sqlstate) from exc
             if isinstance(exc, sa.exc.DBAPIError) and exc.connection_invalidated:
                 # FAKE: RESOLVING (§8.5) is not implemented; the outcome stays unknown.
                 raise AodError(Reason.UNKNOWN_OUTCOME, "commit acknowledgement lost") from exc
@@ -266,11 +285,6 @@ class DatabaseBinding:
     def dispose(self) -> None:
         self.engine.dispose()
 
-    def _write_marker(self, tx: BusinessTx) -> Optional[int]:
-        if not self._sqlite:
-            return None
-        return int(tx.connection.exec_driver_sql("SELECT total_changes()").scalar_one())
-
     def _check_deferred_constraints(self, session: Session) -> None:
         """§4.6: check deferred constraints inside the step's savepoint.
         FAKE: the real binding restores each constraint's initial mode afterwards."""
@@ -282,7 +296,7 @@ def migrate_engine(engine: Engine) -> None:
     """Create the aod_meta tables. FAKE: no versioned upgrades, grants or
     retention jobs yet (Appendix B)."""
     if engine.dialect.name == "sqlite":
-        return  # FAKE: the in-memory request and memo stores need no tables
+        return  # FAKE: the in-memory status and step output stores need no tables
     with engine.begin() as conn:
         conn.exec_driver_sql(DDL)
 

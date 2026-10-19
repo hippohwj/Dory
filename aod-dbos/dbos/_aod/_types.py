@@ -1,4 +1,10 @@
-"""Value types shared by the runtime components (design §2.4, §3)."""
+"""Value types shared by the runtime components (design §2.4, §3).
+
+AoD uses DBOS's words: a workflow calls steps; an @ds.transaction()
+function is a transaction (the kind of step that accesses the database),
+an @DBOS.step() function a step. A workflow execution has a workflow ID
+and, while it runs, an owner_xid token (DBOSContext.owner_xid).
+"""
 
 from __future__ import annotations
 
@@ -6,59 +12,59 @@ import enum
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal, Optional, TypedDict
 
+from .._sys_db import WorkflowStatusString
 from ._errors import CanonicalError
+
+__all__ = ["WorkflowStatusString"]
 
 
 class AodWorkflowOptions(TypedDict, total=False):
     """@DBOS.workflow(aod=...). aod=True is the same as aod={}.
 
-    business_errors: exception types that, raised by the body and not
-    handled, are committed as FAILED through V (§8.4)."""
+    business_errors: exception types that, raised by the workflow function
+    and not handled, are committed as the workflow's ERROR outcome in V,
+    with its writes undone (§8.4)."""
 
     business_errors: tuple[type[BaseException], ...]
 
 
 class AodStepOptions(TypedDict):
-    """@DBOS.step(aod={"kind": "compute", "version": v}): a compute step,
-    reused from the memo while its complete input is unchanged (§7.1)."""
+    """@DBOS.step(aod={"version": v}): a step an AoD workflow may call,
+    usually one model call. v is the step's contract version: change it
+    when the prompt, model or logic changes (§7.1)."""
 
-    kind: Literal["compute"]
     version: str
 
 
 class StepKind(str, enum.Enum):
-    DB = "db"  # an @ds.transaction() function
-    COMPUTE = "compute"  # an @DBOS.step(aod=...) function, usually one model call
+    """The two kinds of DBOS step an AoD workflow calls."""
+
+    TRANSACTION = "transaction"  # an @ds.transaction() function
+    STEP = "step"  # an @DBOS.step(aod=...) function, usually one model call
 
 
 class IsolationLevel(str, enum.Enum):
     SERIALIZABLE = "SERIALIZABLE"  # V
-    REPEATABLE_READ = "REPEATABLE READ"  # the local write buffer
-
-
-class RequestStatus(str, enum.Enum):
-    RUNNING = "RUNNING"
-    COMMITTED = "COMMITTED"
-    FAILED = "FAILED"
-    CANCELLED = "CANCELLED"
+    REPEATABLE_READ = "REPEATABLE READ"  # a transaction outside V (§4.5)
 
 
 @dataclass(frozen=True, order=True)
 class StepKey:
-    """Step identity that is stable across rounds: the call's sequence number
-    within one run of the body plus the function name (§3.3). DBOS
-    function_id is not used: an AoD workflow takes none."""
+    """Step identity that is stable across runs of the workflow function:
+    the step ID (the call's position in one run, from 0) and the function
+    name (§3.3). DBOS's own function_id is not used: an AoD workflow takes
+    none, and it would keep growing as the function runs again."""
 
-    seq: int
-    name: str
+    step_id: int
+    function_name: str
 
     def __str__(self) -> str:
-        return f"{self.seq}:{self.name}"
+        return f"{self.step_id}:{self.function_name}"
 
 
 @dataclass(frozen=True)
 class RetryPolicy:
-    """Retries of a compute step: the retry options of its @DBOS.step."""
+    """Retries of a step: the retry options of its @DBOS.step."""
 
     retries_allowed: bool = False
     interval_seconds: float = 1.0
@@ -70,8 +76,8 @@ class RetryPolicy:
 @dataclass(frozen=True, eq=False)
 class Invocation:
     """The callable and arguments of one step call, kept in process memory.
-    validate and the local write buffer re-execute db steps from it (§4.2,
-    §4.5). `retry` is the retry policy of a compute step."""
+    validate and the executions outside V re-execute transactions from it
+    (§4.2, §4.5). `retry` is the retry policy of a step."""
 
     fn: Callable[..., Any]
     args: tuple[Any, ...]
@@ -81,13 +87,14 @@ class Invocation:
 
 @dataclass(frozen=True)
 class StepCall:
-    """One step the body called. Equality ignores the invocation: two calls
-    are the same step when key, kind, name, version and canonical input match."""
+    """One call the workflow function made to a step function. Equality
+    ignores the invocation: two calls are the same when key, kind, name,
+    version and canonical input match."""
 
     key: StepKey
     kind: StepKind
-    name: str
-    version: Optional[str]  # contract version; None for db steps
+    function_name: str
+    version: Optional[str]  # the step's aod version; None for transactions
     input_bytes: bytes  # canonical encoding of the projected input (§3.4, §7.2)
     invocation: Invocation = field(compare=False, repr=False)
 
@@ -95,44 +102,48 @@ class StepCall:
 @dataclass(frozen=True)
 class StepResult:
     """Canonical result of one execution. Equality of results is byte
-    equality of value and error (§3.4); `wrote` is not compared."""
+    equality of output and error (§3.4)."""
 
-    value: Optional[bytes] = None
+    output: Optional[bytes] = None
     error: Optional[CanonicalError] = None
-    wrote: bool = False  # db steps only; unknown counts as a write (§4.5)
 
     @property
     def is_error(self) -> bool:
         return self.error is not None
 
     def same_as(self, other: StepResult) -> bool:
-        return self.value == other.value and self.error == other.error
+        return self.output == other.output and self.error == other.error
 
 
 @dataclass(frozen=True)
 class Outcome:
-    """Final result of the body: a return value, or a business failure that
-    is committed as FAILED through V (§8.4)."""
+    """How the workflow function ended (§8.4):
 
-    kind: Literal["value", "business_error"]
+    output          it returned; committed in V as SUCCESS
+    business_error  it raised a business error; committed in V as ERROR,
+                    with the workflow's writes undone
+    error           it raised any other exception; once validate confirms
+                    the trace, the workflow is recorded as ERROR"""
+
+    kind: Literal["output", "business_error", "error"]
     payload: bytes  # canonical bytes
 
 
 @dataclass(frozen=True)
 class WorkflowSpec:
-    """An AoD workflow: its body plus the exception types it declares as
-    business failures (§3.1, §8.4)."""
+    """An AoD workflow: its function plus the exception types it declares
+    as business errors (§3.1, §8.4)."""
 
     name: str
-    body: Callable[..., Any]
+    function: Callable[..., Any]
     business_errors: tuple[type[BaseException], ...] = ()
 
 
 @dataclass(frozen=True)
-class RequestHandle:
-    """Execution rights of this executor on one request (§8.2)."""
+class WorkflowExecution:
+    """The workflow execution that owns a workflow ID: the owner_xid DBOS
+    gave it (§8.2)."""
 
     tenant_id: str
-    request_id: str
-    owner_id: str
-    epoch: int
+    workflow_id: str
+    owner_xid: str

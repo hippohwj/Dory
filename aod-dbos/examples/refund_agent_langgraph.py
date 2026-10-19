@@ -5,9 +5,9 @@ workflow of refund_agent.py like any function and puts its committed result
 into the state. This is how DBOS's reliable-refunds-langchain demo calls its
 refund workflow from a LangGraph tool.
 
-The workflow id is the request identity. Deriving it from the thread makes
-a retried or resumed node reach the same request, which returns its saved
-result instead of running again.
+The workflow ID identifies the AoD workflow. Deriving it from the thread
+makes a retried or resumed node reach the same workflow, which returns its
+recorded output instead of running again.
 """
 
 from __future__ import annotations

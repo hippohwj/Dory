@@ -409,8 +409,9 @@ class StepOptions(TypedDict, total=False):
             workflow, where the step runs as a normal function call.
 
         aod:
-            {"kind": "compute", "version": v} makes the step a compute step
-            of an AoD workflow. Only such steps may run in AoD workflows.
+            {"version": v} lets AoD workflows call the step; its result is
+            reused while its complete input and v are unchanged. Only such
+            steps may run in AoD workflows.
     """
 
     name: Optional[str]
@@ -835,10 +836,10 @@ def _workflow_body(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
 ) -> Callable[[], Any]:
-    """The body as DBOS runs it, called or started, enqueued or recovered.
-    The body of an AoD workflow goes to the AoD runtime, which runs it in
-    rounds and commits it once; DBOS writes no step checkpoints for it
-    (AoD design §6.1)."""
+    """The workflow function as DBOS runs it, called or started, enqueued or
+    recovered. An AoD workflow's function goes to the AoD runtime, which runs
+    it in attempts and commits it once; DBOS writes no step checkpoints for
+    it (AoD design §6.1)."""
     fi = get_func_info(func)
     if fi is not None and fi.aod is not None:
         options = fi.aod
@@ -2438,10 +2439,10 @@ def run_step(
     # Otherwise, run it as a normal function.
     ctx = get_local_dbos_context()
     if ctx and ctx.aod is not None:
-        # In an AoD round the AoD runtime runs the step, not DBOS (AoD design §6.1).
+        # In an AoD attempt the AoD runtime runs the step, not DBOS (AoD design §6.1).
         return cast(
             R,
-            ctx.aod.call_compute(
+            ctx.aod.run_step(
                 options["name"] or func.__qualname__,
                 options.get("aod"),
                 func,
@@ -2533,7 +2534,7 @@ async def run_step_async(
 
 
 def _retry_policy(options: StepOptions) -> RetryPolicy:
-    """The retry options of a step, for AoD to apply to a compute step."""
+    """The retry options of a step, for AoD to apply when it executes the step."""
     return RetryPolicy(
         retries_allowed=options["retries_allowed"],
         interval_seconds=options["interval_seconds"],
@@ -2598,10 +2599,10 @@ def decorate_step(
             # Otherwise, run it as a normal function.
             ctx = get_local_dbos_context()
             if ctx and ctx.aod is not None:
-                # In an AoD round the AoD runtime runs the step, not DBOS
+                # In an AoD attempt the AoD runtime runs the step, not DBOS
                 # (AoD design §6.1). Checked before snapshot_step_ctx, which
                 # would take a function id.
-                return ctx.aod.call_compute(step_name, aod, func, args, kwargs, retry)
+                return ctx.aod.run_step(step_name, aod, func, args, kwargs, retry)
             if ctx and ctx.is_workflow():
                 if dbosreg.dbos is None:
                     raise DBOSException(

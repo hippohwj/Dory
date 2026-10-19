@@ -12,14 +12,14 @@ class AodSettings(TypedDict, total=False):
 
     database_url: str
     tenant_id: str
-    max_rounds: int
-    max_compute_calls: int
+    max_attempts: int
+    max_validations: int
+    max_step_executions: int
     deadline_seconds: float
-    lease_seconds: float
     max_step_deviations: int
     conflict_backoff_seconds: float
-    w_lock_timeout_ms: int
-    w_statement_timeout_ms: int
+    outside_v_lock_timeout_ms: int
+    outside_v_statement_timeout_ms: int
     max_input_bytes: int
     max_result_bytes: int
     code_version: str
@@ -28,27 +28,28 @@ class AodSettings(TypedDict, total=False):
 
 @dataclass(frozen=True)
 class AodConfig:
-    # The business database. V, the local write buffer and the aod_meta
+    # The business database. V, the transactions outside V and the aod_meta
     # tables are all on it; AoD workflows use only datasources on it (Appendix A.4).
     database_url: str
     tenant_id: str
-    # Budgets (§4.9, §8.2), persisted in aod_request.
-    max_rounds: int = 5
-    max_compute_calls: int = 32
+    # Budgets (§4.9, §8.2), persisted in aod_meta.workflow_status.
+    # Each attempt starts with prepare; within one, validate runs at most
+    # max_validations times (each failed validate is followed by repair).
+    max_attempts: int = 3
+    max_validations: int = 5
+    max_step_executions: int = 32
     deadline_seconds: float = 600.0
-    # Execution rights (§8.2).
-    lease_seconds: float = 30.0
-    # A db step whose input is unchanged but keeps deviating fails the
-    # request with NONDETERMINISTIC_STEP (§8.6).
+    # A step whose input is unchanged but keeps giving another result fails
+    # the workflow with NONDETERMINISTIC_STEP (§8.6).
     max_step_deviations: int = 3
     conflict_backoff_seconds: float = 0.05
-    # The local write buffer holds real locks; keep it short (§4.5).
-    w_lock_timeout_ms: int = 2_000
-    w_statement_timeout_ms: int = 10_000
+    # A transaction outside V holds real locks while it runs; keep it short (§4.5).
+    outside_v_lock_timeout_ms: int = 2_000
+    outside_v_statement_timeout_ms: int = 10_000
     # Size limits for canonical inputs and results (§3.4).
     max_input_bytes: int = 1 << 20
     max_result_bytes: int = 1 << 20
-    # Recorded in aod_request; part of the request binding (Appendix B).
+    # Recorded in workflow_status; part of the workflow binding (Appendix B).
     code_version: str = "0"
     policy_version: str = "0"
 

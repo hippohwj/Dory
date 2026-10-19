@@ -191,10 +191,10 @@ def _get_dbos_instance() -> DBOS:
     raise DBOSException("No DBOS was created yet")
 
 
-def _cancel_aod_requests(workflow_ids: List[str]) -> None:
-    """Cancelling an AoD workflow bumps its request's epoch first: that, not
-    the DBOS status, is what stops a running executor from committing (AoD
-    design §8.2). Workflows that are not AoD requests are left alone."""
+def _cancel_aod_workflows(workflow_ids: List[str]) -> None:
+    """Cancelling an AoD workflow marks it CANCELLED in AoD's own status row
+    first: that row, not the DBOS status, is what V checks before it commits
+    (AoD design §8.2). Workflows that are not AoD workflows are left alone."""
     runtime = _get_dbos_instance()._aod_runtime
     if runtime is not None:
         for workflow_id in workflow_ids:
@@ -716,9 +716,7 @@ class DBOS:
             # Before recovery, which may rerun AoD workflows.
             if self._aod_settings is not None:
                 dbos_logger.debug("Starting the AoD runtime")
-                self._aod_runtime = AodRuntime(
-                    self._aod_settings, executor_id=GlobalParams.executor_id
-                )
+                self._aod_runtime = AodRuntime(self._aod_settings)
 
             # Register the current application version
             self._sys_db.create_application_version(GlobalParams.app_version)
@@ -1197,7 +1195,7 @@ class DBOS:
         its @ds.transaction() functions write commits once, in one
         SERIALIZABLE transaction, after AoD has validated it. Inside it only
         @ds.transaction() functions on the AoD database and steps declared
-        with aod={"kind": "compute", ...} may run. Needs DBOSConfig["aod"].
+        with aod={"version": ...} may run. Needs DBOSConfig["aod"].
         """
         aod_options: Optional[AodWorkflowOptions] = (
             {} if aod is True else None if aod is False else aod
@@ -1247,11 +1245,11 @@ class DBOS:
                 supported for async steps. Each retry attempt gets a fresh timeout. The
                 timeout is inert outside a workflow, where the step runs as a normal
                 function call.
-            aod(Optional[AodStepOptions]): {"kind": "compute", "version": v} declares a
-                compute step for AoD workflows, usually one model call. In an AoD
-                workflow it is reused while its complete input is unchanged and runs
-                again when the input or v changes, so it must compute from its
-                arguments only, with no side effects. Elsewhere it is an ordinary step.
+            aod(Optional[AodStepOptions]): {"version": v} lets AoD workflows call this
+                step, usually one model call. In an AoD workflow its result is reused
+                while its complete input and v are unchanged, and it executes again
+                when either changes, so its result must depend on its arguments only,
+                with no side effects. Elsewhere it is an ordinary step.
 
         """
 
@@ -2173,7 +2171,7 @@ class DBOS:
 
         def fn() -> None:
             dbos_logger.info(f"Cancelling workflow(s): {workflow_ids}")
-            _cancel_aod_requests(workflow_ids)
+            _cancel_aod_workflows(workflow_ids)
             _get_dbos_instance()._sys_db.cancel_workflows(
                 workflow_ids, cancel_children=cancel_children
             )
@@ -2195,7 +2193,7 @@ class DBOS:
 
         def fn() -> None:
             dbos_logger.info(f"Cancelling workflow(s): {workflow_ids}")
-            _cancel_aod_requests(workflow_ids)
+            _cancel_aod_workflows(workflow_ids)
             _get_dbos_instance()._sys_db.cancel_workflows(
                 workflow_ids, cancel_children=cancel_children
             )
