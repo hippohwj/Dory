@@ -290,8 +290,10 @@ class Attempt:
     ) -> Any:
         """Handle one step call of the running function. Returns a decoded
         copy of the canonical result, or raises StepError for a
-        transaction's error result (§3.4, §4.6). Parallel groups (§3.3) are
-        not implemented: calls are handled one at a time."""
+        transaction's error result (§3.4, §4.6); the step log notes which
+        step the value came from, to find later calls' parent steps (§3.1).
+        Parallel groups (§3.3) are not implemented: calls are handled one
+        at a time."""
         if self.executing is not None:
             raise AodError(
                 Reason.UNSUPPORTED,
@@ -300,12 +302,13 @@ class Attempt:
             )
         if self.phase is None:
             raise AodError(Reason.UNSUPPORTED, f"{name} called outside the workflow function")
+        parents = self.log.parents_of(args, kwargs)
         call = self._new_call(kind, name, version, fn, args, kwargs, retry)
-        result = self._handle(call)
+        result = self._handle(call, parents)
         if result.error is not None:
-            raise StepError(result.error, str(call.key))
+            raise StepError(self.log.handed(result.error, call.key), str(call.key))
         assert result.output is not None
-        return self.canon.decode(result.output)
+        return self.log.handed(self.canon.decode(result.output), call.key)
 
     def refuse_dbos_operation(self) -> None:
         """Called by DBOSContext when the workflow function starts any other
@@ -353,7 +356,7 @@ class Attempt:
             return self._error_outcome(exc)
         return Outcome("output", self.canon.result_bytes(output))
 
-    def _handle(self, call: StepCall) -> StepResult:
+    def _handle(self, call: StepCall, parents: tuple[StepKey, ...]) -> StepResult:
         """Claim the call from the prefix, or execute it."""
         if self.claimed < len(self.prefix):
             entry = self.prefix[self.claimed]
@@ -361,14 +364,14 @@ class Attempt:
                 raise Nondeterminism(f"{call.key} called where the trace has {entry.call.key}")
             self.claimed += 1
             self.event(REPAIR, "claim", call)
-            return self._record(call, entry.result)
+            return self._record(call, entry.result, parents)
         if call.kind is StepKind.TRANSACTION:
             self.event(self.phase, "run outside V", call)
-            return self._record(call, self._run_outside_v(call))
+            return self._record(call, self._run_outside_v(call), parents)
         # Prepare and repair look nothing up: the step outputs are this run's
         # record, rolled back to the deviation in repair (§4.4, §7).
         result, exc = self._execute_step(call)
-        self._record(call, result)
+        self._record(call, result, parents)
         if exc is not None:
             raise exc  # recorded with its error, never reused (§7.3)
         return result
@@ -406,13 +409,15 @@ class Attempt:
         except Exception as exc:
             return StepResult(error=_step_error(exc)), exc
 
-    def _record(self, call: StepCall, result: StepResult) -> StepResult:
+    def _record(
+        self, call: StepCall, result: StepResult, parents: tuple[StepKey, ...]
+    ) -> StepResult:
         """Record the call as a step output, then add it to the log."""
         contract = self.contract_version(call) if call.kind is StepKind.STEP else None
         self.outputs.record(
             self.execution, self.log.trace_no, call, contract, self.input_hash(call), result
         )
-        return self.log.add(call, result).result
+        return self.log.add(call, result, parents).result
 
     # --- shared ---------------------------------------------------------------
 
