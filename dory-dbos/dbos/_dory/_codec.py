@@ -11,9 +11,24 @@ import json
 import math
 import uuid
 from collections.abc import Mapping
-from typing import Any, Callable, Protocol
+from dataclasses import dataclass
+from typing import Any, Callable, Optional, Protocol
 
 from ._errors import DoryError, Reason
+
+# Rebuilds an object from the projected value of a Tagged kind.
+Reviver = Callable[[str, Any], Any]
+
+
+@dataclass(frozen=True)
+class Tagged:
+    """A projected value that keeps its kind, such as "langchain.message".
+    The codec encodes the kind with the value, so that decode can hand the
+    workflow function an object of that kind again, built from the
+    projected fields only (§3.4)."""
+
+    kind: str
+    value: Any
 
 
 class Codec(Protocol):
@@ -23,7 +38,7 @@ class Codec(Protocol):
 
     def encode(self, value: Any) -> bytes: ...
 
-    def decode(self, data: bytes) -> Any: ...
+    def decode(self, data: bytes, revive: Optional[Reviver] = None) -> Any: ...
 
     def equal(self, a: bytes, b: bytes) -> bool: ...
 
@@ -52,8 +67,8 @@ class TaggedJsonCodec:
             allow_nan=False,
         ).encode("utf-8")
 
-    def decode(self, data: bytes) -> Any:
-        return self._from_json(json.loads(data))
+    def decode(self, data: bytes, revive: Optional[Reviver] = None) -> Any:
+        return self._from_json(json.loads(data), revive)
 
     def equal(self, a: bytes, b: bytes) -> bool:
         return a == b
@@ -82,6 +97,8 @@ class TaggedJsonCodec:
             return {_TAG: "bytes", "v": base64.b64encode(bytes(v)).decode("ascii")}
         if isinstance(v, uuid.UUID):
             return {_TAG: "uuid", "v": str(v)}
+        if isinstance(v, Tagged):
+            return {_TAG: "obj", "k": v.kind, "v": self._to_json(v.value)}
         if isinstance(v, tuple):
             return {_TAG: "tuple", "v": [self._to_json(x) for x in v]}
         if isinstance(v, list):
@@ -95,19 +112,22 @@ class TaggedJsonCodec:
             Reason.UNSUPPORTED, f"cannot canonically encode {type(v).__qualname__}"
         )
 
-    def _from_json(self, v: Any) -> Any:
+    def _from_json(self, v: Any, revive: Optional[Reviver]) -> Any:
         if isinstance(v, list):
-            return [self._from_json(x) for x in v]
+            return [self._from_json(x, revive) for x in v]
         if not isinstance(v, dict):
             return v
         tag = v.get(_TAG)
         if tag is None:
-            return {k: self._from_json(x) for k, x in v.items()}
+            return {k: self._from_json(x, revive) for k, x in v.items()}
         raw = v["v"]
         if tag == "dict":
-            return {k: self._from_json(x) for k, x in raw.items()}
+            return {k: self._from_json(x, revive) for k, x in raw.items()}
         if tag == "tuple":
-            return tuple(self._from_json(x) for x in raw)
+            return tuple(self._from_json(x, revive) for x in raw)
+        if tag == "obj":
+            value = self._from_json(raw, revive)
+            return revive(v["k"], value) if revive is not None else value
         if tag == "decimal":
             return decimal.Decimal(raw)
         if tag == "datetime":
@@ -126,24 +146,46 @@ class TaggedJsonCodec:
 class Projector:
     """Keeps only the fields that affect a step's result (§7.2).
 
-    FAKE: generic rules only (SQLAlchemy rows, dataclasses, pydantic models,
-    mappings). The per-SDK rules of §7.2 for messages, model configuration and
-    tool definitions are not written yet; register them with `register`.
+    Generic rules: SQLAlchemy rows, dataclasses, pydantic models (an
+    instance by its fields, a class by its JSON schema), mappings and
+    sequences. LangChain's messages, chat models, tools and bound runnables
+    have their own rules (_langchain.py), loaded the first time such an
+    object is projected. Applications add rules with `register`.
     """
 
     def __init__(self) -> None:
         self._rules: list[tuple[type, Callable[[Any], Any]]] = []
+        self._revivers: dict[str, Callable[[Any], Any]] = {}
+        self._langchain = False  # its rules are loaded
 
     def register(self, typ: type, rule: Callable[[Any], Any]) -> None:
-        """Rules run before the generic ones; later registrations win."""
+        """Rules run before the generic ones; later registrations win.
+        A rule may return a Tagged value; see register_reviver."""
         self._rules.insert(0, (typ, rule))
 
+    def register_reviver(self, kind: str, revive: Callable[[Any], Any]) -> None:
+        """How decode rebuilds an object from a Tagged value of this kind."""
+        self._revivers[kind] = revive
+
+    def revive(self, kind: str, value: Any) -> Any:
+        if kind not in self._revivers and kind.startswith("langchain."):
+            self._load_langchain()
+        reviver = self._revivers.get(kind)
+        return reviver(value) if reviver is not None else value
+
     def project(self, v: Any) -> Any:
-        for typ, rule in self._rules:
-            if isinstance(v, typ):
-                return self.project(rule(v))
         if v is None or isinstance(v, (bool, int, float, str, bytes)):
             return v
+        if not self._langchain and _from_langchain(type(v)):
+            self._load_langchain()
+        for typ, rule in self._rules:
+            if isinstance(v, typ):
+                out = rule(v)
+                if isinstance(out, Tagged):
+                    return Tagged(out.kind, self.project(out.value))
+                return self.project(out)
+        if isinstance(v, Tagged):
+            return Tagged(v.kind, self.project(v.value))
         if hasattr(v, "_sa_instance_state"):
             # ORM entities must not leave a transaction (Appendix A.3).
             raise DoryError(Reason.UNSUPPORTED, "ORM entity crossed a step boundary")
@@ -153,6 +195,9 @@ class Projector:
             return {
                 f.name: self.project(getattr(v, f.name)) for f in dataclasses.fields(v)
             }
+        if isinstance(v, type) and hasattr(v, "model_json_schema"):
+            # A pydantic model class, such as a structured output schema.
+            return {"pydantic_schema": self.project(v.model_json_schema())}
         if hasattr(v, "model_dump"):  # pydantic v2
             return self.project(v.model_dump(mode="python"))
         if isinstance(v, Mapping):
@@ -164,6 +209,25 @@ class Projector:
         if isinstance(v, (set, frozenset)):
             raise DoryError(Reason.UNSUPPORTED, "unordered collections are not canonical")
         return v  # leaf types the codec knows (Decimal, datetime, UUID, ...)
+
+    def _load_langchain(self) -> None:
+        """Register the LangChain rules ahead of the generic ones, but after
+        the application's: rules registered later win."""
+        if self._langchain:
+            return
+        self._langchain = True
+        from . import _langchain
+
+        if not _langchain.available():
+            return
+        own = self._rules
+        self._rules = []
+        _langchain.register(self)
+        self._rules = own + self._rules
+
+
+def _from_langchain(typ: type) -> bool:
+    return any(c.__module__.startswith("langchain_core.") for c in typ.__mro__)
 
 
 class Canonicalizer:
@@ -198,7 +262,8 @@ class Canonicalizer:
         return data
 
     def decode(self, data: bytes) -> Any:
-        return self.codec.decode(data)
+        """A new copy of the value, with Tagged values rebuilt as objects."""
+        return self.codec.decode(data, self.projector.revive)
 
     def digest(self, data: bytes) -> bytes:
         return self.codec.digest(data)
