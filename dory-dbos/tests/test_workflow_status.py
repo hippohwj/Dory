@@ -80,7 +80,8 @@ def test_migrate_is_idempotent(engine: sa.Engine) -> None:
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = 'dory_meta'"
             ).scalars()
         )
-    assert {"workflow_status", "memo"} <= tables
+    assert "workflow_status" in tables
+    assert "memo" not in tables  # the memo is not persisted
 
 
 def test_a_new_execution_takes_the_workflow_over(engine: sa.Engine, s: SimpleNamespace) -> None:
