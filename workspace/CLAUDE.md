@@ -40,7 +40,7 @@ PYTHONPATH=$PWD python -m pytest -q tests                                       
 DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB PYTHONPATH=$PWD python -m pytest -q tests
 ```
 
-`PYTHONPATH` makes the vendored `dbos` shadow an installed upstream one. `test_savepoint_ssi.py` is the design §4.8 savepoint probe, `test_workflow_status.py` covers `dory_meta.workflow_status`, `test_refund.py` runs the refund example (SQLite and PostgreSQL), and `test_resolving.py` covers RESOLVING after a lost commit acknowledgement (§8.5). Each PostgreSQL test uses its own schema and tenant, so a shared disposable database works.
+`PYTHONPATH` makes the vendored `dbos` shadow an installed upstream one. `test_savepoint_ssi.py` is the design §4.8 savepoint probe, `test_workflow_status.py` covers `dory_meta.workflow_status`, `test_refund.py` runs the refund example (SQLite and PostgreSQL), `test_resolving.py` covers RESOLVING after a lost commit acknowledgement (§8.5), `test_controlled_session.py` the controlled session of a db step (Appendix A.3), `test_projection.py` the LangChain projection rules (§7.2; skipped without `langchain-core`), and `test_parallel.py` async Dory workflows and parallel groups (§3.3). Shared fixtures (`business`, `pg_business`, `dbos`, `pg_dbos`) are in `conftest.py`. Each PostgreSQL test uses its own schema and tenant, so a shared disposable database works.
 
 ### DBOS SDK (`dbos-transact-py/`)
 
