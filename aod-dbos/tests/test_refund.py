@@ -1,11 +1,16 @@
-"""P1 end to end: the refund example of the design (§5) on PostgreSQL, through
-DBOS. Another workflow commits a refund for the same customer while the first
-attempt is in prepare, so the first validate misses at read_refund_total,
-repair continues from there, and the second validate commits 20000."""
+"""The refund example of the design (§5) end to end, through DBOS. Another
+workflow commits a refund for the same customer while the first attempt is in
+prepare, so the first validate misses at read_refund_total, repair continues
+from there, and the second validate commits 20000.
+
+It runs on SQLite, where the workflow status and the memo are in memory, and
+on PostgreSQL (with AOD_TEST_DATABASE_URL), where they are the aod_meta
+tables and the test also checks those."""
 
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -17,19 +22,44 @@ from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 CAP_CENTS = 50_000
 
 
+@dataclass
+class Business:
+    """The business database of one test run."""
+
+    backend: str
+    url: str
+    engine: sa.Engine
+    prefix: str  # schema prefix of the business tables
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def business(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Business]:
+    if request.param == "sqlite":
+        url = f"sqlite:///{tmp_path / 'business.sqlite'}"
+        engine = sa.create_engine(url)
+        try:
+            yield Business("sqlite", url, engine, "")
+        finally:
+            engine.dispose()
+    else:
+        url = request.getfixturevalue("database_url")  # skips without AOD_TEST_DATABASE_URL
+        schema = request.getfixturevalue("schema")
+        yield Business("postgresql", url, request.getfixturevalue("engine"), f"{schema}.")
+
+
 @pytest.fixture
 def tenant() -> str:
     return f"tenant-{uuid.uuid4().hex[:8]}"
 
 
 @pytest.fixture
-def dbos(database_url: str, tenant: str, tmp_path: Path) -> Iterator[None]:
+def dbos(business: Business, tenant: str, tmp_path: Path) -> Iterator[None]:
     DBOS.destroy(destroy_registry=True)
     DBOS(
         config={
             "name": "aod-refund-test",
             "system_database_url": f"sqlite:///{tmp_path / 'system.sqlite'}",
-            "aod": {"database_url": database_url, "tenant_id": tenant},
+            "aod": {"database_url": business.url, "tenant_id": tenant},
         }
     )
     try:  # the test launches DBOS once its datasource and functions exist
@@ -39,15 +69,16 @@ def dbos(database_url: str, tenant: str, tmp_path: Path) -> Iterator[None]:
 
 
 def test_refund_agent_deviates_repairs_and_commits(
-    dbos: None, database_url: str, engine: sa.Engine, schema: str, tenant: str
+    dbos: None, business: Business, tenant: str
 ) -> None:
-    orders, refunds = f"{schema}.orders", f"{schema}.refunds"
+    engine = business.engine
+    orders, refunds = f"{business.prefix}orders", f"{business.prefix}refunds"
     with engine.begin() as conn:
         conn.exec_driver_sql(f"CREATE TABLE {orders} (id text PRIMARY KEY, customer_id text, amount_cents int)")
         conn.exec_driver_sql(f"CREATE TABLE {refunds} (workflow_id text PRIMARY KEY, customer_id text, amount_cents int)")
         conn.exec_driver_sql(f"INSERT INTO {orders} VALUES ('o-42', 'c-17', 40000)")
 
-    ds = SQLAlchemyDatasource.create(database_url)
+    ds = SQLAlchemyDatasource.create(business.url)
     reviews: list[int] = []
 
     @ds.transaction()
@@ -121,6 +152,17 @@ def test_refund_agent_deviates_repairs_and_commits(
             wid: 20000,
             "other-workflow": 30000,
         }
+    if business.backend == "postgresql":
+        check_aod_meta(engine, tenant, wid)
+
+    # Running the workflow again returns the committed outcome and runs nothing.
+    with SetWorkflowID(wid):
+        assert refund_agent("c-17", "o-42") == {"amount_cents": 20000}
+    assert reviews == [40000, 70000]
+
+
+def check_aod_meta(engine: sa.Engine, tenant: str, wid: str) -> None:
+    with engine.connect() as conn:
         status = conn.execute(
             sa.text("SELECT * FROM aod_meta.workflow_status WHERE tenant_id = :t AND workflow_id = :w"),
             {"t": tenant, "w": wid},
@@ -142,8 +184,3 @@ def test_refund_agent_deviates_repairs_and_commits(
         (4, "compute", "review_refund"),
         (5, "db", "adjust_refund"),
     ]
-
-    # Running the workflow again returns the committed outcome and runs nothing.
-    with SetWorkflowID(wid):
-        assert refund_agent("c-17", "o-42") == {"amount_cents": 20000}
-    assert reviews == [40000, 70000]
