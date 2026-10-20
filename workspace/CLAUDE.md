@@ -32,6 +32,16 @@ python -m pytest -q feasibility/test_dbos_aod.py -k test_refund_prepare_repair_v
 
 The DBOS system database defaults to a temp SQLite file. Set `AOD_PROBE_SYSTEM_DATABASE_URL` to a PostgreSQL URL to repeat the run with a Postgres system DB. `results.xml` is the SQLite run and `results-postgres.xml` the Postgres run. `results.json` summarizes both, and no script that generates it is checked in.
 
+### AoD in DBOS tests (`AoDAgents/aod-dbos/tests/`)
+
+```bash
+cd AoDAgents/aod-dbos
+PYTHONPATH=$PWD python -m pytest -q tests                                        # SQLite only; the PostgreSQL tests skip
+AOD_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB PYTHONPATH=$PWD python -m pytest -q tests
+```
+
+`PYTHONPATH` makes the vendored `dbos` shadow an installed upstream one. `test_savepoint_ssi.py` is the design §4.8 savepoint probe, `test_postgres_stores.py` covers the `aod_meta` tables, `test_refund.py` runs the refund example (SQLite and PostgreSQL), and `test_resolving.py` covers RESOLVING after a lost commit acknowledgement (§8.5). Each PostgreSQL test uses its own schema and tenant, so a shared disposable database works.
+
 ### DBOS SDK (`dbos-transact-py/`)
 
 See `dbos-transact-py/DEVELOPING.md`. It uses `pdm`.
