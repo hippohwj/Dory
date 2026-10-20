@@ -15,7 +15,7 @@ class Reason(str, enum.Enum):
     BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
     DEADLINE_EXCEEDED = "DEADLINE_EXCEEDED"
     NONDETERMINISTIC_STEP = "NONDETERMINISTIC_STEP"  # same input keeps giving another result
-    NONDETERMINISTIC_WORKFLOW = "NONDETERMINISTIC_WORKFLOW"  # repair could not claim the prefix, twice
+    NONDETERMINISTIC_WORKFLOW = "NONDETERMINISTIC_WORKFLOW"  # repair could not claim the kept memo entries, twice
     UNSUPPORTED = "UNSUPPORTED"  # violates Appendix A
     CANCELLED = "CANCELLED"
     INPUT_MISMATCH = "INPUT_MISMATCH"  # same workflow ID, different input
@@ -28,7 +28,7 @@ class Reason(str, enum.Enum):
 
 @dataclass(frozen=True)
 class CanonicalError:
-    """A step's error result (§3.4). For a transaction it is built from
+    """A step's error result (§3.4). For a db step it is built from
     PostgreSQL error fields only, so that it compares equal across
     executions."""
 
@@ -63,13 +63,13 @@ class AodError(Exception):
         self.detail = detail
 
     def __reduce__(self) -> tuple[Any, ...]:
-        # DBOS records a workflow's error by serializing it; keep every field.
+        # A host may record a workflow's error by pickling it; keep every field.
         return (AodError, (self.reason, self.message), self.__dict__)
 
 
 class StepError(Exception):
-    """Raised to the workflow function when a transaction ended with an
-    error (§4.6).
+    """Raised to the workflow function when a db step ended with an error
+    (§4.6).
 
     Built only from the canonical fields, never from the driver's exception,
     so the function cannot branch on anything validate does not compare (§3.4).
@@ -108,7 +108,7 @@ class AodSignal(BaseException):
 
 class ValidationConflict(AodSignal):
     """Serialization failure, deadlock or timing error while V is open.
-    V is rolled back; validate runs again on the same trace (§4.7)."""
+    V is rolled back; validate runs again on the same memo (§4.7)."""
 
     def __init__(self, sqlstate: str) -> None:
         super().__init__(sqlstate)
@@ -116,10 +116,10 @@ class ValidationConflict(AodSignal):
 
 
 class EarlyEnd(AodSignal):
-    """A transaction outside V failed twice with a conflict or timing error.
-    The partial log becomes an incomplete trace (§4.5)."""
+    """A db step outside V failed twice with a conflict or timing error.
+    The memo stays incomplete (§4.5)."""
 
 
 class Nondeterminism(AodSignal):
-    """The workflow function did not call the trace's steps in the same
-    order with the same inputs during repair (§4.3)."""
+    """The workflow function did not call the memo's steps in the same
+    order with the same inputs during repair (§4.4)."""

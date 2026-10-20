@@ -1,11 +1,12 @@
 """aod_meta tables on the business database (design Appendix B). The binding's
 migrate() runs DDL.
 
-workflow_status  AoD's status of each AoD workflow: the owner_xid of the
+workflow_status  AoD's status of each AoD workflow: the execution ID of the
                  execution that owns it, budgets, and the outcome, which
                  commits in V together with the workflow's writes.
-step_outputs     every step call of every trace: input and result, for
-                 transactions and steps alike (§7).
+memo             the memo of each AoD workflow: input and result of every
+                 step call, db and compute steps alike, one row per
+                 step_id; a new value replaces the old one (§7).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ CREATE TABLE IF NOT EXISTS aod_meta.workflow_status (
   input_bytes bytea NOT NULL,
   code_version text NOT NULL,
   policy_version text NOT NULL,
-  owner_xid text NOT NULL,
+  execution_id text NOT NULL,
   status text NOT NULL CHECK
     (status IN ('PENDING','SUCCESS','ERROR','CANCELLED')),
   error_reason text,
@@ -45,12 +46,11 @@ CREATE TABLE IF NOT EXISTS aod_meta.workflow_status (
          AND output_bytes IS NOT NULL AND completed_at IS NOT NULL))
 );
 
-CREATE TABLE IF NOT EXISTS aod_meta.step_outputs (
+CREATE TABLE IF NOT EXISTS aod_meta.memo (
   tenant_id text NOT NULL,
   workflow_id text NOT NULL,
-  trace_no integer NOT NULL,
   step_id integer NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('transaction','step')),
+  kind text NOT NULL CHECK (kind IN ('db','compute')),
   function_name text NOT NULL,
   contract_version text,
   input_hash bytea NOT NULL,
@@ -58,11 +58,11 @@ CREATE TABLE IF NOT EXISTS aod_meta.step_outputs (
   output_codec text,
   output_bytes bytea,
   error_bytes bytea,
-  created_at timestamptz NOT NULL,
-  PRIMARY KEY (tenant_id, workflow_id, trace_no, step_id),
+  written_at timestamptz NOT NULL,
+  PRIMARY KEY (tenant_id, workflow_id, step_id),
   FOREIGN KEY (tenant_id, workflow_id)
     REFERENCES aod_meta.workflow_status,
-  CHECK (kind = 'transaction' OR contract_version IS NOT NULL)
+  CHECK (kind = 'db' OR contract_version IS NOT NULL)
 );
 
 """

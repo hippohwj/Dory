@@ -7,8 +7,8 @@ recorded outcome (design §2.4, §4, §8).
     attempt 2: prepare again ...                                (max_attempts)
 
 The controller works at the level of the workflow: it records the running
-execution's owner_xid, runs attempts until one commits or a budget runs
-out, and returns the committed output. What happens inside an attempt is
+execution's ID, runs attempts until one commits or a budget runs out, and
+returns the committed output. What happens inside an attempt is
 Attempt's.
 """
 
@@ -19,7 +19,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, Optional
+from typing import Any, Optional
 
 from ._attempt import Attempt, Committed, DeviationTracker
 from ._binding import DatabaseBinding
@@ -27,11 +27,8 @@ from ._codec import Canonicalizer
 from ._config import AodConfig
 from ._errors import AodError, Nondeterminism, Reason, ValidationConflict
 from ._status import BudgetKind, InitResult, WorkflowStatusStore
-from ._step_outputs import StepOutputStore
-from ._types import Outcome, WorkflowExecution, WorkflowSpec, WorkflowStatusString
-
-if TYPE_CHECKING:
-    from .._context import DBOSContext
+from ._memo_store import MemoStore
+from ._types import Outcome, WorkflowExecution, WorkflowSpec, WorkflowStatus
 
 # Failures that are recorded as ERROR here. The others are not ours to
 # record: the outcome is unknown, another execution owns the workflow, or the
@@ -54,13 +51,13 @@ class LifecycleController:
         *,
         config: AodConfig,
         binding: DatabaseBinding,
-        outputs: StepOutputStore,
+        memo_store: MemoStore,
         status: WorkflowStatusStore,
         canon: Canonicalizer,
     ) -> None:
         self._config = config
         self._binding = binding
-        self._outputs = outputs
+        self._memo_store = memo_store
         self._status = status
         self._canon = canon
         self._lock = threading.Lock()
@@ -70,21 +67,21 @@ class LifecycleController:
         self,
         spec: WorkflowSpec,
         workflow_id: str,
+        execution_id: str,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
-        dbos_ctx: DBOSContext,
     ) -> Any:
-        """Run one execution of the workflow (§2.5). DBOS calls it each time
-        it runs the workflow: first, on a retry, and after a crash."""
-        owner_xid = dbos_ctx.owner_xid
-        assert owner_xid is not None, "DBOS sets owner_xid before a workflow runs"
+        """Run one execution of the workflow (§2.5): take the workflow for
+        execution_id, or return its recorded outcome if it has finished; then
+        run attempts. AodRuntime.run calls it for every execution: the first
+        call, a retry, a recovery after a crash."""
         input_bytes = self._canon.input_bytes(args, kwargs)
         with self._exclusive(workflow_id):
-            init = self._status.init_workflow(workflow_id, spec.name, input_bytes, owner_xid)
-            if init.status is not WorkflowStatusString.PENDING:
+            init = self._status.init_workflow(workflow_id, spec.name, input_bytes, execution_id)
+            if init.status is not WorkflowStatus.PENDING:
                 return self._deliver_recorded(workflow_id, init)
             assert init.execution is not None
-            return self._run_attempts(spec, init.execution, args, kwargs, dbos_ctx)
+            return self._run_attempts(spec, init.execution, args, kwargs)
 
     def _run_attempts(
         self,
@@ -92,7 +89,6 @@ class LifecycleController:
         execution: WorkflowExecution,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
-        dbos_ctx: DBOSContext,
     ) -> Any:
         """Attempts until one commits (§4.1). Each attempt starts with
         prepare; when validate has failed max_validations times, the next
@@ -108,9 +104,8 @@ class LifecycleController:
                     spec=spec,
                     args=args,
                     kwargs=kwargs,
-                    dbos_ctx=dbos_ctx,
                     binding=self._binding,
-                    outputs=self._outputs,
+                    memo_store=self._memo_store,
                     status=self._status,
                     canon=self._canon,
                     config=self._config,
@@ -139,19 +134,19 @@ class LifecycleController:
         failed max_validations times."""
         limit = self._config.max_validations
         with attempt.entered():
-            trace = attempt.prepare()
+            memo = attempt.prepare()
             for n in range(1, limit + 1):
                 try:
-                    result = attempt.validate(trace)
+                    result = attempt.validate(memo)
                 except ValidationConflict:
-                    # 40001/40P01/timing in V: back off, validate the same trace again.
+                    # 40001/40P01/timing in V: back off, validate the same memo again.
                     time.sleep(self._config.conflict_backoff_seconds * n)
                     continue
                 if result.committed is not None:
                     return result.committed
                 assert result.deviation is not None
                 if n < limit:
-                    trace = attempt.repair(trace, result.deviation)
+                    attempt.repair(memo, result.deviation)  # overwrites memo from the deviation on
             return None
 
     def _deliver(self, workflow_id: str, outcome: Outcome) -> Any:
@@ -165,7 +160,7 @@ class LifecycleController:
         outcome without running anything (§1.2, §6.1)."""
         if init.outcome is not None:
             return self._deliver(workflow_id, init.outcome)
-        if init.status is WorkflowStatusString.CANCELLED:
+        if init.status is WorkflowStatus.CANCELLED:
             raise AodError(Reason.CANCELLED, workflow_id=workflow_id)
         raise AodError(init.error_reason or Reason.WORKFLOW_ERROR, workflow_id=workflow_id)
 

@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import sessionmaker as SyncSessionmaker
 
+from dbos import _aod_adapter as aod_adapter
 from dbos._context import DBOSContextEnsure, current_owner_xid, get_local_dbos_context
 from dbos._datasource_migration import migrate_datasource_database
 from dbos._error import DBOSException, DBOSWorkflowConflictIDError
@@ -861,11 +862,14 @@ class SQLAlchemyDatasource(ABC):
             )
 
         ctx = get_local_dbos_context()
-        if ctx is not None and ctx.aod is not None:
-            # In an AoD attempt AoD runs the transaction, in a savepoint of V or
-            # of a rolled-back transaction outside V, with ds.sql_session() bound
-            # to it: no database transaction of its own, no checkpoint (AoD design §6.1).
-            return cast(R, ctx.aod.run_tx_step(self.engine, name, func, args, kwargs))
+        if ctx is not None and aod_adapter.in_attempt():
+            # In an AoD attempt AoD runs the transaction as a db step, in a
+            # savepoint of V or of a rolled-back transaction outside V, with
+            # ds.sql_session() bound to it: no database transaction of its own,
+            # no checkpoint (AoD design §6.1).
+            return cast(
+                R, aod_adapter.run_tx_step(ctx, self.engine, name, func, args, kwargs)
+            )
         in_wf = ctx is not None and ctx.is_workflow()
         if ctx is not None and in_wf and self not in ctx.used_datasources:
             # Recorded even on replay, so completion also clears an earlier execution's rows.

@@ -1,24 +1,17 @@
-"""AoD inside DBOS: speculative agent transactions on PostgreSQL.
+"""AoD: speculative agent transactions on PostgreSQL.
 
-An application writes ordinary DBOS code and marks two things:
+An AoD workflow is a function whose step calls, db steps (SQL on the
+business database) and compute steps (usually model calls), commit once, in
+one SERIALIZABLE transaction, or not at all. A host framework runs it
+through the AoD Runtime interface (_runtime.py), which takes only plain
+values and AoD's own types. In this package the host is DBOS
+(dbos/_aod_adapter.py): an application marks @DBOS.workflow(aod=True) and
+@DBOS.step(aod={"version": v}), and @ds.transaction() functions are its db
+steps.
 
-    DBOS(config={"name": "refund-agent", "system_database_url": SYS_DB,
-                 "aod": {"database_url": DSN, "tenant_id": "shop"}})
-    ds = SQLAlchemyDatasource.create(DSN)
-
-    @ds.transaction()                         # unchanged: a transaction
-    def read_order(order_id): ... ds.sql_session() ...
-
-    @DBOS.step(aod={"version": "review-v1"})  # a step, usually one model call
-    def review_refund(order): ...
-
-    @DBOS.workflow(aod=True)                             # one AoD transaction
-    def refund_agent(customer_id, order_id): ...
-
-Everything the workflow writes commits once, in one SERIALIZABLE
-transaction, or not at all. From this module (`from dbos import aod`):
-stable_id, migrate, register_projection, and the errors an AoD workflow
-raises.
+From this module (`from dbos import aod`): stable_id, migrate,
+register_projection, the option and settings types, and the errors an AoD
+workflow raises.
 """
 
 from __future__ import annotations

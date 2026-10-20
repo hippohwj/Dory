@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     from opentelemetry.context import Context as OtelContext
     from opentelemetry.trace import Span
 
-    from dbos._aod._attempt import Attempt
     from dbos._datasource import AsyncSQLAlchemyDatasource, SQLAlchemyDatasource
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,6 +33,7 @@ from sqlalchemy.orm import Session
 
 from dbos._utils import GlobalParams, generate_uuid
 
+from . import _aod_adapter as aod_adapter
 from ._error import DBOSException
 from ._logger import dbos_logger
 from ._tracer import dbos_tracer
@@ -117,9 +117,6 @@ class DBOSContext:
         self.parent_workflow_id: str = ""
         self.parent_workflow_fid: int = -1
         self.workflow_id: str = ""
-        # The AoD attempt running in this workflow, if any: run_tx_step and
-        # the @DBOS.step wrapper send the workflow's calls to it.
-        self.aod: Optional[Attempt] = None
         self._function_id: int = -1
         # Token this execution wrote to the row's owner_xid; checkpoints land only while it still matches.
         self.owner_xid: Optional[str] = None
@@ -182,8 +179,8 @@ class DBOSContext:
         # set_event, ...) takes a function id first. An AoD workflow takes
         # none, so taking one during an AoD attempt is refused here, before
         # the operation has any effect (AoD Appendix A.4).
-        if self.aod is not None:
-            self.aod.refuse_dbos_operation()
+        if aod_adapter.in_attempt():
+            aod_adapter.refuse_operation()
         self._function_id = value
 
     def create_child(self, *, is_for_workflow: bool) -> DBOSContext:

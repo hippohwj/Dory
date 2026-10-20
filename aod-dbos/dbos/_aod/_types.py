@@ -1,25 +1,41 @@
-"""Value types shared by the runtime components (design §2.4, §3).
+"""AoD's own value types (design §2.4, §3). The AoD runtime uses only these,
+plain Python values and SQLAlchemy; no type of the host framework (DBOS)
+reaches it. The host converts its own data at its call sites (§6).
 
-AoD uses DBOS's words: a workflow calls steps; an @ds.transaction()
-function is a transaction (the kind of step that accesses the database),
-an @DBOS.step() function a step. A workflow execution has a workflow ID
-and, while it runs, an owner_xid token (DBOSContext.owner_xid).
+    workflow      one AoD workflow: a function whose step calls commit once,
+                  together, or not at all; identified by its workflow ID
+    execution     one run of a workflow by the host: the first call, a retry,
+                  a recovery after a crash; identified by its execution ID
+    attempt       within one execution: prepare, then validate and repair
+                  in turn; numbered from 1
+    step          one call the workflow function makes to a step function:
+                  a db step (SQL on the business database) or a compute step
+                  (no database access, usually one model call)
 """
 
 from __future__ import annotations
 
 import enum
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal, Optional, TypedDict
+from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, TypedDict
 
-from .._sys_db import WorkflowStatusString
 from ._errors import CanonicalError
 
-__all__ = ["WorkflowStatusString"]
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+
+class WorkflowStatus(str, enum.Enum):
+    """Status of an AoD workflow in aod_meta.workflow_status (§8.1)."""
+
+    PENDING = "PENDING"
+    SUCCESS = "SUCCESS"
+    ERROR = "ERROR"
+    CANCELLED = "CANCELLED"
 
 
 class AodWorkflowOptions(TypedDict, total=False):
-    """@DBOS.workflow(aod=...). aod=True is the same as aod={}.
+    """Options of an AoD workflow.
 
     business_errors: exception types that, raised by the workflow function
     and not handled, are committed as the workflow's ERROR outcome in V,
@@ -29,31 +45,24 @@ class AodWorkflowOptions(TypedDict, total=False):
 
 
 class AodStepOptions(TypedDict):
-    """@DBOS.step(aod={"version": v}): a step an AoD workflow may call,
-    usually one model call. v is the step's contract version: change it
-    when the prompt, model or logic changes (§7.1)."""
+    """Options of a compute step. version is the step's contract version:
+    change it when the prompt, model or logic changes (§7.1)."""
 
     version: str
 
 
 class StepKind(str, enum.Enum):
-    """The two kinds of DBOS step an AoD workflow calls."""
+    """The two kinds of step an AoD workflow calls."""
 
-    TRANSACTION = "transaction"  # an @ds.transaction() function
-    STEP = "step"  # an @DBOS.step(aod=...) function, usually one model call
-
-
-class IsolationLevel(str, enum.Enum):
-    SERIALIZABLE = "SERIALIZABLE"  # V
-    REPEATABLE_READ = "REPEATABLE READ"  # a transaction outside V (§4.5)
+    DB = "db"  # SQL on the business database; validate replays it in V
+    COMPUTE = "compute"  # no database access, usually one model call
 
 
 @dataclass(frozen=True, order=True)
 class StepKey:
     """Step identity that is stable across runs of the workflow function:
     the step ID (the call's position in one run, from 0) and the function
-    name (§3.3). DBOS's own function_id is not used: an AoD workflow takes
-    none, and it would keep growing as the function runs again."""
+    name (§3.3)."""
 
     step_id: int
     function_name: str
@@ -64,7 +73,7 @@ class StepKey:
 
 @dataclass(frozen=True)
 class RetryPolicy:
-    """Retries of a step: the retry options of its @DBOS.step."""
+    """Retries of a compute step."""
 
     retries_allowed: bool = False
     interval_seconds: float = 1.0
@@ -73,11 +82,18 @@ class RetryPolicy:
     should_retry: Optional[Callable[[BaseException], bool]] = None
 
 
+# Runs a db step's function with these arguments, its database access going
+# through `session`. The host provides it: it knows how its step functions
+# get their session (DBOS: ds.sql_session()).
+DbStepInvoker = Callable[["Session", tuple[Any, ...], dict[str, Any]], Any]
+
+
 @dataclass(frozen=True, eq=False)
 class Invocation:
     """The callable and arguments of one step call, kept in process memory.
-    validate and the executions outside V re-execute transactions from it
-    (§4.2, §4.5). `retry` is the retry policy of a step."""
+    validate and the executions outside V re-execute db steps from it
+    (§4.2, §4.5). For a db step fn is its DbStepInvoker; `retry` is the
+    retry policy of a compute step."""
 
     fn: Callable[..., Any]
     args: tuple[Any, ...]
@@ -94,7 +110,7 @@ class StepCall:
     key: StepKey
     kind: StepKind
     function_name: str
-    version: Optional[str]  # the step's aod version; None for transactions
+    version: Optional[str]  # a compute step's contract version; None for db steps
     input_bytes: bytes  # canonical encoding of the projected input (§3.4, §7.2)
     invocation: Invocation = field(compare=False, repr=False)
 
@@ -123,7 +139,7 @@ class Outcome:
     business_error  it raised a business error; committed in V as ERROR,
                     with the workflow's writes undone
     error           it raised any other exception; once validate confirms
-                    the trace, the workflow is recorded as ERROR"""
+                    the memo, the workflow is recorded as ERROR"""
 
     kind: Literal["output", "business_error", "error"]
     payload: bytes  # canonical bytes
@@ -131,8 +147,13 @@ class Outcome:
 
 @dataclass(frozen=True)
 class WorkflowSpec:
-    """An AoD workflow: its function plus the exception types it declares
-    as business errors (§3.1, §8.4)."""
+    """The workflow an execution runs, built by AodRuntime.run from its
+    arguments (§2.4):
+
+    name             the workflow's name, recorded with its ID; another
+                     name under the same ID is refused (INPUT_MISMATCH)
+    function         the workflow function, called once per run
+    business_errors  from AodWorkflowOptions (§8.4)"""
 
     name: str
     function: Callable[..., Any]
@@ -141,9 +162,10 @@ class WorkflowSpec:
 
 @dataclass(frozen=True)
 class WorkflowExecution:
-    """The workflow execution that owns a workflow ID: the owner_xid DBOS
-    gave it (§8.2)."""
+    """The execution that owns a workflow (§8.2). Each execution of a
+    workflow has a new execution ID, given by the host; the newest one owns
+    the workflow, and an older one can no longer write the memo or commit."""
 
     tenant_id: str
     workflow_id: str
-    owner_xid: str
+    execution_id: str

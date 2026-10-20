@@ -1,20 +1,18 @@
 """AoD's workflow status, kept on the business database (design §8.1, §8.2).
 
-DBOS keeps each workflow's status in its system database. AoD keeps a
-second status row for an AoD workflow in the business database,
+AoD keeps a status row for each AoD workflow in the business database,
 aod_meta.workflow_status, because the outcome must commit in the same
-transaction as the workflow's writes: V. A retry or a DBOS recovery of a
-workflow that already committed reads its output from here and runs
+transaction as the workflow's writes: V. A retry or a recovery of a
+workflow that already committed reads its outcome from here and runs
 nothing.
 
-The row also fences stale executions. Each execution of a workflow has the
-owner_xid DBOS gave it (DBOSContext.owner_xid); DBOS uses the same token to
-fence checkpoints in its system database. init_workflow writes the running
-execution's owner_xid into the row. Recording a step output and the commit
-in V both check that the row still holds that owner_xid, so an execution
-that DBOS has replaced, or a workflow that was cancelled, can no longer
-write or commit. Which execution runs is DBOS's decision; AoD only follows
-the current owner_xid.
+The row also fences stale executions. Each execution of a workflow has its
+own execution ID, given by the host. init_workflow writes the running
+execution's ID into the row. Writing the memo and the commit in V both
+check that the row still holds that ID, so an execution that a newer one
+has replaced, or a workflow that was cancelled, can no longer write or
+commit. Which execution runs is the host's decision; AoD only follows the
+newest execution ID.
 """
 
 from __future__ import annotations
@@ -27,7 +25,7 @@ from typing import TYPE_CHECKING, Callable, Optional, Protocol
 
 from ._config import AodConfig
 from ._errors import AodError, Reason
-from ._types import Outcome, WorkflowExecution, WorkflowStatusString
+from ._types import Outcome, WorkflowExecution, WorkflowStatus
 
 if TYPE_CHECKING:
     from ._binding import BusinessTx
@@ -35,7 +33,7 @@ if TYPE_CHECKING:
 
 class BudgetKind(enum.Enum):
     ATTEMPT = "attempt"  # one prepare and its validate/repair cycles
-    STEP_EXECUTION = "step_execution"  # one execution of a step (model call)
+    STEP_EXECUTION = "step_execution"  # one execution of a compute step (model call)
 
 
 @dataclass(frozen=True)
@@ -43,7 +41,7 @@ class InitResult:
     """Result of init_workflow. `execution` is set when the caller now owns a
     PENDING workflow; `outcome` holds a committed output or business error."""
 
-    status: WorkflowStatusString
+    status: WorkflowStatus
     execution: Optional[WorkflowExecution] = None
     outcome: Optional[Outcome] = None
     error_reason: Optional[Reason] = None
@@ -51,10 +49,10 @@ class InitResult:
 
 class WorkflowStatusStore(Protocol):
     def init_workflow(
-        self, workflow_id: str, name: str, input_bytes: bytes, owner_xid: str
+        self, workflow_id: str, name: str, input_bytes: bytes, execution_id: str
     ) -> InitResult:
         """Create the row, or take it over for this execution by writing its
-        owner_xid. A finished workflow returns its recorded status (§8.2)."""
+        execution ID. A finished workflow returns its recorded status (§8.2)."""
         ...
 
     def check_owner(self, execution: WorkflowExecution) -> None:
@@ -71,12 +69,12 @@ class WorkflowStatusStore(Protocol):
         self,
         tx: BusinessTx,
         execution: WorkflowExecution,
-        status: WorkflowStatusString,
+        status: WorkflowStatus,
         outcome: Outcome,
         error_reason: Optional[Reason],
     ) -> None:
         """Inside V, right before COMMIT: lock the row FOR UPDATE, check the
-        owner_xid and PENDING, then write the outcome (§8.3)."""
+        execution ID and PENDING, then write the outcome (§8.3)."""
         ...
 
     def record_error(
@@ -85,7 +83,7 @@ class WorkflowStatusStore(Protocol):
         """Record an ERROR outcome that was not committed in V."""
         ...
 
-    def cancel(self, workflow_id: str) -> WorkflowStatusString:
+    def cancel(self, workflow_id: str) -> WorkflowStatus:
         """Mark a PENDING workflow CANCELLED; any execution of it can no
         longer commit. A finished workflow is left as it is (§8.2)."""
         ...
@@ -96,8 +94,8 @@ class _StatusRow:
     name: str
     input_digest: bytes
     input_bytes: bytes
-    owner_xid: str
-    status: WorkflowStatusString
+    execution_id: str
+    status: WorkflowStatus
     deadline_at: float
     error_reason: Optional[Reason] = None
     attempts_used: int = 0
@@ -127,7 +125,7 @@ class InMemoryWorkflowStatusStore:
         self._rows: dict[str, _StatusRow] = {}
 
     def init_workflow(
-        self, workflow_id: str, name: str, input_bytes: bytes, owner_xid: str
+        self, workflow_id: str, name: str, input_bytes: bytes, execution_id: str
     ) -> InitResult:
         digest = self._digest(input_bytes)
         with self._lock:
@@ -137,21 +135,21 @@ class InMemoryWorkflowStatusStore:
                     name=name,
                     input_digest=digest,
                     input_bytes=input_bytes,
-                    owner_xid=owner_xid,
-                    status=WorkflowStatusString.PENDING,
+                    execution_id=execution_id,
+                    status=WorkflowStatus.PENDING,
                     deadline_at=self._clock() + self._config.deadline_seconds,
                 )
                 self._rows[workflow_id] = row
             elif row.input_digest != digest or row.name != name:
                 raise AodError(Reason.INPUT_MISMATCH, workflow_id=workflow_id)
-            elif row.status is not WorkflowStatusString.PENDING:
+            elif row.status is not WorkflowStatus.PENDING:
                 return InitResult(row.status, None, row.outcome, row.error_reason)
             else:
-                # A new execution of the workflow (DBOS recovery or a retry).
-                row.owner_xid = owner_xid
+                # A new execution of the workflow (a retry or a recovery).
+                row.execution_id = execution_id
             return InitResult(
-                WorkflowStatusString.PENDING,
-                WorkflowExecution(self._config.tenant_id, workflow_id, owner_xid),
+                WorkflowStatus.PENDING,
+                WorkflowExecution(self._config.tenant_id, workflow_id, execution_id),
             )
 
     def check_owner(self, execution: WorkflowExecution) -> None:
@@ -177,7 +175,7 @@ class InMemoryWorkflowStatusStore:
         self,
         tx: BusinessTx,
         execution: WorkflowExecution,
-        status: WorkflowStatusString,
+        status: WorkflowStatus,
         outcome: Outcome,
         error_reason: Optional[Reason],
     ) -> None:
@@ -198,16 +196,16 @@ class InMemoryWorkflowStatusStore:
     ) -> None:
         with self._lock:
             row = self._owned(execution)
-            row.status = WorkflowStatusString.ERROR
+            row.status = WorkflowStatus.ERROR
             row.error_reason = reason
 
-    def cancel(self, workflow_id: str) -> WorkflowStatusString:
+    def cancel(self, workflow_id: str) -> WorkflowStatus:
         with self._lock:
             row = self._rows.get(workflow_id)
             if row is None:
-                return WorkflowStatusString.CANCELLED
-            if row.status is WorkflowStatusString.PENDING:
-                row.status = WorkflowStatusString.CANCELLED
+                return WorkflowStatus.CANCELLED
+            if row.status is WorkflowStatus.PENDING:
+                row.status = WorkflowStatus.CANCELLED
             return row.status
 
     def _owned(self, execution: WorkflowExecution) -> _StatusRow:
@@ -215,8 +213,8 @@ class InMemoryWorkflowStatusStore:
         wid = execution.workflow_id
         if row is None:
             raise AodError(Reason.LOST_OWNERSHIP, workflow_id=wid)
-        if row.status is WorkflowStatusString.CANCELLED:
+        if row.status is WorkflowStatus.CANCELLED:
             raise AodError(Reason.CANCELLED, workflow_id=wid)
-        if row.status is not WorkflowStatusString.PENDING or row.owner_xid != execution.owner_xid:
+        if row.status is not WorkflowStatus.PENDING or row.execution_id != execution.execution_id:
             raise AodError(Reason.LOST_OWNERSHIP, workflow_id=wid)
         return row

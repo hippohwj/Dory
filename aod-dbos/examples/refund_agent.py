@@ -3,7 +3,8 @@
 Compared with a plain DBOS application, three things differ:
 DBOSConfig["aod"], @DBOS.workflow(aod=True) on the agent, and
 aod={"version": ...} on the model steps. Database access is DBOS's
-own @ds.transaction() with ds.sql_session(). The scripted model reproduces
+own @ds.transaction() with ds.sql_session(). In AoD's terms each
+@ds.transaction() call is a db step and each model step a compute step. The scripted model reproduces
 §5's answers: propose 40000, then review against the customer's cumulative
 refunds under a 50000 cap.
 
@@ -91,13 +92,13 @@ def adjust_refund(workflow_id: str, amount_cents: int) -> None:
 def refund_agent(customer_id: str, order_id: str) -> dict[str, Any]:
     wid = DBOS.workflow_id
     assert wid is not None
-    order = read_order(order_id)  # S1 transaction
-    proposal = propose_refund(order)  # S2 step
-    create_refund(wid, customer_id, proposal["amount_cents"])  # S3 transaction, write
-    total = read_refund_total(customer_id)  # S4 transaction
-    decision = review_refund(proposal, total)  # S5 step
+    order = read_order(order_id)  # step 0, db step
+    proposal = propose_refund(order)  # step 1, compute step
+    create_refund(wid, customer_id, proposal["amount_cents"])  # step 2, db step, write
+    total = read_refund_total(customer_id)  # step 3, db step
+    decision = review_refund(proposal, total)  # step 4, compute step
     if decision["amount_cents"] != proposal["amount_cents"]:
-        adjust_refund(wid, decision["amount_cents"])  # S6 transaction, write
+        adjust_refund(wid, decision["amount_cents"])  # step 5, db step, write
     return decision
 
 

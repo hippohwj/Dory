@@ -38,6 +38,7 @@ from typing import (
 from dbos._outcome import DeferredResult, Immediate, NoResult, Outcome, Pending
 from dbos._utils import GlobalParams
 
+from . import _aod_adapter as aod_adapter
 from ._aod._types import AodStepOptions, AodWorkflowOptions, RetryPolicy
 from ._context import (
     OTEL_CARRIER_ATTRIBUTE,
@@ -846,8 +847,8 @@ def _workflow_body(
 
         def run_aod() -> Any:
             ctx = assert_current_dbos_context()
-            return dbos._aod.run(
-                ctx, get_dbos_func_name(func), func, options, args, kwargs
+            return aod_adapter.run_workflow(
+                dbos._aod, ctx, get_dbos_func_name(func), func, options, args, kwargs
             )
 
         return run_aod
@@ -2438,11 +2439,11 @@ def run_step(
     # If the step is called from a workflow, run it as a step.
     # Otherwise, run it as a normal function.
     ctx = get_local_dbos_context()
-    if ctx and ctx.aod is not None:
+    if aod_adapter.in_attempt():
         # In an AoD attempt the AoD runtime runs the step, not DBOS (AoD design §6.1).
         return cast(
             R,
-            ctx.aod.run_step(
+            aod_adapter.run_step(
                 options["name"] or func.__qualname__,
                 options.get("aod"),
                 func,
@@ -2598,11 +2599,11 @@ def decorate_step(
             # If the step is called from a workflow, run it as a step.
             # Otherwise, run it as a normal function.
             ctx = get_local_dbos_context()
-            if ctx and ctx.aod is not None:
+            if aod_adapter.in_attempt():
                 # In an AoD attempt the AoD runtime runs the step, not DBOS
                 # (AoD design §6.1). Checked before snapshot_step_ctx, which
                 # would take a function id.
-                return ctx.aod.run_step(step_name, aod, func, args, kwargs, retry)
+                return aod_adapter.run_step(step_name, aod, func, args, kwargs, retry)
             if ctx and ctx.is_workflow():
                 if dbosreg.dbos is None:
                     raise DBOSException(

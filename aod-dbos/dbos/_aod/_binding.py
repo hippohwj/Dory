@@ -1,13 +1,14 @@
 """Database binding: the only component that opens and ends business
-transactions (design §2.4, §4.6, §8.3), and the controlled session that
-ds.sql_session() returns inside an AoD workflow (Appendix A.3).
+transactions (design §2.4, §4.6, §8.3), and the controlled session a db
+step's function gets inside an AoD workflow (Appendix A.3).
 
-It works on its own SQLAlchemy engine for the business database
-(DBOSConfig["aod"]["database_url"]). V is one SERIALIZABLE transaction.
-In prepare and repair each transaction runs outside V, in a REPEATABLE READ
-transaction of its own that first re-executes this run's earlier
-transactions and is always rolled back (§4.5). Every transaction the
-workflow function calls runs in a savepoint of one of them.
+It works on its own SQLAlchemy engine for the business database (the
+database_url setting). Every business transaction it opens is
+SERIALIZABLE. V is one of them. In prepare and repair each db step runs
+outside V, in a business transaction of its own that first re-executes this
+run's earlier db steps (§4.5). The two differ only in how they end: V
+commits, a transaction outside V is always rolled back. Every db step runs
+in a savepoint of one of them.
 """
 
 from __future__ import annotations
@@ -33,16 +34,15 @@ from ._errors import (
 from ._status import WorkflowStatusStore
 from ._schema import DDL
 from ._types import (
-    IsolationLevel,
     Outcome,
     WorkflowExecution,
-    WorkflowStatusString,
+    WorkflowStatus,
     StepCall,
     StepResult,
 )
 
-# Runs the transaction's function with its controlled session bound (see
-# Attempt.execute_transaction).
+# Runs the db step's function with its controlled session (see
+# Attempt.execute_db_step).
 StepRunner = Callable[[Session], Any]
 
 _CONFLICT = frozenset({"40001", "40P01"})
@@ -64,7 +64,6 @@ class BusinessTx:
     """One physical business transaction: V, or one transaction outside V."""
 
     label: str  # "V" or "outside-V"
-    level: IsolationLevel
     connection: Connection
     transaction: Transaction
     savepoints: dict[str, NestedTransaction] = field(default_factory=dict)
@@ -73,7 +72,7 @@ class BusinessTx:
 
 
 class ControlledSession(Session):
-    """What ds.sql_session() returns inside a transaction of an AoD workflow.
+    """The session a db step's function gets inside an AoD workflow.
 
     Bound to V or a transaction outside V with join_transaction_mode=
     "create_savepoint", so the session's own transaction is the step's
@@ -114,9 +113,10 @@ class ControlledSession(Session):
 
 
 class DatabaseBinding:
-    """FAKE on SQLite: one isolation level (V uses BEGIN IMMEDIATE for writer
-    exclusion), no SET LOCAL, no deferred-constraint check, and "database is
-    locked" stands in for 55P03.
+    """FAKE on SQLite: no isolation levels (SQLite transactions are
+    serializable anyway; V uses BEGIN IMMEDIATE for writer exclusion), no
+    SET LOCAL, no deferred-constraint check, and "database is locked" stands
+    in for 55P03.
     """
 
     def __init__(
@@ -132,9 +132,9 @@ class DatabaseBinding:
         self._config = config
         self._sqlite = self.engine.dialect.name == "sqlite"
 
-    def same_database(self, engine: Engine) -> bool:
-        """Whether a DBOS datasource's engine is on the business database."""
-        a, b = self.engine.url, engine.url
+    def same_database(self, database_url: str) -> bool:
+        """Whether database_url names the business database."""
+        a, b = self.engine.url, sa.engine.make_url(database_url)
         return (a.get_backend_name(), a.host, a.port, a.database) == (
             b.get_backend_name(),
             b.host,
@@ -142,18 +142,19 @@ class DatabaseBinding:
             b.database,
         )
 
-    def begin(self, level: IsolationLevel, *, label: str) -> BusinessTx:
+    def begin(self, *, outside_v: bool = False) -> BusinessTx:
+        """Open a SERIALIZABLE business transaction: V, or one outside V.
+        A transaction outside V also gets short lock and statement timeouts,
+        since it holds real locks while it runs (§4.5)."""
         conn = self.engine.connect()
         try:
             if self._sqlite:
                 trans = conn.begin()
-                conn.exec_driver_sql(
-                    "BEGIN IMMEDIATE" if level is IsolationLevel.SERIALIZABLE else "BEGIN"
-                )
+                conn.exec_driver_sql("BEGIN" if outside_v else "BEGIN IMMEDIATE")
             else:
-                conn.execution_options(isolation_level=level.value)
+                conn.execution_options(isolation_level="SERIALIZABLE")
                 trans = conn.begin()
-                if level is IsolationLevel.REPEATABLE_READ:
+                if outside_v:
                     conn.exec_driver_sql(
                         f"SET LOCAL lock_timeout = {int(self._config.outside_v_lock_timeout_ms)}"
                     )
@@ -164,7 +165,7 @@ class DatabaseBinding:
         except Exception:
             conn.close()
             raise
-        return BusinessTx(label, level, conn, trans)
+        return BusinessTx("outside-V" if outside_v else "V", conn, trans)
 
     def run_outside_v(
         self,
@@ -172,12 +173,12 @@ class DatabaseBinding:
         call: StepCall,
         runner_for: Callable[[StepCall], StepRunner],
     ) -> StepResult:
-        """Run a transaction of prepare or repair outside V (§4.5): in a new
-        transaction, re-execute this run's earlier transactions in order so
-        that their writes are visible, run the call, then roll everything
-        back. The re-executed results are not used; validate checks the
-        trace. Conflict and timing errors raise RetryableDbError."""
-        tx = self.begin(IsolationLevel.REPEATABLE_READ, label="outside-V")
+        """Run a db step of prepare or repair outside V (§4.5): in a new
+        SERIALIZABLE transaction, re-execute this run's earlier db steps in
+        order so that their writes are visible, run the call, then roll
+        everything back. The re-executed results are not used; validate
+        checks the memo. Conflict and timing errors raise RetryableDbError."""
+        tx = self.begin(outside_v=True)
         try:
             for earlier in prior:
                 self.run_in_savepoint(tx, earlier, runner_for(earlier))
@@ -188,7 +189,7 @@ class DatabaseBinding:
     def run_in_savepoint(
         self, tx: BusinessTx, call: StepCall, runner: StepRunner
     ) -> StepResult:
-        """Run one transaction in its own savepoint. Its errors roll back the
+        """Run one db step in its own savepoint. Its errors roll back the
         savepoint and come back as error results; conflict and timing errors
         raise RetryableDbError (§4.6)."""
         session = ControlledSession(
@@ -232,7 +233,7 @@ class DatabaseBinding:
             tx.connection.close()
 
     def rollback_confirmed(self, tx: BusinessTx) -> None:
-        """Roll V back before repair may execute a step; raise
+        """Roll V back before repair may execute a compute step; raise
         UNKNOWN_OUTCOME when the rollback cannot be confirmed (§4.4, §8.5)."""
         if not tx.active:
             return
@@ -251,12 +252,12 @@ class DatabaseBinding:
         self,
         tx: BusinessTx,
         execution: WorkflowExecution,
-        status: WorkflowStatusString,
+        status: WorkflowStatus,
         outcome: Outcome,
         error_reason: Optional[Reason] = None,
     ) -> None:
-        """Check the owner_xid, write the workflow's outcome and COMMIT, all
-        in V (§8.3)."""
+        """Check the execution ID, write the workflow's outcome and COMMIT,
+        all in V (§8.3)."""
         try:
             self._status.update_outcome_in(tx, execution, status, outcome, error_reason)
             for sp in reversed(list(tx.savepoints.values())):
@@ -296,7 +297,7 @@ def migrate_engine(engine: Engine) -> None:
     """Create the aod_meta tables. FAKE: no versioned upgrades, grants or
     retention jobs yet (Appendix B)."""
     if engine.dialect.name == "sqlite":
-        return  # FAKE: the in-memory status and step output stores need no tables
+        return  # FAKE: the in-memory status and memo stores need no tables
     with engine.begin() as conn:
         conn.exec_driver_sql(DDL)
 

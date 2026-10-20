@@ -1,4 +1,5 @@
-"""AoD configuration: the "aod" entry of DBOSConfig (design §2.2)."""
+"""AoD configuration (design §2.2). The host passes AodSettings to
+AodRuntime; DBOS takes them from the "aod" entry of DBOSConfig."""
 
 from __future__ import annotations
 
@@ -7,8 +8,8 @@ from typing import TypedDict
 
 
 class AodSettings(TypedDict, total=False):
-    """DBOSConfig["aod"]. database_url and tenant_id are required; the
-    other keys default to the AodConfig fields of the same names."""
+    """database_url and tenant_id are required; the other keys default to
+    the AodConfig fields of the same names."""
 
     database_url: str
     tenant_id: str
@@ -29,7 +30,7 @@ class AodSettings(TypedDict, total=False):
 @dataclass(frozen=True)
 class AodConfig:
     # The business database. V, the transactions outside V and the aod_meta
-    # tables are all on it; AoD workflows use only datasources on it (Appendix A.4).
+    # tables are all on it; db steps use only it (Appendix A.4).
     database_url: str
     tenant_id: str
     # Budgets (§4.9, §8.2), persisted in aod_meta.workflow_status.

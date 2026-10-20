@@ -21,13 +21,22 @@ An AoD application is an ordinary DBOS application with three changes:
 
 Database access stays the same: `@ds.transaction()` functions with SQL run through `ds.sql_session()`. Inside an AoD workflow such a transaction runs in a savepoint of AoD's single SERIALIZABLE transaction, not in a database transaction of its own. Everything the workflow writes commits once, after validation, or not at all.
 
-AoD uses DBOS's terms. A workflow calls steps; an `@ds.transaction()` function is a transaction, the kind of step that accesses the database, and an `@DBOS.step()` function is a step. Each call is one step of the workflow. AoD records every call's input and output in `aod_meta.step_outputs` instead of a DBOS checkpoint,. The record is the run's history; nothing is looked up from it.
+AoD has its own terms, and DBOS's map onto them:
+
+| AoD | DBOS |
+| --- | --- |
+| AoD workflow, workflow ID | `@DBOS.workflow(aod=True)` workflow, its workflow ID |
+| execution ID: one per execution of the workflow | the execution's `owner_xid` |
+| db step: SQL on the business database | an `@ds.transaction()` call |
+| compute step: no database access, usually one model call | an `@DBOS.step(aod={"version": v})` call |
+
+Instead of DBOS checkpoints, AoD keeps a memo: every step call's input and output by step_id, in memory and in `aod_meta.memo`. A new value replaces the old one, and nothing is looked up by input.
 
 ## How an AoD workflow runs
 
-1. **prepare** runs the workflow function outside V. Each transaction runs in a new database transaction that first re-executes the run's earlier transactions, so it sees the run's own writes, and is then rolled back; steps execute with no database transaction open. The calls form a trace.
-2. **validate** opens V, a short SERIALIZABLE transaction, replays the trace's transactions and compares each result with the recorded one. If all match, it commits V with the workflow's outcome.
-3. Otherwise V is rolled back and **repair** runs the function again outside V: the calls before the first difference are taken from the trace, and every call from there on executes again. Then validate runs again.
+1. **prepare** runs the workflow function outside V and writes every call into an empty memo. Each db step runs in a new SERIALIZABLE database transaction that first re-executes the run's earlier db steps, so it sees the run's own writes, and is then rolled back; compute steps execute with no database transaction open.
+2. **validate** opens V, a short SERIALIZABLE transaction, and checks the memo: each db step is replayed with its recorded input and hits when it gives the recorded result. If every entry hits, it commits V with the workflow's outcome.
+3. Otherwise V is rolled back and **repair** runs the function again outside V: it keeps the memo entries before the first miss and overwrites the memo from there on, executing every call again. Then validate runs again.
 
 After `max_validations` failed validations the attempt ends and a new one starts with prepare, up to `max_attempts`.
 
@@ -35,12 +44,13 @@ After `max_validations` failed validations the attempt ends and a new one starts
 
 | File | Change |
 | --- | --- |
-| `dbos/_aod/` (new) | The AoD runtime: lifecycle controller, attempt (prepare, validate, repair), step log, step outputs, workflow status, canonical encoding, database binding |
-| `_core.py` | The function of an AoD workflow goes to the AoD runtime. Inside an AoD attempt, `@DBOS.step` and `DBOS.run_step` go to the attempt |
-| `_datasource.py` | Inside an AoD attempt, `run_tx_step` goes to the attempt |
-| `_context.py` | `DBOSContext.aod` holds the running attempt. Taking a function id during an attempt is refused, which stops every other DBOS operation (child workflows, send, sleep, ...) before it has any effect |
+| `dbos/_aod/` (new) | The AoD runtime: lifecycle controller, attempt (prepare, validate, repair), memo and memo store, workflow status, canonical encoding, database binding. It imports nothing from DBOS; its interface (`_runtime.py`) takes only plain values and AoD's own types |
+| `_aod_adapter.py` (new) | The only place where DBOS's data meets AoD: it turns the DBOS context, datasource and step options into the arguments of the AoD interface |
+| `_core.py` | The function of an AoD workflow goes to the AoD runtime. Inside an AoD attempt, `@DBOS.step` and `DBOS.run_step` go to AoD as compute steps |
+| `_datasource.py` | Inside an AoD attempt, `run_tx_step` goes to AoD as a db step |
+| `_context.py` | Taking a function id during an AoD attempt is refused, which stops every other DBOS operation (child workflows, send, sleep, ...) before it has any effect |
 | `_dbos.py`, `_dbos_config.py`, `_registrations.py` | The `aod` options on `DBOS.workflow` and `DBOS.step`, the `aod` config entry, the runtime started at launch, and cancellation that also marks the AoD workflow CANCELLED |
 
-AoD keeps its own status row per workflow in `aod_meta.workflow_status` on the business database, because the outcome must commit in V together with the workflow's writes. The row holds the `owner_xid` DBOS gave the running execution; V checks it before committing, so an execution DBOS has replaced cannot commit.
+AoD keeps its own status row per workflow in `aod_meta.workflow_status` on the business database, because the outcome must commit in V together with the workflow's writes. The row holds the running execution's ID (DBOS passes its `owner_xid`); V checks it before committing, so an execution that a newer one has replaced cannot commit.
 
-The workflow status and step output stores are still in-memory fakes; the `aod_meta` tables are defined but not used yet.
+The workflow status and memo stores are still in-memory fakes; the `aod_meta` tables are defined but not used yet.
