@@ -88,6 +88,15 @@ class WorkflowStatusManager(Protocol):
         """Record an ERROR outcome that was not committed in V."""
         ...
 
+    def resolve_commit(self, execution: WorkflowExecution) -> Optional[Outcome]:
+        """RESOLVING, after the acknowledgement of V's COMMIT was lost (§8.5):
+        wait until no transaction holds the workflow's row, so the lost V has
+        ended, then read it. Return the committed outcome, or None when V did
+        not commit and the execution still owns the PENDING workflow. Raise
+        LOST_OWNERSHIP or CANCELLED when that has changed, and UNKNOWN_OUTCOME
+        when the row cannot be read in time."""
+        ...
+
     def cancel(self, workflow_id: str) -> WorkflowStatus:
         """Mark a PENDING workflow CANCELLED; any execution of it can no
         longer commit. A finished workflow is left as it is (§8.2)."""
@@ -201,6 +210,14 @@ class InMemoryWorkflowStatusManager:
             row = self._owned(execution)
             row.status = WorkflowStatus.ERROR
             row.error_reason = reason
+
+    def resolve_commit(self, execution: WorkflowExecution) -> Optional[Outcome]:
+        # The row is only updated after COMMIT returns, so it cannot tell.
+        raise DoryError(
+            Reason.UNKNOWN_OUTCOME,
+            "commit acknowledgement lost",
+            workflow_id=execution.workflow_id,
+        )
 
     def cancel(self, workflow_id: str) -> WorkflowStatus:
         with self._lock:
@@ -374,6 +391,43 @@ class PostgresWorkflowStatusManager:
                 ),
                 {**self._key(execution.workflow_id), "reason": reason.value},
             )
+
+    def resolve_commit(self, execution: WorkflowExecution) -> Optional[Outcome]:
+        wid = execution.workflow_id
+        deadline = time.monotonic() + self._config.resolve_timeout_seconds
+        delay = 0.05
+        while True:
+            try:
+                with self.metadata_tx() as conn:
+                    # The lost V locked the row FOR UPDATE before its COMMIT; while it
+                    # is still open on the server, this waits for it to end.
+                    left_ms = max(int((deadline - time.monotonic()) * 1000), 1)
+                    conn.exec_driver_sql(f"SET LOCAL lock_timeout = {left_ms}")
+                    row = self._lock_row(conn, self._key(wid))
+                    if row is None:
+                        raise DoryError(Reason.LOST_OWNERSHIP, workflow_id=wid)
+                    outcome = self._outcome(row)
+                    if outcome is not None:
+                        return outcome  # committed in V
+                    if row.status == WorkflowStatus.CANCELLED.value:
+                        raise DoryError(Reason.CANCELLED, workflow_id=wid)
+                    if (
+                        row.status != WorkflowStatus.PENDING.value
+                        or row.execution_id != execution.execution_id
+                    ):
+                        raise DoryError(Reason.LOST_OWNERSHIP, workflow_id=wid)
+                    return None  # V ended without committing
+            except sa.exc.DBAPIError as exc:
+                # 55P03: the lost V still holds the row. Otherwise the database may
+                # still be unreachable. Either way, try again until the deadline.
+                if time.monotonic() >= deadline:
+                    raise DoryError(
+                        Reason.UNKNOWN_OUTCOME,
+                        "commit acknowledgement lost and not resolved in time",
+                        workflow_id=wid,
+                    ) from exc
+                time.sleep(min(delay, max(deadline - time.monotonic(), 0.0)))
+                delay = min(delay * 2, 1.0)
 
     def cancel(self, workflow_id: str) -> WorkflowStatus:
         key = self._key(workflow_id)

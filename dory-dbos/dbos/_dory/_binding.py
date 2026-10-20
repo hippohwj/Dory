@@ -26,6 +26,7 @@ from ._config import DoryConfig
 from ._errors import (
     DoryError,
     CanonicalError,
+    CommitOutcomeUnknown,
     Reason,
     RetryableDbError,
     DorySignal,
@@ -227,7 +228,8 @@ class DatabaseBinding:
             return
         tx.active = False
         try:
-            tx.transaction.rollback()
+            if tx.transaction.is_active:  # not after a COMMIT whose answer was lost
+                tx.transaction.rollback()
         except Exception:
             tx.connection.invalidate()
         finally:
@@ -274,8 +276,8 @@ class DatabaseBinding:
             if sqlstate is not None and is_conflict_sqlstate(sqlstate):
                 raise ValidationConflict(sqlstate) from exc
             if isinstance(exc, sa.exc.DBAPIError) and exc.connection_invalidated:
-                # FAKE: RESOLVING (§8.5) is not implemented; the outcome stays unknown.
-                raise DoryError(Reason.UNKNOWN_OUTCOME, "commit acknowledgement lost") from exc
+                # Only the acknowledgement may have been lost: resolve it (§8.5).
+                raise CommitOutcomeUnknown(str(exc)) from exc
             raise DoryError(Reason.COMMIT_FAILED, str(exc), sqlstate=sqlstate) from exc
         tx.active = False
         tx.connection.close()

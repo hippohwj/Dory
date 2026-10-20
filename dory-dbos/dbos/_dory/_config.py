@@ -19,6 +19,7 @@ class DorySettings(TypedDict, total=False):
     deadline_seconds: float
     max_step_deviations: int
     conflict_backoff_seconds: float
+    resolve_timeout_seconds: float
     outside_v_lock_timeout_ms: int
     outside_v_statement_timeout_ms: int
     max_input_bytes: int
@@ -44,6 +45,9 @@ class DoryConfig:
     # the workflow with NONDETERMINISTIC_STEP (§8.6).
     max_step_deviations: int = 3
     conflict_backoff_seconds: float = 0.05
+    # RESOLVING (§8.5): how long to wait for a V whose COMMIT acknowledgement
+    # was lost to end before giving up with UNKNOWN_OUTCOME.
+    resolve_timeout_seconds: float = 30.0
     # A transaction outside V holds real locks while it runs; keep it short (§4.5).
     outside_v_lock_timeout_ms: int = 2_000
     outside_v_statement_timeout_ms: int = 10_000

@@ -60,6 +60,7 @@ from ._errors import (
     DoryError,
     DorySignal,
     CanonicalError,
+    CommitOutcomeUnknown,
     EarlyEnd,
     Nondeterminism,
     Reason,
@@ -441,17 +442,31 @@ class Attempt:
 
     def commit(self, outcome: Outcome) -> Committed:
         """Commit V with the workflow's outcome (§8.3). A business error first
-        undoes the workflow's writes and is committed as ERROR (§8.4)."""
+        undoes the workflow's writes and is committed as ERROR (§8.4).
+
+        When the acknowledgement of COMMIT is lost, RESOLVING (§8.5) finds out
+        what happened before anything else runs: the recorded outcome if V
+        committed, or a ValidationConflict, so that validate runs again on the
+        same memo, if it did not."""
         assert self.v is not None
         tx, self.v = self.v, None
         self.event(VALIDATE, "commit")
-        if outcome.kind == "business_error":
-            self.binding.rollback_to_savepoint(tx, VALIDATE_START)
-            self.binding.commit(
-                tx, self.execution, WorkflowStatus.ERROR, outcome, Reason.BUSINESS_ERROR
-            )
-        else:
-            self.binding.commit(tx, self.execution, WorkflowStatus.SUCCESS, outcome)
+        try:
+            if outcome.kind == "business_error":
+                self.binding.rollback_to_savepoint(tx, VALIDATE_START)
+                self.binding.commit(
+                    tx, self.execution, WorkflowStatus.ERROR, outcome, Reason.BUSINESS_ERROR
+                )
+            else:
+                self.binding.commit(tx, self.execution, WorkflowStatus.SUCCESS, outcome)
+        except CommitOutcomeUnknown:
+            self.event(VALIDATE, "commit acknowledgement lost: resolving")
+            recorded = self.status.resolve_commit(self.execution)
+            if recorded is None:
+                self.event(VALIDATE, "resolved: V did not commit")
+                raise ValidationConflict("08006") from None
+            self.event(VALIDATE, "resolved: V committed")
+            return Committed(recorded, self.attempt)
         return Committed(outcome, self.attempt)
 
     def event(

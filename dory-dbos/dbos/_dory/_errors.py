@@ -115,6 +115,11 @@ class ValidationConflict(DorySignal):
         self.sqlstate = sqlstate
 
 
+class CommitOutcomeUnknown(DorySignal):
+    """The connection was lost while V committed, so V may or may not have
+    committed. The attempt resolves it before it does anything else (§8.5)."""
+
+
 class EarlyEnd(DorySignal):
     """A db step outside V failed twice with a conflict or timing error.
     The memo stays incomplete (§4.5)."""
