@@ -54,3 +54,13 @@ After `max_validations` failed validations the attempt ends and a new one starts
 AoD keeps its own status row per workflow in `aod_meta.workflow_status` on the business database, because the outcome must commit in V together with the workflow's writes. The row holds the running execution's ID (DBOS passes its `owner_xid`); V checks it before committing, so an execution that a newer one has replaced cannot commit.
 
 The workflow status and memo stores are still in-memory fakes; the `aod_meta` tables are defined but not used yet.
+
+## Tests
+
+`tests/` needs a disposable PostgreSQL 16 database. Set `AOD_TEST_DATABASE_URL` to its SQLAlchemy URL and run pytest; without it the PostgreSQL tests are skipped:
+
+```bash
+AOD_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB python -m pytest -q tests
+```
+
+`tests/test_savepoint_ssi.py` checks the second premise of design §4.8: reads that a db step made before V rolled back to its savepoint still count as V's SIREAD dependencies, so a concurrent write skew still fails with 40001.
