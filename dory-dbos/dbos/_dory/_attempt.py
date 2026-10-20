@@ -213,6 +213,8 @@ class Attempt:
             try:
                 out = self.execute_db_step(v, call)
             except RetryableDbError as exc:
+                tx, self.v = v, None
+                self.binding.rollback(tx)  # validate begins a new V next time
                 raise ValidationConflict(exc.sqlstate) from exc
             if not out.same_as(entry.result):
                 # repair overwrites the entry: the DEBUG log keeps both values.

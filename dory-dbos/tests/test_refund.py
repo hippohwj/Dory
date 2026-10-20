@@ -10,62 +10,14 @@ dory_meta.workflow_status and the test also checks it."""
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
-import pytest
 import sqlalchemy as sa
 
+from conftest import Business
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 
 CAP_CENTS = 50_000
-
-
-@dataclass
-class Business:
-    """The business database of one test run."""
-
-    backend: str
-    url: str
-    engine: sa.Engine
-    prefix: str  # schema prefix of the business tables
-
-
-@pytest.fixture(params=["sqlite", "postgresql"])
-def business(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Business]:
-    if request.param == "sqlite":
-        url = f"sqlite:///{tmp_path / 'business.sqlite'}"
-        engine = sa.create_engine(url)
-        try:
-            yield Business("sqlite", url, engine, "")
-        finally:
-            engine.dispose()
-    else:
-        url = request.getfixturevalue("database_url")  # skips without DORY_TEST_DATABASE_URL
-        schema = request.getfixturevalue("schema")
-        yield Business("postgresql", url, request.getfixturevalue("engine"), f"{schema}.")
-
-
-@pytest.fixture
-def tenant() -> str:
-    return f"tenant-{uuid.uuid4().hex[:8]}"
-
-
-@pytest.fixture
-def dbos(business: Business, tenant: str, tmp_path: Path) -> Iterator[None]:
-    DBOS.destroy(destroy_registry=True)
-    DBOS(
-        config={
-            "name": "dory-refund-test",
-            "system_database_url": f"sqlite:///{tmp_path / 'system.sqlite'}",
-            "dory": {"database_url": business.url, "tenant_id": tenant},
-        }
-    )
-    try:  # the test launches DBOS once its datasource and functions exist
-        yield
-    finally:
-        DBOS.destroy(destroy_registry=True)
 
 
 def test_refund_agent_deviates_repairs_and_commits(
