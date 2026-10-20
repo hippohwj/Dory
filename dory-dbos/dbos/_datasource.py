@@ -436,6 +436,10 @@ class AsyncSQLAlchemyDatasource(ABC):
             raise DBOSException(
                 f"Function {name} must be a coroutine function for AsyncDatasource"
             )
+        if dory_adapter.in_attempt():
+            # Dory runs db steps on a sync session only; this transaction
+            # would commit outside V (Dory design Appendix A.4).
+            dory_adapter.refuse_async_transaction(name)
 
         ctx = get_local_dbos_context()
         in_wf = ctx is not None and ctx.is_workflow()

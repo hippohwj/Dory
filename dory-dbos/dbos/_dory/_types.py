@@ -17,11 +17,13 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, TypedDict
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal, Optional, TypedDict, Union
 
 from ._errors import CanonicalError
 
 if TYPE_CHECKING:
+    import asyncio
+
     from sqlalchemy.orm import Session
 
 
@@ -79,7 +81,8 @@ class RetryPolicy:
     interval_seconds: float = 1.0
     max_attempts: int = 3
     backoff_rate: float = 2.0
-    should_retry: Optional[Callable[[BaseException], bool]] = None
+    # May be async for an async step.
+    should_retry: Optional[Callable[[BaseException], Union[bool, Awaitable[bool]]]] = None
 
 
 # Runs a db step's function with these arguments, its database access going
@@ -152,12 +155,16 @@ class WorkflowSpec:
 
     name             the workflow's name, recorded with its ID; another
                      name under the same ID is refused (INPUT_MISMATCH)
-    function         the workflow function, called once per run
-    business_errors  from DoryWorkflowOptions (§8.4)"""
+    function         the workflow function, called once per run; it may
+                     be async
+    business_errors  from DoryWorkflowOptions (§8.4)
+    loop             the event loop an async function runs on (§3.3);
+                     None for a sync function"""
 
     name: str
     function: Callable[..., Any]
     business_errors: tuple[type[BaseException], ...] = ()
+    loop: Optional[asyncio.AbstractEventLoop] = None
 
 
 @dataclass(frozen=True)

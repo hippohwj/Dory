@@ -845,6 +845,16 @@ def _workflow_body(
     if fi is not None and fi.dory is not None:
         options = fi.dory
 
+        if inspect.iscoroutinefunction(func):
+
+            async def run_dory_async() -> Any:
+                ctx = assert_current_dbos_context()
+                return await dory_adapter.run_workflow_async(
+                    dbos._dory, ctx, get_dbos_func_name(func), func, options, args, kwargs
+                )
+
+            return run_dory_async
+
         def run_dory() -> Any:
             ctx = assert_current_dbos_context()
             return dory_adapter.run_workflow(
@@ -2127,10 +2137,6 @@ def decorate_workflow(
         serialization_type = WorkflowSerializationFormat.DEFAULT
 
     def _workflow_decorator(func: Callable[P, R]) -> Callable[P, R]:
-        if dory is not None and inspect.iscoroutinefunction(func):
-            raise DBOSException(
-                f"Workflow {name or func.__qualname__} is async; Dory workflows must be sync"
-            )
         resolved_validate_args = validate_args
         # If pydantic_args_validator sentinel is passed, build a real validator
         # from the function's type hints at decoration time
@@ -2532,6 +2538,28 @@ async def run_step_async(
             return await asyncio.to_thread(
                 lambda: cast(Callable[P, R], func)(*args, **kwargs)
             )
+
+
+async def run_dory_step_async(
+    func: Callable[P, Coroutine[Any, Any, R]] | Callable[P, R],
+    options: StepOptions,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> R:
+    """DBOS.run_step_async in a Dory attempt: the Dory runtime runs the step
+    (Dory design §6.1)."""
+    options = normalize_step_options(options)
+    return cast(
+        R,
+        await dory_adapter.run_step_async(
+            options["name"] or func.__qualname__,
+            options.get("dory"),
+            func,
+            args,
+            kwargs,
+            _retry_policy(options),
+        ),
+    )
 
 
 def _retry_policy(options: StepOptions) -> RetryPolicy:

@@ -3,6 +3,7 @@ uses Dory. Every argument is a plain Python value or a Dory type; nothing
 of the host's own (its context, status types, decorators) crosses it.
 
     DoryRuntime.run         run one execution of a Dory workflow
+    DoryRuntime.run_async   the same for an async workflow function
     DoryRuntime.cancel      cancel a workflow
     in_attempt             whether an attempt is running in this context
     run_db_step            a db step the running workflow function called
@@ -16,6 +17,9 @@ run_compute_step. For DBOS all of this is in dbos/_dory_adapter.py.
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
+import threading
 from typing import Any, Callable, Optional
 
 import sqlalchemy as sa
@@ -93,10 +97,70 @@ class DoryRuntime:
         args, kwargs  its arguments; their canonical encoding is bound to
                       workflow_id (another input under the same ID: INPUT_MISMATCH)
         options       DoryWorkflowOptions: business_errors (§8.4)"""
+        return self._run(
+            self._spec(name, function, options, None), workflow_id, execution_id, args, kwargs
+        )
+
+    async def run_async(
+        self,
+        workflow_id: str,
+        execution_id: str,
+        name: str,
+        function: Callable[..., Any],
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        options: Optional[DoryWorkflowOptions] = None,
+    ) -> Any:
+        """run for an async workflow function, which may call async compute
+        steps in parallel (§3.3). The function runs on this event loop; the
+        attempts, with their blocking database work, run in a thread of
+        their own, which waits for each run of the function."""
+        loop = asyncio.get_running_loop()
+        spec = self._spec(name, function, options, loop)
+        done: asyncio.Future[Any] = loop.create_future()
+
+        def settle(result: Any, exc: Optional[BaseException]) -> None:
+            if done.cancelled():
+                return
+            if exc is not None:
+                done.set_exception(exc)
+            else:
+                done.set_result(result)
+
+        def execute() -> None:
+            try:
+                result = self._run(spec, workflow_id, execution_id, args, kwargs)
+            except BaseException as exc:
+                loop.call_soon_threadsafe(settle, None, exc)
+            else:
+                loop.call_soon_threadsafe(settle, result, None)
+
+        context = contextvars.copy_context()
+        threading.Thread(
+            target=context.run, args=(execute,), name=f"dory-{workflow_id}", daemon=True
+        ).start()
+        return await done
+
+    def _spec(
+        self,
+        name: str,
+        function: Callable[..., Any],
+        options: Optional[DoryWorkflowOptions],
+        loop: Optional[asyncio.AbstractEventLoop],
+    ) -> WorkflowSpec:
+        options = options or {}
+        return WorkflowSpec(name, function, tuple(options.get("business_errors", ())), loop)
+
+    def _run(
+        self,
+        spec: WorkflowSpec,
+        workflow_id: str,
+        execution_id: str,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ) -> Any:
         if current_attempt() is not None:
             raise DoryError(Reason.UNSUPPORTED, "nested Dory workflows (§1.3)")
-        options = options or {}
-        spec = WorkflowSpec(name, function, tuple(options.get("business_errors", ())))
         return self._controller.run(spec, workflow_id, execution_id, args, dict(kwargs))
 
     def cancel(self, workflow_id: str) -> WorkflowStatus:
@@ -153,7 +217,8 @@ def run_compute_step(
 
     name          the step function's name, part of its step key (§3.3)
     options       DoryStepOptions: version, the step's contract version (§7.1)
-    fn            the step function, called as fn(*args, **kwargs)
+    fn            the step function, called as fn(*args, **kwargs); for
+                  an async one this returns a coroutine to await
     retry         how to retry it when it raises (§7.3)"""
     return _attempt().run_compute_step(name, options, fn, args, kwargs, retry)
 

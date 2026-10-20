@@ -4,7 +4,8 @@ DBOS's own data structures meet Dory.
 dbos/_dory/ imports nothing from DBOS. DBOS calls it only through the
 functions below, and converts its own data on the way:
 
-    the function of an @DBOS.workflow(dory=...) workflow  → DoryRuntime.run
+    the function of an @DBOS.workflow(dory=...) workflow  → DoryRuntime.run,
+                                                          or run_async
         DBOSContext.workflow_id                         → workflow_id
         DBOSContext.owner_xid                           → execution_id
     SQLAlchemyDatasource.run_tx_step in an attempt        → dory.run_db_step
@@ -13,7 +14,8 @@ functions below, and converts its own data on the way:
         the datasource's engine                         → database_url
     the @DBOS.step wrapper, DBOS.run_step in an attempt   → dory.run_compute_step
         @DBOS.step(dory=...) and its retry options       → DoryStepOptions, RetryPolicy
-    any other DBOS operation in an attempt                → dory.refuse
+    an AsyncSQLAlchemyDatasource transaction, and any
+    other DBOS operation in an attempt                    → dory.refuse
 
 So an @ds.transaction() function is a db step of the Dory workflow, and an
 @DBOS.step(dory={"version": v}) function a compute step.
@@ -21,6 +23,7 @@ So an @ds.transaction() function is a db step of the Dory workflow, and an
 
 from __future__ import annotations
 
+import inspect
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from ._dory import _runtime as dory
@@ -56,6 +59,22 @@ def run_workflow(
     the workflow in Dory too."""
     assert ctx.owner_xid is not None, "DBOS sets owner_xid before a workflow runs"
     return runtime.run(ctx.workflow_id, ctx.owner_xid, name, func, args, kwargs, options)
+
+
+async def run_workflow_async(
+    runtime: DoryRuntime,
+    ctx: DBOSContext,
+    name: str,
+    func: Callable[..., Any],
+    options: DoryWorkflowOptions,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Any:
+    """run_workflow for an async workflow function."""
+    assert ctx.owner_xid is not None, "DBOS sets owner_xid before a workflow runs"
+    return await runtime.run_async(
+        ctx.workflow_id, ctx.owner_xid, name, func, args, kwargs, options
+    )
 
 
 def run_tx_step(
@@ -97,6 +116,25 @@ def run_step(
             f'{name}: a step in a Dory workflow needs @DBOS.step(dory={{"version": ...}})',
         )
     return dory.run_compute_step(name, options, func, args, kwargs, retry)
+
+
+async def run_step_async(
+    name: str,
+    options: Optional[DoryStepOptions],
+    func: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    retry: RetryPolicy,
+) -> Any:
+    """DBOS.run_step_async in a Dory attempt: a compute step, sync or async."""
+    result = run_step(name, options, func, args, kwargs, retry)
+    return await result if inspect.isawaitable(result) else result
+
+
+def refuse_async_transaction(name: str) -> None:
+    """An AsyncSQLAlchemyDatasource transaction in a Dory attempt. Dory's
+    db steps run on a sync session; this one would commit outside V."""
+    dory.refuse(f"{name}: an AsyncSQLAlchemyDatasource transaction (use SQLAlchemyDatasource)")
 
 
 def refuse_operation() -> None:

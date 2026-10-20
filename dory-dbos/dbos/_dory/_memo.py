@@ -17,7 +17,9 @@ The entries are a list whose index is the step_id: every run of the
 function numbers its calls from 0, and each executed call is appended. So
 "overwrite from the deviation i on" is: drop the entries from i on
 (start_run(keep=i)), let the function claim entries 0 to i-1, and append
-the calls it makes from step i on (add).
+the calls it makes from step i on (add). An async compute step, which other
+steps may overtake, reserves its entry when it starts and fills it when it
+returns (reserve, fill).
 
 The memo lives in the attempt's process memory only. Persisting it is
 future work: nothing needs it to commit correctly, since a new execution
@@ -32,6 +34,10 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from ._types import Outcome, StepCall, StepKey, StepKind, StepResult
+
+
+# The result of a reserved entry whose step has not returned yet.
+PENDING = StepResult()
 
 
 @dataclass(frozen=True)
@@ -87,6 +93,15 @@ class Memo:
         entry = MemoEntry(call, result, parents)
         self._entries.append(entry)
         return entry
+
+    def reserve(self, call: StepCall, parents: tuple[StepKey, ...] = ()) -> None:
+        """The entry of a step that has started; fill gives its result."""
+        self.add(call, PENDING, parents)
+
+    def fill(self, step_id: int, result: StepResult) -> None:
+        entry = self._entries[step_id]
+        assert entry.result is PENDING, entry.call.key
+        self._entries[step_id] = dataclasses.replace(entry, result=result)
 
     def handed(self, value: Any, key: StepKey) -> Any:
         """Note that the function receives value as the result of step key,

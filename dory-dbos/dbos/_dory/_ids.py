@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from ._attempt import current_attempt
+from ._attempt import current_attempt, executing_step
 from ._errors import DoryError, Reason
 from ._types import StepKind
 
@@ -16,7 +16,7 @@ def stable_id(label: str) -> uuid.UUID:
     key and label. The same in every run of the workflow function, unlike
     uuid4()."""
     attempt = current_attempt()
-    call = attempt.executing if attempt is not None else None
+    call = executing_step()
     if attempt is None or call is None or call.kind is not StepKind.DB:
         raise DoryError(Reason.UNSUPPORTED, "stable_id() outside a db step of a Dory workflow")
     execution = attempt.execution

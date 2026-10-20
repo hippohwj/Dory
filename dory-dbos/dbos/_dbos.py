@@ -50,6 +50,7 @@ from dbos._sys_db import SystemDatabase, WorkflowStatus
 from dbos._utils import INTERNAL_QUEUE_NAME, GlobalParams, generate_uuid
 from dbos._workflow_commands import fork_workflow, rewind_workflow
 
+from . import _dory_adapter as dory_adapter
 from ._dory._runtime import DoryRuntime
 from ._dory._types import DoryStepOptions, DoryWorkflowOptions
 from ._classproperty import classproperty
@@ -70,6 +71,7 @@ from ._core import (
     read_stream_offset,
     read_stream_offset_async,
     record_sleep,
+    run_dory_step_async,
     run_step,
     run_step_async,
     send_bulk,
@@ -1530,6 +1532,10 @@ class DBOS:
         else:
             pass
 
+        if dory_adapter.in_attempt():
+            # In a Dory attempt the Dory runtime runs the step, not DBOS
+            # (Dory design §6.1); snapshot_step_context would take a function id.
+            return await run_dory_step_async(func, dbos_step_options or {}, args, kwargs)
         step_ctx = snapshot_step_context(reserve_sleep_id=False)
         await cls._configure_asyncio_thread_pool()
         return await run_step_async(
