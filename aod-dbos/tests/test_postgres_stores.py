@@ -1,6 +1,6 @@
-"""P1: aod_meta.workflow_status and aod_meta.memo on PostgreSQL (design §7.3,
-§8.2, §8.3, Appendix B). Each test uses a tenant of its own, so the rows of
-different tests never meet."""
+"""P1: aod_meta.workflow_status on PostgreSQL (design §8.2, §8.3, Appendix B).
+Each test uses a tenant of its own, so the rows of different tests never
+meet."""
 
 from __future__ import annotations
 
@@ -14,19 +14,9 @@ import sqlalchemy as sa
 from dbos._aod._binding import DatabaseBinding, migrate_engine
 from dbos._aod._codec import Canonicalizer, Projector, TaggedJsonCodec
 from dbos._aod._config import AodConfig
-from dbos._aod._errors import AodError, CanonicalError, Reason
-from dbos._aod._memo_store import PostgresMemoStore
+from dbos._aod._errors import AodError, Reason
 from dbos._aod._status import BudgetKind, PostgresWorkflowStatusStore
-from dbos._aod._types import (
-    Invocation,
-    Outcome,
-    StepCall,
-    StepKey,
-    StepKind,
-    StepResult,
-    WorkflowExecution,
-    WorkflowStatus,
-)
+from dbos._aod._types import Outcome, WorkflowExecution, WorkflowStatus
 
 
 def make(engine: sa.Engine, database_url: str, **settings: object) -> SimpleNamespace:
@@ -42,7 +32,6 @@ def make(engine: sa.Engine, database_url: str, **settings: object) -> SimpleName
         config=config,
         canon=canon,
         status=status,
-        memo=PostgresMemoStore(status, canon.codec.name),
         binding=DatabaseBinding(config, engine=engine, canon=canon, status=status),
     )
 
@@ -225,58 +214,3 @@ def test_cancel(engine: sa.Engine, s: SimpleNamespace) -> None:
     s.binding.commit(s.binding.begin(), done, WorkflowStatus.SUCCESS, Outcome("output", b"{}"))
     assert s.status.cancel("done") is WorkflowStatus.SUCCESS
     assert row(engine, s, "done").status == "SUCCESS"
-
-
-def call(step_id: int, name: str, kind: StepKind = StepKind.DB) -> StepCall:
-    version = "v1" if kind is StepKind.COMPUTE else None
-    return StepCall(
-        StepKey(step_id, name), kind, name, version, f"{name}-input".encode(),
-        Invocation(lambda: None, (), {}),
-    )
-
-
-def memo_rows(engine: sa.Engine, s: SimpleNamespace, workflow_id: str) -> list[sa.Row]:
-    with engine.connect() as conn:
-        return list(
-            conn.execute(
-                sa.text(
-                    "SELECT step_id, kind, function_name, contract_version, output_bytes,"
-                    " error_bytes FROM aod_meta.memo WHERE tenant_id = :t AND workflow_id = :w"
-                    " ORDER BY step_id"
-                ),
-                {"t": s.config.tenant_id, "w": workflow_id},
-            )
-        )
-
-
-def test_memo_rows_are_overwritten_and_truncated(engine: sa.Engine, s: SimpleNamespace) -> None:
-    e = init(s, "wf", "x1")
-    s.memo.write(e, call(0, "read_order"), None, b"h0", StepResult(output=b"40000"))
-    s.memo.write(e, call(1, "propose_refund", StepKind.COMPUTE), "v1|aod", b"h1", StepResult(output=b"p"))
-    s.memo.write(e, call(2, "create_refund"), None, b"h2", StepResult(output=b"null"))
-    assert [r.step_id for r in memo_rows(engine, s, "wf")] == [0, 1, 2]
-
-    # repair(memo, 1): keep step 0, overwrite from step 1 on.
-    s.memo.truncate(e, 1)
-    assert [r.step_id for r in memo_rows(engine, s, "wf")] == [0]
-    error = CanonicalError("ValueError", None, None, None, "model timed out")
-    s.memo.write(e, call(1, "propose_refund", StepKind.COMPUTE), "v1|aod", b"h1", StepResult(error=error))
-    rows = memo_rows(engine, s, "wf")
-    assert [(r.step_id, r.kind) for r in rows] == [(0, "db"), (1, "compute")]
-    assert rows[1].output_bytes is None and b"model timed out" in bytes(rows[1].error_bytes)
-
-    # The same step_id again replaces the row.
-    s.memo.write(e, call(1, "propose_refund", StepKind.COMPUTE), "v1|aod", b"h1", StepResult(output=b"q"))
-    rows = memo_rows(engine, s, "wf")
-    assert len(rows) == 2 and bytes(rows[1].output_bytes) == b"q" and rows[1].error_bytes is None
-
-
-def test_a_replaced_execution_cannot_write_the_memo(engine: sa.Engine, s: SimpleNamespace) -> None:
-    old = init(s, "wf", "x1")
-    init(s, "wf", "x2")
-    with pytest.raises(AodError) as info:
-        s.memo.write(old, call(0, "read_order"), None, b"h0", StepResult(output=b"1"))
-    assert info.value.reason is Reason.LOST_OWNERSHIP
-    with pytest.raises(AodError):
-        s.memo.truncate(old, 0)
-    assert memo_rows(engine, s, "wf") == []

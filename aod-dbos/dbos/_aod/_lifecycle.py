@@ -27,7 +27,6 @@ from ._codec import Canonicalizer
 from ._config import AodConfig
 from ._errors import AodError, Nondeterminism, Reason, ValidationConflict
 from ._status import BudgetKind, InitResult, WorkflowStatusStore
-from ._memo_store import MemoStore
 from ._types import Outcome, WorkflowExecution, WorkflowSpec, WorkflowStatus
 
 # Failures that are recorded as ERROR here. The others are not ours to
@@ -51,13 +50,11 @@ class LifecycleController:
         *,
         config: AodConfig,
         binding: DatabaseBinding,
-        memo_store: MemoStore,
         status: WorkflowStatusStore,
         canon: Canonicalizer,
     ) -> None:
         self._config = config
         self._binding = binding
-        self._memo_store = memo_store
         self._status = status
         self._canon = canon
         self._lock = threading.Lock()
@@ -105,7 +102,6 @@ class LifecycleController:
                     args=args,
                     kwargs=kwargs,
                     binding=self._binding,
-                    memo_store=self._memo_store,
                     status=self._status,
                     canon=self._canon,
                     config=self._config,

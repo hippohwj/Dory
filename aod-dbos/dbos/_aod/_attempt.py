@@ -68,7 +68,6 @@ from ._errors import (
     ValidationConflict,
 )
 from ._memo import Memo
-from ._memo_store import MemoStore
 from ._status import BudgetKind, WorkflowStatusStore
 from ._types import (
     AodStepOptions,
@@ -89,8 +88,6 @@ R = TypeVar("R")
 
 logger = logging.getLogger(__name__)
 
-# Part of every step's contract version (§7.1).
-AOD_VERSION = "aod/1.7-dbos"
 # Savepoint taken when V begins; a business error rolls back to it (§8.4).
 VALIDATE_START = "aod_validate_start"
 
@@ -151,7 +148,6 @@ class Attempt:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         binding: DatabaseBinding,
-        memo_store: MemoStore,
         status: WorkflowStatusStore,
         canon: Canonicalizer,
         config: AodConfig,
@@ -163,7 +159,6 @@ class Attempt:
         self.args = args
         self.kwargs = kwargs
         self.binding = binding
-        self.memo_store = memo_store
         self.status = status
         self.canon = canon
         self.config = config
@@ -339,7 +334,6 @@ class Attempt:
         """Run the function on memo: keep its first `keep` entries for the
         function to claim, and write every later call over the rest."""
         memo.start_run(keep)
-        self.memo_store.truncate(self.execution, keep)
         self.memo, self.phase, self.keep, self.claimed = memo, phase, keep, 0
         self.event(phase, f"run the function, keep {keep} memo entries")
         try:
@@ -381,13 +375,13 @@ class Attempt:
             return entry.result
         if call.kind is StepKind.DB:
             self.event(self.phase, "run outside V", call)
-            return self._write(call, self._run_outside_v(call), parents)
+            return self.memo.add(call, self._run_outside_v(call), parents).result
         # Prepare and repair look nothing up: past the kept entries, every
         # call executes and overwrites the memo (§4.4, §7).
         result, exc = self._execute_compute_step(call)
-        self._write(call, result, parents)
+        self.memo.add(call, result, parents)
         if exc is not None:
-            raise exc  # written with its error, never reused (§7.3)
+            raise exc  # recorded with its error, never reused (§7.3)
         return result
 
     def _run_outside_v(self, call: StepCall) -> StepResult:
@@ -425,14 +419,6 @@ class Attempt:
         except Exception as exc:
             return StepResult(error=_step_error(exc)), exc
 
-    def _write(
-        self, call: StepCall, result: StepResult, parents: tuple[StepKey, ...]
-    ) -> StepResult:
-        """Write the call to aod_meta.memo, then add it to the memo."""
-        contract = self.contract_version(call) if call.kind is StepKind.COMPUTE else None
-        self.memo_store.write(self.execution, call, contract, self.input_hash(call), result)
-        return self.memo.add(call, result, parents).result
-
     # --- shared ---------------------------------------------------------------
 
     def execute_db_step(self, tx: BusinessTx, call: StepCall) -> StepResult:
@@ -452,13 +438,6 @@ class Attempt:
                 self.executing = None
 
         return runner
-
-    def contract_version(self, call: StepCall) -> str:
-        # FAKE: the semantic-configuration fingerprint of §7.1 is not included.
-        return f"{call.version}|{AOD_VERSION}|{self.canon.codec.name}"
-
-    def input_hash(self, call: StepCall) -> bytes:
-        return self.canon.digest(call.input_bytes)
 
     def commit(self, outcome: Outcome) -> Committed:
         """Commit V with the workflow's outcome (§8.3). A business error first

@@ -164,7 +164,7 @@ class WorkflowSpec:
 class WorkflowExecution:
     """The execution that owns a workflow (§8.2). Each execution of a
     workflow has a new execution ID, given by the host; the newest one owns
-    the workflow, and an older one can no longer write the memo or commit."""
+    the workflow, and an older one can no longer take budget or commit."""
 
     tenant_id: str
     workflow_id: str

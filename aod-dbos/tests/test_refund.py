@@ -3,9 +3,9 @@ workflow commits a refund for the same customer while the first attempt is in
 prepare, so the first validate misses at read_refund_total, repair continues
 from there, and the second validate commits 20000.
 
-It runs on SQLite, where the workflow status and the memo are in memory, and
-on PostgreSQL (with AOD_TEST_DATABASE_URL), where they are the aod_meta
-tables and the test also checks those."""
+It runs on SQLite, where the workflow status is in memory, and
+on PostgreSQL (with AOD_TEST_DATABASE_URL), where the workflow status is
+aod_meta.workflow_status and the test also checks it."""
 
 from __future__ import annotations
 
@@ -167,20 +167,4 @@ def check_aod_meta(engine: sa.Engine, tenant: str, wid: str) -> None:
             sa.text("SELECT * FROM aod_meta.workflow_status WHERE tenant_id = :t AND workflow_id = :w"),
             {"t": tenant, "w": wid},
         ).one()
-        memo = conn.execute(
-            sa.text(
-                "SELECT step_id, kind, function_name FROM aod_meta.memo"
-                " WHERE tenant_id = :t AND workflow_id = :w ORDER BY step_id"
-            ),
-            {"t": tenant, "w": wid},
-        ).all()
     assert (status.status, status.attempts_used, status.step_executions_used) == ("SUCCESS", 1, 3)
-    # Functions defined in a test are named by their qualified name.
-    assert [(r.step_id, r.kind, r.function_name.rsplit(".", 1)[-1]) for r in memo] == [
-        (0, "db", "read_order"),
-        (1, "compute", "propose_refund"),
-        (2, "db", "create_refund"),
-        (3, "db", "read_refund_total"),
-        (4, "compute", "review_refund"),
-        (5, "db", "adjust_refund"),
-    ]

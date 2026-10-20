@@ -30,7 +30,7 @@ AoD has its own terms, and DBOS's map onto them:
 | db step: SQL on the business database | an `@ds.transaction()` call |
 | compute step: no database access, usually one model call | an `@DBOS.step(aod={"version": v})` call |
 
-Instead of DBOS checkpoints, AoD keeps a memo: every step call's input and output by step_id, in memory and in `aod_meta.memo`. A new value replaces the old one, and nothing is looked up by input.
+Instead of DBOS checkpoints, AoD keeps a memo: every step call's input and output by step_id, in the attempt's memory. A new value replaces the old one, and nothing is looked up by input. The memo is not persisted.
 
 ## How an AoD workflow runs
 
@@ -44,7 +44,7 @@ After `max_validations` failed validations the attempt ends and a new one starts
 
 | File | Change |
 | --- | --- |
-| `dbos/_aod/` (new) | The AoD runtime: lifecycle controller, attempt (prepare, validate, repair), memo and memo store, workflow status, canonical encoding, database binding. It imports nothing from DBOS; its interface (`_runtime.py`) takes only plain values and AoD's own types |
+| `dbos/_aod/` (new) | The AoD runtime: lifecycle controller, attempt (prepare, validate, repair), memo, workflow status, canonical encoding, database binding. It imports nothing from DBOS; its interface (`_runtime.py`) takes only plain values and AoD's own types |
 | `_aod_adapter.py` (new) | The only place where DBOS's data meets AoD: it turns the DBOS context, datasource and step options into the arguments of the AoD interface |
 | `_core.py` | The function of an AoD workflow goes to the AoD runtime. Inside an AoD attempt, `@DBOS.step` and `DBOS.run_step` go to AoD as compute steps |
 | `_datasource.py` | Inside an AoD attempt, `run_tx_step` goes to AoD as a db step |
@@ -53,7 +53,7 @@ After `max_validations` failed validations the attempt ends and a new one starts
 
 AoD keeps its own status row per workflow in `aod_meta.workflow_status` on the business database, because the outcome must commit in V together with the workflow's writes. The row holds the running execution's ID (DBOS passes its `owner_xid`); V checks it before committing, so an execution that a newer one has replaced cannot commit.
 
-On PostgreSQL the workflow status and the memo live in the `aod_meta` tables on the business database, which `DBOS.launch()` creates unless `run_migrations` is off (`aod.migrate(database_url)` does it at deployment). Every metadata write is a short transaction that checks the execution ID; the outcome is written in V. On SQLite, for trying the examples only, both stores are in memory and nothing survives the process.
+On PostgreSQL the workflow status lives in `aod_meta.workflow_status` on the business database, which `DBOS.launch()` creates unless `run_migrations` is off (`aod.migrate(database_url)` does it at deployment). Every metadata write is a short transaction that checks the execution ID; the outcome is written in V. On SQLite, for trying the examples only, the status is in memory and nothing survives the process.
 
 ## Tests
 
@@ -63,4 +63,4 @@ On PostgreSQL the workflow status and the memo live in the `aod_meta` tables on 
 AOD_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB python -m pytest -q tests
 ```
 
-`tests/test_postgres_stores.py` covers the two `aod_meta` tables: takeover by a new execution, input binding, budgets and deadline, the outcome committing and rolling back with V, cancellation, and memo overwrite and truncation. `tests/test_refund.py` runs the refund example through DBOS, with a concurrent refund that makes the first validate miss; it runs on SQLite without any setup, and on PostgreSQL also checks the `aod_meta` rows. `tests/test_savepoint_ssi.py` checks the second premise of design §4.8: reads that a db step made before V rolled back to its savepoint still count as V's SIREAD dependencies, so a concurrent write skew still fails with 40001.
+`tests/test_postgres_stores.py` covers `aod_meta.workflow_status`: takeover by a new execution, input binding, budgets and deadline, the outcome committing and rolling back with V, and cancellation. `tests/test_refund.py` runs the refund example through DBOS, with a concurrent refund that makes the first validate miss; it runs on SQLite without any setup, and on PostgreSQL also checks the workflow status row. `tests/test_savepoint_ssi.py` checks the second premise of design §4.8: reads that a db step made before V rolled back to its savepoint still count as V's SIREAD dependencies, so a concurrent write skew still fails with 40001.

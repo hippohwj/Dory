@@ -27,7 +27,6 @@ from ._config import AodConfig, AodSettings
 from ._errors import AodError, Reason
 from ._lifecycle import LifecycleController
 from ._status import InMemoryWorkflowStatusStore, PostgresWorkflowStatusStore, WorkflowStatusStore
-from ._memo_store import InMemoryMemoStore, MemoStore, PostgresMemoStore
 from ._types import (
     AodStepOptions,
     AodWorkflowOptions,
@@ -55,22 +54,18 @@ class AodRuntime:
         engine = sa.create_engine(config.database_url)
         codec = self._canon.codec.name
         self._status: WorkflowStatusStore
-        self._memo_store: MemoStore
         if engine.dialect.name == "postgresql":
-            # The aod_meta tables on the business database (Appendix B).
-            pg = PostgresWorkflowStatusStore(engine, config, self._canon.digest, codec)
-            self._status, self._memo_store = pg, PostgresMemoStore(pg, codec)
+            # aod_meta.workflow_status on the business database (Appendix B).
+            self._status = PostgresWorkflowStatusStore(engine, config, self._canon.digest, codec)
         else:
             # FAKE: for trying the examples on SQLite; nothing survives the process.
             self._status = InMemoryWorkflowStatusStore(config, self._canon.digest)
-            self._memo_store = InMemoryMemoStore(self._status)
         self._binding = DatabaseBinding(
             config, engine=engine, canon=self._canon, status=self._status
         )
         self._controller = LifecycleController(
             config=config,
             binding=self._binding,
-            memo_store=self._memo_store,
             status=self._status,
             canon=self._canon,
         )

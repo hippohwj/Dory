@@ -8,10 +8,10 @@ nothing.
 
 The row also fences stale executions. Each execution of a workflow has its
 own execution ID, given by the host. init_workflow writes the running
-execution's ID into the row. Writing the memo and the commit in V both
-check that the row still holds that ID, so an execution that a newer one
-has replaced, or a workflow that was cancelled, can no longer write or
-commit. Which execution runs is the host's decision; AoD only follows the
+execution's ID into the row. Taking budget (before every attempt and every
+compute step) and the commit in V both check that the row still holds that
+ID, so an execution that a newer one has replaced, or a workflow that was
+cancelled, can no longer go on or commit. Which execution runs is the host's decision; AoD only follows the
 newest execution ID.
 """
 
@@ -396,7 +396,7 @@ class PostgresWorkflowStatusStore:
     def lock_owned(self, conn: Connection, execution: WorkflowExecution) -> Any:
         """Lock the workflow's row FOR UPDATE and return it; raise
         LOST_OWNERSHIP or CANCELLED unless the execution still owns a PENDING
-        workflow. Also used by the memo store, in its own transactions."""
+        workflow."""
         wid = execution.workflow_id
         row = self._lock_row(conn, self._key(wid))
         if row is None:

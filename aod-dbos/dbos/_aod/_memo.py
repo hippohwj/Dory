@@ -19,8 +19,9 @@ function numbers its calls from 0, and each executed call is appended. So
 (start_run(keep=i)), let the function claim entries 0 to i-1, and append
 the calls it makes from step i on (add).
 
-Every entry is also written to aod_meta.memo (MemoStore), without its
-parent steps.
+The memo lives in the attempt's process memory only. Persisting it is
+future work: nothing needs it to commit correctly, since a new execution
+after a crash prepares again from an empty memo.
 """
 
 from __future__ import annotations
