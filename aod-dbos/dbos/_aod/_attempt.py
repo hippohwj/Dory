@@ -68,7 +68,7 @@ from ._errors import (
     ValidationConflict,
 )
 from ._memo import Memo
-from ._status import BudgetKind, WorkflowStatusStore
+from ._status import BudgetKind, WorkflowStatusManager
 from ._types import (
     AodStepOptions,
     DbStepInvoker,
@@ -148,7 +148,7 @@ class Attempt:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         binding: DatabaseBinding,
-        status: WorkflowStatusStore,
+        status: WorkflowStatusManager,
         canon: Canonicalizer,
         config: AodConfig,
         deviations: DeviationTracker,

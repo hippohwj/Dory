@@ -40,7 +40,7 @@ PYTHONPATH=$PWD python -m pytest -q tests                                       
 AOD_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB PYTHONPATH=$PWD python -m pytest -q tests
 ```
 
-`PYTHONPATH` makes the vendored `dbos` shadow an installed upstream one. `test_savepoint_ssi.py` is the design §4.8 savepoint probe, `test_postgres_stores.py` covers `aod_meta.workflow_status`, `test_refund.py` runs the refund example (SQLite and PostgreSQL), and `test_resolving.py` covers RESOLVING after a lost commit acknowledgement (§8.5). Each PostgreSQL test uses its own schema and tenant, so a shared disposable database works.
+`PYTHONPATH` makes the vendored `dbos` shadow an installed upstream one. `test_savepoint_ssi.py` is the design §4.8 savepoint probe, `test_workflow_status.py` covers `aod_meta.workflow_status`, `test_refund.py` runs the refund example (SQLite and PostgreSQL), and `test_resolving.py` covers RESOLVING after a lost commit acknowledgement (§8.5). Each PostgreSQL test uses its own schema and tenant, so a shared disposable database works.
 
 ### DBOS SDK (`dbos-transact-py/`)
 

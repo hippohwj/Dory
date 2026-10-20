@@ -26,7 +26,7 @@ from ._codec import Canonicalizer, Projector, TaggedJsonCodec
 from ._config import AodConfig, AodSettings
 from ._errors import AodError, Reason
 from ._lifecycle import LifecycleController
-from ._status import InMemoryWorkflowStatusStore, PostgresWorkflowStatusStore, WorkflowStatusStore
+from ._status import InMemoryWorkflowStatusManager, PostgresWorkflowStatusManager, WorkflowStatusManager
 from ._types import (
     AodStepOptions,
     AodWorkflowOptions,
@@ -53,13 +53,13 @@ class AodRuntime:
         )
         engine = sa.create_engine(config.database_url)
         codec = self._canon.codec.name
-        self._status: WorkflowStatusStore
+        self._status: WorkflowStatusManager
         if engine.dialect.name == "postgresql":
             # aod_meta.workflow_status on the business database (Appendix B).
-            self._status = PostgresWorkflowStatusStore(engine, config, self._canon.digest, codec)
+            self._status = PostgresWorkflowStatusManager(engine, config, self._canon.digest, codec)
         else:
             # FAKE: for trying the examples on SQLite; nothing survives the process.
-            self._status = InMemoryWorkflowStatusStore(config, self._canon.digest)
+            self._status = InMemoryWorkflowStatusManager(config, self._canon.digest)
         self._binding = DatabaseBinding(
             config, engine=engine, canon=self._canon, status=self._status
         )

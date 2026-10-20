@@ -52,7 +52,7 @@ class InitResult:
     error_reason: Optional[Reason] = None
 
 
-class WorkflowStatusStore(Protocol):
+class WorkflowStatusManager(Protocol):
     def init_workflow(
         self, workflow_id: str, name: str, input_bytes: bytes, execution_id: str
     ) -> InitResult:
@@ -108,11 +108,11 @@ class _StatusRow:
     outcome: Optional[Outcome] = None
 
 
-class InMemoryWorkflowStatusStore:
+class InMemoryWorkflowStatusManager:
     """FAKE, for SQLite only: aod_meta.workflow_status as a dict behind one
     lock, so the examples run without PostgreSQL. The row is checked before
     COMMIT and updated after it, and nothing survives the process. On
-    PostgreSQL the runtime uses PostgresWorkflowStatusStore.
+    PostgreSQL the runtime uses PostgresWorkflowStatusManager.
     """
 
     def __init__(
@@ -223,7 +223,7 @@ class InMemoryWorkflowStatusStore:
         return row
 
 
-class PostgresWorkflowStatusStore:
+class PostgresWorkflowStatusManager:
     """aod_meta.workflow_status on the business database (design §8.1, §8.2).
 
     Every method but update_outcome_in runs in a short metadata transaction

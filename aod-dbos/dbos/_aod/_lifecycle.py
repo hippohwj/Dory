@@ -26,7 +26,7 @@ from ._binding import DatabaseBinding
 from ._codec import Canonicalizer
 from ._config import AodConfig
 from ._errors import AodError, Nondeterminism, Reason, ValidationConflict
-from ._status import BudgetKind, InitResult, WorkflowStatusStore
+from ._status import BudgetKind, InitResult, WorkflowStatusManager
 from ._types import Outcome, WorkflowExecution, WorkflowSpec, WorkflowStatus
 
 # Failures that are recorded as ERROR here. The others are not ours to
@@ -50,7 +50,7 @@ class LifecycleController:
         *,
         config: AodConfig,
         binding: DatabaseBinding,
-        status: WorkflowStatusStore,
+        status: WorkflowStatusManager,
         canon: Canonicalizer,
     ) -> None:
         self._config = config

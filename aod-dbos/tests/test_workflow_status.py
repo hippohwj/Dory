@@ -15,7 +15,7 @@ from dbos._aod._binding import DatabaseBinding, migrate_engine
 from dbos._aod._codec import Canonicalizer, Projector, TaggedJsonCodec
 from dbos._aod._config import AodConfig
 from dbos._aod._errors import AodError, Reason
-from dbos._aod._status import BudgetKind, PostgresWorkflowStatusStore
+from dbos._aod._status import BudgetKind, PostgresWorkflowStatusManager
 from dbos._aod._types import Outcome, WorkflowExecution, WorkflowStatus
 
 
@@ -27,7 +27,7 @@ def make(engine: sa.Engine, database_url: str, **settings: object) -> SimpleName
     canon = Canonicalizer(
         TaggedJsonCodec(), Projector(), max_input_bytes=1 << 20, max_result_bytes=1 << 20
     )
-    status = PostgresWorkflowStatusStore(engine, config, canon.digest, canon.codec.name)
+    status = PostgresWorkflowStatusManager(engine, config, canon.digest, canon.codec.name)
     return SimpleNamespace(
         config=config,
         canon=canon,

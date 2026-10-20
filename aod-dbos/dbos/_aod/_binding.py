@@ -31,7 +31,7 @@ from ._errors import (
     AodSignal,
     ValidationConflict,
 )
-from ._status import WorkflowStatusStore
+from ._status import WorkflowStatusManager
 from ._schema import DDL
 from ._types import (
     Outcome,
@@ -125,7 +125,7 @@ class DatabaseBinding:
         *,
         engine: Engine,
         canon: Canonicalizer,
-        status: WorkflowStatusStore,
+        status: WorkflowStatusManager,
     ) -> None:
         self.engine = engine
         self._canon = canon
@@ -299,7 +299,7 @@ def migrate_engine(engine: Engine) -> None:
     """Create the aod_meta tables. FAKE: no versioned upgrades, grants or
     retention jobs yet (Appendix B)."""
     if engine.dialect.name == "sqlite":
-        return  # SQLite uses the in-memory stores, which need no tables
+        return  # SQLite keeps the workflow status in memory and needs no tables
     with engine.begin() as conn:
         conn.exec_driver_sql(DDL)
 
