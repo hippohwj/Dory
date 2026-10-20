@@ -53,7 +53,7 @@ After `max_validations` failed validations the attempt ends and a new one starts
 
 AoD keeps its own status row per workflow in `aod_meta.workflow_status` on the business database, because the outcome must commit in V together with the workflow's writes. The row holds the running execution's ID (DBOS passes its `owner_xid`); V checks it before committing, so an execution that a newer one has replaced cannot commit.
 
-The workflow status and memo stores are still in-memory fakes; the `aod_meta` tables are defined but not used yet.
+On PostgreSQL the workflow status and the memo live in the `aod_meta` tables on the business database, which `DBOS.launch()` creates unless `run_migrations` is off (`aod.migrate(database_url)` does it at deployment). Every metadata write is a short transaction that checks the execution ID; the outcome is written in V. On SQLite, for trying the examples only, both stores are in memory and nothing survives the process.
 
 ## Tests
 
@@ -63,4 +63,4 @@ The workflow status and memo stores are still in-memory fakes; the `aod_meta` ta
 AOD_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB python -m pytest -q tests
 ```
 
-`tests/test_savepoint_ssi.py` checks the second premise of design §4.8: reads that a db step made before V rolled back to its savepoint still count as V's SIREAD dependencies, so a concurrent write skew still fails with 40001.
+`tests/test_postgres_stores.py` covers the two `aod_meta` tables: takeover by a new execution, input binding, budgets and deadline, the outcome committing and rolling back with V, cancellation, and memo overwrite and truncation. `tests/test_refund_postgres.py` runs the refund example through DBOS on PostgreSQL, with a concurrent refund that makes the first validate miss. `tests/test_savepoint_ssi.py` checks the second premise of design §4.8: reads that a db step made before V rolled back to its savepoint still count as V's SIREAD dependencies, so a concurrent write skew still fails with 40001.

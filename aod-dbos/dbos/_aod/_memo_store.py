@@ -13,11 +13,15 @@ an empty memo. The rows are the durable record of the latest run.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import threading
 from dataclasses import dataclass
 from typing import Optional, Protocol
 
-from ._status import WorkflowStatusStore
+import sqlalchemy as sa
+
+from ._status import PostgresWorkflowStatusStore, WorkflowStatusStore
 from ._types import StepCall, StepKind, StepResult, WorkflowExecution
 
 
@@ -55,8 +59,8 @@ class MemoStore(Protocol):
 
 
 class InMemoryMemoStore:
-    """FAKE: a dict per workflow. The real store is aod_meta.memo, written in
-    short metadata transactions that check the execution ID."""
+    """FAKE, for SQLite only: a dict per workflow. On PostgreSQL the runtime
+    uses PostgresMemoStore."""
 
     def __init__(self, status: WorkflowStatusStore) -> None:
         self._status = status
@@ -89,3 +93,72 @@ class InMemoryMemoStore:
             rows = self._rows.get(execution.workflow_id, {})
             for step_id in [s for s in rows if s >= keep]:
                 del rows[step_id]
+
+
+class PostgresMemoStore:
+    """aod_meta.memo on the business database (design §7.3, Appendix B).
+    Each write and truncate is a short metadata transaction that first locks
+    the workflow's status row and checks the execution ID, so an execution
+    that a newer one has replaced cannot write."""
+
+    def __init__(self, status: PostgresWorkflowStatusStore, codec_name: str) -> None:
+        self._status = status
+        self._codec = codec_name
+
+    def write(
+        self,
+        execution: WorkflowExecution,
+        call: StepCall,
+        contract_version: Optional[str],
+        input_hash: bytes,
+        result: StepResult,
+    ) -> None:
+        error = None
+        if result.error is not None:
+            error = json.dumps(
+                dataclasses.asdict(result.error), sort_keys=True, separators=(",", ":")
+            ).encode()
+        with self._status.metadata_tx() as conn:
+            self._status.lock_owned(conn, execution)
+            conn.execute(
+                sa.text(
+                    "INSERT INTO aod_meta.memo (tenant_id, workflow_id, step_id, kind,"
+                    " function_name, contract_version, input_hash, input_bytes,"
+                    " output_codec, output_bytes, error_bytes, written_at)"
+                    " VALUES (:tenant, :workflow, :step_id, :kind, :function_name,"
+                    " :contract_version, :input_hash, :input_bytes, :codec, :output,"
+                    " :error, now())"
+                    " ON CONFLICT (tenant_id, workflow_id, step_id) DO UPDATE SET"
+                    " kind = EXCLUDED.kind, function_name = EXCLUDED.function_name,"
+                    " contract_version = EXCLUDED.contract_version,"
+                    " input_hash = EXCLUDED.input_hash, input_bytes = EXCLUDED.input_bytes,"
+                    " output_codec = EXCLUDED.output_codec,"
+                    " output_bytes = EXCLUDED.output_bytes,"
+                    " error_bytes = EXCLUDED.error_bytes, written_at = EXCLUDED.written_at"
+                ),
+                {
+                    "tenant": execution.tenant_id,
+                    "workflow": execution.workflow_id,
+                    "step_id": call.key.step_id,
+                    "kind": call.kind.value,
+                    "function_name": call.function_name,
+                    "contract_version": contract_version,
+                    "input_hash": input_hash,
+                    "input_bytes": call.input_bytes,
+                    "codec": self._codec if result.output is not None else None,
+                    "output": result.output,
+                    "error": error,
+                },
+            )
+
+    def truncate(self, execution: WorkflowExecution, keep: int) -> None:
+        with self._status.metadata_tx() as conn:
+            self._status.lock_owned(conn, execution)
+            conn.execute(
+                sa.text(
+                    "DELETE FROM aod_meta.memo WHERE tenant_id = :tenant"
+                    " AND workflow_id = :workflow AND step_id >= :keep"
+                ),
+                {"tenant": execution.tenant_id, "workflow": execution.workflow_id, "keep": keep},
+            )
+

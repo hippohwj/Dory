@@ -20,8 +20,13 @@ from __future__ import annotations
 import enum
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Optional, Protocol
+from typing import TYPE_CHECKING, Any, Callable, Optional, Protocol
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Connection, Engine
 
 from ._config import AodConfig
 from ._errors import AodError, Reason
@@ -104,12 +109,10 @@ class _StatusRow:
 
 
 class InMemoryWorkflowStatusStore:
-    """FAKE: aod_meta.workflow_status as a dict behind one lock.
-
-    The real store uses short metadata transactions, and update_outcome_in
-    runs its SELECT ... FOR UPDATE / UPDATE on V's own connection so the
-    outcome commits atomically with the workflow's writes. Here the row is
-    checked before COMMIT and updated after it.
+    """FAKE, for SQLite only: aod_meta.workflow_status as a dict behind one
+    lock, so the examples run without PostgreSQL. The row is checked before
+    COMMIT and updated after it, and nothing survives the process. On
+    PostgreSQL the runtime uses PostgresWorkflowStatusStore.
     """
 
     def __init__(
@@ -218,3 +221,214 @@ class InMemoryWorkflowStatusStore:
         if row.status is not WorkflowStatus.PENDING or row.execution_id != execution.execution_id:
             raise AodError(Reason.LOST_OWNERSHIP, workflow_id=wid)
         return row
+
+
+class PostgresWorkflowStatusStore:
+    """aod_meta.workflow_status on the business database (design §8.1, §8.2).
+
+    Every method but update_outcome_in runs in a short metadata transaction
+    of its own: READ COMMITTED, with the workflow's row locked FOR UPDATE, so
+    concurrent executions of a workflow take it over one at a time. These
+    are not business transactions, and never run while V is open.
+    update_outcome_in runs on V's own connection, so the outcome commits
+    together with the workflow's writes or not at all (§8.3).
+    """
+
+    def __init__(
+        self,
+        engine: Engine,
+        config: AodConfig,
+        digest: Callable[[bytes], bytes],
+        codec_name: str,
+    ) -> None:
+        self._engine = engine
+        self._config = config
+        self._digest = digest
+        self._codec = codec_name
+
+    @contextmanager
+    def metadata_tx(self) -> Iterator[Connection]:
+        """A short metadata transaction on the business database."""
+        with self._engine.connect() as conn:
+            conn.execution_options(isolation_level="READ COMMITTED")
+            with conn.begin():
+                yield conn
+
+    def init_workflow(
+        self, workflow_id: str, name: str, input_bytes: bytes, execution_id: str
+    ) -> InitResult:
+        digest = self._digest(input_bytes)
+        key = self._key(workflow_id)
+        with self.metadata_tx() as conn:
+            created = conn.execute(
+                sa.text(
+                    "INSERT INTO aod_meta.workflow_status (tenant_id, workflow_id, name,"
+                    " input_digest, input_bytes, code_version, policy_version,"
+                    " execution_id, status, max_attempts, max_step_executions, deadline_at)"
+                    " VALUES (:tenant, :workflow, :name, :digest, :input, :code_version,"
+                    " :policy_version, :execution, 'PENDING', :max_attempts,"
+                    " :max_step_executions, now() + make_interval(secs => :deadline))"
+                    " ON CONFLICT (tenant_id, workflow_id) DO NOTHING"
+                ),
+                {
+                    **key,
+                    "name": name,
+                    "digest": digest,
+                    "input": input_bytes,
+                    "code_version": self._config.code_version,
+                    "policy_version": self._config.policy_version,
+                    "execution": execution_id,
+                    "max_attempts": self._config.max_attempts,
+                    "max_step_executions": self._config.max_step_executions,
+                    "deadline": self._config.deadline_seconds,
+                },
+            ).rowcount
+            if not created:
+                row = self._lock_row(conn, key)
+                assert row is not None
+                if row.input_digest != digest or row.name != name:
+                    raise AodError(Reason.INPUT_MISMATCH, workflow_id=workflow_id)
+                status = WorkflowStatus(row.status)
+                if status is not WorkflowStatus.PENDING:
+                    reason = Reason(row.error_reason) if row.error_reason else None
+                    return InitResult(status, None, self._outcome(row), reason)
+                # A new execution of the workflow (a retry or a recovery).
+                conn.execute(
+                    sa.text(
+                        "UPDATE aod_meta.workflow_status SET execution_id = :execution"
+                        " WHERE tenant_id = :tenant AND workflow_id = :workflow"
+                    ),
+                    {**key, "execution": execution_id},
+                )
+        return InitResult(
+            WorkflowStatus.PENDING,
+            WorkflowExecution(self._config.tenant_id, workflow_id, execution_id),
+        )
+
+    def check_owner(self, execution: WorkflowExecution) -> None:
+        with self.metadata_tx() as conn:
+            self.lock_owned(conn, execution)
+
+    def reserve(self, execution: WorkflowExecution, kind: BudgetKind) -> None:
+        wid = execution.workflow_id
+        with self.metadata_tx() as conn:
+            row = self.lock_owned(conn, execution)
+            if row.expired:
+                raise AodError(Reason.DEADLINE_EXCEEDED, workflow_id=wid)
+            if kind is BudgetKind.ATTEMPT:
+                if row.attempts_used >= row.max_attempts:
+                    raise AodError(Reason.BUDGET_EXHAUSTED, "attempts", workflow_id=wid)
+                column = "attempts_used"
+            else:
+                if row.step_executions_used >= row.max_step_executions:
+                    raise AodError(Reason.BUDGET_EXHAUSTED, "step executions", workflow_id=wid)
+                column = "step_executions_used"
+            conn.execute(
+                sa.text(
+                    f"UPDATE aod_meta.workflow_status SET {column} = {column} + 1"
+                    " WHERE tenant_id = :tenant AND workflow_id = :workflow"
+                ),
+                self._key(wid),
+            )
+
+    def update_outcome_in(
+        self,
+        tx: BusinessTx,
+        execution: WorkflowExecution,
+        status: WorkflowStatus,
+        outcome: Outcome,
+        error_reason: Optional[Reason],
+    ) -> None:
+        """§8.3, on V's connection right before COMMIT."""
+        self.lock_owned(tx.connection, execution)
+        updated = tx.connection.execute(
+            sa.text(
+                "UPDATE aod_meta.workflow_status SET status = :status,"
+                " error_reason = :reason, output_codec = :codec, output_bytes = :output,"
+                " completed_at = now()"
+                " WHERE tenant_id = :tenant AND workflow_id = :workflow"
+                " AND execution_id = :execution AND status = 'PENDING'"
+            ),
+            {
+                **self._key(execution.workflow_id),
+                "execution": execution.execution_id,
+                "status": status.value,
+                "reason": error_reason.value if error_reason else None,
+                "codec": self._codec,
+                "output": outcome.payload,
+            },
+        ).rowcount
+        if updated != 1:
+            raise AodError(Reason.LOST_OWNERSHIP, workflow_id=execution.workflow_id)
+
+    def record_error(
+        self, execution: WorkflowExecution, reason: Reason, sqlstate: Optional[str] = None
+    ) -> None:
+        with self.metadata_tx() as conn:
+            self.lock_owned(conn, execution)
+            conn.execute(
+                sa.text(
+                    "UPDATE aod_meta.workflow_status SET status = 'ERROR',"
+                    " error_reason = :reason, completed_at = now()"
+                    " WHERE tenant_id = :tenant AND workflow_id = :workflow"
+                ),
+                {**self._key(execution.workflow_id), "reason": reason.value},
+            )
+
+    def cancel(self, workflow_id: str) -> WorkflowStatus:
+        key = self._key(workflow_id)
+        with self.metadata_tx() as conn:
+            row = self._lock_row(conn, key)
+            if row is None:
+                return WorkflowStatus.CANCELLED
+            if row.status != WorkflowStatus.PENDING.value:
+                return WorkflowStatus(row.status)
+            conn.execute(
+                sa.text(
+                    "UPDATE aod_meta.workflow_status SET status = 'CANCELLED',"
+                    " completed_at = now()"
+                    " WHERE tenant_id = :tenant AND workflow_id = :workflow"
+                ),
+                key,
+            )
+            return WorkflowStatus.CANCELLED
+
+    def lock_owned(self, conn: Connection, execution: WorkflowExecution) -> Any:
+        """Lock the workflow's row FOR UPDATE and return it; raise
+        LOST_OWNERSHIP or CANCELLED unless the execution still owns a PENDING
+        workflow. Also used by the memo store, in its own transactions."""
+        wid = execution.workflow_id
+        row = self._lock_row(conn, self._key(wid))
+        if row is None:
+            raise AodError(Reason.LOST_OWNERSHIP, workflow_id=wid)
+        if row.status == WorkflowStatus.CANCELLED.value:
+            raise AodError(Reason.CANCELLED, workflow_id=wid)
+        if row.status != WorkflowStatus.PENDING.value or row.execution_id != execution.execution_id:
+            raise AodError(Reason.LOST_OWNERSHIP, workflow_id=wid)
+        return row
+
+    def _lock_row(self, conn: Connection, key: dict[str, str]) -> Any:
+        return conn.execute(
+            sa.text(
+                "SELECT name, input_digest, execution_id, status, error_reason,"
+                " attempts_used, max_attempts, step_executions_used, max_step_executions,"
+                " deadline_at < now() AS expired, output_bytes"
+                " FROM aod_meta.workflow_status"
+                " WHERE tenant_id = :tenant AND workflow_id = :workflow FOR UPDATE"
+            ),
+            key,
+        ).one_or_none()
+
+    def _key(self, workflow_id: str) -> dict[str, str]:
+        return {"tenant": self._config.tenant_id, "workflow": workflow_id}
+
+    @staticmethod
+    def _outcome(row: Any) -> Optional[Outcome]:
+        """The committed outcome: the output of SUCCESS, or the business
+        error of an ERROR committed in V (§8.4)."""
+        if row.status == WorkflowStatus.SUCCESS.value:
+            return Outcome("output", bytes(row.output_bytes))
+        if row.error_reason == Reason.BUSINESS_ERROR.value and row.output_bytes is not None:
+            return Outcome("business_error", bytes(row.output_bytes))
+        return None
+

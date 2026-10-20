@@ -123,10 +123,11 @@ class DatabaseBinding:
         self,
         config: AodConfig,
         *,
+        engine: Engine,
         canon: Canonicalizer,
         status: WorkflowStatusStore,
     ) -> None:
-        self.engine: Engine = sa.create_engine(config.database_url)
+        self.engine = engine
         self._canon = canon
         self._status = status
         self._config = config
@@ -257,7 +258,7 @@ class DatabaseBinding:
         error_reason: Optional[Reason] = None,
     ) -> None:
         """Check the execution ID, write the workflow's outcome and COMMIT,
-        all in V (§8.3)."""
+        all in V (§8.3). V is rolled back when any of it fails."""
         try:
             self._status.update_outcome_in(tx, execution, status, outcome, error_reason)
             for sp in reversed(list(tx.savepoints.values())):
@@ -265,6 +266,7 @@ class DatabaseBinding:
                     sp.commit()
             tx.transaction.commit()
         except AodError:
+            self.rollback(tx)  # e.g. a newer execution owns the workflow
             raise
         except Exception as exc:
             self.rollback(tx)
@@ -297,7 +299,7 @@ def migrate_engine(engine: Engine) -> None:
     """Create the aod_meta tables. FAKE: no versioned upgrades, grants or
     retention jobs yet (Appendix B)."""
     if engine.dialect.name == "sqlite":
-        return  # FAKE: the in-memory status and memo stores need no tables
+        return  # SQLite uses the in-memory stores, which need no tables
     with engine.begin() as conn:
         conn.exec_driver_sql(DDL)
 

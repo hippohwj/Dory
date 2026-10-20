@@ -126,7 +126,10 @@ class LifecycleController:
         except AodError as exc:
             exc.workflow_id = exc.workflow_id or execution.workflow_id
             if exc.reason not in _NOT_RECORDED:
-                self._status.record_error(execution, exc.reason, exc.sqlstate)
+                try:
+                    self._status.record_error(execution, exc.reason, exc.sqlstate)
+                except AodError:
+                    pass  # a newer execution owns the workflow now; keep exc
             raise
 
     def _run_attempt(self, attempt: Attempt) -> Optional[Committed]:

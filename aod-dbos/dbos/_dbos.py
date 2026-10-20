@@ -717,6 +717,9 @@ class DBOS:
             if self._aod_settings is not None:
                 dbos_logger.debug("Starting the AoD runtime")
                 self._aod_runtime = AodRuntime(self._aod_settings)
+                if self._config.get("run_migrations", True):
+                    # Like the system database: create the aod_meta tables at launch.
+                    self._aod_runtime.migrate()
 
             # Register the current application version
             self._sys_db.create_application_version(GlobalParams.app_version)
