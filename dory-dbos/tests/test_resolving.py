@@ -13,7 +13,7 @@ import pytest
 import sqlalchemy as sa
 
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
-from dbos._dory._binding import DatabaseBinding
+from dbos._dory._binding import _LIFT_GUARD, DatabaseBinding
 from dbos._dory._errors import DoryError, Reason
 from dbos._dory._types import Outcome, WorkflowStatus
 
@@ -35,6 +35,7 @@ def test_resolve_waits_for_the_lost_v_and_reads_its_outcome(
         time.sleep(0.3)
         assert result == []  # V still holds the row, so resolve waits
         if commits:
+            v.connection.exec_driver_sql(_LIFT_GUARD)  # as DatabaseBinding.commit does
             v.transaction.commit()
         else:
             v.transaction.rollback()

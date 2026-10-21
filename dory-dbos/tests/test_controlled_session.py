@@ -3,8 +3,9 @@
 A db step's function gets ds.sql_session(), a session on its savepoint.
 Ending or reconfiguring Dory's transaction is refused, even when the
 function catches the refusal; savepoints inside the step's own, close(),
-and ORM writes work as usual. The tests run on SQLite and PostgreSQL unless
-they say otherwise.
+and ORM writes work as usual. On PostgreSQL the commit guard keeps a COMMIT
+in the step's SQL from committing anything. The tests run on SQLite and
+PostgreSQL unless they say otherwise.
 """
 
 from __future__ import annotations
@@ -87,10 +88,10 @@ def test_ending_or_reconfiguring_the_transaction_fails_the_workflow(
     with SetWorkflowID(new_id()), pytest.raises(DoryError) as info:
         notes()
     assert info.value.reason is Reason.UNSUPPORTED
-    if violation == "COMMIT in SQL":
+    if violation == "COMMIT in SQL" and business.backend == "sqlite":
         # The COMMIT ran in prepare, after the step outside V had re-executed
-        # write("before"): that write is committed. Dory parses no SQL, so it
-        # can only find the ended transaction afterwards (Appendix A.3).
+        # write("before"): SQLite has no commit guard, so that write is
+        # committed, and Dory finds the ended transaction only afterwards.
         assert rows(business, table) == ["before"]
     else:
         assert rows(business, table) == []
@@ -234,6 +235,134 @@ def test_deferred_constraints_are_checked_per_step_and_keep_their_mode(
         assert families() == "23503"
     assert rows(business, parent) == ["p1", "p2"]
     assert rows(business, child) == ["c1", "c2"]
+
+
+@pytest.mark.parametrize("execution", [1, 2, 3], ids=["prepare", "re-executed", "validate"])
+def test_a_raw_commit_commits_nothing(
+    pg_dbos: None, pg_business: Business, tenant: str, execution: int
+) -> None:
+    """PostgreSQL only. A step's SQL writes and says COMMIT in one string,
+    and when that fails tries again. The commit guard fails the COMMIT,
+    which rolls back this step's write and the earlier steps' writes; the
+    second try is refused before it reaches the database. The step's
+    executions: 1 in prepare, 2 when the next step outside V re-executes it,
+    3 in validate."""
+    business = pg_business
+    table = make_table(business, "notes", "k text PRIMARY KEY")
+    ds = SQLAlchemyDatasource.create(business.url)
+    executions: list[int] = []
+    tries: list[str] = []
+
+    @ds.transaction()
+    def write(key: str) -> None:
+        ds.sql_session().execute(sa.text(f"INSERT INTO {table} VALUES (:k)"), {"k": key})
+
+    @ds.transaction()
+    def write_and_commit() -> None:
+        executions.append(1)
+        sql = f"INSERT INTO {table} VALUES ('during')"
+        if len(executions) == execution:
+            sql += "; COMMIT"
+        for _ in range(2):
+            try:
+                ds.sql_session().connection().exec_driver_sql(sql)
+                return
+            except Exception as exc:
+                tries.append(type(exc).__name__)
+
+    @DBOS.workflow(dory=True)
+    def notes() -> str:
+        write("before")
+        write_and_commit()
+        write("after")
+        return "done"
+
+    DBOS.launch()
+    wid = new_id()
+    with SetWorkflowID(wid), pytest.raises(DoryError) as info:
+        notes()
+    assert info.value.reason is Reason.UNSUPPORTED
+    assert len(executions) == execution
+    assert tries == ["IntegrityError", "DoryError"]  # the guard, then the refusal
+    assert rows(business, table) == []
+    with business.engine.connect() as conn:
+        status = conn.execute(
+            sa.text("SELECT status FROM dory_meta.workflow_status WHERE tenant_id = :t AND workflow_id = :w"),
+            {"t": tenant, "w": wid},
+        ).scalar_one_or_none()
+    assert status != "SUCCESS"
+
+
+def test_the_guard_holds_after_a_failed_constraint_check(
+    pg_dbos: None, pg_business: Business
+) -> None:
+    """PostgreSQL only. A step whose deferred constraint fails is rolled back
+    to its savepoint, with the guard lifted for the check; the guard holds
+    for the next step all the same."""
+    business = pg_business
+    parent = make_table(business, "parent", "k text PRIMARY KEY")
+    child = make_table(
+        business,
+        "child",
+        f"k text PRIMARY KEY, parent_k text REFERENCES {parent} DEFERRABLE INITIALLY DEFERRED",
+    )
+    ds = SQLAlchemyDatasource.create(business.url)
+
+    @ds.transaction()
+    def add_orphan(c: str) -> None:
+        ds.sql_session().execute(sa.text(f"INSERT INTO {child} VALUES (:c, 'nobody')"), {"c": c})
+
+    @ds.transaction()
+    def add_parent_and_commit(p: str) -> None:
+        s = ds.sql_session()
+        s.execute(sa.text(f"INSERT INTO {parent} VALUES (:p)"), {"p": p})
+        s.execute(sa.text("COMMIT"))
+
+    @DBOS.workflow(dory=True)
+    def wf() -> None:
+        try:
+            add_orphan("c1")
+        except StepError:
+            pass
+        add_parent_and_commit("p1")
+
+    DBOS.launch()
+    with SetWorkflowID(new_id()), pytest.raises(DoryError) as info:
+        wf()
+    assert info.value.reason is Reason.UNSUPPORTED
+    assert rows(business, parent) == []
+    assert rows(business, child) == []
+
+
+def test_set_constraints_all_immediate_is_refused(pg_dbos: None, pg_business: Business) -> None:
+    """PostgreSQL only. It would check the commit guard too; naming the
+    constraints works."""
+    business = pg_business
+    parent = make_table(business, "parent", "k text PRIMARY KEY")
+    make_table(
+        business,
+        "child",
+        "k text PRIMARY KEY, parent_k text, CONSTRAINT child_parent FOREIGN KEY (parent_k) "
+        f"REFERENCES {parent} DEFERRABLE INITIALLY DEFERRED",
+    )
+    ds = SQLAlchemyDatasource.create(business.url)
+
+    @ds.transaction()
+    def check_now(statement: str) -> None:
+        ds.sql_session().execute(sa.text(statement))
+
+    @DBOS.workflow(dory=True)
+    def check(statement: str) -> str:
+        check_now(statement)
+        return "checked"
+
+    DBOS.launch()
+    with SetWorkflowID(new_id()):
+        assert check(f"SET CONSTRAINTS {business.prefix}child_parent IMMEDIATE") == "checked"
+    with SetWorkflowID(new_id()), pytest.raises(DoryError) as info:
+        check("SET CONSTRAINTS ALL IMMEDIATE")
+    assert info.value.reason is Reason.UNSUPPORTED
+    assert "SET CONSTRAINTS ALL IMMEDIATE" in str(info.value)
 
 
 def test_a_lost_connection_is_not_a_step_result(pg_dbos: None, pg_business: Business) -> None:

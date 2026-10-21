@@ -16,6 +16,14 @@ the function returns the binding checks what it cannot refuse beforehand:
 that no savepoint of the function is still open, and that the transaction
 is still open, which raw COMMIT or ROLLBACK in SQL would have ended. Dory
 parses no SQL.
+
+On PostgreSQL a commit guard keeps such a COMMIT from committing anything:
+each business transaction holds two equal rows in a temp table whose unique
+constraint is checked at COMMIT, so a COMMIT fails and rolls everything
+back; only Dory deletes the rows, right before it commits V. Once the
+step's SQL has ended the transaction, the binding refuses the step's further
+statements, which the driver would run in a new transaction without the
+guard.
 """
 
 from __future__ import annotations
@@ -281,8 +289,8 @@ class ControlledConnection:
 class DatabaseBinding:
     """FAKE on SQLite: no isolation levels (SQLite transactions are
     serializable anyway; V uses BEGIN IMMEDIATE for writer exclusion), no
-    SET LOCAL, no deferred-constraint check, and "database is locked" stands
-    in for 55P03.
+    SET LOCAL, no deferred-constraint check, no commit guard (a raw COMMIT
+    in a db step commits), and "database is locked" stands in for 55P03.
     """
 
     def __init__(
@@ -298,6 +306,8 @@ class DatabaseBinding:
         self._status = status
         self._config = config
         self._sqlite = self.engine.dialect.name == "sqlite"
+        if not sa.event.contains(engine, "before_cursor_execute", _refuse_after_end):
+            sa.event.listen(engine, "before_cursor_execute", _refuse_after_end)
 
     def same_database(self, database_url: str) -> bool:
         """Whether database_url names the business database."""
@@ -310,17 +320,23 @@ class DatabaseBinding:
         )
 
     def begin(self, *, outside_v: bool = False) -> BusinessTx:
-        """Open a SERIALIZABLE business transaction: V, or one outside V.
-        A transaction outside V also gets short lock and statement timeouts,
-        since it holds real locks while it runs (§4.5)."""
+        """Open a SERIALIZABLE business transaction: V, or one outside V,
+        with the commit guard armed. A transaction outside V also gets short
+        lock and statement timeouts, since it holds real locks while it runs
+        (§4.5)."""
         conn = self.engine.connect()
         try:
             if self._sqlite:
                 trans = conn.begin()
                 conn.exec_driver_sql("BEGIN" if outside_v else "BEGIN IMMEDIATE")
             else:
+                if not conn.info.get(_GUARD_CREATED):  # once per physical connection
+                    conn.exec_driver_sql(_CREATE_GUARD)
+                    conn.commit()
+                    conn.info[_GUARD_CREATED] = True
                 conn.execution_options(isolation_level="SERIALIZABLE")
                 trans = conn.begin()
+                conn.exec_driver_sql(_ARM_GUARD)
                 if outside_v:
                     conn.exec_driver_sql(
                         f"SET LOCAL lock_timeout = {int(self._config.outside_v_lock_timeout_ms)}"
@@ -364,16 +380,21 @@ class DatabaseBinding:
         session = ControlledSession(
             bind=tx.connection, join_transaction_mode="create_savepoint"
         )
+        info = tx.connection.info
+        info[_IN_STEP] = True  # see _refuse_after_end
         try:
-            result = self._run_step(tx, session, runner)
-        except BaseException:
             try:
-                session._dory_close()
-            except Exception:
-                pass  # the step failed already: keep its error
-            raise
-        session._dory_close()
-        return result
+                result = self._run_step(tx, session, runner)
+            except BaseException:
+                try:
+                    session._dory_close()
+                except Exception:
+                    pass  # the step failed already: keep its error
+                raise
+            session._dory_close()
+            return result
+        finally:
+            info.pop(_IN_STEP, None)
 
     def _run_step(
         self, tx: BusinessTx, session: ControlledSession, runner: StepRunner
@@ -402,6 +423,8 @@ class DatabaseBinding:
             self._end_step(tx, session, release=False)
             if violation is not None:
                 raise DoryError(Reason.UNSUPPORTED, violation) from exc
+            if _is_commit_guard(exc):  # the transaction is still open
+                raise DoryError(Reason.UNSUPPORTED, _GUARD_CHECKED) from exc
             sqlstate = sqlstate_of(exc)
             if sqlstate is not None and is_retryable_sqlstate(sqlstate):
                 raise RetryableDbError(sqlstate, str(exc)) from exc
@@ -482,6 +505,8 @@ class DatabaseBinding:
             for sp in reversed(list(tx.savepoints.values())):
                 if sp.is_active:
                     sp.commit()
+            if not self._sqlite:
+                tx.connection.exec_driver_sql(_LIFT_GUARD)
             tx.transaction.commit()
         except DoryError:
             self.rollback(tx)  # e.g. a newer execution owns the workflow
@@ -510,27 +535,46 @@ class DatabaseBinding:
         """§4.6: check the step's deferred constraints inside its savepoint,
         then put the constraints declared INITIALLY DEFERRED back in that
         mode, so that the next step starts as it would in a transaction of
-        its own. SQLite checks deferred constraints only at COMMIT."""
+        its own. The commit guard is lifted for the check and armed again
+        after it; that list includes it. SQLite checks deferred constraints
+        only at COMMIT."""
         if self._sqlite:
             return
         conn = tx.connection
         if tx.initially_deferred is None:
             tx.initially_deferred = list(conn.execute(sa.text(_INITIALLY_DEFERRED)).scalars())
+        conn.exec_driver_sql(_LIFT_GUARD)
         conn.exec_driver_sql("SET CONSTRAINTS ALL IMMEDIATE")
-        if tx.initially_deferred:
-            conn.exec_driver_sql(
-                f"SET CONSTRAINTS {', '.join(tx.initially_deferred)} DEFERRED"
-            )
+        conn.exec_driver_sql(f"SET CONSTRAINTS {', '.join(tx.initially_deferred)} DEFERRED")
+        conn.exec_driver_sql(_ARM_GUARD)
 
 
 _INITIALLY_DEFERRED = """
 SELECT quote_ident(n.nspname) || '.' || quote_ident(c.conname)
 FROM pg_catalog.pg_constraint c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.connamespace
-WHERE c.condeferred
+WHERE c.condeferred AND NOT pg_catalog.pg_is_other_temp_schema(n.oid)
 """
 
+# The commit guard: two equal rows violate a unique constraint that is
+# checked at COMMIT. Temp tables take no SIREAD locks and are private to the
+# connection, so the guard adds no conflicts.
+_GUARD_CONSTRAINT = "dory_commit_guard_k"
+_CREATE_GUARD = (
+    "CREATE TEMP TABLE IF NOT EXISTS dory_commit_guard (k int, "
+    f"CONSTRAINT {_GUARD_CONSTRAINT} UNIQUE (k) DEFERRABLE INITIALLY DEFERRED)"
+)
+_ARM_GUARD = "INSERT INTO pg_temp.dory_commit_guard VALUES (0), (0)"
+_LIFT_GUARD = "DELETE FROM pg_temp.dory_commit_guard"
+# Keys in Connection.info, which belongs to the physical connection.
+_GUARD_CREATED = "dory_commit_guard"
+_IN_STEP = "dory_in_step"
+
 _ENDED = "a Dory db step ended Dory's database transaction or its savepoint"
+_GUARD_CHECKED = (
+    "SET CONSTRAINTS ALL IMMEDIATE inside a Dory db step: it checks Dory's "
+    "commit guard; name the constraints to check instead"
+)
 
 # invalid_savepoint_specification, no_active_sql_transaction
 _NO_SAVEPOINT = frozenset({"3B001", "25P01"})
@@ -548,6 +592,21 @@ def _driver_in_transaction(connection: Connection) -> Optional[bool]:
         return int(status) in (1, 2, 3)  # ACTIVE, INTRANS, INERROR
     in_transaction = getattr(dbapi, "in_transaction", None)  # sqlite3
     return in_transaction if isinstance(in_transaction, bool) else None
+
+
+def _refuse_after_end(conn: Connection, *_: Any) -> None:
+    """before_cursor_execute: while a db step runs, refuse each statement
+    once the step's SQL has ended Dory's transaction. The driver would begin
+    a new transaction for it, without the commit guard, which another COMMIT
+    in the step would commit."""
+    if conn.info.get(_IN_STEP) and _driver_in_transaction(conn) is False:
+        raise DoryError(Reason.UNSUPPORTED, _ENDED)
+
+
+def _is_commit_guard(exc: BaseException) -> bool:
+    orig = getattr(exc, "orig", None) or exc
+    diag = getattr(orig, "diag", None)
+    return getattr(diag, "constraint_name", None) == _GUARD_CONSTRAINT
 
 
 def migrate_engine(engine: Engine) -> None:
