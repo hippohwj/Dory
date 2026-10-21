@@ -1,0 +1,223 @@
+# Running the refund example on PostgreSQL
+
+`refund_agent.py` is the refund agent of design §5, the case of DBOS's reliable-refunds-langchain demo, written as a Dory workflow. `refund_agent_langgraph.py` calls the same workflow from a LangGraph graph. This page runs both on PostgreSQL and shows what to look at.
+
+## The workflow
+
+`refund_agent(customer_id, order_id)` refunds an order and keeps each customer's refunds within 50000 cents:
+
+| Step | Kind | Function | What it does |
+| --- | --- | --- | --- |
+| 0 | db step | `read_order` | reads the order: customer `c-17`, 40000 cents |
+| 1 | compute step | `propose_refund` | proposes the order's amount |
+| 2 | db step | `create_refund` | inserts the refund under the workflow ID |
+| 3 | db step | `read_refund_total` | sums the customer's refunds, this one included |
+| 4 | compute step | `review_refund` | lowers the amount so that the customer's refunds stay within 50000 |
+| 5 | db step | `adjust_refund` | writes the lower amount, only when step 4 changed it |
+
+The two compute steps stand in for model calls and are deterministic. Calling a real model is up to the application: the call goes in an `@DBOS.step(dory={"version": ...})` function like these two.
+
+## What you need
+
+- Python 3.10 or later, and `psql`.
+- PostgreSQL (tested with 16), and a role that may create databases, because DBOS creates its system database at launch. If the role may not, create both databases beforehand.
+
+Run the commands below from the AoDAgents repository root, with these connection settings. `psql` and the example both read the password from `PGPASSWORD` (or `~/.pgpass`), so it never appears in a URL:
+
+```bash
+export PGHOST=db.example.com PGPORT=5432 PGUSER=dory PGPASSWORD='...'
+```
+
+## 1. Install
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e dory-dbos     # installs as the dbos package, replacing an upstream dbos
+pip install langgraph        # only for step 5
+```
+
+## 2. Create the business database and point the example at it
+
+```bash
+psql -d postgres -c "CREATE DATABASE refund_demo"
+export DORY_DATABASE_URL=postgresql+psycopg://dory@db.example.com:5432/refund_demo
+export DORY_SYSTEM_DATABASE_URL=postgresql+psycopg://dory@db.example.com:5432/refund_demo_dbos_sys
+```
+
+`DORY_DATABASE_URL` is the business database. It holds the example's tables (`orders`, `refunds`), Dory's workflow status (`dory_meta.workflow_status`) and the datasource's tables in schema `dbos`. `DORY_SYSTEM_DATABASE_URL` is DBOS's system database, which DBOS creates at the first launch. A password may also go in the URL (`postgresql+psycopg://dory:PASSWORD@host:port/db`). Without these two variables the script uses local SQLite files, which are meant for tests only.
+
+## 3. Run the workflow
+
+```bash
+cd dory-dbos/examples
+DORY_LOG_LEVEL=DEBUG python refund_agent.py
+```
+
+The last line is the workflow's result, `{'amount_cents': 40000}`. The script:
+
+- creates the tables and order `o-42` if they are missing;
+- launches DBOS, which migrates its system database and creates `dory_meta`;
+- runs the workflow under the workflow ID `refund-0001`.
+
+`DORY_LOG_LEVEL` sets DBOS's log level (INFO by default). At DEBUG, the lines that start with `Dory refund-0001` show what Dory did; they appear among DBOS's own DEBUG lines. Below, DBOS's prefix of time, level and source is left out:
+
+```
+Dory refund-0001 taken by execution 0e52356c-0bb5-488d-9f64-bc3e4f6efbaf
+Dory refund-0001 a1 PREPARE run the function, keep 0 memo entries
+Dory refund-0001 a1 PREPARE run outside V 0:read_order: {"amount_cents":40000,"customer_id":"c-17"}
+Dory refund-0001 a1 PREPARE execute 1:propose_refund
+Dory refund-0001 a1 PREPARE result 1:propose_refund: {"amount_cents":40000}
+Dory refund-0001 a1 PREPARE run outside V 2:create_refund: null
+Dory refund-0001 a1 PREPARE run outside V 3:read_refund_total: 40000
+Dory refund-0001 a1 PREPARE execute 4:review_refund
+Dory refund-0001 a1 PREPARE result 4:review_refund: {"amount_cents":40000}
+Dory refund-0001 a1 PREPARE memo complete
+Dory refund-0001 a1 VALIDATE begin V
+Dory refund-0001 a1 VALIDATE replay 0:read_order
+Dory refund-0001 a1 VALIDATE take recorded output 1:propose_refund
+Dory refund-0001 a1 VALIDATE replay 2:create_refund
+Dory refund-0001 a1 VALIDATE replay 3:read_refund_total
+Dory refund-0001 a1 VALIDATE take recorded output 4:review_refund
+Dory refund-0001 a1 VALIDATE commit
+Dory refund-0001 committed SUCCESS in attempt 1
+```
+
+In these lines, `a1` is attempt 1 and the number before a step's name is its step ID. The two phases are:
+
+- **prepare** (`PREPARE`) runs the workflow function outside V and logs each result. Each db step runs in a SERIALIZABLE transaction that first re-executes the earlier db steps, so step 3 sees the refund of step 2; the transaction is then rolled back. Each compute step executes once.
+- **validate** (`VALIDATE`) opens V, a single SERIALIZABLE transaction. It replays the db steps with their recorded inputs and takes the compute steps' recorded outputs. Every result matches, so V commits the refund and the outcome together.
+
+## 4. Look at the outcome
+
+```bash
+psql -d refund_demo -c "SELECT * FROM refunds"
+psql -d refund_demo -c "SELECT tenant_id, workflow_id, status, attempts_used, step_executions_used,
+                               convert_from(output_bytes, 'UTF8') AS output FROM dory_meta.workflow_status"
+psql -d refund_demo_dbos_sys -c "SELECT workflow_uuid, name, status FROM dbos.workflow_status"
+psql -d refund_demo_dbos_sys -c "SELECT count(*) AS step_checkpoints FROM dbos.operation_outputs"
+```
+
+```
+ workflow_id | customer_id | amount_cents
+-------------+-------------+--------------
+ refund-0001 | c-17        |        40000
+
+ tenant_id | workflow_id | status  | attempts_used | step_executions_used |         output
+-----------+-------------+---------+---------------+----------------------+------------------------
+ shop      | refund-0001 | SUCCESS |             1 |                    2 | {"amount_cents":40000}
+
+ workflow_uuid |     name     | status
+---------------+--------------+---------
+ refund-0001   | refund_agent | SUCCESS
+
+ step_checkpoints
+------------------
+                0
+```
+
+`step_executions_used` counts the compute step executions; there are two. DBOS records the workflow's status but no step checkpoints: in a Dory workflow, the memo in memory takes their place.
+
+If you run the script again, it prints the same result and runs nothing. DBOS finds `refund-0001` already SUCCESS (at DEBUG: `Workflow refund-0001 already run with status SUCCESS`), and `refunds` still holds one row. Even without DBOS's record (after dropping the system database), Dory finds its own row in `dory_meta` and returns the recorded outcome (`Dory refund-0001 is SUCCESS already: return the recorded outcome`).
+
+## 5. Call it from LangGraph
+
+```bash
+DORY_LOG_LEVEL=DEBUG python refund_agent_langgraph.py
+```
+
+It prints `{'customer_id': 'c-17', 'order_id': 'o-42', 'decision': {'amount_cents': 10000}}`.
+
+LangGraph knows nothing of Dory. The graph's node calls `refund_agent` under the workflow ID `refund-thread-1/refund/o-42`, derived from the thread, so a retried or resumed node reaches the same workflow. After step 3 above this is the customer's second refund: step 3 reads 80000, the review lowers the amount to 10000, and step 5 writes it:
+
+```
+Dory refund-thread-1/refund/o-42 a1 PREPARE run outside V 3:read_refund_total: 80000
+Dory refund-thread-1/refund/o-42 a1 PREPARE execute 4:review_refund
+Dory refund-thread-1/refund/o-42 a1 PREPARE result 4:review_refund: {"amount_cents":10000}
+Dory refund-thread-1/refund/o-42 a1 PREPARE run outside V 5:adjust_refund: null
+...
+Dory refund-thread-1/refund/o-42 a1 VALIDATE replay 5:adjust_refund
+Dory refund-thread-1/refund/o-42 a1 VALIDATE commit
+Dory refund-thread-1/refund/o-42 committed SUCCESS in attempt 1
+```
+
+`refunds` then holds 40000 for `refund-0001` and 10000 for `refund-thread-1/refund/o-42`, 50000 in all.
+
+## 6. A concurrent refund: validate misses, repair
+
+The script runs one workflow at a time, so validate always matches. `tests/test_refund.py` runs the same workflow while another workflow commits a refund of 30000 for the same customer during prepare. It needs pytest and a disposable database; each test creates and drops a schema of its own there:
+
+```bash
+pip install pytest
+psql -d postgres -c "CREATE DATABASE dory_test"
+cd dory-dbos
+DORY_LOG_LEVEL=DEBUG DORY_TEST_DATABASE_URL=postgresql+psycopg://dory@db.example.com:5432/dory_test \
+  python -m pytest -q tests/test_refund.py -k postgresql
+```
+
+The Dory lines, with the test's function names shortened:
+
+```
+Dory refund-cf3cb5ae taken by execution 4c7be176-f3ff-461e-bdb5-2460356f4a19
+Dory refund-cf3cb5ae a1 PREPARE run the function, keep 0 memo entries
+Dory refund-cf3cb5ae a1 PREPARE run outside V 0:read_order: {"amount_cents":40000,"customer_id":"c-17"}
+Dory refund-cf3cb5ae a1 PREPARE execute 1:propose_refund
+Dory refund-cf3cb5ae a1 PREPARE result 1:propose_refund: {"amount_cents":40000}
+Dory refund-cf3cb5ae a1 PREPARE run outside V 2:create_refund: null
+Dory refund-cf3cb5ae a1 PREPARE run outside V 3:read_refund_total: 40000
+Dory refund-cf3cb5ae a1 PREPARE execute 4:review_refund
+Dory refund-cf3cb5ae a1 PREPARE result 4:review_refund: {"amount_cents":40000}
+Dory refund-cf3cb5ae a1 PREPARE memo complete
+Dory refund-cf3cb5ae a1 VALIDATE begin V
+Dory refund-cf3cb5ae a1 VALIDATE replay 0:read_order
+Dory refund-cf3cb5ae a1 VALIDATE take recorded output 1:propose_refund
+Dory refund-cf3cb5ae a1 VALIDATE replay 2:create_refund
+Dory refund-cf3cb5ae a1 VALIDATE replay 3:read_refund_total
+Dory refund-cf3cb5ae a1 VALIDATE miss 3:read_refund_total: recorded 40000, now 70000
+Dory refund-cf3cb5ae a1 VALIDATE deviation at step 3: roll back V
+Dory refund-cf3cb5ae a1 REPAIR run the function, keep 3 memo entries
+Dory refund-cf3cb5ae a1 REPAIR claim 0:read_order
+Dory refund-cf3cb5ae a1 REPAIR claim 1:propose_refund
+Dory refund-cf3cb5ae a1 REPAIR claim 2:create_refund
+Dory refund-cf3cb5ae a1 REPAIR run outside V 3:read_refund_total: 70000
+Dory refund-cf3cb5ae a1 REPAIR execute 4:review_refund
+Dory refund-cf3cb5ae a1 REPAIR result 4:review_refund: {"amount_cents":20000}
+Dory refund-cf3cb5ae a1 REPAIR run outside V 5:adjust_refund: null
+Dory refund-cf3cb5ae a1 REPAIR memo complete
+Dory refund-cf3cb5ae a1 VALIDATE begin V
+Dory refund-cf3cb5ae a1 VALIDATE replay 0:read_order
+Dory refund-cf3cb5ae a1 VALIDATE take recorded output 1:propose_refund
+Dory refund-cf3cb5ae a1 VALIDATE replay 2:create_refund
+Dory refund-cf3cb5ae a1 VALIDATE replay 3:read_refund_total
+Dory refund-cf3cb5ae a1 VALIDATE take recorded output 4:review_refund
+Dory refund-cf3cb5ae a1 VALIDATE replay 5:adjust_refund
+Dory refund-cf3cb5ae a1 VALIDATE commit
+Dory refund-cf3cb5ae committed SUCCESS in attempt 1
+```
+
+Step by step:
+
+1. validate replays `read_refund_total` and gets 70000 instead of the recorded 40000.
+2. V is rolled back before any model call.
+3. repair runs the function again outside V. It claims steps 0–2 from the memo and executes from step 3 on: the review now lowers the refund to 20000, and step 5 writes it. These calls overwrite the memo from step 3 on.
+4. The second validate matches every step and commits.
+
+The customer's refunds are now 20000 and 30000, 50000 in all. The proposal step ran once and the review step twice.
+
+## Other events
+
+At DEBUG, Dory also logs:
+
+- a validate that hit a serialization failure and runs again (`VALIDATE 40001: validate again in 0.05s`);
+- an attempt that ran out of validations (`validate failed 5 times: the attempt ends`);
+- every failed try of a compute step (`try 1 failed 4:review_refund: TimeoutError: ...`);
+- a second execution waiting for the one running in the same process;
+- a lost commit acknowledgement and how it was resolved;
+- the reason a workflow fails (`fails: BUDGET_EXHAUSTED: ...`).
+
+## Start over
+
+```bash
+psql -d postgres -c "DROP DATABASE refund_demo" -c "DROP DATABASE refund_demo_dbos_sys"
+```
+
+Then repeat step 2. Drop both databases: `dory_meta.workflow_status` in the business database also remembers `refund-0001`.

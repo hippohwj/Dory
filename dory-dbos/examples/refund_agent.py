@@ -9,6 +9,8 @@ own @ds.transaction() with ds.sql_session(). In Dory's terms each
 refunds under a 50000 cap.
 
 Needs the DBOS with Dory in this directory: pip install -e dory-dbos.
+README.md in this directory runs it on PostgreSQL (DORY_DATABASE_URL,
+DORY_SYSTEM_DATABASE_URL); DORY_LOG_LEVEL=DEBUG shows what Dory does.
 """
 
 from __future__ import annotations
@@ -22,11 +24,13 @@ from sqlalchemy import text
 CAP_CENTS = 50_000
 SYS_DB = os.environ.get("DORY_SYSTEM_DATABASE_URL", "sqlite:///refund_sys.sqlite")
 DSN = os.environ.get("DORY_DATABASE_URL", "sqlite:///refund_business.sqlite")
+LOG_LEVEL = os.environ.get("DORY_LOG_LEVEL", "INFO")  # DEBUG shows what each attempt does
 
 DBOS(
     config={
         "name": "refund-agent",
         "system_database_url": SYS_DB,
+        "log_level": LOG_LEVEL,
         "dory": {"database_url": DSN, "tenant_id": "shop", "max_attempts": 3},
     }
 )
@@ -103,22 +107,24 @@ def refund_agent(customer_id: str, order_id: str) -> dict[str, Any]:
 
 
 def create_schema() -> None:
+    """Create the tables and the order once. A second run keeps the refunds,
+    so it shows that the workflow ID returns the recorded outcome."""
     with ds.engine.begin() as conn:
-        conn.execute(text("DROP TABLE IF EXISTS refunds"))
-        conn.execute(text("DROP TABLE IF EXISTS orders"))
         conn.execute(
             text(
-                "CREATE TABLE orders (id TEXT PRIMARY KEY,"
+                "CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY,"
                 " customer_id TEXT NOT NULL, amount_cents INTEGER NOT NULL)"
             )
         )
         conn.execute(
             text(
-                "CREATE TABLE refunds (workflow_id TEXT PRIMARY KEY,"
+                "CREATE TABLE IF NOT EXISTS refunds (workflow_id TEXT PRIMARY KEY,"
                 " customer_id TEXT NOT NULL, amount_cents INTEGER NOT NULL)"
             )
         )
-        conn.execute(text("INSERT INTO orders VALUES ('o-42', 'c-17', 40000)"))
+        conn.execute(
+            text("INSERT INTO orders VALUES ('o-42', 'c-17', 40000) ON CONFLICT DO NOTHING")
+        )
 
 
 if __name__ == "__main__":
