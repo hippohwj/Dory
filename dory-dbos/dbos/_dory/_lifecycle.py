@@ -15,6 +15,7 @@ Attempt's.
 from __future__ import annotations
 
 import itertools
+import logging
 import threading
 import time
 from collections.abc import Iterator
@@ -28,6 +29,8 @@ from ._config import DoryConfig
 from ._errors import DoryError, Nondeterminism, Reason, ValidationConflict
 from ._status import BudgetKind, InitResult, WorkflowStatusManager
 from ._types import Outcome, WorkflowExecution, WorkflowSpec, WorkflowStatus
+
+logger = logging.getLogger(__name__)
 
 # Failures that are recorded as ERROR here. The others are not ours to
 # record: the outcome is unknown, another execution owns the workflow, or the
@@ -80,9 +83,12 @@ class LifecycleController:
         with self._exclusive(workflow_id):
             init = self._status.init_workflow(workflow_id, spec.name, input_bytes, execution_id)
             if init.status is not WorkflowStatus.PENDING:
+                _event(workflow_id, f"is {init.status.value} already: return the recorded outcome")
                 return self._deliver_recorded(workflow_id, init)
             assert init.execution is not None
+            _event(workflow_id, f"taken by execution {execution_id}")
             if cancelled is not None and cancelled():
+                _event(workflow_id, "cancelled by the host before the first attempt")
                 self._status.cancel(workflow_id)
                 raise DoryError(Reason.CANCELLED, workflow_id=workflow_id)
             return self._run_attempts(spec, init.execution, args, kwargs)
@@ -97,6 +103,7 @@ class LifecycleController:
         """Attempts until one commits (§4.1). Each attempt starts with
         prepare; when validate has failed max_validations times, the next
         attempt starts again with prepare."""
+        workflow_id = execution.workflow_id
         deviations = DeviationTracker(self._config.max_step_deviations)
         strikes = 0
         try:
@@ -118,16 +125,20 @@ class LifecycleController:
                     committed = self._run_attempt(attempt)
                 except Nondeterminism as exc:
                     strikes += 1
+                    _event(workflow_id, f"a{n} repair could not claim the memo: {exc}")
                     if strikes > 1:
                         raise DoryError(
                             Reason.NONDETERMINISTIC_WORKFLOW, str(exc), attempt=n
                         ) from exc
                     continue
                 if committed is not None:
-                    return self._deliver(execution.workflow_id, committed.outcome)
+                    status = "SUCCESS" if committed.outcome.kind == "output" else "ERROR (business error)"
+                    _event(workflow_id, f"committed {status} in attempt {n}")
+                    return self._deliver(workflow_id, committed.outcome)
             raise AssertionError("unreachable")
         except DoryError as exc:
-            exc.workflow_id = exc.workflow_id or execution.workflow_id
+            _event(workflow_id, f"fails: {exc}")
+            exc.workflow_id = exc.workflow_id or workflow_id
             if exc.reason not in _NOT_RECORDED:
                 try:
                     self._status.record_error(execution, exc.reason, exc.sqlstate)
@@ -139,20 +150,25 @@ class LifecycleController:
         """prepare, then validate and repair in turn. None when validate
         failed max_validations times."""
         limit = self._config.max_validations
+        name = f"a{attempt.attempt}"
+        workflow_id = attempt.execution.workflow_id
         with attempt.entered():
             memo = attempt.prepare()
             for n in range(1, limit + 1):
                 try:
                     result = attempt.validate(memo)
-                except ValidationConflict:
+                except ValidationConflict as exc:
                     # 40001/40P01/timing in V: back off, validate the same memo again.
-                    time.sleep(self._config.conflict_backoff_seconds * n)
+                    delay = self._config.conflict_backoff_seconds * n
+                    _event(workflow_id, f"{name} VALIDATE {exc.sqlstate}: validate again in {delay:g}s")
+                    time.sleep(delay)
                     continue
                 if result.committed is not None:
                     return result.committed
                 assert result.deviation is not None
                 if n < limit:
                     attempt.repair(memo, result.deviation)  # overwrites memo from the deviation on
+            _event(workflow_id, f"{name} validate failed {limit} times: the attempt ends")
             return None
 
     def _deliver(self, workflow_id: str, outcome: Outcome) -> Any:
@@ -179,6 +195,8 @@ class LifecycleController:
         Dory: refusing the new execution would have the host record an
         error while the old one may still commit."""
         with self._lock:
+            if workflow_id in self._active:
+                _event(workflow_id, "waits for the execution running in this process")
             while workflow_id in self._active:
                 self._lock.wait()
             self._active.add(workflow_id)
@@ -188,3 +206,9 @@ class LifecycleController:
             with self._lock:
                 self._active.discard(workflow_id)
                 self._lock.notify_all()
+
+
+def _event(workflow_id: str, text: str) -> None:
+    """What the controller did, at DEBUG, as Attempt.event says what an
+    attempt did: "Dory refund-0001 committed SUCCESS in attempt 1"."""
+    logger.debug(f"Dory {workflow_id} {text}")

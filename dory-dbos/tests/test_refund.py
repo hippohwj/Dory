@@ -14,14 +14,14 @@ from typing import Any
 
 import sqlalchemy as sa
 
-from conftest import Business
+from conftest import Business, Events, in_order
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 
 CAP_CENTS = 50_000
 
 
 def test_refund_agent_deviates_repairs_and_commits(
-    dbos: None, business: Business, tenant: str
+    dbos: None, business: Business, tenant: str, events: Events
 ) -> None:
     engine = business.engine
     orders, refunds = f"{business.prefix}orders", f"{business.prefix}refunds"
@@ -98,6 +98,21 @@ def test_refund_agent_deviates_repairs_and_commits(
         assert refund_agent("c-17", "o-42") == {"amount_cents": 20000}
     # prepare reviewed against 40000; repair, after the miss, against 70000.
     assert reviews == [40000, 70000]
+    story = events.of(wid, strip=f"{test_refund_agent_deviates_repairs_and_commits.__name__}.<locals>.")
+    assert in_order(
+        story,
+        [
+            "taken by execution ",
+            "a1 PREPARE run outside V 3:read_refund_total: 40000",
+            "a1 VALIDATE miss 3:read_refund_total: recorded 40000, now 70000",
+            "a1 VALIDATE deviation at step 3: roll back V",
+            "a1 REPAIR run the function, keep 3 memo entries",
+            "a1 REPAIR run outside V 3:read_refund_total: 70000",
+            'a1 REPAIR result 4:review_refund: {"amount_cents":20000}',
+            "a1 VALIDATE commit",
+            "committed SUCCESS in attempt 1",
+        ],
+    ), story
 
     with engine.connect() as conn:
         assert dict(conn.exec_driver_sql(f"SELECT workflow_id, amount_cents FROM {refunds}").all()) == {

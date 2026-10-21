@@ -235,10 +235,10 @@ class Attempt:
         for i, entry in enumerate(memo.entries):
             call = entry.call
             if entry.result is PENDING:
-                return self._deviation(i)  # the step never finished
+                return self._deviation(i, "the step never finished")
             if call.kind is StepKind.COMPUTE:
                 if entry.result.is_error:
-                    return self._deviation(i)  # an error is never reused
+                    return self._deviation(i, "an error is never reused")
                 self.event(VALIDATE, "take recorded output", call)
                 continue
             self.event(VALIDATE, "replay", call)
@@ -259,7 +259,7 @@ class Attempt:
                 self.deviations.record(call)
                 return self._deviation(i)
         if memo.outcome is None:
-            return self._deviation(len(memo))  # repair continues the run
+            return self._deviation(len(memo), "the memo ends early")  # repair continues the run
         if memo.outcome.kind == "error":
             # The memo holds: the workflow function really fails (§8.4).
             tx, self.v = v, None
@@ -372,6 +372,7 @@ class Attempt:
                 finished.set_result(None)
             if run_no != self._run_no:
                 raise DoryError(Reason.UNSUPPORTED, f"{call.key} outlived its run of the workflow function")
+            self.event(self.phase, "result", call, _show(result))
             self.memo.fill(call.key.step_id, result)  # an error is never reused (§7.3)
             if cancelled is not None:
                 raise cancelled  # asyncio's cancellation goes on as such
@@ -456,8 +457,8 @@ class Attempt:
                     f"the function returned before calling {memo[self.claimed].call.key}"
                 )
             memo.outcome = outcome
-        except EarlyEnd:
-            self.event(phase, "early end")
+        except EarlyEnd as exc:
+            self.event(phase, "early end", detail=str(exc))
         finally:
             self.phase = None
         self.event(phase, "memo complete" if memo.complete else "memo incomplete")
@@ -546,12 +547,15 @@ class Attempt:
         if self.claimed < self.keep:
             return self._claim(call)
         if call.kind is StepKind.DB:
-            self.event(self.phase, "run outside V", call)
-            return self.memo.add(call, self._run_outside_v(call), parents).result
+            result = self._run_outside_v(call)
+            self.event(self.phase, "run outside V", call, _show(result))
+            return self.memo.add(call, result, parents).result
         # Prepare and repair look nothing up: past the kept entries, every
         # call executes and overwrites the memo (§4.4, §7). An error is
         # recorded too, and never reused (§7.3).
-        return self.memo.add(call, self._execute_compute_step(call), parents).result
+        result = self._execute_compute_step(call)
+        self.event(self.phase, "result", call, _show(result))
+        return self.memo.add(call, result, parents).result
 
     def _run_outside_v(self, call: StepCall) -> StepResult:
         """Run a db step of prepare or repair outside V, after this run's
@@ -564,6 +568,7 @@ class Attempt:
             except RetryableDbError as exc:
                 if try_no == 1:
                     raise EarlyEnd(f"{call.key} failed outside V with {exc.sqlstate}") from exc
+                self.event(self.phase, f"{exc.sqlstate} outside V, try again", call)
         raise AssertionError("unreachable")
 
     def _execute_compute_step(self, call: StepCall) -> StepResult:
@@ -576,11 +581,18 @@ class Attempt:
         self.event(self.phase, "execute", call)
         inv = call.invocation
 
+        tries = 0
+
         def execute() -> Any:
+            nonlocal tries
             self.status.reserve(self.execution, BudgetKind.STEP_EXECUTION)
+            tries += 1
             token = _executing.set(call)
             try:
                 return inv.fn(*inv.args, **inv.kwargs)
+            except Exception as exc:
+                self._failed_try(call, tries, exc)
+                raise
             finally:
                 _executing.reset(token)
 
@@ -601,9 +613,17 @@ class Attempt:
         returned to go on."""
         inv = call.invocation
 
+        tries = 0
+
         async def execute() -> Any:
+            nonlocal tries
             self.status.reserve(self.execution, BudgetKind.STEP_EXECUTION)
-            return await inv.fn(*inv.args, **inv.kwargs)
+            tries += 1
+            try:
+                return await inv.fn(*inv.args, **inv.kwargs)
+            except Exception as exc:
+                self._failed_try(call, tries, exc)
+                raise
 
         try:
             value = await call_with_retry_async(execute, inv.retry)
@@ -658,7 +678,8 @@ class Attempt:
                 self.binding.commit(tx, self.execution, WorkflowStatus.SUCCESS, outcome)
         except CommitOutcomeUnknown:
             self.event(VALIDATE, "commit acknowledgement lost: resolving")
-            self.binding.end_session(tx)
+            ended = self.binding.end_session(tx)
+            self.event(VALIDATE, "V's session is gone" if ended else "could not end V's session")
             recorded = self.status.resolve_commit(self.execution)
             if recorded is None:
                 self.event(VALIDATE, "resolved: V did not commit")
@@ -681,10 +702,15 @@ class Attempt:
             f"Dory {self.execution.workflow_id} a{self.attempt} {phase} {action}{key}{more}"
         )
 
-    def _deviation(self, index: int) -> Validation:
+    def _failed_try(self, call: StepCall, tries: int, exc: Exception) -> None:
+        error = _step_error(exc)
+        self.event(self.phase, f"try {tries} failed", call, f"{error.category}: {error.message}")
+
+    def _deviation(self, index: int, why: str = "") -> Validation:
         """Roll V back, confirmed, before repair may execute a compute step (§4.4)."""
         assert self.v is not None
-        self.event(VALIDATE, f"deviation at step {index}: roll back V")
+        because = f" ({why})" if why else ""
+        self.event(VALIDATE, f"deviation at step {index}{because}: roll back V")
         tx, self.v = self.v, None
         self.binding.rollback_confirmed(tx)
         return Validation(deviation=index)

@@ -22,7 +22,7 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 
-from conftest import Business, start_dbos
+from conftest import Business, Events, in_order, start_dbos
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 from dbos._dbos import _get_dbos_instance
 from dbos._error import DBOSAwaitedWorkflowCancelledError
@@ -185,7 +185,7 @@ def test_an_oversized_result_fails_without_retries(
 
 
 def test_every_try_takes_a_unit_of_budget(
-    dbos: None, business: Business, tenant: str, tmp_path: Path
+    dbos: None, business: Business, tenant: str, tmp_path: Path, events: Events
 ) -> None:
     start_dbos(business, tenant, tmp_path, max_step_executions=3)
     calls: list[int] = []
@@ -200,10 +200,17 @@ def test_every_try_takes_a_unit_of_budget(
         return flaky()
 
     DBOS.launch()
-    with pytest.raises(DoryError) as info:
-        run(wf)
+    wid = new_id()
+    with SetWorkflowID(wid), pytest.raises(DoryError) as info:
+        wf()
     assert info.value.reason is Reason.BUDGET_EXHAUSTED
     assert calls == [1, 1, 1]  # the fourth try found the budget used up
+    story = events.of(wid, strip="test_every_try_takes_a_unit_of_budget.<locals>.")
+    failed = "0:flaky: TimeoutError: rate limited"
+    assert in_order(
+        story,
+        [f"a1 PREPARE try {n} failed {failed}" for n in (1, 2, 3)] + ["fails: BUDGET_EXHAUSTED"],
+    ), story
 
 
 def test_a_failed_compute_step_reaches_the_function_in_canonical_form(
@@ -289,7 +296,7 @@ def test_a_cancel_before_dory_takes_the_workflow_is_not_lost(
 
 
 def test_a_second_execution_waits_for_the_first(
-    dbos: None, business: Business, monkeypatch: pytest.MonkeyPatch
+    dbos: None, business: Business, monkeypatch: pytest.MonkeyPatch, events: Events
 ) -> None:
     """A recovery starts a second execution of a workflow whose first one is
     still running in this process. It waits for the first, then returns
@@ -340,3 +347,13 @@ def test_a_second_execution_waits_for_the_first(
     assert calls == [21]  # the step ran once
     status = DBOS.get_workflow_status(wid)
     assert status is not None and status.status == "SUCCESS"
+    story = events.of(wid)
+    assert in_order(
+        story,
+        [
+            "taken by execution ",
+            "waits for the execution running in this process",
+            "committed SUCCESS in attempt 1",
+            "is SUCCESS already: return the recorded outcome",
+        ],
+    ), story

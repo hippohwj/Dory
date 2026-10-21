@@ -108,13 +108,18 @@ def leave_pending(dbos: DBOS, workflow_id: str, error: BaseException) -> bool:
         return False
     sys_db, executor_id = dbos._sys_db, GlobalParams.executor_id
 
+    delay = runtime.config.recovery_delay_seconds
+
     def reenqueue() -> None:
         try:
             sys_db.reenqueue_for_recovery(workflow_id, [executor_id], INTERNAL_QUEUE_NAME)
         except Exception as exc:
             dbos.logger.error(f"Could not re-enqueue Dory workflow {workflow_id}: {exc}")
+        else:
+            dbos.logger.debug(f"Dory {workflow_id} re-enqueued")
 
-    timer = threading.Timer(runtime.config.recovery_delay_seconds, reenqueue)
+    dbos.logger.debug(f"Dory {workflow_id} left PENDING: running it again in {delay:g}s")
+    timer = threading.Timer(delay, reenqueue)
     timer.daemon = True
     timer.start()
     return True

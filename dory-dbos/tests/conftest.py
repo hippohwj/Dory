@@ -8,6 +8,7 @@ schema of its own, dropped afterwards.
 
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from collections.abc import Iterator
@@ -103,6 +104,7 @@ def start_dbos(business: Business, tenant: str, tmp_path: Path, **dory: object) 
         config={
             "name": "dory-test",
             "system_database_url": f"sqlite:///{tmp_path / 'system.sqlite'}",
+            "log_level": os.environ.get("DORY_LOG_LEVEL", "INFO"),  # DEBUG shows what each attempt does
             "dory": {"database_url": business.url, "tenant_id": tenant, **dory},  # type: ignore[typeddict-item]
         }
     )
@@ -124,3 +126,42 @@ def pg_dbos(pg_business: Business, tenant: str, tmp_path: Path) -> Iterator[None
         yield
     finally:
         DBOS.destroy(destroy_registry=True)
+
+
+# --- Dory's DEBUG events --------------------------------------------------------
+
+
+class Events(logging.Handler):
+    """The DEBUG events Dory logged ("Dory <workflow ID> <event>")."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.DEBUG)
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.lines.append(record.getMessage())
+
+    def of(self, workflow_id: str, strip: str = "") -> list[str]:
+        """The events of one workflow, without the prefix and without
+        `strip` (such as the qualified name of the test's functions)."""
+        prefix = f"Dory {workflow_id} "
+        return [x[len(prefix) :].replace(strip, "") for x in self.lines if x.startswith(prefix)]
+
+
+def in_order(events: list[str], expected: list[str]) -> bool:
+    """Whether events has events that start with each expected text, in order."""
+    found = iter(events)
+    return all(any(e.startswith(x) for e in found) for x in expected)
+
+
+@pytest.fixture
+def events() -> Iterator[Events]:
+    logger = logging.getLogger("dbos._dory")
+    handler, level = Events(), logger.level
+    logger.addHandler(handler)
+    logger.setLevel(logging.DEBUG)
+    try:
+        yield handler
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(level)
