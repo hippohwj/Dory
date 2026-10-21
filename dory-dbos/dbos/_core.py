@@ -850,7 +850,8 @@ def _workflow_body(
             async def run_dory_async() -> Any:
                 ctx = assert_current_dbos_context()
                 return await dory_adapter.run_workflow_async(
-                    dbos._dory, ctx, get_dbos_func_name(func), func, options, args, kwargs
+                    dbos._dory, ctx, get_dbos_func_name(func), func, options, args, kwargs,
+                    dbos._sys_db,
                 )
 
             return run_dory_async
@@ -858,7 +859,8 @@ def _workflow_body(
         def run_dory() -> Any:
             ctx = assert_current_dbos_context()
             return dory_adapter.run_workflow(
-                dbos._dory, ctx, get_dbos_func_name(func), func, options, args, kwargs
+                dbos._dory, ctx, get_dbos_func_name(func), func, options, args, kwargs,
+                dbos._sys_db,
             )
 
         return run_dory

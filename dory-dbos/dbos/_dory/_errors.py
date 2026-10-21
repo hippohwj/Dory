@@ -88,6 +88,24 @@ class StepError(Exception):
         return self.error.sqlstate
 
 
+class ComputeStepError(Exception):
+    """Raised to the workflow function when a compute step ended with an
+    error after its retries (§7.3).
+
+    Like StepError it is built only from the canonical fields, the class name
+    and the first line of the step's exception, never from the exception
+    itself (§3.4). It is not a business error (§8.4).
+    """
+
+    def __init__(self, error: CanonicalError, step_key: Optional[str] = None) -> None:
+        super().__init__(f"{error.category}: {error.message}")
+        self.error = error
+        self.step_key = step_key
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (ComputeStepError, (self.error, self.step_key))
+
+
 class RetryableDbError(Exception):
     """Conflict and timing errors (40001, 40P01, 55P03, 57014, class 53).
     They are not step results (§4.6)."""

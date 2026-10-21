@@ -194,9 +194,12 @@ def _get_dbos_instance() -> DBOS:
 
 
 def _cancel_dory_workflows(workflow_ids: List[str]) -> None:
-    """Cancelling a Dory workflow marks it CANCELLED in Dory's own status row
-    first: that row, not the DBOS status, is what V checks before it commits
-    (Dory design §8.2). Workflows that are not Dory workflows are left alone."""
+    """Cancelling a Dory workflow also marks it CANCELLED in Dory's own status
+    row: that row, not the DBOS status, is what V checks before it commits
+    (Dory design §8.2). It runs after DBOS has marked its own status, so an
+    execution whose Dory row did not exist yet sees DBOS's mark when it asks
+    (dory_adapter.run_workflow). Workflows that are not Dory workflows are
+    left alone."""
     runtime = _get_dbos_instance()._dory_runtime
     if runtime is not None:
         for workflow_id in workflow_ids:
@@ -2180,10 +2183,10 @@ class DBOS:
 
         def fn() -> None:
             dbos_logger.info(f"Cancelling workflow(s): {workflow_ids}")
-            _cancel_dory_workflows(workflow_ids)
             _get_dbos_instance()._sys_db.cancel_workflows(
                 workflow_ids, cancel_children=cancel_children
             )
+            _cancel_dory_workflows(workflow_ids)
 
         return _get_dbos_instance()._sys_db.call_function_as_step(
             fn, "DBOS.cancelWorkflow", snapshot_step_context(reserve_sleep_id=False)
@@ -2202,10 +2205,10 @@ class DBOS:
 
         def fn() -> None:
             dbos_logger.info(f"Cancelling workflow(s): {workflow_ids}")
-            _cancel_dory_workflows(workflow_ids)
             _get_dbos_instance()._sys_db.cancel_workflows(
                 workflow_ids, cancel_children=cancel_children
             )
+            _cancel_dory_workflows(workflow_ids)
 
         return await asyncio.to_thread(
             _get_dbos_instance()._sys_db.call_function_as_step,

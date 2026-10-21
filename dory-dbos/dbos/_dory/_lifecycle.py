@@ -19,7 +19,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from ._attempt import Attempt, Committed, DeviationTracker
 from ._binding import DatabaseBinding
@@ -67,17 +67,25 @@ class LifecycleController:
         execution_id: str,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
+        cancelled: Optional[Callable[[], bool]] = None,
     ) -> Any:
         """Run one execution of the workflow (§2.5): take the workflow for
         execution_id, or return its recorded outcome if it has finished; then
         run attempts. DoryRuntime.run calls it for every execution: the first
-        call, a retry, a recovery after a crash."""
+        call, a retry, a recovery after a crash.
+
+        Once the row is taken, the host is asked whether it cancelled the
+        workflow. A cancel that came before the row existed found nothing to
+        mark; one that comes later finds the row (§2.2)."""
         input_bytes = self._canon.input_bytes(args, kwargs)
         with self._exclusive(workflow_id):
             init = self._status.init_workflow(workflow_id, spec.name, input_bytes, execution_id)
             if init.status is not WorkflowStatus.PENDING:
                 return self._deliver_recorded(workflow_id, init)
             assert init.execution is not None
+            if cancelled is not None and cancelled():
+                self._status.cancel(workflow_id)
+                raise DoryError(Reason.CANCELLED, workflow_id=workflow_id)
             return self._run_attempts(spec, init.execution, args, kwargs)
 
     def _run_attempts(

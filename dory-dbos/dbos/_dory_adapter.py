@@ -8,6 +8,7 @@ functions below, and converts its own data on the way:
                                                           or run_async
         DBOSContext.workflow_id                         → workflow_id
         DBOSContext.owner_xid                           → execution_id
+        DBOS's CANCELLED status                         → cancelled()
     SQLAlchemyDatasource.run_tx_step in an attempt        → dory.run_db_step
         the @ds.transaction() function                  → an invoker that
                                                           binds ds.sql_session()
@@ -27,7 +28,6 @@ import inspect
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from ._dory import _runtime as dory
-from ._dory._errors import DoryError, Reason
 from ._dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy
 
 if TYPE_CHECKING:
@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
     from ._dory._runtime import DoryRuntime
     from ._context import DBOSContext
+    from ._sys_db import SystemDatabase
 
 
 def in_attempt() -> bool:
@@ -52,13 +53,19 @@ def run_workflow(
     options: DoryWorkflowOptions,
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
+    sys_db: SystemDatabase,
 ) -> Any:
     """Run the Dory workflow's function: DBOS's workflow ID and owner_xid are
     Dory's workflow ID and execution ID. DBOS writes a new owner_xid for every
     execution (first run, recovery, dequeue), so the newest execution owns
-    the workflow in Dory too."""
+    the workflow in Dory too. Once Dory has taken the workflow it asks
+    whether DBOS has cancelled it: a cancel before Dory's status row existed
+    had no row to mark."""
     assert ctx.owner_xid is not None, "DBOS sets owner_xid before a workflow runs"
-    return runtime.run(ctx.workflow_id, ctx.owner_xid, name, func, args, kwargs, options)
+    return runtime.run(
+        ctx.workflow_id, ctx.owner_xid, name, func, args, kwargs, options,
+        cancelled=_cancelled(sys_db, ctx.workflow_id),
+    )
 
 
 async def run_workflow_async(
@@ -69,12 +76,24 @@ async def run_workflow_async(
     options: DoryWorkflowOptions,
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
+    sys_db: SystemDatabase,
 ) -> Any:
     """run_workflow for an async workflow function."""
     assert ctx.owner_xid is not None, "DBOS sets owner_xid before a workflow runs"
     return await runtime.run_async(
-        ctx.workflow_id, ctx.owner_xid, name, func, args, kwargs, options
+        ctx.workflow_id, ctx.owner_xid, name, func, args, kwargs, options,
+        cancelled=_cancelled(sys_db, ctx.workflow_id),
     )
+
+
+def _cancelled(sys_db: SystemDatabase, workflow_id: str) -> Callable[[], bool]:
+    from ._sys_db import WorkflowStatusString  # _sys_db imports DBOS's context
+
+    def cancelled() -> bool:
+        status = sys_db.get_workflow_status(workflow_id)
+        return status is not None and status["status"] == WorkflowStatusString.CANCELLED.value
+
+    return cancelled
 
 
 def run_tx_step(
@@ -111,10 +130,7 @@ def run_step(
     """An @DBOS.step call inside a Dory attempt: a compute step. Only a step
     declared with dory={"version": v} is allowed (Dory Appendix A.4)."""
     if options is None or "version" not in options:
-        raise DoryError(
-            Reason.UNSUPPORTED,
-            f'{name}: a step in a Dory workflow needs @DBOS.step(dory={{"version": ...}})',
-        )
+        dory.refuse(f'{name}: a step without @DBOS.step(dory={{"version": ...}})')
     return dory.run_compute_step(name, options, func, args, kwargs, retry)
 
 

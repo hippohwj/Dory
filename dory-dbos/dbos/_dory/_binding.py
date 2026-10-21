@@ -28,6 +28,7 @@ guard.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Callable, NoReturn, Optional
@@ -112,15 +113,21 @@ class ControlledSession(Session):
                                               with UNSUPPORTED
         begin_nested                          allowed: a savepoint inside the
                                               step's, to end before returning
-        isolation_level options               refused; Dory fixes them
+        get_transaction,                      a ControlledTransaction; the
+        get_nested_transaction                step's own savepoint is Dory's
+        an isolation level for a statement    refused; Dory fixes it
+        execution options for the connection, refused: the session's
+        bind = ..., bind_mapper, bind_table   configuration is frozen
+                                              (statements take options)
         close, reset                          end the logical handle only:
                                               ORM objects are detached, the
                                               savepoint stays
-        connection                            a ControlledConnection, not the
+        connection, get_bind, bind            a ControlledConnection, not the
                                               physical connection
 
     A refused call stays refused when the function catches the DoryError:
-    the step fails all the same when the function returns.
+    the step fails all the same when the function returns. SQLAlchemy's own
+    calls of get_bind and bind still get the physical connection.
     """
 
     _dory_refused: Optional[str] = None
@@ -134,11 +141,40 @@ class ControlledSession(Session):
 
     def begin(self, nested: bool = False) -> Any:
         if nested:  # begin_nested() calls begin(nested=True)
-            return super().begin(nested=True)
+            return ControlledTransaction(self, super().begin(nested=True))
         self._dory_refuse("Session.begin()")
 
     def invalidate(self) -> NoReturn:
         self._dory_refuse("Session.invalidate()")
+
+    def get_transaction(self) -> Optional[ControlledTransaction]:  # type: ignore[override]
+        return self._dory_controlled(Session.get_transaction(self))
+
+    def get_nested_transaction(self) -> Optional[ControlledTransaction]:  # type: ignore[override]
+        return self._dory_controlled(Session.get_nested_transaction(self))
+
+    def get_bind(self, *args: Any, **kwargs: Any) -> Any:
+        bind = super().get_bind(*args, **kwargs)
+        return bind if _called_by_sqlalchemy() else ControlledConnection(self, bind)
+
+    @property  # type: ignore[override]
+    def bind(self) -> Any:
+        bind = self.__dict__.get("_dory_bind")
+        if bind is None or _called_by_sqlalchemy():
+            return bind
+        return ControlledConnection(self, bind)
+
+    @bind.setter
+    def bind(self, value: Any) -> None:
+        if not _called_by_sqlalchemy():  # Session.__init__ sets it
+            self._dory_refuse("binding the session to another connection")
+        self.__dict__["_dory_bind"] = value
+
+    def bind_mapper(self, *args: Any, **kwargs: Any) -> NoReturn:
+        self._dory_refuse("Session.bind_mapper()")
+
+    def bind_table(self, *args: Any, **kwargs: Any) -> NoReturn:
+        self._dory_refuse("Session.bind_table()")
 
     def close(self) -> None:
         """Ends the step's logical handle only; the savepoint stays open."""
@@ -152,11 +188,9 @@ class ControlledSession(Session):
         bind_arguments: Optional[dict[str, Any]] = None,
         execution_options: Optional[dict[str, Any]] = None,
     ) -> ControlledConnection:
-        self._dory_check_options(execution_options)
-        conn = super().connection(
-            bind_arguments=bind_arguments, execution_options=execution_options
-        )
-        return ControlledConnection(self, conn)
+        if execution_options:  # they would stay on the connection for later steps
+            self._dory_refuse("setting execution options on Dory's connection")
+        return ControlledConnection(self, super().connection(bind_arguments=bind_arguments))
 
     def execute(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
         self._dory_check_options(kwargs.get("execution_options"))
@@ -178,18 +212,21 @@ class ControlledSession(Session):
         if options and "isolation_level" in options:
             self._dory_refuse("setting the isolation level")
 
+    def _dory_controlled(self, transaction: Any) -> Optional[ControlledTransaction]:
+        return None if transaction is None else ControlledTransaction(self, transaction)
+
     # Used by the binding only.
     def _dory_begin(self) -> None:
         """Begin the session's transaction now: SAVEPOINT on the connection."""
         Session.connection(self)
-        self._dory_root = self.get_transaction()
+        self._dory_root = Session.get_transaction(self)
 
     def _dory_violation(self) -> Optional[str]:
         """What the function did that the step cannot end with, if anything."""
         if self._dory_refused is not None:
             return f"{self._dory_refused} inside a Dory db step"
         root = self._dory_root
-        if self.get_transaction() is not root or not root.is_active:
+        if Session.get_transaction(self) is not root or not root.is_active:
             return "a Dory db step ended its savepoint"
         if self.in_nested_transaction():
             return "a savepoint the db step began with begin_nested() is still open"
@@ -231,9 +268,9 @@ class ControlledConnection:
         self._session._dory_check_options(kwargs.get("execution_options"))
         return self._connection.scalars(statement, *args, **kwargs)
 
-    def begin_nested(self) -> NestedTransaction:
+    def begin_nested(self) -> ControlledTransaction:
         """A savepoint inside the step's, to end before the step returns."""
-        return self._connection.begin_nested()
+        return ControlledTransaction(self._session, self._connection.begin_nested())
 
     def in_transaction(self) -> bool:
         return True
@@ -245,9 +282,14 @@ class ControlledConnection:
         return self._connection.get_isolation_level()
 
     def execution_options(self, **options: Any) -> ControlledConnection:
-        self._session._dory_check_options(options)
-        self._connection.execution_options(**options)
+        """Refused with options: they would stay on the connection for the
+        later steps. A statement takes them: execute(..., execution_options=)."""
+        if options:
+            self._session._dory_refuse("setting execution options on Dory's connection")
         return self
+
+    def get_execution_options(self) -> Any:
+        return self._connection.get_execution_options()
 
     @property
     def dialect(self) -> Any:
@@ -284,6 +326,52 @@ class ControlledConnection:
 
     def __getattr__(self, name: str) -> NoReturn:
         raise AttributeError(f"{name} is not available on a Dory db step's connection")
+
+
+class ControlledTransaction:
+    """A savepoint as the db step's function sees it: one it began with
+    begin_nested(), which it ends as usual, or the step's own, from
+    get_transaction(), which only Dory ends. Neither hands out its
+    connection (Appendix A.3)."""
+
+    def __init__(self, session: ControlledSession, transaction: Any) -> None:
+        self._session = session
+        self._transaction = transaction
+
+    def commit(self) -> None:
+        self._dory_check("commit()")
+        self._transaction.commit()
+
+    def rollback(self) -> None:
+        self._dory_check("rollback()")
+        self._transaction.rollback()
+
+    def close(self) -> None:
+        self._dory_check("close()")
+        self._transaction.close()
+
+    @property
+    def is_active(self) -> bool:
+        return bool(self._transaction.is_active)
+
+    def __enter__(self) -> ControlledTransaction:
+        self._dory_check("a with block")
+        self._transaction.__enter__()
+        return self
+
+    def __exit__(self, *exc_info: Any) -> None:
+        self._transaction.__exit__(*exc_info)
+
+    @property
+    def connection(self) -> NoReturn:
+        self._session._dory_refuse("a savepoint's connection")
+
+    def __getattr__(self, name: str) -> NoReturn:
+        raise AttributeError(f"{name} is not available on a Dory db step's savepoint")
+
+    def _dory_check(self, what: str) -> None:
+        if self._transaction is self._session._dory_root:
+            self._session._dory_refuse(f"{what} on the db step's own savepoint")
 
 
 class DatabaseBinding:
@@ -592,6 +680,12 @@ def _driver_in_transaction(connection: Connection) -> Optional[bool]:
         return int(status) in (1, 2, 3)  # ACTIVE, INTRANS, INERROR
     in_transaction = getattr(dbapi, "in_transaction", None)  # sqlite3
     return in_transaction if isinstance(in_transaction, bool) else None
+
+
+def _called_by_sqlalchemy() -> bool:
+    """Whether the method that calls this was called by SQLAlchemy itself,
+    which needs the physical connection, rather than by the step's function."""
+    return str(sys._getframe(2).f_globals.get("__name__", "")).startswith("sqlalchemy.")
 
 
 def _refuse_after_end(conn: Connection, *_: Any) -> None:

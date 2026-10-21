@@ -37,7 +37,10 @@ memo again.
 
 While an attempt runs it is the current attempt (current_attempt()). The
 host sends each step call the workflow function makes to it, through
-run_db_step and run_compute_step in _runtime.
+run_db_step and run_compute_step in _runtime. A DoryError raised into the
+function, by a step call or a refused operation, fails the function's run
+even when the function catches it: every later step call of the run raises
+it again, and the run ends with it (§3.1).
 
 An async workflow function runs on its event loop (WorkflowSpec.loop),
 while the attempt waits for it in its own thread. Its async compute steps
@@ -75,6 +78,7 @@ from ._errors import (
     DorySignal,
     CanonicalError,
     CommitOutcomeUnknown,
+    ComputeStepError,
     EarlyEnd,
     Nondeterminism,
     Reason,
@@ -196,6 +200,7 @@ class Attempt:
         self._run_no = 0  # counts runs; a step that outlives its run is not recorded
         self._run_thread: Optional[int] = None  # the thread the function runs on
         self._in_flight: set[asyncio.Future[None]] = set()  # async steps not finished
+        self._failure: Optional[DoryError] = None  # fails the running function's run
 
     # --- the three phases -----------------------------------------------------
 
@@ -286,13 +291,14 @@ class Attempt:
         V or of a transaction outside V, never in a transaction of its own.
         database_url is the database its function expects: it must be the
         business database."""
-        if not self.binding.same_database(database_url):
-            raise DoryError(
-                Reason.UNSUPPORTED,
-                f"{name}: a db step on another database inside a Dory workflow",
-                attempt=self.attempt,
-            )
-        return self.call_step(StepKind.DB, name, None, invoke, args, kwargs)
+        with self._failing_run():
+            if not self.binding.same_database(database_url):
+                raise DoryError(
+                    Reason.UNSUPPORTED,
+                    f"{name}: a db step on another database inside a Dory workflow",
+                    attempt=self.attempt,
+                )
+            return self.call_step(StepKind.DB, name, None, invoke, args, kwargs)
 
     def run_compute_step(
         self,
@@ -306,19 +312,20 @@ class Attempt:
         """A compute step the workflow function called. It must declare a
         contract version (Appendix A.4). For an async step function this
         returns a coroutine, which runs the step when it is awaited."""
-        if options is None or "version" not in options:
-            raise DoryError(
-                Reason.UNSUPPORTED,
-                f"{name}: a compute step in a Dory workflow needs a version",
-                attempt=self.attempt,
+        with self._failing_run():
+            if options is None or "version" not in options:
+                raise DoryError(
+                    Reason.UNSUPPORTED,
+                    f"{name}: a compute step in a Dory workflow needs a version",
+                    attempt=self.attempt,
+                )
+            if inspect.iscoroutinefunction(fn):
+                return self._call_compute_async(name, options["version"], fn, args, kwargs, retry)
+            if inspect.iscoroutinefunction(retry.should_retry):
+                raise DoryError(Reason.UNSUPPORTED, f"{name}: a sync step with an async should_retry")
+            return self.call_step(
+                StepKind.COMPUTE, name, options["version"], fn, args, kwargs, retry
             )
-        if inspect.iscoroutinefunction(fn):
-            return self._call_compute_async(name, options["version"], fn, args, kwargs, retry)
-        if inspect.iscoroutinefunction(retry.should_retry):
-            raise DoryError(Reason.UNSUPPORTED, f"{name}: a sync step with an async should_retry")
-        return self.call_step(
-            StepKind.COMPUTE, name, options["version"], fn, args, kwargs, retry
-        )
 
     def call_step(
         self,
@@ -332,7 +339,7 @@ class Attempt:
     ) -> Any:
         """Handle one step call of the running function, a db step or a
         sync compute step. Returns a decoded copy of the canonical result,
-        or raises StepError for a db step's error result (§3.4, §4.6)."""
+        or raises StepError or ComputeStepError for an error result (§3.4)."""
         call, parents = self._arrive(kind, name, version, fn, args, kwargs, retry)
         return self._hand(call, self._handle(call, parents))
 
@@ -347,28 +354,28 @@ class Attempt:
     ) -> Any:
         """An async compute step. It gets its step ID now, when it starts;
         other steps may run while it waits for its result (§3.3)."""
-        call, parents = self._arrive(StepKind.COMPUTE, name, version, fn, args, kwargs, retry)
-        if self.claimed < self.keep:
-            return self._hand(call, self._claim(call))
-        run_no = self._run_no
-        self.status.reserve(self.execution, BudgetKind.STEP_EXECUTION)
-        self.memo.reserve(call, parents)
-        self.event(self.phase, "execute", call)
-        finished: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        self._in_flight.add(finished)
-        token = _executing.set(call)
-        try:
-            result, exc = await self._execute_compute_step_async(call)
-        finally:
-            _executing.reset(token)
-            self._in_flight.discard(finished)
-            finished.set_result(None)
-        if run_no != self._run_no:
-            raise DoryError(Reason.UNSUPPORTED, f"{call.key} outlived its run of the workflow function")
-        self.memo.fill(call.key.step_id, result)
-        if exc is not None:
-            raise exc  # recorded with its error, never reused (§7.3)
-        return self._hand(call, result)
+        with self._failing_run():
+            call, parents = self._arrive(StepKind.COMPUTE, name, version, fn, args, kwargs, retry)
+            if self.claimed < self.keep:
+                return self._hand(call, self._claim(call))
+            run_no = self._run_no
+            self.memo.reserve(call, parents)
+            self.event(self.phase, "execute", call)
+            finished: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+            self._in_flight.add(finished)
+            token = _executing.set(call)
+            try:
+                result, cancelled = await self._execute_compute_step_async(call)
+            finally:
+                _executing.reset(token)
+                self._in_flight.discard(finished)
+                finished.set_result(None)
+            if run_no != self._run_no:
+                raise DoryError(Reason.UNSUPPORTED, f"{call.key} outlived its run of the workflow function")
+            self.memo.fill(call.key.step_id, result)  # an error is never reused (§7.3)
+            if cancelled is not None:
+                raise cancelled  # asyncio's cancellation goes on as such
+            return self._hand(call, result)
 
     def _arrive(
         self,
@@ -404,16 +411,35 @@ class Attempt:
 
     def _hand(self, call: StepCall, result: StepResult) -> Any:
         if result.error is not None:
-            raise StepError(self.memo.handed(result.error, call.key), str(call.key))
+            error = self.memo.handed(result.error, call.key)
+            if call.kind is StepKind.COMPUTE:
+                raise ComputeStepError(error, str(call.key))
+            raise StepError(error, str(call.key))
         assert result.output is not None
         return self.memo.handed(self.canon.decode(result.output), call.key)
 
     def refuse(self, operation: str) -> None:
         """The workflow function started an operation of the host other than
         a step call: it would have effects outside V (Appendix A.4)."""
-        raise DoryError(
-            Reason.UNSUPPORTED, f"{operation} inside a Dory workflow", attempt=self.attempt
-        )
+        with self._failing_run():
+            raise DoryError(
+                Reason.UNSUPPORTED, f"{operation} inside a Dory workflow", attempt=self.attempt
+            )
+
+    @contextmanager
+    def _failing_run(self) -> Iterator[None]:
+        """Around a step call or a refused operation: a DoryError fails the
+        function's run even when the function catches it (§3.1). Once one
+        has, every later step call of the run raises it again."""
+        if self._failure is not None and self._open:
+            raise self._failure
+        run_no = self._run_no
+        try:
+            yield
+        except DoryError as exc:
+            if self._failure is None and self._open and run_no == self._run_no:
+                self._failure = exc
+            raise
 
     # --- running the function outside V (prepare and repair) ------------------
 
@@ -439,9 +465,11 @@ class Attempt:
     def _call_function(self) -> Outcome:
         """Run the workflow function once from the top, on fresh copies of
         its arguments. Dory signals and DoryError pass through; any other
-        exception becomes the outcome."""
+        exception becomes the outcome. A DoryError raised into the function
+        ends the run although the function caught it."""
         self.next_step_id = 0
         self._run_no += 1
+        self._failure = None
         self._open = True
         args, kwargs = copy.deepcopy((self.args, self.kwargs))
         if inspect.iscoroutinefunction(self.spec.function):
@@ -452,11 +480,11 @@ class Attempt:
                 output = self.spec.function(*args, **kwargs)
             finally:
                 self._open = False
-        except (DorySignal, DoryError):
+        except DorySignal:
             raise
         except Exception as exc:
-            return self._error_outcome(exc)
-        return Outcome("output", self.canon.result_bytes(output))
+            return self._end_of_run(exc)
+        return self._end_of_run(None, output)
 
     def _call_async_function(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Outcome:
         """Run an async workflow function on its event loop and wait for it
@@ -485,9 +513,20 @@ class Attempt:
                 while self._in_flight:
                     await asyncio.wait(list(self._in_flight))
                 self._open = False
-        except (DorySignal, DoryError):
+        except DorySignal:
             raise
         except (Exception, asyncio.CancelledError) as exc:
+            return self._end_of_run(exc)
+        return self._end_of_run(None, output)
+
+    def _end_of_run(self, exc: Optional[BaseException], output: Any = None) -> Outcome:
+        """The run's outcome: the function's output or exception, unless a
+        DoryError was raised into it, which ends the run instead."""
+        if self._failure is not None:
+            raise self._failure
+        if isinstance(exc, DoryError):
+            raise exc
+        if exc is not None:
             return self._error_outcome(exc)
         return Outcome("output", self.canon.result_bytes(output))
 
@@ -510,12 +549,9 @@ class Attempt:
             self.event(self.phase, "run outside V", call)
             return self.memo.add(call, self._run_outside_v(call), parents).result
         # Prepare and repair look nothing up: past the kept entries, every
-        # call executes and overwrites the memo (§4.4, §7).
-        result, exc = self._execute_compute_step(call)
-        self.memo.add(call, result, parents)
-        if exc is not None:
-            raise exc  # recorded with its error, never reused (§7.3)
-        return result
+        # call executes and overwrites the memo (§4.4, §7). An error is
+        # recorded too, and never reused (§7.3).
+        return self.memo.add(call, self._execute_compute_step(call), parents).result
 
     def _run_outside_v(self, call: StepCall) -> StepResult:
         """Run a db step of prepare or repair outside V, after this run's
@@ -530,43 +566,54 @@ class Attempt:
                     raise EarlyEnd(f"{call.key} failed outside V with {exc.sqlstate}") from exc
         raise AssertionError("unreachable")
 
-    def _execute_compute_step(
-        self, call: StepCall
-    ) -> tuple[StepResult, Optional[BaseException]]:
-        """Take budget and execute the compute step with its retry policy
-        (§7.3). No database transaction is open: V is closed, and a
-        transaction outside V ends before its call returns (§1.2)."""
-        self.status.reserve(self.execution, BudgetKind.STEP_EXECUTION)
+    def _execute_compute_step(self, call: StepCall) -> StepResult:
+        """Execute the compute step with its retry policy, taking one unit of
+        budget for every try (§7.3, §8.6). No database transaction is open:
+        V is closed, and a transaction outside V ends before its call returns
+        (§1.2). A DoryError, from the budget, from a refused call inside the
+        step or from encoding the result (SIZE_LIMIT), is not the step's
+        result: it fails the run."""
         self.event(self.phase, "execute", call)
         inv = call.invocation
 
-        def execute() -> bytes:
+        def execute() -> Any:
+            self.status.reserve(self.execution, BudgetKind.STEP_EXECUTION)
             token = _executing.set(call)
             try:
-                return self.canon.result_bytes(inv.fn(*inv.args, **inv.kwargs))
+                return inv.fn(*inv.args, **inv.kwargs)
             finally:
                 _executing.reset(token)
 
         try:
-            return StepResult(output=call_with_retry(execute, inv.retry)), None
+            value = call_with_retry(execute, inv.retry)
+        except DoryError:
+            raise
         except Exception as exc:
-            return StepResult(error=_step_error(exc)), exc
+            return StepResult(error=_step_error(exc))
+        return StepResult(output=self.canon.result_bytes(value))
 
     async def _execute_compute_step_async(
         self, call: StepCall
-    ) -> tuple[StepResult, Optional[BaseException]]:
-        """Execute an async compute step with its retry policy. A step that
-        is cancelled, as by asyncio.wait_for or a failing TaskGroup, ends
-        with an error result, like a step that raised."""
+    ) -> tuple[StepResult, Optional[asyncio.CancelledError]]:
+        """_execute_compute_step for an async step. A step that is
+        cancelled, as by asyncio.wait_for or a failing TaskGroup, ends with an
+        error result, like a step that raised, and the cancellation is
+        returned to go on."""
         inv = call.invocation
 
-        async def execute() -> bytes:
-            return self.canon.result_bytes(await inv.fn(*inv.args, **inv.kwargs))
+        async def execute() -> Any:
+            self.status.reserve(self.execution, BudgetKind.STEP_EXECUTION)
+            return await inv.fn(*inv.args, **inv.kwargs)
 
         try:
-            return StepResult(output=await call_with_retry_async(execute, inv.retry)), None
-        except (Exception, asyncio.CancelledError) as exc:
+            value = await call_with_retry_async(execute, inv.retry)
+        except DoryError:
+            raise
+        except asyncio.CancelledError as exc:
             return StepResult(error=_step_error(exc)), exc
+        except Exception as exc:
+            return StepResult(error=_step_error(exc)), None
+        return StepResult(output=self.canon.result_bytes(value)), None
 
     # --- shared ---------------------------------------------------------------
 
@@ -685,7 +732,8 @@ class Attempt:
 
 
 def call_with_retry(fn: Callable[[], R], retry: Optional[RetryPolicy]) -> R:
-    """Call fn, retrying exceptions as the retry policy says."""
+    """Call fn, retrying exceptions as the retry policy says. A DoryError is
+    not retried."""
     if retry is None or not retry.retries_allowed:
         return fn()
     delay = retry.interval_seconds
@@ -693,6 +741,8 @@ def call_with_retry(fn: Callable[[], R], retry: Optional[RetryPolicy]) -> R:
     for attempt in range(1, attempts + 1):
         try:
             return fn()
+        except DoryError:
+            raise
         except Exception as exc:
             if attempt == attempts or (
                 retry.should_retry is not None and not retry.should_retry(exc)
@@ -707,7 +757,7 @@ async def call_with_retry_async(
     fn: Callable[[], Coroutine[Any, Any, R]], retry: Optional[RetryPolicy]
 ) -> R:
     """Await fn(), retrying exceptions as the retry policy says; its
-    should_retry may be async."""
+    should_retry may be async. A DoryError is not retried."""
     if retry is None or not retry.retries_allowed:
         return await fn()
     delay = retry.interval_seconds
@@ -715,6 +765,8 @@ async def call_with_retry_async(
     for attempt in range(1, attempts + 1):
         try:
             return await fn()
+        except DoryError:
+            raise
         except Exception as exc:
             if attempt == attempts:
                 raise

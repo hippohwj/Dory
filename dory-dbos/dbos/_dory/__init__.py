@@ -22,7 +22,7 @@ import sqlalchemy as sa
 
 from ._binding import migrate_engine
 from ._config import DorySettings
-from ._errors import DoryError, CanonicalError, Reason, StepError
+from ._errors import CanonicalError, ComputeStepError, DoryError, Reason, StepError
 from ._ids import stable_id
 from ._runtime import projector
 from ._types import DoryStepOptions, DoryWorkflowOptions
@@ -50,6 +50,7 @@ __all__ = [
     "DoryStepOptions",
     "DoryWorkflowOptions",
     "CanonicalError",
+    "ComputeStepError",
     "Reason",
     "StepError",
     "migrate",

@@ -54,6 +54,18 @@ VIOLATIONS: dict[str, Callable[[Session], Any]] = {
     "isolation level of execute()": lambda s: s.execute(
         sa.text("SELECT 1"), execution_options={"isolation_level": "READ COMMITTED"}
     ),
+    "get_bind().commit()": lambda s: s.get_bind().commit(),
+    "bind.engine": lambda s: s.bind.engine,
+    "rebinding the session": lambda s: setattr(s, "bind", None),
+    "bind_mapper": lambda s: s.bind_mapper(object, None),
+    "the step's own savepoint": lambda s: s.get_transaction().commit(),
+    "a savepoint's connection": lambda s: s.get_transaction().connection,
+    "execution options of Session.connection()": lambda s: s.connection(
+        execution_options={"stream_results": True}
+    ),
+    "execution options of the connection": lambda s: s.connection().execution_options(
+        schema_translate_map={None: "elsewhere"}
+    ),
     # Not refused when called, found when the step returns:
     "begin_nested() left open": lambda s: s.begin_nested(),
     "COMMIT in SQL": lambda s: s.execute(sa.text("COMMIT")),
@@ -133,6 +145,10 @@ def test_savepoints_inside_the_step_and_close(dbos: None, business: Business) ->
         inner = conn.begin_nested()
         conn.execute(insert, {"k": "d"})
         inner.rollback()
+        with conn.begin_nested() as sp:
+            conn.execute(insert, {"k": "f"}, execution_options={"logging_token": "step"})
+            sp.rollback()
+        assert s.get_bind().dialect.name == s.bind.dialect.name == conn.dialect.name
         conn.close()  # the logical handle only
         s.close()  # likewise: the step's savepoint stays open
         s.execute(insert, {"k": "e"})

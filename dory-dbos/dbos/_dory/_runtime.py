@@ -83,6 +83,8 @@ class DoryRuntime:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         options: Optional[DoryWorkflowOptions] = None,
+        *,
+        cancelled: Optional[Callable[[], bool]] = None,
     ) -> Any:
         """Run one execution of the Dory workflow workflow_id and return its
         committed output, or raise DoryError. The host calls it in place of
@@ -96,9 +98,14 @@ class DoryRuntime:
         function      the workflow function
         args, kwargs  its arguments; their canonical encoding is bound to
                       workflow_id (another input under the same ID: INPUT_MISMATCH)
-        options       DoryWorkflowOptions: business_errors (§8.4)"""
+        options       DoryWorkflowOptions: business_errors (§8.4)
+        cancelled     asked once, when this execution has taken the workflow:
+                      whether the host has cancelled it. A host that marks
+                      its own status before it calls cancel loses no cancel
+                      to an execution that starts at the same time (§2.2)"""
         return self._run(
-            self._spec(name, function, options, None), workflow_id, execution_id, args, kwargs
+            self._spec(name, function, options, None),
+            workflow_id, execution_id, args, kwargs, cancelled,
         )
 
     async def run_async(
@@ -110,6 +117,8 @@ class DoryRuntime:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         options: Optional[DoryWorkflowOptions] = None,
+        *,
+        cancelled: Optional[Callable[[], bool]] = None,
     ) -> Any:
         """run for an async workflow function, which may call async compute
         steps in parallel (§3.3). The function runs on this event loop; the
@@ -129,7 +138,7 @@ class DoryRuntime:
 
         def execute() -> None:
             try:
-                result = self._run(spec, workflow_id, execution_id, args, kwargs)
+                result = self._run(spec, workflow_id, execution_id, args, kwargs, cancelled)
             except BaseException as exc:
                 loop.call_soon_threadsafe(settle, None, exc)
             else:
@@ -158,10 +167,13 @@ class DoryRuntime:
         execution_id: str,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
+        cancelled: Optional[Callable[[], bool]],
     ) -> Any:
         if current_attempt() is not None:
             raise DoryError(Reason.UNSUPPORTED, "nested Dory workflows (§1.3)")
-        return self._controller.run(spec, workflow_id, execution_id, args, dict(kwargs))
+        return self._controller.run(
+            spec, workflow_id, execution_id, args, dict(kwargs), cancelled
+        )
 
     def cancel(self, workflow_id: str) -> WorkflowStatus:
         """Mark the workflow CANCELLED in dory_meta.workflow_status, so that no
