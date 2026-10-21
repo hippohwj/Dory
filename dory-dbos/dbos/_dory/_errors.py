@@ -21,8 +21,7 @@ class Reason(str, enum.Enum):
     INPUT_MISMATCH = "INPUT_MISMATCH"  # same workflow ID, different input
     SIZE_LIMIT = "SIZE_LIMIT"
     LOST_OWNERSHIP = "LOST_OWNERSHIP"  # another execution of the workflow took it over
-    RUNNING_ELSEWHERE = "RUNNING_ELSEWHERE"
-    UNKNOWN_OUTCOME = "UNKNOWN_OUTCOME"  # commit acknowledgement lost (§8.5)
+    UNKNOWN_OUTCOME = "UNKNOWN_OUTCOME"  # whether the workflow committed is unknown (§8.5)
     COMMIT_FAILED = "COMMIT_FAILED"
 
 

@@ -20,6 +20,7 @@ class DorySettings(TypedDict, total=False):
     max_step_deviations: int
     conflict_backoff_seconds: float
     resolve_timeout_seconds: float
+    recovery_delay_seconds: float
     outside_v_lock_timeout_ms: int
     outside_v_statement_timeout_ms: int
     max_input_bytes: int
@@ -46,8 +47,13 @@ class DoryConfig:
     max_step_deviations: int = 3
     conflict_backoff_seconds: float = 0.05
     # RESOLVING (§8.5): how long to wait for a V whose COMMIT acknowledgement
-    # was lost to end before giving up with UNKNOWN_OUTCOME.
+    # was lost to end, after ending its session, before giving up with
+    # UNKNOWN_OUTCOME; also how long to wait for the workflow's row when an
+    # execution takes the workflow over.
     resolve_timeout_seconds: float = 30.0
+    # After UNKNOWN_OUTCOME the host leaves the workflow pending and runs it
+    # again, under the same workflow ID, after this long (§8.5).
+    recovery_delay_seconds: float = 30.0
     # A transaction outside V holds real locks while it runs; keep it short (§4.5).
     outside_v_lock_timeout_ms: int = 2_000
     outside_v_statement_timeout_ms: int = 10_000

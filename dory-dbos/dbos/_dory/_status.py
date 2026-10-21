@@ -57,7 +57,10 @@ class WorkflowStatusManager(Protocol):
         self, workflow_id: str, name: str, input_bytes: bytes, execution_id: str
     ) -> InitResult:
         """Create the row, or take it over for this execution by writing its
-        execution ID. A finished workflow returns its recorded status (§8.2)."""
+        execution ID. A finished workflow returns its recorded status (§8.2).
+        UNKNOWN_OUTCOME when the row cannot be taken in time: an earlier
+        execution's V may still hold it, or the database cannot be reached
+        (§8.5)."""
         ...
 
     def check_owner(self, execution: WorkflowExecution) -> None:
@@ -274,9 +277,28 @@ class PostgresWorkflowStatusManager:
     def init_workflow(
         self, workflow_id: str, name: str, input_bytes: bytes, execution_id: str
     ) -> InitResult:
+        """An earlier execution's V may still hold the row, its COMMIT
+        acknowledgement lost, or the database may not be reachable: then
+        whether the workflow has committed is unknown (§8.5)."""
+        try:
+            return self._init_workflow(workflow_id, name, input_bytes, execution_id)
+        except sa.exc.DBAPIError as exc:
+            if isinstance(exc, sa.exc.OperationalError) or exc.connection_invalidated:
+                raise DoryError(
+                    Reason.UNKNOWN_OUTCOME,
+                    f"the workflow's row could not be taken: {exc.orig or exc}",
+                    workflow_id=workflow_id,
+                ) from exc
+            raise
+
+    def _init_workflow(
+        self, workflow_id: str, name: str, input_bytes: bytes, execution_id: str
+    ) -> InitResult:
         digest = self._digest(input_bytes)
         key = self._key(workflow_id)
+        wait_ms = max(int(self._config.resolve_timeout_seconds * 1000), 1)
         with self.metadata_tx() as conn:
+            conn.exec_driver_sql(f"SET LOCAL lock_timeout = {wait_ms}")
             created = conn.execute(
                 sa.text(
                     "INSERT INTO dory_meta.workflow_status (tenant_id, workflow_id, name,"

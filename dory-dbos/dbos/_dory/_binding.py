@@ -99,6 +99,9 @@ class BusinessTx:
     # Constraints declared INITIALLY DEFERRED, read once per transaction:
     # each db step puts them back in that mode after its check (§4.6).
     initially_deferred: Optional[list[str]] = None
+    # V's session on the server (pid, backend_start), to end it when the
+    # client loses the connection (§8.5). None outside V and on SQLite.
+    backend: Optional[tuple[int, Any]] = None
 
 
 class ControlledSession(Session):
@@ -413,6 +416,7 @@ class DatabaseBinding:
         lock and statement timeouts, since it holds real locks while it runs
         (§4.5)."""
         conn = self.engine.connect()
+        backend: Optional[tuple[int, Any]] = None
         try:
             if self._sqlite:
                 trans = conn.begin()
@@ -425,6 +429,9 @@ class DatabaseBinding:
                 conn.execution_options(isolation_level="SERIALIZABLE")
                 trans = conn.begin()
                 conn.exec_driver_sql(_ARM_GUARD)
+                if not outside_v:
+                    pid, started = conn.execute(sa.text(_BACKEND)).one()
+                    backend = (pid, started)
                 if outside_v:
                     conn.exec_driver_sql(
                         f"SET LOCAL lock_timeout = {int(self._config.outside_v_lock_timeout_ms)}"
@@ -436,7 +443,7 @@ class DatabaseBinding:
         except Exception:
             conn.close()
             raise
-        return BusinessTx("outside-V" if outside_v else "V", conn, trans)
+        return BusinessTx("outside-V" if outside_v else "V", conn, trans, backend=backend)
 
     def run_outside_v(
         self,
@@ -563,8 +570,10 @@ class DatabaseBinding:
             tx.connection.close()
 
     def rollback_confirmed(self, tx: BusinessTx) -> None:
-        """Roll V back before repair may execute a compute step; raise
-        UNKNOWN_OUTCOME when the rollback cannot be confirmed (§4.4, §8.5)."""
+        """Roll V back before repair may execute a compute step (§4.4). When
+        the connection is lost, end V's session on the server: V never ran
+        COMMIT, so that rolls it back. Raise UNKNOWN_OUTCOME when neither can
+        be confirmed (§8.5)."""
         if not tx.active:
             return
         tx.active = False
@@ -572,11 +581,32 @@ class DatabaseBinding:
             tx.transaction.rollback()
         except Exception as exc:
             tx.connection.invalidate()
-            raise DoryError(
-                Reason.UNKNOWN_OUTCOME, f"rollback of {tx.label} not confirmed"
-            ) from exc
+            if not self.end_session(tx):
+                raise DoryError(
+                    Reason.UNKNOWN_OUTCOME, f"rollback of {tx.label} not confirmed"
+                ) from exc
         finally:
             tx.connection.close()
+
+    def end_session(self, tx: BusinessTx) -> bool:
+        """End V's session on the server, from a new connection, after the
+        client lost V's (§8.5). A session that has run COMMIT has committed;
+        any other ends rolled back, and its locks go with it. Return whether
+        the session is gone; False when that cannot be confirmed, as when
+        the database cannot be reached. The session's start time keeps a
+        reused pid from ending another session."""
+        if tx.backend is None:
+            return False
+        pid, started = tx.backend
+        wait_ms = max(int(self._config.resolve_timeout_seconds * 1000), 1)
+        try:
+            with self.engine.connect() as conn:
+                ended = conn.execute(
+                    sa.text(_END_SESSION), {"pid": pid, "started": started, "wait_ms": wait_ms}
+                ).scalar()
+        except Exception:
+            return False
+        return ended is None or bool(ended)  # no row: the session was gone already
 
     def commit(
         self,
@@ -636,6 +666,14 @@ class DatabaseBinding:
         conn.exec_driver_sql(f"SET CONSTRAINTS {', '.join(tx.initially_deferred)} DEFERRED")
         conn.exec_driver_sql(_ARM_GUARD)
 
+
+_BACKEND = (
+    "SELECT pid, backend_start FROM pg_catalog.pg_stat_activity WHERE pid = pg_backend_pid()"
+)
+_END_SESSION = (
+    "SELECT pg_catalog.pg_terminate_backend(pid, :wait_ms) FROM pg_catalog.pg_stat_activity"
+    " WHERE pid = :pid AND backend_start = :started"
+)
 
 _INITIALLY_DEFERRED = """
 SELECT quote_ident(n.nspname) || '.' || quote_ident(c.conname)

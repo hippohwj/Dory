@@ -926,6 +926,13 @@ def _get_wf_invoke_func(
                 f"Workflow {status['workflow_uuid']} was cancelled during execution. Waiting for the recorded outcome"
             )
         except Exception as error:
+            if dory_adapter.leave_pending(dbos, status["workflow_uuid"], error):
+                # Dory could not tell whether the workflow committed: record
+                # nothing, so that an execution under the same workflow ID
+                # finds out (Dory design §8.5).
+                return adopt_recorded_outcome(
+                    f"Workflow {status['workflow_uuid']}: whether it committed is unknown. Running it again to find out"
+                )
             error_str = _serialize_exception_for_persistence(
                 error, status["serialization"], dbos._serializer
             )

@@ -9,6 +9,9 @@ functions below, and converts its own data on the way:
         DBOSContext.workflow_id                         → workflow_id
         DBOSContext.owner_xid                           → execution_id
         DBOS's CANCELLED status                         → cancelled()
+    a DoryError UNKNOWN_OUTCOME                           → the workflow stays
+                                                          PENDING and is
+                                                          re-enqueued
     SQLAlchemyDatasource.run_tx_step in an attempt        → dory.run_db_step
         the @ds.transaction() function                  → an invoker that
                                                           binds ds.sql_session()
@@ -25,15 +28,19 @@ So an @ds.transaction() function is a db step of the Dory workflow, and an
 from __future__ import annotations
 
 import inspect
+import threading
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from ._dory import _runtime as dory
+from ._dory._errors import DoryError, Reason
 from ._dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy
+from ._utils import INTERNAL_QUEUE_NAME, GlobalParams
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
     from sqlalchemy.orm import Session
 
+    from ._dbos import DBOS
     from ._dory._runtime import DoryRuntime
     from ._context import DBOSContext
     from ._sys_db import SystemDatabase
@@ -84,6 +91,33 @@ async def run_workflow_async(
         ctx.workflow_id, ctx.owner_xid, name, func, args, kwargs, options,
         cancelled=_cancelled(sys_db, ctx.workflow_id),
     )
+
+
+def leave_pending(dbos: DBOS, workflow_id: str, error: BaseException) -> bool:
+    """Whether DBOS must leave the workflow PENDING instead of recording
+    error as its outcome: Dory could not tell whether the workflow committed
+    (UNKNOWN_OUTCOME, Dory design §8.5). Then the workflow is re-enqueued
+    after recovery_delay_seconds, as a recovery would, so that a new
+    execution under the same workflow ID finds out: it returns the committed
+    outcome, or takes the workflow over and runs it again. Each dispatch
+    counts against DBOS's limit on recovery attempts."""
+    runtime = dbos._dory_runtime
+    if runtime is None or not isinstance(error, DoryError):
+        return False
+    if error.reason is not Reason.UNKNOWN_OUTCOME:
+        return False
+    sys_db, executor_id = dbos._sys_db, GlobalParams.executor_id
+
+    def reenqueue() -> None:
+        try:
+            sys_db.reenqueue_for_recovery(workflow_id, [executor_id], INTERNAL_QUEUE_NAME)
+        except Exception as exc:
+            dbos.logger.error(f"Could not re-enqueue Dory workflow {workflow_id}: {exc}")
+
+    timer = threading.Timer(runtime.config.recovery_delay_seconds, reenqueue)
+    timer.daemon = True
+    timer.start()
+    return True
 
 
 def _cancelled(sys_db: SystemDatabase, workflow_id: str) -> Callable[[], bool]:

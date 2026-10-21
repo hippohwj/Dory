@@ -640,9 +640,11 @@ class Attempt:
         undoes the workflow's writes and is committed as ERROR (§8.4).
 
         When the acknowledgement of COMMIT is lost, RESOLVING (§8.5) finds out
-        what happened before anything else runs: the recorded outcome if V
-        committed, or a ValidationConflict, so that validate runs again on the
-        same memo, if it did not."""
+        what happened before anything else runs. It first ends V's session on
+        the server, if that still runs: V has committed if it ran COMMIT, and
+        is rolled back otherwise. Then it reads the workflow's row: the
+        recorded outcome if V committed, or a ValidationConflict, so that
+        validate runs again on the same memo, if it did not."""
         assert self.v is not None
         tx, self.v = self.v, None
         self.event(VALIDATE, "commit")
@@ -656,6 +658,7 @@ class Attempt:
                 self.binding.commit(tx, self.execution, WorkflowStatus.SUCCESS, outcome)
         except CommitOutcomeUnknown:
             self.event(VALIDATE, "commit acknowledgement lost: resolving")
+            self.binding.end_session(tx)
             recorded = self.status.resolve_commit(self.execution)
             if recorded is None:
                 self.event(VALIDATE, "resolved: V did not commit")

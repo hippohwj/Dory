@@ -8,7 +8,8 @@ over the size limit fails the workflow at once, without retries. Every try
 of a compute step takes a unit of the step execution budget. A failed
 compute step reaches the function as a ComputeStepError built from the
 recorded fields. A cancel that lands before Dory has taken the workflow is
-not lost. The tests run on SQLite and PostgreSQL.
+not lost, and a second execution of a running workflow waits for the first
+instead of failing. The tests run on SQLite and PostgreSQL.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from conftest import Business, start_dbos
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 from dbos._dbos import _get_dbos_instance
 from dbos._error import DBOSAwaitedWorkflowCancelledError
+from dbos._utils import GlobalParams
 from dbos._dory._errors import ComputeStepError, DoryError, Reason
 from dbos._dory._types import WorkflowStatus
 
@@ -281,3 +283,60 @@ def test_a_cancel_before_dory_takes_the_workflow_is_not_lost(
     assert writes == []
     assert rows(business, table) == []
     assert runtime.cancel(wid) is WorkflowStatus.CANCELLED  # already CANCELLED
+
+
+# --- executions -----------------------------------------------------------------------
+
+
+def test_a_second_execution_waits_for_the_first(
+    dbos: None, business: Business, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recovery starts a second execution of a workflow whose first one is
+    still running in this process. It waits for the first, then returns
+    the outcome the first committed, which DBOS records (§8.2). Refusing it
+    would have DBOS record an error while the first one commits."""
+    entered, gate = threading.Event(), threading.Event()
+    calls: list[int] = []
+
+    @DBOS.step(dory={"version": "v1"})
+    def slow(n: int) -> int:
+        calls.append(n)
+        entered.set()
+        gate.wait(20)
+        return n * 2
+
+    @DBOS.workflow(dory=True)
+    def wf(n: int) -> int:
+        return slow(n)
+
+    DBOS.launch()
+    runtime = _get_dbos_instance()._dory_runtime
+    assert runtime is not None
+    lock = runtime._controller._lock
+    waiting = threading.Event()
+    wait = lock.wait
+
+    def spy(timeout: Any = None) -> bool:
+        waiting.set()
+        return wait(timeout)
+
+    monkeypatch.setattr(lock, "wait", spy)
+    wid = new_id()
+    results: list[Any] = []
+
+    def first() -> None:
+        with SetWorkflowID(wid):
+            results.append(wf(21))
+
+    runner = threading.Thread(target=first)
+    runner.start()
+    assert entered.wait(20)
+    handles = DBOS._recover_pending_workflows([GlobalParams.executor_id])
+    assert waiting.wait(20)  # the second execution waits for the first
+    gate.set()
+    runner.join(20)
+    assert results == [42]
+    assert [h.get_result() for h in handles] == [42]
+    assert calls == [21]  # the step ran once
+    status = DBOS.get_workflow_status(wid)
+    assert status is not None and status.status == "SUCCESS"

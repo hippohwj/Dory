@@ -36,7 +36,6 @@ _NOT_RECORDED = frozenset(
     {
         Reason.UNKNOWN_OUTCOME,
         Reason.LOST_OWNERSHIP,
-        Reason.RUNNING_ELSEWHERE,
         Reason.CANCELLED,
         Reason.BUSINESS_ERROR,
         Reason.INPUT_MISMATCH,
@@ -57,7 +56,7 @@ class LifecycleController:
         self._binding = binding
         self._status = status
         self._canon = canon
-        self._lock = threading.Lock()
+        self._lock = threading.Condition()
         self._active: set[str] = set()
 
     def run(
@@ -173,18 +172,19 @@ class LifecycleController:
 
     @contextmanager
     def _exclusive(self, workflow_id: str) -> Iterator[None]:
-        """A new execution may take the workflow over only when no attempt of
-        it is still running in this process (§8.2)."""
+        """One execution of a workflow at a time in this process. A new one,
+        such as a recovery the host started, waits for the attempt still
+        running here to end, then takes the workflow over or finds its
+        recorded outcome (§8.2). So the host records the same outcome as
+        Dory: refusing the new execution would have the host record an
+        error while the old one may still commit."""
         with self._lock:
-            if workflow_id in self._active:
-                raise DoryError(
-                    Reason.RUNNING_ELSEWHERE,
-                    "an attempt of this workflow is still running in this process",
-                    workflow_id=workflow_id,
-                )
+            while workflow_id in self._active:
+                self._lock.wait()
             self._active.add(workflow_id)
         try:
             yield
         finally:
             with self._lock:
                 self._active.discard(workflow_id)
+                self._lock.notify_all()
