@@ -22,10 +22,8 @@ import contextvars
 import threading
 from typing import Any, Callable, Optional
 
-import sqlalchemy as sa
-
 from ._attempt import Attempt, current_attempt
-from ._binding import DatabaseBinding
+from ._binding import DatabaseBinding, business_engine
 from ._codec import Canonicalizer, Projector, TaggedJsonCodec
 from ._config import DoryConfig, DorySettings
 from ._errors import DoryError, Reason
@@ -55,7 +53,7 @@ class DoryRuntime:
             max_input_bytes=config.max_input_bytes,
             max_result_bytes=config.max_result_bytes,
         )
-        engine = sa.create_engine(config.database_url)
+        engine = business_engine(config.database_url, config.engine_kwargs)
         codec = self._canon.codec.name
         self._status: WorkflowStatusManager
         if engine.dialect.name == "postgresql":

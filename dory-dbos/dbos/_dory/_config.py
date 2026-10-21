@@ -3,8 +3,9 @@ DoryRuntime; DBOS takes them from the "dory" entry of DBOSConfig."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
-from typing import TypedDict
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields
+from typing import Any, TypedDict
 
 
 class DorySettings(TypedDict, total=False):
@@ -13,6 +14,7 @@ class DorySettings(TypedDict, total=False):
 
     database_url: str
     tenant_id: str
+    engine_kwargs: dict[str, Any]
     max_attempts: int
     max_validations: int
     max_step_executions: int
@@ -35,6 +37,10 @@ class DoryConfig:
     # tables are all on it; db steps use only it (Appendix A.4).
     database_url: str
     tenant_id: str
+    # Keyword arguments for SQLAlchemy's create_engine() when Dory opens
+    # database_url (pool size, connect_args, ...). On PostgreSQL they
+    # override Dory's defaults, which are those of DBOS's system database.
+    engine_kwargs: Mapping[str, Any] = field(default_factory=dict)
     # Budgets (§4.9, §8.2), persisted in dory_meta.workflow_status.
     # Each attempt starts with prepare; within one, validate runs at most
     # max_validations times (each failed validate is followed by repair).

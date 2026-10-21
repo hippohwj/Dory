@@ -741,6 +741,31 @@ def _is_commit_guard(exc: BaseException) -> bool:
     return getattr(diag, "constraint_name", None) == _GUARD_CONSTRAINT
 
 
+# The defaults of DBOS's system database engine (_dbos_config.py).
+_POOL_DEFAULTS: dict[str, Any] = {
+    "pool_size": 20,
+    "max_overflow": 0,
+    "pool_timeout": 30,
+    "pool_pre_ping": True,
+}
+_CONNECT_DEFAULTS: dict[str, Any] = {"application_name": "dory", "connect_timeout": 10}
+
+
+def business_engine(database_url: str, engine_kwargs: Mapping[str, Any]) -> Engine:
+    """The engine Dory opens on the business database. On PostgreSQL
+    engine_kwargs override the pool and connection defaults, and a
+    connection parameter in the URL overrides its default too; with a
+    poolclass of their own the pool defaults are left out. SQLite gets
+    engine_kwargs only."""
+    url = sa.engine.make_url(database_url)
+    kwargs = dict(engine_kwargs)
+    if url.get_backend_name() == "postgresql":
+        pool = {} if "poolclass" in kwargs else _POOL_DEFAULTS
+        connect = {k: v for k, v in _CONNECT_DEFAULTS.items() if k not in url.query}
+        kwargs = {**pool, **kwargs, "connect_args": {**connect, **kwargs.get("connect_args", {})}}
+    return sa.create_engine(url, **kwargs)
+
+
 def migrate_engine(engine: Engine) -> None:
     """Create the dory_meta tables. FAKE: no versioned upgrades, grants or
     retention jobs yet (Appendix B)."""

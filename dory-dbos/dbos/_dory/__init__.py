@@ -16,11 +16,9 @@ workflow raises.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
-import sqlalchemy as sa
-
-from ._binding import migrate_engine
+from ._binding import business_engine, migrate_engine
 from ._config import DorySettings
 from ._errors import CanonicalError, ComputeStepError, DoryError, Reason, StepError
 from ._ids import stable_id
@@ -28,10 +26,11 @@ from ._runtime import projector
 from ._types import DoryStepOptions, DoryWorkflowOptions
 
 
-def migrate(database_url: str) -> None:
+def migrate(database_url: str, engine_kwargs: Optional[dict[str, Any]] = None) -> None:
     """Create or upgrade the dory_meta tables on the business database
-    (Appendix B). Run at deployment."""
-    engine = sa.create_engine(database_url)
+    (Appendix B). Run at deployment, with the engine_kwargs of the
+    DorySettings."""
+    engine = business_engine(database_url, engine_kwargs or {})
     try:
         migrate_engine(engine)
     finally:

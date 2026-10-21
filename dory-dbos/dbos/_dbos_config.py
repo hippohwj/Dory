@@ -57,7 +57,8 @@ class DBOSConfig(TypedDict, total=False):
             OpenTelemetry-style equivalents under the dbos.* namespace (e.g. dbos.operation.workflow_id,
             dbos.application.id), per https://opentelemetry.io/docs/specs/semconv/general/attribute-naming/.
         dory (DorySettings): Enables Dory workflows (@DBOS.workflow(dory=True)): the business database
-            ("database_url"), the tenant ("tenant_id"), and optional budgets and timeouts.
+            ("database_url"), the tenant ("tenant_id"), and optional budgets, timeouts and SQLAlchemy engine
+            kwargs for the business database ("engine_kwargs").
     """
 
     name: str
