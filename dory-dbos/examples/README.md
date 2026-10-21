@@ -147,7 +147,7 @@ Dory refund-thread-1/refund/o-42 committed SUCCESS in attempt 1
 The script runs one workflow at a time, so validate always matches. `tests/test_refund.py` runs the same workflow while another workflow commits a refund of 30000 for the same customer during prepare. It needs pytest and a disposable database; each test creates and drops a schema of its own there:
 
 ```bash
-pip install pytest
+pip install pytest pytest-timeout
 psql -d postgres -c "CREATE DATABASE dory_test"
 cd dory-dbos
 DORY_LOG_LEVEL=DEBUG DORY_TEST_DATABASE_URL=postgresql+psycopg://dory@db.example.com:5432/dory_test \
@@ -221,3 +221,7 @@ psql -d postgres -c "DROP DATABASE refund_demo" -c "DROP DATABASE refund_demo_db
 ```
 
 Then repeat step 2. Drop both databases: `dory_meta.workflow_status` in the business database also remembers `refund-0001`.
+
+## Checked by the tests
+
+`tests/test_examples.py` runs both scripts as steps 3 to 5 do, in new processes, on SQLite files and, with `DORY_TEST_DATABASE_URL`, on two new PostgreSQL databases that it drops afterwards. It checks what they print, the Dory events and the refunds, and on PostgreSQL also `dory_meta`, the missing step checkpoints and the run without DBOS's record.
