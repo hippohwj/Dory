@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repository holds
 
-- `dory-dbos/`: **Dory**, the current work (branch `aod-dbos`). Dory was called AoD until 2026-10-21; older files and the design documents up to 1.7 keep that name.
+- `dory-dbos/`: **Dory**, the current work (on `main`). Dory was called AoD until 2026-10-21; older files and the design documents up to 1.7 keep that name.
 - `workspace/CLAUDE.md`: the guide for the wider design workspace (design-document sources, feasibility probes, an upstream DBOS checkout). Those pieces are not in this repository.
 - `CRMArena/`, `tau-bench/`, `AoD_Refund_DAG_Demo.py` with the top-level `README.md`: separate work. This file is about `dory-dbos/`.
 
