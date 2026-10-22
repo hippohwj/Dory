@@ -17,19 +17,20 @@ functions below, and converts its own data on the way:
                                                           binds ds.sql_session()
         the datasource's engine                         → database_url
     the @DBOS.step wrapper, DBOS.run_step in an attempt   → dory.run_compute_step
-        @DBOS.step(dory=...) and its retry options       → DoryStepOptions, RetryPolicy
+        @DBOS.step(dory=True or {...}) and its retry      → DoryStepOptions, RetryPolicy
+        options
     an AsyncSQLAlchemyDatasource transaction, and any
     other DBOS operation in an attempt                    → dory.refuse
 
 So an @ds.transaction() function is a db step of the Dory workflow, and an
-@DBOS.step(dory={"version": v}) function a compute step.
+@DBOS.step(dory=True) function a compute step.
 """
 
 from __future__ import annotations
 
 import inspect
 import threading
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 
 from ._dory import _runtime as dory
 from ._dory._errors import DoryError, Reason
@@ -160,22 +161,23 @@ def run_tx_step(
 
 def run_step(
     name: str,
-    options: Optional[DoryStepOptions],
+    options: Union[bool, DoryStepOptions, None],
     func: Callable[..., Any],
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
     retry: RetryPolicy,
 ) -> Any:
     """An @DBOS.step call inside a Dory attempt: a compute step. Only a step
-    declared with dory={"version": v} is allowed (Dory Appendix A.4)."""
-    if options is None or "version" not in options:
-        dory.refuse(f'{name}: a step without @DBOS.step(dory={{"version": ...}})')
-    return dory.run_compute_step(name, options, func, args, kwargs, retry)
+    declared with dory=True or dory={...} is allowed (Dory Appendix A.4)."""
+    if options is None or options is False:
+        dory.refuse(f"{name}: a step without @DBOS.step(dory=True)")
+    step_options: DoryStepOptions = {} if options is True else options  # type: ignore[assignment]
+    return dory.run_compute_step(name, step_options, func, args, kwargs, retry)
 
 
 async def run_step_async(
     name: str,
-    options: Optional[DoryStepOptions],
+    options: Union[bool, DoryStepOptions, None],
     func: Callable[..., Any],
     args: tuple[Any, ...],
     kwargs: dict[str, Any],

@@ -73,6 +73,7 @@ from typing import Any, Callable, Optional, TypeVar
 from ._binding import BusinessTx, DatabaseBinding, StepRunner
 from ._codec import Canonicalizer
 from ._config import DoryConfig
+from ._contract import step_version
 from ._errors import (
     DoryError,
     DorySignal,
@@ -309,23 +310,24 @@ class Attempt:
         kwargs: dict[str, Any],
         retry: RetryPolicy,
     ) -> Any:
-        """A compute step the workflow function called. It must declare a
-        contract version (Appendix A.4). For an async step function this
-        returns a coroutine, which runs the step when it is awaited."""
+        """A compute step the workflow function called. The host must have
+        marked it as one (options, possibly empty; Appendix A.4); its
+        contract version is the declared one or a digest of its code
+        (§7.1). For an async step function this returns a coroutine, which
+        runs the step when it is awaited."""
         with self._failing_run():
-            if options is None or "version" not in options:
+            if options is None:
                 raise DoryError(
                     Reason.UNSUPPORTED,
-                    f"{name}: a compute step in a Dory workflow needs a version",
+                    f"{name}: a step in a Dory workflow must be marked as a compute step",
                     attempt=self.attempt,
                 )
+            version = step_version(options, fn)
             if inspect.iscoroutinefunction(fn):
-                return self._call_compute_async(name, options["version"], fn, args, kwargs, retry)
+                return self._call_compute_async(name, version, fn, args, kwargs, retry)
             if inspect.iscoroutinefunction(retry.should_retry):
                 raise DoryError(Reason.UNSUPPORTED, f"{name}: a sync step with an async should_retry")
-            return self.call_step(
-                StepKind.COMPUTE, name, options["version"], fn, args, kwargs, retry
-            )
+            return self.call_step(StepKind.COMPUTE, name, version, fn, args, kwargs, retry)
 
     def call_step(
         self,

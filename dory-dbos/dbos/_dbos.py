@@ -1203,7 +1203,7 @@ class DBOS:
         its @ds.transaction() functions write commits once, in one
         SERIALIZABLE transaction, after Dory has validated it. Inside it only
         @ds.transaction() functions on the Dory database and steps declared
-        with dory={"version": ...} may run. Needs DBOSConfig["dory"].
+        with dory=True may run. Needs DBOSConfig["dory"].
         """
         dory_options: Optional[DoryWorkflowOptions] = (
             {} if dory is True else None if dory is False else dory
@@ -1231,7 +1231,7 @@ class DBOS:
         ] = None,
         preemptible: bool = False,
         timeout_seconds: Optional[float] = None,
-        dory: Optional[DoryStepOptions] = None,
+        dory: Union[bool, DoryStepOptions, None] = None,
     ) -> Callable[[Callable[P, R]], Callable[P, R]]:
         """
         Decorate and configure a function for use as a DBOS step.
@@ -1253,11 +1253,13 @@ class DBOS:
                 supported for async steps. Each retry attempt gets a fresh timeout. The
                 timeout is inert outside a workflow, where the step runs as a normal
                 function call.
-            dory(Optional[DoryStepOptions]): {"version": v} lets Dory workflows call this
-                step, usually one model call. In a Dory workflow its result is reused
-                while its complete input and v are unchanged, and it executes again
-                when either changes, so its result must depend on its arguments only,
-                with no side effects. Elsewhere it is an ordinary step.
+            dory(Union[bool, DoryStepOptions, None]): True (or {"version": v}) lets
+                Dory workflows call this step, usually one model call. In a Dory
+                workflow Dory may execute it more than once (in prepare and repair)
+                and validate takes its recorded result, so it must have no side
+                effects and take everything it depends on as arguments. version
+                marks the prompt, model or logic behind it; by default it is a
+                digest of the function's code. Elsewhere it is an ordinary step.
 
         """
 

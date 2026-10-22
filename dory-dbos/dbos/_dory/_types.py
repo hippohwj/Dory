@@ -46,9 +46,12 @@ class DoryWorkflowOptions(TypedDict, total=False):
     business_errors: tuple[type[BaseException], ...]
 
 
-class DoryStepOptions(TypedDict):
-    """Options of a compute step. version is the step's contract version:
-    change it when the prompt, model or logic changes (§7.1)."""
+class DoryStepOptions(TypedDict, total=False):
+    """Options of a compute step, all optional. version is the step's
+    contract version, which marks the prompt, model or logic behind it
+    (§7.1). Without it Dory uses a digest of the function's code
+    (_contract.code_version); declare one when the step depends on things
+    outside its code, such as a prompt file or a configured model."""
 
     version: str
 

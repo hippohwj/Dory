@@ -410,9 +410,9 @@ class StepOptions(TypedDict, total=False):
             workflow, where the step runs as a normal function call.
 
         dory:
-            {"version": v} lets Dory workflows call the step; its result is
-            reused while its complete input and v are unchanged. Only such
-            steps may run in Dory workflows.
+            True (or {"version": v}) lets Dory workflows call the step. Only
+            such steps may run in Dory workflows. version defaults to a
+            digest of the function's code.
     """
 
     name: Optional[str]
@@ -423,7 +423,7 @@ class StepOptions(TypedDict, total=False):
     should_retry: Optional[Callable[[BaseException], Union[bool, Awaitable[bool]]]]
     preemptible: bool
     timeout_seconds: Optional[float]
-    dory: Optional[DoryStepOptions]
+    dory: Union[bool, DoryStepOptions, None]
 
 
 DEFAULT_STEP_OPTIONS: StepOptions = {
@@ -2597,7 +2597,7 @@ def decorate_step(
     ] = None,
     preemptible: bool = False,
     timeout_seconds: Optional[float] = None,
-    dory: Optional[DoryStepOptions] = None,
+    dory: Union[bool, DoryStepOptions, None] = None,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     retry = _retry_policy(
         {

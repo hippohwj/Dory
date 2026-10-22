@@ -226,7 +226,9 @@ def run_compute_step(
     """A compute step the workflow function called; returns its result.
 
     name          the step function's name, part of its step key (§3.3)
-    options       DoryStepOptions: version, the step's contract version (§7.1)
+    options       DoryStepOptions, possibly empty: the host marked the step as
+                  a compute step. version, the step's contract version
+                  (§7.1), defaults to a digest of fn's code
     fn            the step function, called as fn(*args, **kwargs); for
                   an async one this returns a coroutine to await
     retry         how to retry it when it raises (§7.3)"""
