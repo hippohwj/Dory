@@ -8,3 +8,4 @@ __pycache__/
 *.py[cod]
 .DS_Store
 dory-dbos/**/*.sqlite
+dory-langgraph/**/*.sqlite

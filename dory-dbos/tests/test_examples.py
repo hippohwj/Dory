@@ -1,12 +1,12 @@
-"""The example scripts in examples/, run as examples/README.md runs them.
+"""The example script in examples/, run as examples/README.md runs it.
 
-Each test runs the scripts in new Python processes at DORY_LOG_LEVEL=DEBUG,
+The test runs the script in new Python processes at DORY_LOG_LEVEL=DEBUG,
 on SQLite files in the test's directory or on two new PostgreSQL databases
 (with DORY_TEST_DATABASE_URL; the role must be allowed to create databases,
 as DBOS creates its system database at launch). The model steps call the
-fake model server the scripts start (they need langchain-openai), with a
-short latency. The tests check what the scripts print, the Dory events they
-log and the refunds they commit. On PostgreSQL they also check dory_meta,
+fake model server the script starts (they need langchain-openai), with a
+short latency. The test checks what the script prints, the Dory events it
+logs and the refunds it commits. On PostgreSQL it also checks dory_meta,
 that DBOS writes no step checkpoints, and that Dory returns the recorded
 outcome once DBOS's record is gone.
 """
@@ -158,15 +158,3 @@ def test_refund_agent(example: Example) -> None:
         assert "Dory refund-0001 is SUCCESS already: return the recorded outcome" in log
         assert example.refunds() == {"refund-0001": 40000}
 
-
-def test_refund_agent_from_langgraph(example: Example) -> None:
-    """After refund_agent.py, the graph's refund is the customer's second:
-    the review lowers it to 10000, within the 50000 cap."""
-    pytest.importorskip("langgraph")
-    example.run("refund_agent.py")
-    printed, log = example.run("refund_agent_langgraph.py")
-    assert printed == "{'customer_id': 'c-17', 'order_id': 'o-42', 'decision': {'amount_cents': 10000}}"
-    wid = "refund-thread-1/refund/o-42"
-    assert f'Dory {wid} a1 PREPARE result 4:review_refund: {{"amount_cents":10000}}' in log
-    assert f"Dory {wid} committed SUCCESS in attempt 1" in log
-    assert example.refunds() == {"refund-0001": 40000, wid: 10000}

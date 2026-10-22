@@ -1,6 +1,6 @@
 # Running the refund example on PostgreSQL
 
-`refund_agent.py` is the refund agent of design §5, the case of DBOS's reliable-refunds-langchain demo, written as a Dory workflow. `refund_agent_langgraph.py` calls the same workflow from a LangGraph graph. This page runs both on PostgreSQL and shows what to look at.
+`refund_agent.py` is the refund agent of design §5, the case of DBOS's reliable-refunds-langchain demo, written as a Dory workflow. This page runs it on PostgreSQL and shows what to look at. `../../dory-langgraph/examples/` has the same agent written for LangGraph, which hosts Dory beside DBOS.
 
 ## The workflow
 
@@ -36,9 +36,8 @@ export PGHOST=db.example.com PGPORT=5432 PGUSER=dory PGPASSWORD='...'
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install -e dory-dbos     # installs as the dbos package, replacing an upstream dbos
-pip install langchain-openai # the model client
-pip install langgraph        # only for step 5
+pip install -e dory -e dory-dbos  # the Dory runtime, and DBOS with its Dory adapter (installs as dbos)
+pip install langchain-openai      # the model client
 ```
 
 ## 2. Create the business database and point the example at it
@@ -125,30 +124,7 @@ psql -d refund_demo_dbos_sys -c "SELECT count(*) AS step_checkpoints FROM dbos.o
 
 If you run the script again, it prints the same result and runs nothing. DBOS finds `refund-0001` already SUCCESS (at DEBUG: `Workflow refund-0001 already run with status SUCCESS`), and `refunds` still holds one row. Even without DBOS's record (after dropping the system database), Dory finds its own row in `dory_meta` and returns the recorded outcome (`Dory refund-0001 is SUCCESS already: return the recorded outcome`).
 
-## 5. Call it from LangGraph
-
-```bash
-DORY_LOG_LEVEL=DEBUG python refund_agent_langgraph.py
-```
-
-It prints `{'customer_id': 'c-17', 'order_id': 'o-42', 'decision': {'amount_cents': 10000}}`.
-
-LangGraph knows nothing of Dory. The graph's node calls `refund_agent` under the workflow ID `refund-thread-1/refund/o-42`, derived from the thread, so a retried or resumed node reaches the same workflow. After step 3 above this is the customer's second refund: step 3 reads 80000, the review lowers the amount to 10000, and step 5 writes it:
-
-```
-Dory refund-thread-1/refund/o-42 a1 PREPARE run outside V 3:read_refund_total: 80000
-Dory refund-thread-1/refund/o-42 a1 PREPARE execute 4:review_refund
-Dory refund-thread-1/refund/o-42 a1 PREPARE result 4:review_refund: {"amount_cents":10000}
-Dory refund-thread-1/refund/o-42 a1 PREPARE run outside V 5:adjust_refund: null
-...
-Dory refund-thread-1/refund/o-42 a1 VALIDATE replay 5:adjust_refund
-Dory refund-thread-1/refund/o-42 a1 VALIDATE commit
-Dory refund-thread-1/refund/o-42 committed SUCCESS in attempt 1
-```
-
-`refunds` then holds 40000 for `refund-0001` and 10000 for `refund-thread-1/refund/o-42`, 50000 in all.
-
-## 6. A concurrent refund: validate misses, repair
+## 5. A concurrent refund: validate misses, repair
 
 The script runs one workflow at a time, so validate always matches. `tests/test_refund.py` runs the same workflow while another workflow commits a refund of 30000 for the same customer during prepare. It needs pytest and a disposable database; each test creates and drops a schema of its own there:
 
@@ -248,4 +224,4 @@ Use a new workflow ID or start over first: `refund-0001` returns its recorded ou
 
 ## Checked by the tests
 
-`tests/test_examples.py` runs both scripts as steps 3 to 5 do, in new processes, against the fake model server with a short latency, on SQLite files and, with `DORY_TEST_DATABASE_URL`, on two new PostgreSQL databases that it drops afterwards. It checks what they print, the Dory events and the refunds, and on PostgreSQL also `dory_meta`, the missing step checkpoints and the run without DBOS's record. `tests/test_fake_llm.py` checks the fake server with the `openai` client and `ChatOpenAI`, and shows in its request log that validate never asks the model and repair asks again only from the deviation on.
+`tests/test_examples.py` runs the script as steps 3 and 4 do, in new processes, against the fake model server with a short latency, on SQLite files and, with `DORY_TEST_DATABASE_URL`, on two new PostgreSQL databases that it drops afterwards. It checks what they print, the Dory events and the refunds, and on PostgreSQL also `dory_meta`, the missing step checkpoints and the run without DBOS's record. `tests/test_fake_llm.py` checks the fake server with the `openai` client and `ChatOpenAI`, and shows in its request log that validate never asks the model and repair asks again only from the deviation on.

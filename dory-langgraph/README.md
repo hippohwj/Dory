@@ -6,6 +6,8 @@ LangGraph hosts Dory here, beside DBOS and not through it. A compiled `StateGrap
 pip install -e dory -e dory-langgraph    # LangGraph 1.2
 ```
 
+`examples/README.md` runs the refund example on PostgreSQL step by step: the graph, whose model nodes call a chat model over the OpenAI API (a fake model server by default, or a real model), its log, what it leaves in the database, a second run, and a concurrent refund that makes validate miss and repair run.
+
 ## Writing an agent
 
 A Dory graph is an ordinary LangGraph graph with three changes:
@@ -71,4 +73,4 @@ Only `invoke` is supported: not `ainvoke` or `stream`, and the thread's checkpoi
 DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB python -m pytest -q tests
 ```
 
-`tests/test_graph.py` covers a commit and its steps; a concurrent write that makes validate miss and repair run, with `ChatOpenAI` on the fake model server, whose request log shows that repair asks again only from the deviation on; an invoke tried again after the commit but before the checkpoint was written; the next turn of a thread; parallel nodes and `Send`, run one at a time on the invoking thread; what a Dory graph refuses; a compute node's `retry_policy`; a Dory graph called from a node of another graph that is resumed; a `ToolNode` as a db node; an explicit workflow ID; and a workflow cancelled while it runs.
+`tests/test_example.py` runs the example script as `examples/README.md` does, in new processes, on SQLite and on a new PostgreSQL database (the role must be allowed to create databases, otherwise that case is skipped), and the concurrent refund of its step 5. `tests/test_graph.py` covers a commit and its steps; a concurrent write that makes validate miss and repair run, with `ChatOpenAI` on the fake model server, whose request log shows that repair asks again only from the deviation on; an invoke tried again after the commit but before the checkpoint was written; the next turn of a thread; parallel nodes and `Send`, run one at a time on the invoking thread; what a Dory graph refuses; a compute node's `retry_policy`; a Dory graph called from a node of another graph that is resumed; a `ToolNode` as a db node; an explicit workflow ID; and a workflow cancelled while it runs.

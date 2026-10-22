@@ -31,6 +31,7 @@ class Business:
     url: str
     engine: sa.Engine
     prefix: str  # schema prefix of the business tables
+    scoped_url: str  # url, with the test's schema first on PostgreSQL's search_path
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])
@@ -40,7 +41,7 @@ def business(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Busines
         url = f"sqlite:///{tmp_path / 'business.sqlite'}"
         engine = sa.create_engine(url)
         try:
-            yield Business("sqlite", url, engine, "")
+            yield Business("sqlite", url, engine, "", url)
         finally:
             engine.dispose()
         return
@@ -50,8 +51,11 @@ def business(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Busines
     schema = f"dory_test_{uuid.uuid4().hex[:12]}"
     with engine.begin() as conn:
         conn.exec_driver_sql(f"CREATE SCHEMA {schema}")
+    scoped = sa.make_url(DATABASE_URL).update_query_dict({"options": f"-csearch_path={schema}"})
     try:
-        yield Business("postgresql", DATABASE_URL, engine, f"{schema}.")
+        yield Business(
+            "postgresql", DATABASE_URL, engine, f"{schema}.", scoped.render_as_string(hide_password=False)
+        )
     finally:
         with engine.begin() as conn:
             conn.exec_driver_sql(f"DROP SCHEMA {schema} CASCADE")
