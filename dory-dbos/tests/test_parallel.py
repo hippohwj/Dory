@@ -20,7 +20,7 @@ import sqlalchemy as sa
 
 from conftest import Business
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
-from dbos._dory._errors import DoryError, Reason
+from dory._errors import DoryError, Reason
 
 CAP_CENTS = 50_000
 

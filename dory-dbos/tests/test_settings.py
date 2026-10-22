@@ -20,7 +20,7 @@ import sqlalchemy as sa
 from conftest import Business, start_dbos
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 from dbos._dbos import _get_dbos_instance
-from dbos._dory._config import DoryConfig
+from dory._config import DoryConfig
 
 
 def dory_engine() -> sa.Engine:

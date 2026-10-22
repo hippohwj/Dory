@@ -4,15 +4,13 @@ A Dory workflow is a function whose step calls, db steps (SQL on the
 business database) and compute steps (usually model calls), commit once, in
 one SERIALIZABLE transaction, or not at all. A host framework runs it
 through the Dory Runtime interface (_runtime.py), which takes only plain
-values and Dory's own types. In this package the host is DBOS
-(dbos/_dory_adapter.py): an application marks @DBOS.workflow(dory=True) and
-@DBOS.step(dory=True), and @ds.transaction() functions are its db
-steps.
+values and Dory's own types. This package imports no host framework; each
+host has an adapter of its own, outside it (DBOS: dbos/_dory_adapter.py in
+dory-dbos).
 
-From this module (`from dbos import dory`): stable_id, migrate,
-register_projection, the option and settings types, the errors a Dory
-workflow raises, and FakeLLMServer, an OpenAI-compatible fake model server
-for examples and tests.
+From this module: stable_id, migrate, register_projection, the option and
+settings types, the errors a Dory workflow raises, and FakeLLMServer, an
+OpenAI-compatible fake model server for examples and tests.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """DBOS's adapter to the Dory Runtime (Dory design §6): the one place where
 DBOS's own data structures meet Dory.
 
-dbos/_dory/ imports nothing from DBOS. DBOS calls it only through the
+The dory package imports nothing from DBOS. DBOS calls it only through the
 functions below, and converts its own data on the way:
 
     the function of an @DBOS.workflow(dory=...) workflow  → DoryRuntime.run,
@@ -29,22 +29,65 @@ So an @ds.transaction() function is a db step of the Dory workflow, and an
 from __future__ import annotations
 
 import inspect
+import logging
 import threading
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 
-from ._dory import _runtime as dory
-from ._dory._errors import DoryError, Reason
-from ._dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy
+from dory import _runtime as dory
+from dory._errors import DoryError, Reason
+from dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy
+
 from ._utils import INTERNAL_QUEUE_NAME, GlobalParams
 
 if TYPE_CHECKING:
+    from dory._runtime import DoryRuntime
     from sqlalchemy.engine import Engine
     from sqlalchemy.orm import Session
 
-    from ._dbos import DBOS
-    from ._dory._runtime import DoryRuntime
     from ._context import DBOSContext
+    from ._dbos import DBOS
     from ._sys_db import SystemDatabase
+
+
+class _ToDbosLogger(logging.Handler):
+    """Hands Dory's log records to DBOS's logger, so they appear with DBOS's
+    own and reach its handlers (console, OTLP)."""
+
+    def __init__(self, dbos_logger: logging.Logger) -> None:
+        super().__init__()
+        self.dbos_logger = dbos_logger
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.dbos_logger.handle(record)
+
+
+_log_handler: Optional[_ToDbosLogger] = None
+_set_level = False
+
+
+def share_logger(dbos_logger: logging.Logger) -> None:
+    """At launch: Dory logs to the "dory" logger; under DBOS its records go
+    through DBOS's logger, at DBOS's log level unless the application has set
+    a level on the "dory" logger itself."""
+    global _log_handler, _set_level
+    unshare_logger()
+    dory_logger = logging.getLogger("dory")
+    if dory_logger.level == logging.NOTSET:
+        dory_logger.setLevel(dbos_logger.level)
+        _set_level = True
+    _log_handler = _ToDbosLogger(dbos_logger)
+    dory_logger.addHandler(_log_handler)
+
+
+def unshare_logger() -> None:
+    global _log_handler, _set_level
+    dory_logger = logging.getLogger("dory")
+    if _log_handler is not None:
+        dory_logger.removeHandler(_log_handler)
+        _log_handler = None
+    if _set_level:
+        dory_logger.setLevel(logging.NOTSET)
+        _set_level = False
 
 
 def in_attempt() -> bool:

@@ -23,10 +23,10 @@ import pytest
 import sqlalchemy as sa
 
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
-from dbos._dory._binding import _LIFT_GUARD, BusinessTx, DatabaseBinding
-from dbos._dory._errors import DoryError, Reason
-from dbos._dory._status import PostgresWorkflowStatusManager
-from dbos._dory._types import Outcome, WorkflowStatus
+from dory._binding import _LIFT_GUARD, BusinessTx, DatabaseBinding
+from dory._errors import DoryError, Reason
+from dory._status import PostgresWorkflowStatusManager
+from dory._types import Outcome, WorkflowStatus
 
 from test_workflow_status import init, make
 

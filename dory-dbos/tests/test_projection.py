@@ -33,7 +33,7 @@ from pydantic import BaseModel, SecretStr  # noqa: E402
 
 from conftest import Business  # noqa: E402
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource  # noqa: E402
-from dbos._dory._codec import Canonicalizer, Projector, TaggedJsonCodec  # noqa: E402
+from dory._codec import Canonicalizer, Projector, TaggedJsonCodec  # noqa: E402
 
 
 @pytest.fixture

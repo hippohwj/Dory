@@ -27,8 +27,8 @@ from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 from dbos._dbos import _get_dbos_instance
 from dbos._error import DBOSAwaitedWorkflowCancelledError
 from dbos._utils import GlobalParams
-from dbos._dory._errors import ComputeStepError, DoryError, Reason
-from dbos._dory._types import WorkflowStatus
+from dory._errors import ComputeStepError, DoryError, Reason
+from dory._types import WorkflowStatus
 
 
 def new_id() -> str:

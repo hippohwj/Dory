@@ -11,12 +11,12 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy as sa
 
-from dbos._dory._binding import DatabaseBinding, migrate_engine
-from dbos._dory._codec import Canonicalizer, Projector, TaggedJsonCodec
-from dbos._dory._config import DoryConfig
-from dbos._dory._errors import DoryError, Reason
-from dbos._dory._status import BudgetKind, PostgresWorkflowStatusManager
-from dbos._dory._types import Outcome, WorkflowExecution, WorkflowStatus
+from dory._binding import DatabaseBinding, migrate_engine
+from dory._codec import Canonicalizer, Projector, TaggedJsonCodec
+from dory._config import DoryConfig
+from dory._errors import DoryError, Reason
+from dory._status import BudgetKind, PostgresWorkflowStatusManager
+from dory._types import Outcome, WorkflowExecution, WorkflowStatus
 
 
 def make(engine: sa.Engine, database_url: str, **settings: object) -> SimpleNamespace:

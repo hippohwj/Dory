@@ -37,6 +37,8 @@ from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
 from croniter import croniter
+from dory._runtime import DoryRuntime
+from dory._types import DoryStepOptions, DoryWorkflowOptions
 
 from dbos._serialization import (
     DefaultSerializer,
@@ -51,8 +53,6 @@ from dbos._utils import INTERNAL_QUEUE_NAME, GlobalParams, generate_uuid
 from dbos._workflow_commands import fork_workflow, rewind_workflow
 
 from . import _dory_adapter as dory_adapter
-from ._dory._runtime import DoryRuntime
-from ._dory._types import DoryStepOptions, DoryWorkflowOptions
 from ._classproperty import classproperty
 from ._core import (
     DEFAULT_POLLING_INTERVAL,
@@ -721,6 +721,7 @@ class DBOS:
             # Before recovery, which may rerun Dory workflows.
             if self._dory_settings is not None:
                 dbos_logger.debug("Starting the Dory runtime")
+                dory_adapter.share_logger(dbos_logger)
                 self._dory_runtime = DoryRuntime(self._dory_settings)
                 if self._config.get("run_migrations", True):
                     # Like the system database: create the dory_meta tables at launch.
@@ -983,6 +984,7 @@ class DBOS:
         if self._dory_runtime is not None:
             self._dory_runtime.destroy()
             self._dory_runtime = None
+            dory_adapter.unshare_logger()
 
     @classmethod
     def register_queue(

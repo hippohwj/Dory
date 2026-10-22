@@ -1,0 +1,24 @@
+[project]
+# Imported as `dory`. The distribution is named dory-core because "dory" on
+# PyPI is an unrelated project.
+name = "dory-core"
+version = "0.1.0"
+description = "Dory: an agent workflow committed like one database transaction on PostgreSQL"
+requires-python = ">=3.10"
+readme = "README.md"
+dependencies = [
+    "sqlalchemy>=2.0.43",
+    "psycopg[binary]>=3.1",
+]
+
+[project.optional-dependencies]
+# The projection rules for LangChain objects (dory/_langchain.py); without
+# langchain-core they are never used.
+langchain = ["langchain-core>=1.0"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["dory"]

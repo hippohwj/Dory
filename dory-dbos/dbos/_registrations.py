@@ -8,7 +8,7 @@ from dbos._error import DBOSWorkflowFunctionNotFoundError
 from dbos._serialization import WorkflowSerializationFormat
 
 if TYPE_CHECKING:
-    from dbos._dory import DoryWorkflowOptions
+    from dory import DoryWorkflowOptions
 
 DEFAULT_MAX_RECOVERY_ATTEMPTS = 100
 

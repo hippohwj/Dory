@@ -20,13 +20,15 @@ from typing import Any, Optional
 import pytest
 
 from conftest import Business
+import dory
 from dbos import DBOS, SetWorkflowID
-from dbos._dory._attempt import Attempt
-from dbos._dory._contract import code_version, step_version
-from dbos._dory._errors import DoryError, Reason
-from dbos._dory._types import StepKind
+from dory._attempt import Attempt
+from dory._contract import code_version, step_version
+from dory._errors import DoryError, Reason
+from dory._types import StepKind
 
 ROOT = Path(__file__).resolve().parents[1]
+CORE = Path(dory.__file__).resolve().parents[1]  # where the dory package was imported from
 
 
 def run(workflow: Any, *args: Any) -> Any:
@@ -124,12 +126,12 @@ def test_the_digest_is_the_same_in_every_process(tmp_path: Path) -> None:
             """
         )
     )
-    script = "import steps; from dbos._dory._contract import code_version; print(code_version(steps.classify))"
+    script = "import steps; from dory._contract import code_version; print(code_version(steps.classify))"
     digests = {
         subprocess.run(
             [sys.executable, "-c", script],
             cwd=tmp_path,
-            env={"PYTHONPATH": f"{tmp_path}:{ROOT}", "PYTHONHASHSEED": seed},
+            env={"PYTHONPATH": f"{tmp_path}:{ROOT}:{CORE}", "PYTHONHASHSEED": seed},
             capture_output=True,
             text=True,
             check=True,

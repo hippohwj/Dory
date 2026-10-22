@@ -4,13 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repository holds
 
-- `dory-dbos/`: **Dory**, the current work (on `main`). Dory was called AoD until 2026-10-21; older files and the design documents up to 1.7 keep that name.
+- `dory/` and `dory-dbos/`: **Dory**, the current work (on `main`). Dory was called AoD until 2026-10-21; older files and the design documents up to 1.7 keep that name.
 - `workspace/CLAUDE.md`: the guide for the wider design workspace (design-document sources, feasibility probes, an upstream DBOS checkout). Those pieces are not in this repository.
-- `CRMArena/`, `tau-bench/`, `AoD_Refund_DAG_Demo.py` with the top-level `README.md`: separate work. This file is about `dory-dbos/`.
+- `CRMArena/`, `tau-bench/`, `AoD_Refund_DAG_Demo.py` with the top-level `README.md`: separate work. This file is about Dory.
 
 ## Dory
 
-Dory runs an agent workflow like one database transaction on PostgreSQL. `dory-dbos/` is the `dbos` package of dbos-transact-py 61426cb (installs as `dbos`, version `3.3.0a9+dory`) with Dory built in. The core is `dbos/_dory/`; `dbos/_dory_adapter.py` is the only place that touches both DBOS and Dory.
+Dory runs an agent workflow like one database transaction on PostgreSQL. The runtime is the `dory` package in `dory/` (distribution `dory-core`); it imports no agent framework. `dory-dbos/` is the `dbos` package of dbos-transact-py 61426cb (installs as `dbos`, version `3.3.0a9+dory`) with Dory's DBOS adapter: `dbos/_dory_adapter.py` is the only place that touches both DBOS and Dory.
 
 An application writes plain DBOS: `DBOSConfig["dory"]` (business database, tenant, budgets), `@DBOS.workflow(dory=True)`, `@DBOS.step(dory=True)` for model calls (compute steps), and unchanged `@ds.transaction()` + `ds.sql_session()` for SQL (db steps). Inside a Dory workflow DBOS writes no step checkpoints. `examples/refund_agent.py` is DBOS's reliable-refunds-langchain case, its model steps calling a chat model through LangChain's `ChatOpenAI`; `examples/refund_agent_langgraph.py` calls it from LangGraph.
 
@@ -23,7 +23,7 @@ An attempt runs **prepare** (the workflow function runs outside V; each db step 
 From `dory-dbos/`:
 
 ```bash
-pip install -e . pytest pytest-timeout                      # langchain-openai and langgraph for the tests that need them
+pip install -e ../dory -e . pytest pytest-timeout          # langchain-openai and langgraph for the tests that need them
 PYTHONPATH=$PWD python -m pytest -q tests                    # SQLite only; the PostgreSQL tests skip
 DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB PYTHONPATH=$PWD python -m pytest -q tests
 DORY_LOG_LEVEL=DEBUG ...                                     # Dory's events, one line each: "Dory <workflow ID> ..."
@@ -39,7 +39,7 @@ Keep new code and docs to these.
 - **The memo.** One per attempt, one entry per step_id, no versions: repair overwrites from the deviation on. Nothing is ever looked up by input; validate compares the entry at the same position. It lives in process memory only; persisting it is future work. Reusing recorded compute results in a new prepare is an optional optimization (design §7.4) and is not implemented.
 - **Everything SERIALIZABLE.** Every business transaction Dory opens is SERIALIZABLE; V and a transaction outside V differ only in how they end. Reading this run's own writes outside V is required (without it repair keeps reading stale values). A local write buffer that would avoid re-executing earlier db steps is an optional optimization (design §4.10) and is not implemented.
 - **Execution ID, no lease.** DBOS decides who runs a workflow. Dory stores DBOS's `owner_xid` as the execution ID in `dory_meta.workflow_status` and checks it when reserving budget and at V's commit; a replaced execution cannot commit.
-- **Host-neutral core.** `dbos/_dory/` imports nothing from DBOS. Its interface (`_runtime.py`: `DoryRuntime.run`, `run_db_step`, `run_compute_step`, `in_attempt`, `refuse`) takes plain values and Dory types; the current attempt is a Dory context variable. In the core the step kinds are db step and compute step, and the execution token is execution_id; DBOS terms (workflow, transaction, step, attempt) everywhere else.
+- **Host-neutral core.** The `dory` package imports nothing from DBOS. Its interface (`_runtime.py`: `DoryRuntime.run`, `run_db_step`, `run_compute_step`, `in_attempt`, `refuse`) takes plain values and Dory types; the current attempt is a Dory context variable. In the core the step kinds are db step and compute step, and the execution token is execution_id; DBOS terms (workflow, transaction, step, attempt) everywhere else.
 - **Parents are for diagnosis.** A memo entry's parents (earlier results passed on by object identity) are never read by validate or repair.
 - **Commit guard.** A raw `COMMIT` in a db step's SQL is stopped at the database: each business transaction holds two equal rows under a deferred unique constraint that only Dory clears before committing V. It is an implementation detail: code docstrings and the README describe it, the design documents do not.
 - **Failures.** Dory's own DoryError fails the run even if the workflow function catches it. Every try of a compute step takes budget; an oversized result fails at once (SIZE_LIMIT). A failed compute step reaches the function as ComputeStepError built from canonical fields only.

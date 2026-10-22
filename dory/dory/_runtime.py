@@ -12,7 +12,8 @@ of the host's own (its context, status types, decorators) crosses it.
 
 The host calls DoryRuntime.run in place of the workflow function. While the
 function runs, the host sends each step call it makes to run_db_step or
-run_compute_step. For DBOS all of this is in dbos/_dory_adapter.py.
+run_compute_step. Each host does this in an adapter of its own (DBOS:
+dbos/_dory_adapter.py in dory-dbos).
 """
 
 from __future__ import annotations

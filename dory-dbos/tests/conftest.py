@@ -156,7 +156,7 @@ def in_order(events: list[str], expected: list[str]) -> bool:
 
 @pytest.fixture
 def events() -> Iterator[Events]:
-    logger = logging.getLogger("dbos._dory")
+    logger = logging.getLogger("dory")
     handler, level = Events(), logger.level
     logger.addHandler(handler)
     logger.setLevel(logging.DEBUG)

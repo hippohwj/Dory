@@ -1,4 +1,4 @@
-from . import _dory as dory
+import dory
 from . import _error as error
 from ._client import DBOSClient, EnqueueOptions
 from ._context import (

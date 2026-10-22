@@ -12,7 +12,7 @@ from dbos._serialization import Serializer
 from ._error import DBOSInitializationError
 
 if TYPE_CHECKING:
-    from ._dory import DorySettings
+    from dory import DorySettings
 
 DBOS_CONFIG_PATH = "dbos-config.yaml"
 

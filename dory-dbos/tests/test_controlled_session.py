@@ -19,7 +19,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from conftest import Business
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
-from dbos._dory._errors import DoryError, Reason, StepError
+from dory._errors import DoryError, Reason, StepError
 
 
 def make_table(business: Business, name: str, ddl: str) -> str:

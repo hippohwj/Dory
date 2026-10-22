@@ -1,9 +1,9 @@
 # Dory in DBOS
 
-Dory is built into the DBOS Python SDK. This directory is that SDK: the `dbos` package of [dbos-transact-py](https://github.com/dbos-inc/dbos-transact-py) at 61426cb (MIT, see `LICENSE`), with Dory added. It installs as `dbos` and replaces the upstream package.
+DBOS hosts Dory here. This directory is the DBOS Python SDK: the `dbos` package of [dbos-transact-py](https://github.com/dbos-inc/dbos-transact-py) at 61426cb (MIT, see `LICENSE`), with Dory's DBOS adapter added. It installs as `dbos` and replaces the upstream package. The Dory runtime itself is the `dory` package in `../dory`, which imports nothing from DBOS.
 
 ```bash
-pip install -e dory-dbos
+pip install -e dory -e dory-dbos
 ```
 
 `examples/README.md` runs the refund example on PostgreSQL step by step: the workflow, whose model steps call a chat model over the OpenAI API (a fake model server by default, or a real model), its log, what it leaves in the databases, the LangGraph caller, and a concurrent refund that makes validate miss and repair run.
@@ -62,8 +62,7 @@ After `max_validations` failed validations the attempt ends and a new one starts
 
 | File | Change |
 | --- | --- |
-| `dbos/_dory/` (new) | The Dory runtime: lifecycle controller, attempt (prepare, validate, repair), memo, workflow status, canonical encoding, database binding. It imports nothing from DBOS; its interface (`_runtime.py`) takes only plain values and Dory's own types |
-| `_dory_adapter.py` (new) | The only place where DBOS's data meets Dory: it turns the DBOS context, datasource and step options into the arguments of the Dory interface |
+| `_dory_adapter.py` (new) | The only place where DBOS's data meets Dory: it turns the DBOS context, datasource and step options into the arguments of the Dory Runtime interface (`dory/_runtime.py` in `../dory`), and hands Dory's log records to DBOS's logger |
 | `_core.py` | The function of a Dory workflow, sync or async, goes to the Dory runtime. Inside a Dory attempt, `@DBOS.step`, `DBOS.run_step` and `DBOS.run_step_async` go to Dory as compute steps |
 | `_datasource.py` | Inside a Dory attempt, `run_tx_step` goes to Dory as a db step, and an `AsyncSQLAlchemyDatasource` transaction is refused |
 | `_context.py` | Taking a function id during a Dory attempt is refused, which stops every other DBOS operation (child workflows, send, sleep, ...) before it has any effect |
@@ -77,9 +76,9 @@ On PostgreSQL the workflow status lives in `dory_meta.workflow_status` on the bu
 
 ## Configuration and deployment
 
-Dory's settings are the `dory` entry of `DBOSConfig` (`DorySettings`, defaults in `dbos/_dory/_config.py`); an unknown key fails at launch. `database_url` names the business database and `tenant_id` the tenant; the business database is PostgreSQL (tested with 16), and SQLite is for the examples and tests only. The other keys are budgets (`max_attempts`, `max_validations`, `max_step_executions`, `deadline_seconds`, `max_step_deviations`), timeouts (`resolve_timeout_seconds`, `recovery_delay_seconds`, `outside_v_lock_timeout_ms`, `outside_v_statement_timeout_ms`, `conflict_backoff_seconds`), size limits (`max_input_bytes`, `max_result_bytes`), `code_version`, `policy_version`, and `engine_kwargs`.
+Dory's settings are the `dory` entry of `DBOSConfig` (`DorySettings`, defaults in `dory/_config.py` in `../dory`); an unknown key fails at launch. `database_url` names the business database and `tenant_id` the tenant; the business database is PostgreSQL (tested with 16), and SQLite is for the examples and tests only. The other keys are budgets (`max_attempts`, `max_validations`, `max_step_executions`, `deadline_seconds`, `max_step_deviations`), timeouts (`resolve_timeout_seconds`, `recovery_delay_seconds`, `outside_v_lock_timeout_ms`, `outside_v_statement_timeout_ms`, `conflict_backoff_seconds`), size limits (`max_input_bytes`, `max_result_bytes`), `code_version`, `policy_version`, and `engine_kwargs`.
 
-At DEBUG (DBOSConfig `log_level`), Dory logs what each workflow and attempt does, one line per event, each starting with `Dory <workflow ID>`: the execution that took the workflow, each step and its result in prepare and repair, each replay and miss in validate, failed tries, conflicts, the commit, and why a workflow fails.
+At DEBUG (DBOSConfig `log_level`, which DBOS also sets on Dory's `dory` logger), Dory logs what each workflow and attempt does, one line per event, each starting with `Dory <workflow ID>`: the execution that took the workflow, each step and its result in prepare and repair, each replay and miss in validate, failed tries, conflicts, the commit, and why a workflow fails.
 
 Dory opens its own SQLAlchemy engine on `database_url`; V, the transactions outside V and the workflow status all use it. On PostgreSQL its defaults are those of DBOS's system database engine: a pool of 20 connections with no overflow, a 30-second pool timeout, a ping before each checkout, a 10-second connect timeout, and the application name `dory`. `engine_kwargs` holds `create_engine()` keyword arguments that override them (`connect_args` key by key), and a connection parameter in the URL (`?sslmode=require&application_name=...`) overrides its default too; with a `poolclass` of their own the pool defaults are left out. Credentials and TLS settings go in the URL or in `connect_args`. The engine of an `SQLAlchemyDatasource` is the application's and keeps its own settings; Dory uses it only to check that the datasource names the business database.
 

@@ -25,7 +25,10 @@ from typing import Any, Optional
 import pytest
 import sqlalchemy as sa
 
+import dory
+
 ROOT = Path(__file__).resolve().parents[1]
+CORE = Path(dory.__file__).resolve().parents[1]  # where the dory package was imported from
 EXAMPLES = ROOT / "examples"
 SETTINGS = (
     "DORY_DATABASE_URL",
@@ -82,7 +85,7 @@ class Example:
 def example(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Example]:
     pytest.importorskip("langchain_openai")
     env = {k: v for k, v in os.environ.items() if k not in SETTINGS}  # always the fake model
-    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT), env.get("PYTHONPATH")]))
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT), str(CORE), env.get("PYTHONPATH")]))
     env["DORY_LOG_LEVEL"] = "DEBUG"
     env["DORY_FAKE_LLM_LATENCY"] = "0.01,0.05"
     if request.param == "sqlite":

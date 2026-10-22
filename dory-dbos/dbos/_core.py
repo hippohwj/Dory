@@ -35,11 +35,12 @@ from typing import (
     cast,
 )
 
+from dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy
+
 from dbos._outcome import DeferredResult, Immediate, NoResult, Outcome, Pending
 from dbos._utils import GlobalParams
 
 from . import _dory_adapter as dory_adapter
-from ._dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy
 from ._context import (
     OTEL_CARRIER_ATTRIBUTE,
     DBOSAssumeRole,
