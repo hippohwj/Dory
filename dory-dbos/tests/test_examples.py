@@ -3,10 +3,12 @@
 Each test runs the scripts in new Python processes at DORY_LOG_LEVEL=DEBUG,
 on SQLite files in the test's directory or on two new PostgreSQL databases
 (with DORY_TEST_DATABASE_URL; the role must be allowed to create databases,
-as DBOS creates its system database at launch). It checks what the scripts
-print, the Dory events they log and the refunds they commit. On PostgreSQL
-it also checks dory_meta, that DBOS writes no step checkpoints, and that
-Dory returns the recorded outcome once DBOS's record is gone.
+as DBOS creates its system database at launch). The model steps call the
+fake model server the scripts start (they need langchain-openai), with a
+short latency. The tests check what the scripts print, the Dory events they
+log and the refunds they commit. On PostgreSQL they also check dory_meta,
+that DBOS writes no step checkpoints, and that Dory returns the recorded
+outcome once DBOS's record is gone.
 """
 
 from __future__ import annotations
@@ -25,7 +27,14 @@ import sqlalchemy as sa
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
-SETTINGS = ("DORY_DATABASE_URL", "DORY_SYSTEM_DATABASE_URL")
+SETTINGS = (
+    "DORY_DATABASE_URL",
+    "DORY_SYSTEM_DATABASE_URL",
+    "DORY_LLM_BASE_URL",
+    "DORY_LLM_API_KEY",
+    "DORY_LLM_MODEL",
+    "OPENAI_API_KEY",
+)
 
 
 @dataclass
@@ -71,9 +80,11 @@ class Example:
 
 @pytest.fixture(params=["sqlite", "postgresql"])
 def example(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Example]:
-    env = {k: v for k, v in os.environ.items() if k not in SETTINGS}
+    pytest.importorskip("langchain_openai")
+    env = {k: v for k, v in os.environ.items() if k not in SETTINGS}  # always the fake model
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT), env.get("PYTHONPATH")]))
     env["DORY_LOG_LEVEL"] = "DEBUG"
+    env["DORY_FAKE_LLM_LATENCY"] = "0.01,0.05"
     if request.param == "sqlite":
         # Without the two settings the scripts use SQLite files in their directory.
         yield Example(

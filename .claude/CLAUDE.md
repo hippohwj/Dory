@@ -12,7 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Dory runs an agent workflow like one database transaction on PostgreSQL. `dory-dbos/` is the `dbos` package of dbos-transact-py 61426cb (installs as `dbos`, version `3.3.0a9+dory`) with Dory built in. The core is `dbos/_dory/`; `dbos/_dory_adapter.py` is the only place that touches both DBOS and Dory.
 
-An application writes plain DBOS: `DBOSConfig["dory"]` (business database, tenant, budgets), `@DBOS.workflow(dory=True)`, `@DBOS.step(dory=True)` for model calls (compute steps), and unchanged `@ds.transaction()` + `ds.sql_session()` for SQL (db steps). Inside a Dory workflow DBOS writes no step checkpoints. `examples/refund_agent.py` is DBOS's reliable-refunds-langchain case; `examples/refund_agent_langgraph.py` calls it from LangGraph.
+An application writes plain DBOS: `DBOSConfig["dory"]` (business database, tenant, budgets), `@DBOS.workflow(dory=True)`, `@DBOS.step(dory=True)` for model calls (compute steps), and unchanged `@ds.transaction()` + `ds.sql_session()` for SQL (db steps). Inside a Dory workflow DBOS writes no step checkpoints. `examples/refund_agent.py` is DBOS's reliable-refunds-langchain case, its model steps calling a chat model through LangChain's `ChatOpenAI`; `examples/refund_agent_langgraph.py` calls it from LangGraph.
 
 An attempt runs **prepare** (the workflow function runs outside V; each db step runs in a new SERIALIZABLE transaction that first re-executes this run's earlier db steps and is then rolled back; compute steps run outside any transaction; every call goes into the memo), then **validate** (a short SERIALIZABLE transaction V replays the memo's db steps with their recorded inputs and takes the compute steps' recorded outputs; if every result matches, the business writes and the outcome commit together). On a deviation V is rolled back and **repair** reruns the function outside V: it claims the memo entries before the deviation and executes every call from it on, overwriting the memo, then validate runs again. After `max_validations` failed validates a new attempt starts from prepare; past `max_attempts`, the step budget or the deadline the workflow fails.
 
@@ -23,7 +23,7 @@ An attempt runs **prepare** (the workflow function runs outside V; each db step 
 From `dory-dbos/`:
 
 ```bash
-pip install -e . pytest pytest-timeout                      # langchain-core and langgraph for the tests that need them
+pip install -e . pytest pytest-timeout                      # langchain-openai and langgraph for the tests that need them
 PYTHONPATH=$PWD python -m pytest -q tests                    # SQLite only; the PostgreSQL tests skip
 DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB PYTHONPATH=$PWD python -m pytest -q tests
 DORY_LOG_LEVEL=DEBUG ...                                     # Dory's events, one line each: "Dory <workflow ID> ..."
@@ -45,7 +45,8 @@ Keep new code and docs to these.
 - **Failures.** Dory's own DoryError fails the run even if the workflow function catches it. Every try of a compute step takes budget; an oversized result fails at once (SIZE_LIMIT). A failed compute step reaches the function as ComputeStepError built from canonical fields only.
 - **Unknown commit outcome.** When V's COMMIT or ROLLBACK loses its connection, Dory ends V's server session to learn the outcome. If it is still unknown, the DBOS workflow stays PENDING and is re-enqueued after `recovery_delay_seconds`. A second execution in the same process waits for the first.
 - **Contract version.** `@DBOS.step(dory=True)` marks a compute step; a version is optional. Without one Dory uses a digest of the function's code (bytecode, constants such as prompt strings, names, plain defaults), which the memo compares with the step's name and canonical input. A step that depends on something outside its code (a prompt file, a model chosen by configuration) declares `dory={"version": "..."}`. Within one attempt the version cannot change; it matters once the memo is persisted.
-- **Scope.** SQLite stays allowed as the test and example backend. Dory wires in no real model: model calls are the application's job, and examples and tests use deterministic stubs. The business database engine is configurable (`engine_kwargs`, with DBOS's pool defaults on PostgreSQL).
+- **Model calls.** Dory calls no model itself: a compute step does, through a real client. The examples use LangChain's `ChatOpenAI` over any OpenAI-compatible API, with the model passed to the step as an argument. By default they start `dory.FakeLLMServer`: an OpenAI chat completions server in the process, with scripted answers, a model's latency, injectable HTTP errors (`fail_next`) and a request log. `DORY_LLM_BASE_URL`, `DORY_LLM_API_KEY` and `DORY_LLM_MODEL` switch to a real model. Tests always use the fake server.
+- **Scope.** SQLite stays allowed as the test and example backend. The business database engine is configurable (`engine_kwargs`, with DBOS's pool defaults on PostgreSQL).
 - **Open.** Metrics or structured logs beyond the DEBUG events, CI, and release/versioning have not been asked for yet.
 
 ## Design documents

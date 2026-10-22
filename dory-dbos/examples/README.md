@@ -9,13 +9,17 @@
 | Step | Kind | Function | What it does |
 | --- | --- | --- | --- |
 | 0 | db step | `read_order` | reads the order: customer `c-17`, 40000 cents |
-| 1 | compute step | `propose_refund` | proposes the order's amount |
+| 1 | compute step | `propose_refund` | asks the model for a refund amount |
 | 2 | db step | `create_refund` | inserts the refund under the workflow ID |
 | 3 | db step | `read_refund_total` | sums the customer's refunds, this one included |
-| 4 | compute step | `review_refund` | lowers the amount so that the customer's refunds stay within 50000 |
-| 5 | db step | `adjust_refund` | writes the lower amount, only when step 4 changed it |
+| 4 | compute step | `review_refund` | asks the model to review the amount against the 50000 cap |
+| 5 | db step | `adjust_refund` | writes the lower amount, only when it changed |
 
-The two compute steps stand in for model calls and are deterministic. Calling a real model is up to the application: the call goes in an `@DBOS.step(dory={"version": ...})` function like these two.
+The two compute steps call a chat model through LangChain's `ChatOpenAI`, which speaks the OpenAI chat completions API. Each is an `@DBOS.step(dory=True)` function that takes the model and its data as arguments, sends a prompt and parses a JSON reply; a reply in another format, or an API error such as a rate limit, fails that try and the step tries again (up to 3 tries, each counted in Dory's step budget). The cap is a business rule, so the workflow function also enforces it in code, whatever the model answers.
+
+By default the script starts a fake model server in its own process, `dory.FakeLLMServer`. It answers the same HTTP requests a model would, after 0.5 to 1.5 seconds, with the answers of `refund_model.py`: the order's amount as the proposal, and a review that keeps the customer's refunds within the cap. "Use a real model" below switches to a model of your own.
+
+The steps declare no version: Dory gives each one a digest of its code, so a changed prompt changes it. A step whose behaviour depends on something outside its code, such as a prompt file or a model chosen by configuration, can declare `dory={"version": "..."}`.
 
 ## What you need
 
@@ -33,6 +37,7 @@ export PGHOST=db.example.com PGPORT=5432 PGUSER=dory PGPASSWORD='...'
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -e dory-dbos     # installs as the dbos package, replacing an upstream dbos
+pip install langchain-openai # the model client
 pip install langgraph        # only for step 5
 ```
 
@@ -55,6 +60,7 @@ DORY_LOG_LEVEL=DEBUG python refund_agent.py
 
 The last line is the workflow's result, `{'amount_cents': 40000}`. The script:
 
+- starts the fake model server;
 - creates the tables and order `o-42` if they are missing;
 - launches DBOS, which migrates its system database and creates `dory_meta`;
 - runs the workflow under the workflow ID `refund-0001`.
@@ -84,8 +90,8 @@ Dory refund-0001 committed SUCCESS in attempt 1
 
 In these lines, `a1` is attempt 1 and the number before a step's name is its step ID. The two phases are:
 
-- **prepare** (`PREPARE`) runs the workflow function outside V and logs each result. Each db step runs in a SERIALIZABLE transaction that first re-executes the earlier db steps, so step 3 sees the refund of step 2; the transaction is then rolled back. Each compute step executes once.
-- **validate** (`VALIDATE`) opens V, a single SERIALIZABLE transaction. It replays the db steps with their recorded inputs and takes the compute steps' recorded outputs. Every result matches, so V commits the refund and the outcome together.
+- **prepare** (`PREPARE`) runs the workflow function outside V and logs each result. Each db step runs in a SERIALIZABLE transaction that first re-executes the earlier db steps, so step 3 sees the refund of step 2; the transaction is then rolled back. Each compute step asks the model once, about a second each with the fake server.
+- **validate** (`VALIDATE`) opens V, a single SERIALIZABLE transaction. It replays the db steps with their recorded inputs and takes the compute steps' recorded outputs without asking the model. Every result matches, so V commits the refund and the outcome together.
 
 ## 4. Look at the outcome
 
@@ -222,6 +228,24 @@ psql -d postgres -c "DROP DATABASE refund_demo" -c "DROP DATABASE refund_demo_db
 
 Then repeat step 2. Drop both databases: `dory_meta.workflow_status` in the business database also remembers `refund-0001`.
 
+## Use a real model
+
+Point the script at any OpenAI-compatible chat completions API with these variables; the fake server is then not started:
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `DORY_LLM_BASE_URL` | the API's base URL, for example `https://api.openai.com/v1` or a local vLLM server | OpenAI's |
+| `DORY_LLM_API_KEY` | the API key (`OPENAI_API_KEY` works too) | none |
+| `DORY_LLM_MODEL` | the model name | `gpt-5.4-mini` |
+| `DORY_FAKE_LLM_LATENCY` | the fake server's latency range in seconds, `low,high` | `0.5,1.5` |
+
+```bash
+export DORY_LLM_API_KEY='...' DORY_LLM_MODEL=gpt-5.4-mini
+DORY_LOG_LEVEL=DEBUG python refund_agent.py
+```
+
+Use a new workflow ID or start over first: `refund-0001` returns its recorded outcome without asking the model. A real model words its answers its own way; as long as they follow the requested JSON, the workflow commits the same refunds, and the steps' results in the DEBUG lines are the parsed amounts.
+
 ## Checked by the tests
 
-`tests/test_examples.py` runs both scripts as steps 3 to 5 do, in new processes, on SQLite files and, with `DORY_TEST_DATABASE_URL`, on two new PostgreSQL databases that it drops afterwards. It checks what they print, the Dory events and the refunds, and on PostgreSQL also `dory_meta`, the missing step checkpoints and the run without DBOS's record.
+`tests/test_examples.py` runs both scripts as steps 3 to 5 do, in new processes, against the fake model server with a short latency, on SQLite files and, with `DORY_TEST_DATABASE_URL`, on two new PostgreSQL databases that it drops afterwards. It checks what they print, the Dory events and the refunds, and on PostgreSQL also `dory_meta`, the missing step checkpoints and the run without DBOS's record. `tests/test_fake_llm.py` checks the fake server with the `openai` client and `ChatOpenAI`, and shows in its request log that validate never asks the model and repair asks again only from the deviation on.

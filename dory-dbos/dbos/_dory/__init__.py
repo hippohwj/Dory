@@ -10,8 +10,9 @@ values and Dory's own types. In this package the host is DBOS
 steps.
 
 From this module (`from dbos import dory`): stable_id, migrate,
-register_projection, the option and settings types, and the errors a Dory
-workflow raises.
+register_projection, the option and settings types, the errors a Dory
+workflow raises, and FakeLLMServer, an OpenAI-compatible fake model server
+for examples and tests.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from typing import Any, Callable, Optional
 from ._binding import business_engine, migrate_engine
 from ._config import DorySettings
 from ._errors import CanonicalError, ComputeStepError, DoryError, Reason, StepError
+from ._fake_llm import ChatRequest, FakeLLMServer
 from ._ids import stable_id
 from ._runtime import projector
 from ._types import DoryStepOptions, DoryWorkflowOptions
@@ -49,7 +51,9 @@ __all__ = [
     "DoryStepOptions",
     "DoryWorkflowOptions",
     "CanonicalError",
+    "ChatRequest",
     "ComputeStepError",
+    "FakeLLMServer",
     "Reason",
     "StepError",
     "migrate",
