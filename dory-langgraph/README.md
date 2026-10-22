@@ -1,9 +1,9 @@
 # Dory in LangGraph
 
-LangGraph hosts Dory here, beside DBOS and not through it. A compiled `StateGraph` wrapped by `dory_langgraph.graph(...)` is a Dory graph: each invoke runs as one Dory workflow and commits once, like one database transaction, or not at all. LangGraph is not changed, and nothing of DBOS is used. The adapter, `dory_langgraph/_adapter.py`, is the only place where LangGraph's data meets Dory; it calls the Dory Runtime interface of the `dory` package in `../dory`.
+LangGraph hosts Dory here, beside DBOS and not through it. A compiled `StateGraph` wrapped by `dory_langgraph.graph(...)` is a Dory graph: each invoke runs as one Dory workflow and commits once, like one database transaction, or not at all. LangGraph is not changed, and nothing of DBOS is used. The adapter, `dory_langgraph/_adapter.py`, is the only place where LangGraph's data meets Dory; it calls the Dory Runtime interface of the `dory` package in `../dory-core`.
 
 ```bash
-pip install -e dory -e dory-langgraph    # LangGraph 1.2
+pip install -e dory-core -e dory-langgraph    # LangGraph 1.2
 ```
 
 `examples/README.md` runs the refund example on PostgreSQL step by step: the graph, whose model nodes call a chat model over the OpenAI API (a fake model server by default, or a real model), its log, what it leaves in the database, a second run, and a concurrent refund that makes validate miss and repair run.

@@ -1,9 +1,9 @@
 # Dory in DBOS
 
-DBOS hosts Dory here. This directory is the DBOS Python SDK: the `dbos` package of [dbos-transact-py](https://github.com/dbos-inc/dbos-transact-py) at 61426cb (MIT, see `LICENSE`), with Dory's DBOS adapter added. It installs as `dbos` and replaces the upstream package. The Dory runtime itself is the `dory` package in `../dory`, which imports nothing from DBOS.
+DBOS hosts Dory here. This directory is the DBOS Python SDK: the `dbos` package of [dbos-transact-py](https://github.com/dbos-inc/dbos-transact-py) at 61426cb (MIT, see `LICENSE`), with Dory's DBOS adapter added. It installs as `dbos` and replaces the upstream package. The Dory runtime itself is the `dory` package in `../dory-core`, which imports nothing from DBOS.
 
 ```bash
-pip install -e dory -e dory-dbos
+pip install -e dory-core -e dory-dbos
 ```
 
 `examples/README.md` runs the refund example on PostgreSQL step by step: the workflow, whose model steps call a chat model over the OpenAI API (a fake model server by default, or a real model), its log, what it leaves in the databases, and a concurrent refund that makes validate miss and repair run.
@@ -62,7 +62,7 @@ After `max_validations` failed validations the attempt ends and a new one starts
 
 | File | Change |
 | --- | --- |
-| `_dory_adapter.py` (new) | The only place where DBOS's data meets Dory: it turns the DBOS context, datasource and step options into the arguments of the Dory Runtime interface (`dory/_runtime.py` in `../dory`), and hands Dory's log records to DBOS's logger |
+| `_dory_adapter.py` (new) | The only place where DBOS's data meets Dory: it turns the DBOS context, datasource and step options into the arguments of the Dory Runtime interface (`dory/_runtime.py` in `../dory-core`), and hands Dory's log records to DBOS's logger |
 | `_core.py` | The function of a Dory workflow, sync or async, goes to the Dory runtime. Inside a Dory attempt, `@DBOS.step`, `DBOS.run_step` and `DBOS.run_step_async` go to Dory as compute steps |
 | `_datasource.py` | Inside a Dory attempt, `run_tx_step` goes to Dory as a db step, and an `AsyncSQLAlchemyDatasource` transaction is refused |
 | `_context.py` | Taking a function id during a Dory attempt is refused, which stops every other DBOS operation (child workflows, send, sleep, ...) before it has any effect |
@@ -76,7 +76,7 @@ On PostgreSQL the workflow status lives in `dory_meta.workflow_status` on the bu
 
 ## Configuration and deployment
 
-Dory's settings are the `dory` entry of `DBOSConfig` (`DorySettings`, defaults in `dory/_config.py` in `../dory`); an unknown key fails at launch. `database_url` names the business database and `tenant_id` the tenant; the business database is PostgreSQL (tested with 16), and SQLite is for the examples and tests only. The other keys are budgets (`max_attempts`, `max_validations`, `max_step_executions`, `deadline_seconds`, `max_step_deviations`), timeouts (`resolve_timeout_seconds`, `recovery_delay_seconds`, `outside_v_lock_timeout_ms`, `outside_v_statement_timeout_ms`, `conflict_backoff_seconds`), size limits (`max_input_bytes`, `max_result_bytes`), `code_version`, `policy_version`, and `engine_kwargs`.
+Dory's settings are the `dory` entry of `DBOSConfig` (`DorySettings`, defaults in `dory/_config.py` in `../dory-core`); an unknown key fails at launch. `database_url` names the business database and `tenant_id` the tenant; the business database is PostgreSQL (tested with 16), and SQLite is for the examples and tests only. The other keys are budgets (`max_attempts`, `max_validations`, `max_step_executions`, `deadline_seconds`, `max_step_deviations`), timeouts (`resolve_timeout_seconds`, `recovery_delay_seconds`, `outside_v_lock_timeout_ms`, `outside_v_statement_timeout_ms`, `conflict_backoff_seconds`), size limits (`max_input_bytes`, `max_result_bytes`), `code_version`, `policy_version`, and `engine_kwargs`.
 
 At DEBUG (DBOSConfig `log_level`, which DBOS also sets on Dory's `dory` logger), Dory logs what each workflow and attempt does, one line per event, each starting with `Dory <workflow ID>`: the execution that took the workflow, each step and its result in prepare and repair, each replay and miss in validate, failed tries, conflicts, the commit, and why a workflow fails.
 

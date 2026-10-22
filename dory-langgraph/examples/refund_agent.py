@@ -17,7 +17,7 @@ answers of refund_model.py (propose the order's 40000, then lower it to keep
 the customer's refunds within the 50000 cap).
 
 Needs the dory and dory-langgraph packages and LangChain's OpenAI client:
-pip install -e dory -e dory-langgraph langchain-openai. README.md in this
+pip install -e dory-core -e dory-langgraph langchain-openai. README.md in this
 directory runs it on PostgreSQL (DORY_DATABASE_URL) and with a real model;
 DORY_LOG_LEVEL=DEBUG shows what Dory does.
 """

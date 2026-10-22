@@ -4,13 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repository holds
 
-- `dory/`, `dory-dbos/` and `dory-langgraph/`: **Dory**, the current work (on `main`). Dory was called AoD until 2026-10-21; older files and the design documents up to 1.7 keep that name.
+- `dory-core/`, `dory-dbos/` and `dory-langgraph/`: **Dory**, the current work (on `main`). Dory was called AoD until 2026-10-21; older files and the design documents up to 1.7 keep that name.
 - `workspace/CLAUDE.md`: the guide for the wider design workspace (design-document sources, feasibility probes, an upstream DBOS checkout). Those pieces are not in this repository.
 - `CRMArena/`, `tau-bench/`, `AoD_Refund_DAG_Demo.py` with the top-level `README.md`: separate work. This file is about Dory.
 
 ## Dory
 
-Dory runs an agent workflow like one database transaction on PostgreSQL. The runtime is the `dory` package in `dory/` (distribution `dory-core`); it imports no agent framework. Agent frameworks host it side by side, each through an adapter of its own that is the only place touching both that framework and Dory:
+Dory runs an agent workflow like one database transaction on PostgreSQL. The runtime is the `dory` package in `dory-core/` (the distribution has the same name); it imports no agent framework. Agent frameworks host it side by side, each through an adapter of its own that is the only place touching both that framework and Dory:
 
 - `dory-dbos/` is the `dbos` package of dbos-transact-py 61426cb (installs as `dbos`, version `3.3.0a9+dory`) with `dbos/_dory_adapter.py`. An application writes plain DBOS: `DBOSConfig["dory"]` (business database, tenant, budgets), `@DBOS.workflow(dory=True)`, `@DBOS.step(dory=True)` for model calls (compute steps), and unchanged `@ds.transaction()` + `ds.sql_session()` for SQL (db steps). Inside a Dory workflow DBOS writes no step checkpoints.
 - `dory-langgraph/` is the `dory_langgraph` package (`dory_langgraph/_adapter.py`); LangGraph itself is unchanged. An application marks nodes with metadata `{"dory": "db"}` (SQL through `dory_langgraph.sql_session()`) or `{"dory": "compute"}` (model calls) and wraps the compiled `StateGraph`: `dory_langgraph.graph(compiled, DoryRuntime(settings))`. Each invoke is one Dory workflow.
@@ -19,14 +19,14 @@ Each host has `examples/refund_agent.py`, DBOS's reliable-refunds-langchain case
 
 An attempt runs **prepare** (the workflow function runs outside V; each db step runs in a new SERIALIZABLE transaction that first re-executes this run's earlier db steps and is then rolled back; compute steps run outside any transaction; every call goes into the memo), then **validate** (a short SERIALIZABLE transaction V replays the memo's db steps with their recorded inputs and takes the compute steps' recorded outputs; if every result matches, the business writes and the outcome commit together). On a deviation V is rolled back and **repair** reruns the function outside V: it claims the memo entries before the deviation and executes every call from it on, overwriting the memo, then validate runs again. After `max_validations` failed validates a new attempt starts from prepare; past `max_attempts`, the step budget or the deadline the workflow fails.
 
-`dory/README.md` describes the Dory Runtime interface; `dory-dbos/README.md` and `dory-langgraph/README.md` describe each host (configuration, deployment, every test file), and their `examples/README.md` run the example on PostgreSQL step by step.
+`dory-core/README.md` describes the Dory Runtime interface; `dory-dbos/README.md` and `dory-langgraph/README.md` describe each host (configuration, deployment, every test file), and their `examples/README.md` run the example on PostgreSQL step by step.
 
 ## Commands
 
 From `dory-dbos/` (DBOS) or `dory-langgraph/` (LangGraph); the tests run through a host:
 
 ```bash
-pip install -e ../dory -e . pytest pytest-timeout langchain-openai   # dory-langgraph also needs langgraph 1.2
+pip install -e ../dory-core -e . pytest pytest-timeout langchain-openai   # dory-langgraph also needs langgraph 1.2
 PYTHONPATH=$PWD python -m pytest -q tests                    # SQLite only; the PostgreSQL tests skip
 DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB PYTHONPATH=$PWD python -m pytest -q tests
 DORY_LOG_LEVEL=DEBUG ...                                     # Dory's events, one line each: "Dory <workflow ID> ..."

@@ -35,7 +35,7 @@ export PGHOST=db.example.com PGPORT=5432 PGUSER=dory PGPASSWORD='...'
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install -e dory -e dory-langgraph   # the Dory runtime and its LangGraph adapter (LangGraph 1.2)
+pip install -e dory-core -e dory-langgraph   # the Dory runtime and its LangGraph adapter (LangGraph 1.2)
 pip install langchain-openai            # the model client
 ```
 

@@ -36,7 +36,7 @@ export PGHOST=db.example.com PGPORT=5432 PGUSER=dory PGPASSWORD='...'
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install -e dory -e dory-dbos  # the Dory runtime, and DBOS with its Dory adapter (installs as dbos)
+pip install -e dory-core -e dory-dbos  # the Dory runtime, and DBOS with its Dory adapter (installs as dbos)
 pip install langchain-openai      # the model client
 ```
 

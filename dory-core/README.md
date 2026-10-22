@@ -10,7 +10,7 @@ It imports no agent framework. A framework hosts Dory through an adapter of its 
 | LangGraph | `../dory-langgraph`, `dory_langgraph/_adapter.py` |
 
 ```bash
-pip install -e dory            # the distribution is dory-core; it imports as dory
+pip install -e dory-core       # imports as dory
 ```
 
 ## The Dory Runtime interface
