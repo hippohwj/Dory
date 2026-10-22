@@ -6,9 +6,10 @@ one SERIALIZABLE transaction, or not at all. A host framework runs it
 through the Dory Runtime interface (_runtime.py), which takes only plain
 values and Dory's own types. This package imports no host framework; each
 host has an adapter of its own, outside it (DBOS: dbos/_dory_adapter.py in
-dory-dbos).
+dory-dbos; LangGraph: dory_langgraph in dory-langgraph).
 
-From this module: stable_id, migrate, register_projection, the option and
+From this module: DoryRuntime (for a host, or an application that sets up
+its host itself), stable_id, migrate, register_projection, the option and
 settings types, the errors a Dory workflow raises, and FakeLLMServer, an
 OpenAI-compatible fake model server for examples and tests.
 """
@@ -22,7 +23,7 @@ from ._config import DorySettings
 from ._errors import CanonicalError, ComputeStepError, DoryError, Reason, StepError
 from ._fake_llm import ChatRequest, FakeLLMServer
 from ._ids import stable_id
-from ._runtime import projector
+from ._runtime import DoryRuntime, projector
 from ._types import DoryStepOptions, DoryWorkflowOptions
 
 
@@ -45,6 +46,7 @@ def register_projection(typ: type, rule: Callable[[Any], Any]) -> None:
 
 __all__ = [
     "DoryError",
+    "DoryRuntime",
     "DorySettings",
     "DoryStepOptions",
     "DoryWorkflowOptions",

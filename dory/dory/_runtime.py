@@ -5,7 +5,9 @@ of the host's own (its context, status types, decorators) crosses it.
     DoryRuntime.run         run one execution of a Dory workflow
     DoryRuntime.run_async   the same for an async workflow function
     DoryRuntime.cancel      cancel a workflow
+    DoryRuntime.input_digest  the digest of a workflow input, to derive IDs from
     in_attempt             whether an attempt is running in this context
+    current_workflow_id    the workflow ID of the running attempt
     run_db_step            a db step the running workflow function called
     run_compute_step       a compute step the running workflow function called
     refuse                 any other host operation the function started
@@ -13,7 +15,8 @@ of the host's own (its context, status types, decorators) crosses it.
 The host calls DoryRuntime.run in place of the workflow function. While the
 function runs, the host sends each step call it makes to run_db_step or
 run_compute_step. Each host does this in an adapter of its own (DBOS:
-dbos/_dory_adapter.py in dory-dbos).
+dbos/_dory_adapter.py in dory-dbos; LangGraph: dory_langgraph/_adapter.py
+in dory-langgraph).
 """
 
 from __future__ import annotations
@@ -180,6 +183,12 @@ class DoryRuntime:
         as it is."""
         return self._status.cancel(workflow_id)
 
+    def input_digest(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str:
+        """A hex digest of the canonical encoding of these arguments, the
+        input that run binds to a workflow ID. A host that derives workflow
+        IDs from the input uses it, so that equal inputs give equal IDs."""
+        return self._canon.digest(self._canon.input_bytes(args, dict(kwargs))).hex()
+
     def migrate(self) -> None:
         """Create the dory_meta tables if they do not exist (Appendix B)."""
         self._binding.migrate()
@@ -196,6 +205,12 @@ def in_attempt() -> bool:
     """Whether a Dory attempt is running in this context. The host checks it
     before it runs a step call itself."""
     return current_attempt() is not None
+
+
+def current_workflow_id() -> str:
+    """The workflow ID of the attempt running in this context, the same in
+    every run of the workflow function."""
+    return _attempt().execution.workflow_id
 
 
 def run_db_step(

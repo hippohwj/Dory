@@ -7,6 +7,7 @@ It imports no agent framework. A framework hosts Dory through an adapter of its 
 | Host | Adapter |
 | --- | --- |
 | DBOS | `../dory-dbos`, `dbos/_dory_adapter.py` |
+| LangGraph | `../dory-langgraph`, `dory_langgraph/_adapter.py` |
 
 ```bash
 pip install -e dory            # the distribution is dory-core; it imports as dory
@@ -22,7 +23,9 @@ pip install -e dory            # the distribution is dory-core; it imports as do
 | `DoryRuntime.run(workflow_id, execution_id, name, function, args, kwargs, options, cancelled=...)` | call it in place of the workflow function, every time the host runs the workflow; it returns the committed output or raises `DoryError` |
 | `DoryRuntime.run_async(...)` | the same for an async workflow function |
 | `DoryRuntime.cancel(workflow_id)` | mark the workflow CANCELLED, so that no execution can commit it |
+| `DoryRuntime.input_digest(args, kwargs)` | the digest of a workflow input, for a host that derives workflow IDs from it |
 | `in_attempt()` | whether an attempt is running in this context |
+| `current_workflow_id()` | the workflow ID of the running attempt |
 | `run_db_step(name, invoke, args, kwargs, database_url)` | a db step the running function called; `invoke(session, args, kwargs)` runs it on a session Dory controls |
 | `run_compute_step(name, options, fn, args, kwargs, retry)` | a compute step the running function called |
 | `refuse(operation)` | any other operation of the host the function started; raises `DoryError` UNSUPPORTED |
@@ -46,4 +49,4 @@ The host also decides the two identities: the workflow ID, the same in every exe
 
 Dory logs what each workflow and attempt does to the `dory` logger at DEBUG, one line per event, each starting with `Dory <workflow ID>`.
 
-The tests run through a host: see `../dory-dbos/README.md`.
+The tests run through a host: see `../dory-dbos/README.md` and `../dory-langgraph/README.md`.

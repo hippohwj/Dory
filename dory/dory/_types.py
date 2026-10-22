@@ -1,5 +1,5 @@
 """Dory's own value types (design §2.4, §3). The Dory runtime uses only these,
-plain Python values and SQLAlchemy; no type of the host framework (DBOS)
+plain Python values and SQLAlchemy; no type of a host framework (DBOS, LangGraph)
 reaches it. The host converts its own data at its call sites (§6).
 
     workflow      one Dory workflow: a function whose step calls commit once,

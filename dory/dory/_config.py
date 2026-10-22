@@ -1,5 +1,6 @@
 """Dory configuration (design §2.2). The host passes DorySettings to
-DoryRuntime; DBOS takes them from the "dory" entry of DBOSConfig."""
+DoryRuntime; DBOS takes them from the "dory" entry of DBOSConfig, and a
+LangGraph application passes them to DoryRuntime itself."""
 
 from __future__ import annotations
 
