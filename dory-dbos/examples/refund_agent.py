@@ -13,10 +13,14 @@ set, the script starts a fake model server in this process
 answers of refund_model.py (propose the order's 40000, then lower it to keep
 the customer's refunds within the 50000 cap).
 
-Needs the DBOS with Dory in this directory and LangChain's OpenAI client:
-pip install -e dory-dbos langchain-openai. README.md in this directory runs
-it on PostgreSQL (DORY_DATABASE_URL, DORY_SYSTEM_DATABASE_URL) and with a
-real model; DORY_LOG_LEVEL=DEBUG shows what Dory does.
+Needs the DBOS with Dory in this directory, the dory package and
+LangChain's OpenAI client: pip install -e dory-core -e dory-dbos
+langchain-openai. It runs on PostgreSQL: the business database refund_demo
+and DBOS's system database refund_demo_dbos_sys, reached as psql reaches
+them (PGHOST, PGPORT, PGUSER, PGPASSWORD); DORY_DATABASE_URL and
+DORY_SYSTEM_DATABASE_URL name others. README.md in this directory runs it
+step by step and with a real model; DORY_LOG_LEVEL=DEBUG shows what Dory
+does.
 """
 
 from __future__ import annotations
@@ -33,8 +37,11 @@ from langchain_openai import ChatOpenAI
 from sqlalchemy import text
 
 CAP_CENTS = 50_000
-SYS_DB = os.environ.get("DORY_SYSTEM_DATABASE_URL", "sqlite:///refund_sys.sqlite")
-DSN = os.environ.get("DORY_DATABASE_URL", "sqlite:///refund_business.sqlite")
+# DBOS's system database and the business database: by default
+# refund_demo_dbos_sys and refund_demo, on the server and as the user that
+# PGHOST, PGPORT, PGUSER and PGPASSWORD (or ~/.pgpass) give, as for psql.
+SYS_DB = os.environ.get("DORY_SYSTEM_DATABASE_URL", "postgresql+psycopg:///refund_demo_dbos_sys")
+DSN = os.environ.get("DORY_DATABASE_URL", "postgresql+psycopg:///refund_demo")
 LOG_LEVEL = os.environ.get("DORY_LOG_LEVEL", "INFO")  # DEBUG shows what each attempt does
 
 # The model: an OpenAI-compatible chat completions API.

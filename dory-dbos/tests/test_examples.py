@@ -89,15 +89,10 @@ def example(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Example]
     env["DORY_LOG_LEVEL"] = "DEBUG"
     env["DORY_FAKE_LLM_LATENCY"] = "0.01,0.05"
     if request.param == "sqlite":
-        # Without the two settings the scripts use SQLite files in their directory.
-        yield Example(
-            "sqlite",
-            tmp_path,
-            env,
-            f"sqlite:///{tmp_path / 'refund_business.sqlite'}",
-            f"sqlite:///{tmp_path / 'refund_sys.sqlite'}",
-            None,
-        )
+        business = f"sqlite:///{tmp_path / 'refund_business.sqlite'}"
+        system = f"sqlite:///{tmp_path / 'refund_sys.sqlite'}"
+        env = {**env, "DORY_DATABASE_URL": business, "DORY_SYSTEM_DATABASE_URL": system}
+        yield Example("sqlite", tmp_path, env, business, system, None)
         return
     url = sa.make_url(request.getfixturevalue("database_url"))  # skips without DORY_TEST_DATABASE_URL
     name = f"dory_example_{uuid.uuid4().hex[:12]}"

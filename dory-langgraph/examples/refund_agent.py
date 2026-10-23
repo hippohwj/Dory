@@ -17,8 +17,10 @@ answers of refund_model.py (propose the order's 40000, then lower it to keep
 the customer's refunds within the 50000 cap).
 
 Needs the dory and dory-langgraph packages and LangChain's OpenAI client:
-pip install -e dory-core -e dory-langgraph langchain-openai. README.md in this
-directory runs it on PostgreSQL (DORY_DATABASE_URL) and with a real model;
+pip install -e dory-core -e dory-langgraph langchain-openai. It runs on the
+PostgreSQL database refund_demo, reached as psql reaches it (PGHOST, PGPORT,
+PGUSER, PGPASSWORD); DORY_DATABASE_URL names another database. README.md in
+this directory runs it step by step and with a real model;
 DORY_LOG_LEVEL=DEBUG shows what Dory does.
 """
 
@@ -42,7 +44,9 @@ from langgraph.types import RetryPolicy
 from sqlalchemy import create_engine, text
 
 CAP_CENTS = 50_000
-DSN = os.environ.get("DORY_DATABASE_URL", "sqlite:///refund_business.sqlite")
+# The business database: by default refund_demo, on the server and as the user
+# that PGHOST, PGPORT, PGUSER and PGPASSWORD (or ~/.pgpass) give, as for psql.
+DSN = os.environ.get("DORY_DATABASE_URL", "postgresql+psycopg:///refund_demo")
 LOG_LEVEL = os.environ.get("DORY_LOG_LEVEL", "INFO")  # DEBUG shows what each attempt does
 
 # The model: an OpenAI-compatible chat completions API.

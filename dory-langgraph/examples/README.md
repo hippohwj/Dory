@@ -25,7 +25,7 @@ By default the script starts a fake model server in its own process, `dory.FakeL
 - Python 3.10 or later, and `psql`.
 - PostgreSQL (tested with 16).
 
-Run the commands below from the AoDAgents repository root, with these connection settings. `psql` and the example both read the password from `PGPASSWORD` (or `~/.pgpass`), so it never appears in a URL:
+Run the commands below from the AoDAgents repository root, with these connection settings. `psql` and the example both read them (the password may also be in `~/.pgpass`), so the example needs no URL:
 
 ```bash
 export PGHOST=db.example.com PGPORT=5432 PGUSER=dory PGPASSWORD='...'
@@ -39,14 +39,13 @@ pip install -e dory-core -e dory-langgraph   # the Dory runtime and its LangGrap
 pip install langchain-openai            # the model client
 ```
 
-## 2. Create the business database and point the example at it
+## 2. Create the business database
 
 ```bash
 psql -d postgres -c "CREATE DATABASE refund_demo"
-export DORY_DATABASE_URL=postgresql+psycopg://dory@db.example.com:5432/refund_demo
 ```
 
-It holds the example's tables (`orders`, `refunds`) and Dory's workflow status (`dory_meta.workflow_status`). Without `DORY_DATABASE_URL` the script uses a local SQLite file, which is meant for tests only: there Dory keeps the workflow status in memory.
+The example uses `refund_demo` by default (`postgresql+psycopg:///refund_demo`: the server and user come from the variables above). It holds the example's tables (`orders`, `refunds`) and Dory's workflow status (`dory_meta.workflow_status`). To use another database, set `DORY_DATABASE_URL` to its SQLAlchemy URL, for example `postgresql+psycopg://dory@db.example.com:5432/other_db`. A SQLite file (`sqlite:///refund_business.sqlite`) works too, but only for tests: there Dory keeps the workflow status in memory.
 
 ## 3. Run the graph
 
@@ -172,4 +171,4 @@ Start over first: the same thread and input return the recorded outcome without 
 
 ## Checked by the tests
 
-`tests/test_example.py` runs the script as steps 3 and 4 do, in new processes, against the fake model server with a short latency, on a SQLite file and, with `DORY_TEST_DATABASE_URL`, on a new PostgreSQL database that it drops afterwards (the role must be allowed to create databases). It checks what the script prints, the Dory events and the refunds, and on PostgreSQL also `dory_meta` and the second run. It also runs the concurrent refund of step 5.
+`tests/test_example.py` runs the script as steps 3 and 4 do, in new processes, against the fake model server with a short latency, with `DORY_DATABASE_URL` set to a SQLite file and, with `DORY_TEST_DATABASE_URL`, to a new PostgreSQL database that it drops afterwards (the role must be allowed to create databases). It checks what the script prints, the Dory events and the refunds, and on PostgreSQL also `dory_meta` and the second run. It also runs the concurrent refund of step 5.

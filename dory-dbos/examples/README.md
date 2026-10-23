@@ -26,7 +26,7 @@ The steps declare no version: Dory gives each one a digest of its code, so a cha
 - Python 3.10 or later, and `psql`.
 - PostgreSQL (tested with 16), and a role that may create databases, because DBOS creates its system database at launch. If the role may not, create both databases beforehand.
 
-Run the commands below from the AoDAgents repository root, with these connection settings. `psql` and the example both read the password from `PGPASSWORD` (or `~/.pgpass`), so it never appears in a URL:
+Run the commands below from the AoDAgents repository root, with these connection settings. `psql` and the example both read them (the password may also be in `~/.pgpass`), so the example needs no URL:
 
 ```bash
 export PGHOST=db.example.com PGPORT=5432 PGUSER=dory PGPASSWORD='...'
@@ -40,15 +40,13 @@ pip install -e dory-core -e dory-dbos  # the Dory runtime, and DBOS with its Dor
 pip install langchain-openai      # the model client
 ```
 
-## 2. Create the business database and point the example at it
+## 2. Create the business database
 
 ```bash
 psql -d postgres -c "CREATE DATABASE refund_demo"
-export DORY_DATABASE_URL=postgresql+psycopg://dory@db.example.com:5432/refund_demo
-export DORY_SYSTEM_DATABASE_URL=postgresql+psycopg://dory@db.example.com:5432/refund_demo_dbos_sys
 ```
 
-`DORY_DATABASE_URL` is the business database. It holds the example's tables (`orders`, `refunds`), Dory's workflow status (`dory_meta.workflow_status`) and the datasource's tables in schema `dbos`. `DORY_SYSTEM_DATABASE_URL` is DBOS's system database, which DBOS creates at the first launch. A password may also go in the URL (`postgresql+psycopg://dory:PASSWORD@host:port/db`). Without these two variables the script uses local SQLite files, which are meant for tests only.
+The example uses two databases by default, on the server and as the user of the variables above. `refund_demo` (`postgresql+psycopg:///refund_demo`) is the business database. It holds the example's tables (`orders`, `refunds`), Dory's workflow status (`dory_meta.workflow_status`) and the datasource's tables in schema `dbos`. `refund_demo_dbos_sys` (`postgresql+psycopg:///refund_demo_dbos_sys`) is DBOS's system database, which DBOS creates at the first launch. To use other databases, set `DORY_DATABASE_URL` and `DORY_SYSTEM_DATABASE_URL` to their SQLAlchemy URLs, for example `postgresql+psycopg://dory@db.example.com:5432/other_db`. SQLite files (`sqlite:///refund_business.sqlite`, `sqlite:///refund_sys.sqlite`) work too, but only for tests.
 
 ## 3. Run the workflow
 
@@ -224,4 +222,4 @@ Use a new workflow ID or start over first: `refund-0001` returns its recorded ou
 
 ## Checked by the tests
 
-`tests/test_examples.py` runs the script as steps 3 and 4 do, in new processes, against the fake model server with a short latency, on SQLite files and, with `DORY_TEST_DATABASE_URL`, on two new PostgreSQL databases that it drops afterwards. It checks what they print, the Dory events and the refunds, and on PostgreSQL also `dory_meta`, the missing step checkpoints and the run without DBOS's record. `tests/test_fake_llm.py` checks the fake server with the `openai` client and `ChatOpenAI`, and shows in its request log that validate never asks the model and repair asks again only from the deviation on.
+`tests/test_examples.py` runs the script as steps 3 and 4 do, in new processes, against the fake model server with a short latency, with `DORY_DATABASE_URL` and `DORY_SYSTEM_DATABASE_URL` set to SQLite files and, with `DORY_TEST_DATABASE_URL`, to two new PostgreSQL databases that it drops afterwards. It checks what they print, the Dory events and the refunds, and on PostgreSQL also `dory_meta`, the missing step checkpoints and the run without DBOS's record. `tests/test_fake_llm.py` checks the fake server with the `openai` client and `ChatOpenAI`, and shows in its request log that validate never asks the model and repair asks again only from the deviation on.
