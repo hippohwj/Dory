@@ -2,7 +2,8 @@
 
 Compared with a plain DBOS application, three things differ:
 DBOSConfig["dory"], @DBOS.workflow(dory=True) on the agent, and dory=True on
-the model steps. Database access is DBOS's own @ds.transaction() with
+the model steps; and each step call names its parents (dory_parents), which
+is optional. Database access is DBOS's own @ds.transaction() with
 ds.sql_session(). In Dory's terms each @ds.transaction() call is a db step
 and each model step a compute step.
 
@@ -185,18 +186,27 @@ def adjust_refund(workflow_id: str, amount_cents: int) -> None:
 def refund_agent(customer_id: str, order_id: str) -> dict[str, Any]:
     wid = DBOS.workflow_id
     assert wid is not None
-    order = read_order(order_id)  # step 0, db step
-    proposal = propose_refund(LLM_MODEL, order)  # step 1, compute step
-    create_refund(wid, customer_id, proposal["amount_cents"])  # step 2, db step, write
-    total = read_refund_total(customer_id)  # step 3, db step
-    decision = review_refund(LLM_MODEL, proposal, total, CAP_CENTS)  # step 4, compute step
+    # dory_parents names the steps a call reads, through their results or the
+    # rows they wrote: when validate finds a deviation, repair runs again only
+    # the steps it affects. [] means none; leaving it out means every earlier step.
+    order = read_order(order_id, dory_parents=[])  # step 0, db step
+    proposal = propose_refund(LLM_MODEL, order, dory_parents=[read_order])  # step 1, compute step
+    create_refund(  # step 2, db step, write
+        wid, customer_id, proposal["amount_cents"], dory_parents=[propose_refund]
+    )
+    total = read_refund_total(customer_id, dory_parents=[create_refund])  # step 3, db step
+    decision = review_refund(  # step 4, compute step
+        LLM_MODEL, proposal, total, CAP_CENTS, dory_parents=[propose_refund, read_refund_total]
+    )
     # The cap is a business rule: the code enforces it, whatever the model said.
     # Code outside steps runs again whenever prepare or repair runs the
     # function, which repair does from the top.
     allowed = max(0, CAP_CENTS - (total - proposal["amount_cents"]))
     amount = min(decision["amount_cents"], allowed)
     if amount != proposal["amount_cents"]:
-        adjust_refund(wid, amount)  # step 5, db step, write
+        adjust_refund(  # step 5, db step, write
+            wid, amount, dory_parents=[propose_refund, read_refund_total, review_refund]
+        )
     return {"amount_cents": amount}
 
 

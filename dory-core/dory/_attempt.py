@@ -4,7 +4,7 @@ repair in turn until validate commits.
     memo = attempt.prepare()                        # run the function outside V
     result = attempt.validate(memo)                 # short SERIALIZABLE transaction V
     while not committed:
-        attempt.repair(memo, result.deviation)      # outside V, overwrite from the deviation on
+        attempt.repair(memo, result.deviations)     # outside V, run again what is affected
         result = attempt.validate(memo)
 
 The workflow function calls two kinds of step, and Dory handles each call:
@@ -23,17 +23,30 @@ the run's own writes, and is then rolled back (§4.5). Every business
 transaction Dory opens is SERIALIZABLE; V differs only in that it commits.
 Compute steps execute.
 
+Each step call names its parents: the earlier steps whose outputs or
+database writes it reads (§3.1). The host gives them, as step names, each
+meaning the latest call of that name before this one; none given means
+every earlier step. A step is affected when it deviated, or when one of its
+parents is affected.
+
 validate opens V and checks the memo entry by entry: a db step hits when V
 re-executes it with the recorded input and gets the recorded result; a
-compute step is taken as recorded. When every entry hits and the function
-ran to the end, it commits V with the workflow's outcome. Otherwise it rolls
-V back and reports the first entry that missed: the deviation.
+compute step is taken as recorded. An entry that misses is a deviation: its
+writes are rolled back to its savepoint, its descendants are skipped, and
+validate goes on with the other entries, so that one validate finds every
+deviation. When every entry hits and the function ran to the end, it commits
+V with the workflow's outcome. Otherwise it rolls V back and reports the
+deviations.
 
-repair runs the function again outside V. It keeps the memo entries before
-the deviation, which the function claims in order without executing them,
-and overwrites the memo from the deviation on: every call executes again,
-db steps outside V, compute steps with no lookup. Then validate checks the
-memo again.
+repair runs the function again outside V, on a new memo, comparing each
+call with the old entry at its position. Before the first deviation every
+call claims its old entry, which must be the same call. After it, a call
+that is not affected claims its old entry too: it gets the recorded result
+without executing. An affected db step executes outside V; an affected
+compute step reuses its old output when its input is unchanged, and
+executes otherwise. A call whose input changed, or that has no old entry at
+its position (the function took another branch), counts as affected. Then
+validate checks the memo again.
 
 While an attempt runs it is the current attempt (current_attempt()). The
 host sends each step call the workflow function makes to it, through
@@ -64,7 +77,7 @@ import inspect
 import logging
 import threading
 import time
-from collections.abc import Awaitable, Coroutine, Iterator
+from collections.abc import Awaitable, Coroutine, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -87,7 +100,7 @@ from ._errors import (
     StepError,
     ValidationConflict,
 )
-from ._memo import PENDING, Memo
+from ._memo import PENDING, Memo, MemoEntry, depends_on
 from ._status import BudgetKind, WorkflowStatusManager
 from ._types import (
     DoryStepOptions,
@@ -158,12 +171,11 @@ class Committed:
 
 @dataclass(frozen=True)
 class Validation:
-    """What validate found: the commit, or the step_id of the first entry
-    that missed (len(memo) when every entry hit but the memo is
-    incomplete)."""
+    """What validate found: the commit, or the step_ids of the entries that
+    missed, in order (with len(memo) when the memo is incomplete)."""
 
     committed: Optional[Committed] = None
-    deviation: Optional[int] = None
+    deviations: tuple[int, ...] = ()
 
 
 class Attempt:
@@ -193,8 +205,13 @@ class Attempt:
         self.deviations = deviations
         self.memo = Memo()  # the memo the function is running on
         self.phase: Optional[str] = None  # PREPARE or REPAIR while the function runs
-        self.keep = 0  # memo entries repair claims before executing
-        self.claimed = 0
+        # Repair: the memo of the run before, its deviations and the first of
+        # them, and the step_ids of this run's affected steps.
+        self._old: tuple[MemoEntry, ...] = ()
+        self._deviations: frozenset[int] = frozenset()
+        self._first = 0
+        self._affected: set[int] = set()
+        self._latest: dict[str, int] = {}  # step name -> step_id of its latest call in this run
         self.v: Optional[BusinessTx] = None
         self.next_step_id = 0  # reset for each run of the function (§3.3)
         self._open = False  # step calls are accepted: the function's run has not ended
@@ -221,36 +238,52 @@ class Attempt:
         """① Run the function from the top outside V and write every call
         into a new, empty memo (§4.2, §4.5)."""
         memo = Memo()
-        self._run_function(PREPARE, memo, 0)
+        self._run_function(PREPARE, memo)
         return memo
 
     def validate(self, memo: Memo) -> Validation:
         """② Open V and check the memo entry by entry (§4.3): a db step hits
         when V re-executes it with the recorded input and gets the recorded
-        result; a compute step is taken as recorded. Commit when every entry
-        hits and the memo is complete; otherwise roll V back and report the
-        deviation."""
+        result; a compute step is taken as recorded. An entry that misses
+        makes its descendants affected, and validate skips them; it goes on
+        with the other entries. Commit when every entry hits and the memo is
+        complete; otherwise roll V back and report the deviations."""
         self.event(VALIDATE, "begin V")
         v = self.v = self.binding.begin()
         self.binding.savepoint(v, VALIDATE_START)  # for business errors (§8.4)
+        affected: set[int] = set()
+        deviations: list[int] = []
+
+        def deviate(i: int, why: str = "") -> None:
+            deviations.append(i)
+            affected.add(i)
+            if why:
+                self.event(VALIDATE, "deviation", memo[i].call, why)
+
         for i, entry in enumerate(memo.entries):
             call = entry.call
+            if entry.depends_on(affected):
+                affected.add(i)
+                self.event(VALIDATE, "skip", call, "a parent is affected")
+                continue
             if entry.result is PENDING:
-                return self._deviation(i, "the step never finished")
+                deviate(i, "the step never finished")
+                continue
             if call.kind is StepKind.COMPUTE:
                 if entry.result.is_error:
-                    return self._deviation(i, "an error is never reused")
+                    deviate(i, "an error is never reused")
+                    continue
                 self.event(VALIDATE, "take recorded output", call)
                 continue
             self.event(VALIDATE, "replay", call)
             try:
-                out = self.execute_db_step(v, call)
+                out = self.execute_db_step(v, call, expected=entry.result)
             except RetryableDbError as exc:
                 tx, self.v = v, None
                 self.binding.rollback(tx)  # validate begins a new V next time
                 raise ValidationConflict(exc.sqlstate) from exc
             if not out.same_as(entry.result):
-                # repair overwrites the entry: the DEBUG log keeps both values.
+                # repair writes the memo anew: the DEBUG log keeps both values.
                 self.event(
                     VALIDATE,
                     "miss",
@@ -258,9 +291,13 @@ class Attempt:
                     f"recorded {_show(entry.result)}, now {_show(out)}",
                 )
                 self.deviations.record(call)
-                return self._deviation(i)
+                deviate(i)
         if memo.outcome is None:
-            return self._deviation(len(memo), "the memo ends early")  # repair continues the run
+            self.event(VALIDATE, f"the memo ends early at step {len(memo)}")
+            deviations.append(len(memo))  # repair continues the run
+        if deviations:
+            return self._deviation(tuple(deviations))
+        assert memo.outcome is not None
         if memo.outcome.kind == "error":
             # The memo holds: the workflow function really fails (§8.4).
             tx, self.v = v, None
@@ -272,11 +309,12 @@ class Attempt:
             )
         return Validation(committed=self.commit(memo.outcome))
 
-    def repair(self, memo: Memo, deviation: int) -> None:
-        """③ Run the function again outside V: keep the memo entries before
-        the deviation, which the function claims, and overwrite the memo from
-        the deviation on (§4.4)."""
-        self._run_function(REPAIR, memo, deviation)
+    def repair(self, memo: Memo, deviations: tuple[int, ...]) -> None:
+        """③ Run the function again outside V, on a new memo: claim the old
+        entries of the steps that are not affected by the deviations, reuse
+        the old output of an affected compute step whose input is unchanged,
+        and execute the other calls (§4.4)."""
+        self._run_function(REPAIR, memo, deviations)
 
     # --- calls from the host: run_db_step and run_compute_step in _runtime --
 
@@ -287,11 +325,12 @@ class Attempt:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         database_url: str,
+        parents: Optional[Sequence[str]] = None,
     ) -> Any:
         """A db step the workflow function called. It runs in a savepoint of
         V or of a transaction outside V, never in a transaction of its own.
         database_url is the database its function expects: it must be the
-        business database."""
+        business database. parents names the steps it reads (§3.1)."""
         with self._failing_run():
             if not self.binding.same_database(database_url):
                 raise DoryError(
@@ -299,7 +338,7 @@ class Attempt:
                     f"{name}: a db step on another database inside a Dory workflow",
                     attempt=self.attempt,
                 )
-            return self.call_step(StepKind.DB, name, None, invoke, args, kwargs)
+            return self.call_step(StepKind.DB, name, None, invoke, args, kwargs, None, parents)
 
     def run_compute_step(
         self,
@@ -309,6 +348,7 @@ class Attempt:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         retry: RetryPolicy,
+        parents: Optional[Sequence[str]] = None,
     ) -> Any:
         """A compute step the workflow function called. The host must have
         marked it as one (options, possibly empty; Appendix A.4); its
@@ -327,10 +367,10 @@ class Attempt:
             if not retry.retries_allowed and self.config.compute_retry is not None:
                 retry = self.config.compute_retry
             if inspect.iscoroutinefunction(fn):
-                return self._call_compute_async(name, version, fn, args, kwargs, retry)
+                return self._call_compute_async(name, version, fn, args, kwargs, retry, parents)
             if inspect.iscoroutinefunction(retry.should_retry):
                 raise DoryError(Reason.UNSUPPORTED, f"{name}: a sync step with an async should_retry")
-            return self.call_step(StepKind.COMPUTE, name, version, fn, args, kwargs, retry)
+            return self.call_step(StepKind.COMPUTE, name, version, fn, args, kwargs, retry, parents)
 
     def call_step(
         self,
@@ -341,12 +381,13 @@ class Attempt:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         retry: Optional[RetryPolicy] = None,
+        parents: Optional[Sequence[str]] = None,
     ) -> Any:
         """Handle one step call of the running function, a db step or a
         sync compute step. Returns a decoded copy of the canonical result,
         or raises StepError or ComputeStepError for an error result (§3.4)."""
-        call, parents = self._arrive(kind, name, version, fn, args, kwargs, retry)
-        return self._hand(call, self._handle(call, parents))
+        call, keys = self._arrive(kind, name, version, fn, args, kwargs, retry, parents)
+        return self._hand(call, self._handle(call, keys))
 
     async def _call_compute_async(
         self,
@@ -356,15 +397,19 @@ class Attempt:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         retry: RetryPolicy,
+        parents: Optional[Sequence[str]] = None,
     ) -> Any:
         """An async compute step. It gets its step ID now, when it starts;
         other steps may run while it waits for its result (§3.3)."""
         with self._failing_run():
-            call, parents = self._arrive(StepKind.COMPUTE, name, version, fn, args, kwargs, retry)
-            if self.claimed < self.keep:
-                return self._hand(call, self._claim(call))
+            call, keys = self._arrive(
+                StepKind.COMPUTE, name, version, fn, args, kwargs, retry, parents
+            )
+            taken = self._from_memo(call, keys)
+            if taken is not None:
+                return self._hand(call, taken)
             run_no = self._run_no
-            self.memo.reserve(call, parents)
+            self.memo.reserve(call, keys)
             self.event(self.phase, "execute", call)
             finished: asyncio.Future[None] = asyncio.get_running_loop().create_future()
             self._in_flight.add(finished)
@@ -392,11 +437,11 @@ class Attempt:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         retry: Optional[RetryPolicy],
-    ) -> tuple[StepCall, tuple[StepKey, ...]]:
+        parents: Optional[Sequence[str]],
+    ) -> tuple[StepCall, Optional[tuple[StepKey, ...]]]:
         """A step call reaches the running function's run: check that it may
-        run here and give it the next step key. The memo notes which step
-        each value handed to the function came from, to find the call's
-        parent steps (§3.1)."""
+        run here, find its parent steps, and give it the next step key. Each
+        parent is the latest call of that name in this run (§3.1)."""
         executing = _executing.get()
         if executing is not None:
             raise DoryError(
@@ -412,17 +457,29 @@ class Attempt:
                 f"{name} called from another thread than the workflow function's",
                 attempt=self.attempt,
             )
-        parents = self.memo.parents_of(args, kwargs)
-        return self._new_call(kind, name, version, fn, args, kwargs, retry), parents
+        keys: Optional[tuple[StepKey, ...]] = None
+        if parents is not None:
+            if isinstance(parents, str):
+                parents = [parents]
+            unknown = [p for p in parents if p not in self._latest]
+            if unknown:
+                raise DoryError(
+                    Reason.UNSUPPORTED,
+                    f"{name}: parent {', '.join(unknown)} has not been called in this run",
+                    attempt=self.attempt,
+                )
+            keys = tuple(sorted({StepKey(self._latest[p], p) for p in parents}))
+        call = self._new_call(kind, name, version, fn, args, kwargs, retry)
+        self._latest[name] = call.key.step_id
+        return call, keys
 
     def _hand(self, call: StepCall, result: StepResult) -> Any:
         if result.error is not None:
-            error = self.memo.handed(result.error, call.key)
             if call.kind is StepKind.COMPUTE:
-                raise ComputeStepError(error, str(call.key))
-            raise StepError(error, str(call.key))
+                raise ComputeStepError(result.error, str(call.key))
+            raise StepError(result.error, str(call.key))
         assert result.output is not None
-        return self.memo.handed(self.canon.decode(result.output), call.key)
+        return self.canon.decode(result.output)
 
     def refuse(self, operation: str) -> None:
         """The workflow function started an operation of the host other than
@@ -449,17 +506,25 @@ class Attempt:
 
     # --- running the function outside V (prepare and repair) ------------------
 
-    def _run_function(self, phase: str, memo: Memo, keep: int) -> None:
-        """Run the function on memo: keep its first `keep` entries for the
-        function to claim, and write every later call over the rest."""
-        memo.start_run(keep)
-        self.memo, self.phase, self.keep, self.claimed = memo, phase, keep, 0
-        self.event(phase, f"run the function, keep {keep} memo entries")
+    def _run_function(self, phase: str, memo: Memo, deviations: tuple[int, ...] = ()) -> None:
+        """Run the function and write its calls into memo anew. Repair
+        compares each call with the old entry at its position."""
+        old = memo.start_run()
+        self.memo, self.phase = memo, phase
+        self._old = old if phase == REPAIR else ()
+        self._deviations = frozenset(deviations)
+        self._first = min(deviations, default=len(self._old))
+        self._affected = set()
+        if phase == REPAIR:
+            steps = ", ".join(str(i) for i in deviations)
+            self.event(phase, f"run the function, deviations at steps {steps}")
+        else:
+            self.event(phase, "run the function")
         try:
             outcome = self._call_function()
-            if self.claimed < keep:
+            if len(memo) < self._first:
                 raise Nondeterminism(
-                    f"the function returned before calling {memo[self.claimed].call.key}"
+                    f"the function returned before calling {self._old[len(memo)].call.key}"
                 )
             memo.outcome = outcome
         except EarlyEnd as exc:
@@ -474,6 +539,7 @@ class Attempt:
         exception becomes the outcome. A DoryError raised into the function
         ends the run although the function caught it."""
         self.next_step_id = 0
+        self._latest = {}
         self._run_no += 1
         self._failure = None
         self._open = True
@@ -536,28 +602,62 @@ class Attempt:
             return self._error_outcome(exc)
         return Outcome("output", self.canon.result_bytes(output))
 
-    def _claim(self, call: StepCall) -> StepResult:
-        """Repair: the call takes the next kept memo entry, which must be the
-        same call (§4.4)."""
-        entry = self.memo[self.claimed]
-        if entry.call != call:
-            raise Nondeterminism(f"{call.key} called where the memo has {entry.call.key}")
-        self.claimed += 1
-        self.event(REPAIR, "claim", call)
-        return entry.result
+    def _from_memo(
+        self, call: StepCall, parents: Optional[tuple[StepKey, ...]]
+    ) -> Optional[StepResult]:
+        """Repair: the result the call takes from the old memo, written into
+        the new one, or None when it must execute (§4.4). Before the first
+        deviation the call claims the old entry, which must be the same call.
+        After it, a call that is not affected claims it as well; an affected
+        compute step reuses the old output when its input is unchanged. A
+        call that differs from the old entry, or has none, is affected."""
+        if self.phase != REPAIR:
+            return None
+        i = call.key.step_id
+        old = self._old[i] if i < len(self._old) else None
+        if i < self._first:
+            if old is None or old.call != call:
+                where = f"the memo has {old.call.key}" if old is not None else "the memo ends"
+                raise Nondeterminism(f"{call.key} called where {where}")
+            return self._take(call, old.result, parents, "claim")
+        same = old is not None and old.call == call and old.result is not PENDING
+        if i in self._deviations:
+            why = "it deviated"
+        elif depends_on(parents, self._affected):
+            why = "a parent is affected"
+        elif not same:
+            why = "its input changed" if old is not None and old.call.key == call.key else "not in the memo"
+        else:
+            assert old is not None
+            return self._take(call, old.result, parents, "claim", "not affected")
+        self._affected.add(i)
+        self.event(REPAIR, "affected", call, why)
+        if same and call.kind is StepKind.COMPUTE and old is not None and not old.result.is_error:
+            return self._take(call, old.result, parents, "reuse", "input unchanged")
+        return None
 
-    def _handle(self, call: StepCall, parents: tuple[StepKey, ...]) -> StepResult:
-        """Claim the call from the kept memo entries, or execute it and write
+    def _take(
+        self,
+        call: StepCall,
+        result: StepResult,
+        parents: Optional[tuple[StepKey, ...]],
+        action: str,
+        why: str = "",
+    ) -> StepResult:
+        self.event(REPAIR, action, call, why)
+        return self.memo.add(call, result, parents).result
+
+    def _handle(self, call: StepCall, parents: Optional[tuple[StepKey, ...]]) -> StepResult:
+        """Take the call's result from the old memo, or execute it and write
         it into the memo."""
-        if self.claimed < self.keep:
-            return self._claim(call)
+        taken = self._from_memo(call, parents)
+        if taken is not None:
+            return taken
         if call.kind is StepKind.DB:
             result = self._run_outside_v(call)
             self.event(self.phase, "run outside V", call, _show(result))
             return self.memo.add(call, result, parents).result
-        # Prepare and repair look nothing up: past the kept entries, every
-        # call executes and overwrites the memo (§4.4, §7). An error is
-        # recorded too, and never reused (§7.3).
+        # An error is recorded too, and never reused (§7.3).
         result = self._execute_compute_step(call)
         self.event(self.phase, "result", call, _show(result))
         return self.memo.add(call, result, parents).result
@@ -642,9 +742,12 @@ class Attempt:
 
     # --- shared ---------------------------------------------------------------
 
-    def execute_db_step(self, tx: BusinessTx, call: StepCall) -> StepResult:
-        """Run one db step in a savepoint of tx (V)."""
-        return self.binding.run_in_savepoint(tx, call, self._runner(call))
+    def execute_db_step(
+        self, tx: BusinessTx, call: StepCall, expected: Optional[StepResult] = None
+    ) -> StepResult:
+        """Run one db step in a savepoint of tx (V); a result other than the
+        expected one rolls back to it."""
+        return self.binding.run_in_savepoint(tx, call, self._runner(call), expected)
 
     def _runner(self, call: StepCall) -> StepRunner:
         """Runs the db step's function through the host's invoker, on fresh
@@ -711,14 +814,17 @@ class Attempt:
         error = _step_error(exc)
         self.event(self.phase, f"try {tries} failed", call, f"{error.category}: {error.message}")
 
-    def _deviation(self, index: int, why: str = "") -> Validation:
+    def _deviation(self, deviations: tuple[int, ...]) -> Validation:
         """Roll V back, confirmed, before repair may execute a compute step (§4.4)."""
         assert self.v is not None
-        because = f" ({why})" if why else ""
-        self.event(VALIDATE, f"deviation at step {index}{because}: roll back V")
+        if len(deviations) == 1:
+            self.event(VALIDATE, f"deviation at step {deviations[0]}: roll back V")
+        else:
+            steps = ", ".join(str(i) for i in deviations)
+            self.event(VALIDATE, f"deviations at steps {steps}: roll back V")
         tx, self.v = self.v, None
         self.binding.rollback_confirmed(tx)
-        return Validation(deviation=index)
+        return Validation(deviations=deviations)
 
     def _new_call(
         self,

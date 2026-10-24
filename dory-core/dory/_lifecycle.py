@@ -165,9 +165,9 @@ class LifecycleController:
                     continue
                 if result.committed is not None:
                     return result.committed
-                assert result.deviation is not None
+                assert result.deviations
                 if n < limit:
-                    attempt.repair(memo, result.deviation)  # overwrites memo from the deviation on
+                    attempt.repair(memo, result.deviations)  # runs again what the deviations affect
             _event(workflow_id, f"{name} validate failed {limit} times: the attempt ends")
             return None
 

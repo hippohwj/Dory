@@ -16,6 +16,7 @@ A Dory graph is an ordinary LangGraph graph with three changes:
 | --- | --- |
 | Mark the nodes that use the database | `add_node("read_order", read_order, metadata={"dory": "db"})`; their SQL goes through `dory_langgraph.sql_session()` |
 | Mark the nodes that call a model | `add_node("propose", propose, metadata={"dory": "compute"})` |
+| Name a node's parents (optional) | `metadata={"dory": {"kind": "compute", "parents": ["read_order"]}}`; `"parents": []` for none |
 | Wrap the compiled graph | `agent = dory_langgraph.graph(builder.compile(checkpointer=...), DoryRuntime(settings))` |
 
 ```python
@@ -49,6 +50,8 @@ Dory's terms map onto LangGraph's:
 
 A db node runs in a savepoint of Dory's single SERIALIZABLE transaction V, or outside V in a transaction that is rolled back; `sql_session()` is Dory's controlled session (design Appendix A.3), the same that DBOS's `ds.sql_session()` returns in a Dory workflow, and only a db node has one. A compute node may not use the database. Its input is the state it is given, and its contract version is a digest of the node function's code (design §7.1); a node whose answer depends on something else, such as a model chosen by configuration, declares a version: `metadata={"dory": {"kind": "compute", "version": "review-v2"}}`. A compute node's `retry_policy` becomes Dory's retry policy for the step (`max_interval` and `jitter` have no counterpart): every try counts against the step budget, and LangGraph never runs the node again on top. A compute node without one is retried as the setting `compute_retry` says, if the Dory settings have it. A node without a marking is workflow code: prepare and repair run it again, so it must give the same result for the same state.
 
+The dict form of a marking, `{"kind": "db" or "compute", "parents": [...]}`, names the node's parents (design §3.1): the nodes whose state updates or database writes it reads, each meaning that node's latest run; `[]` for none. Without parents a node depends on every earlier node. When validate finds a deviation, it skips the deviated node's descendants and goes on; repair claims the nodes that are not affected and runs the affected ones again, and an affected compute node whose input did not change reuses its output. A node's input is the state it receives, so a change anywhere in that state counts as affected; `input_schema` narrows it to the keys the node reads.
+
 The nodes of one super-step, parallel branches and `Send` targets alike, run one at a time, in LangGraph's task order, on the thread that invoked the graph, so every run numbers the steps the same way. A `ToolNode` marked as a db node runs its tool calls one at a time too.
 
 ## The thread's checkpoints
@@ -61,7 +64,7 @@ A Dory graph called from a node of another graph gets its workflow ID from that 
 
 ## What a Dory graph refuses
 
-While it runs: `interrupt()` (it waits for the outside world, which a transaction cannot) and `sql_session()` outside a db node. When it is wrapped: a store (its writes would not commit with the workflow), a cache or `cache_policy`, `interrupt_before` and `interrupt_after`, a subgraph as a node, a `retry_policy` on a node that is not a compute node or on the whole graph, and node metadata `"dory"` other than the three markings. Each fails with `DoryError` `UNSUPPORTED`.
+While it runs: `interrupt()` (it waits for the outside world, which a transaction cannot) and `sql_session()` outside a db node. When it is wrapped: a store (its writes would not commit with the workflow), a cache or `cache_policy`, `interrupt_before` and `interrupt_after`, a subgraph as a node, a `retry_policy` on a node that is not a compute node or on the whole graph, and node metadata `"dory"` other than the markings above. Each fails with `DoryError` `UNSUPPORTED`.
 
 Only `invoke` is supported: not `ainvoke` or `stream`, and the thread's checkpointer must be a sync one. `DoryGraph.cancel(workflow_id)` cancels a running workflow; LangGraph keeps no status of its own, so a workflow that has not started is not affected.
 
@@ -73,4 +76,4 @@ Only `invoke` is supported: not `ainvoke` or `stream`, and the thread's checkpoi
 DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB python -m pytest -q tests
 ```
 
-`tests/test_example.py` runs the example script as `examples/README.md` does, in new processes, on SQLite and on a new PostgreSQL database (the role must be allowed to create databases, otherwise that case is skipped), and the concurrent refund of its step 5. `tests/test_graph.py` covers a commit and its steps; a concurrent write that makes validate miss and repair run, with `ChatOpenAI` on the fake model server, whose request log shows that repair asks again only from the deviation on; an invoke tried again after the commit but before the checkpoint was written; the next turn of a thread; parallel nodes and `Send`, run one at a time on the invoking thread; what a Dory graph refuses; a compute node's `retry_policy`, and `compute_retry` for one without; a Dory graph called from a node of another graph that is resumed; a `ToolNode` as a db node; an explicit workflow ID; and a workflow cancelled while it runs.
+`tests/test_example.py` runs the example script as `examples/README.md` does, in new processes, on SQLite and on a new PostgreSQL database (the role must be allowed to create databases, otherwise that case is skipped), and the concurrent refund of its step 5. `tests/test_graph.py` covers a commit and its steps; a concurrent write that makes validate miss and repair run, with `ChatOpenAI` on the fake model server, whose request log shows that repair asks again only from the deviation on; an invoke tried again after the commit but before the checkpoint was written; the next turn of a thread; parallel nodes and `Send`, run one at a time on the invoking thread; what a Dory graph refuses; a compute node's `retry_policy`, and `compute_retry` for one without; parents in node metadata, with which repair claims a node the deviation does not affect; a Dory graph called from a node of another graph that is resumed; a `ToolNode` as a db node; an explicit workflow ID; and a workflow cancelled while it runs.

@@ -465,13 +465,19 @@ class DatabaseBinding:
             self.rollback(tx)
 
     def run_in_savepoint(
-        self, tx: BusinessTx, call: StepCall, runner: StepRunner
+        self,
+        tx: BusinessTx,
+        call: StepCall,
+        runner: StepRunner,
+        expected: Optional[StepResult] = None,
     ) -> StepResult:
         """Run one db step in its own savepoint. Its errors roll back the
         savepoint and come back as error results; conflict, timing and
         connection errors raise RetryableDbError (§4.6). A step that broke
         the rules of its session (Appendix A.3) fails the workflow with
-        UNSUPPORTED."""
+        UNSUPPORTED. Given the expected result, a step that returns another
+        one is rolled back to its savepoint too: validate undoes the writes
+        of a step that deviated and goes on checking."""
         session = ControlledSession(
             bind=tx.connection, join_transaction_mode="create_savepoint"
         )
@@ -479,7 +485,7 @@ class DatabaseBinding:
         info[_IN_STEP] = True  # see _refuse_after_end
         try:
             try:
-                result = self._run_step(tx, session, runner)
+                result = self._run_step(tx, session, runner, expected)
             except BaseException:
                 try:
                     session._dory_close()
@@ -492,7 +498,11 @@ class DatabaseBinding:
             info.pop(_IN_STEP, None)
 
     def _run_step(
-        self, tx: BusinessTx, session: ControlledSession, runner: StepRunner
+        self,
+        tx: BusinessTx,
+        session: ControlledSession,
+        runner: StepRunner,
+        expected: Optional[StepResult] = None,
     ) -> StepResult:
         try:
             session._dory_begin()
@@ -524,8 +534,9 @@ class DatabaseBinding:
             if sqlstate is not None and is_retryable_sqlstate(sqlstate):
                 raise RetryableDbError(sqlstate, str(exc)) from exc
             return StepResult(error=canonical_error(exc, sqlstate))
-        self._end_step(tx, session, release=True)
-        return StepResult(output=payload)
+        result = StepResult(output=payload)
+        self._end_step(tx, session, release=expected is None or result.same_as(expected))
+        return result
 
     def _end_step(self, tx: BusinessTx, session: ControlledSession, *, release: bool) -> None:
         """Release the step's savepoint, or roll back to it. When that fails

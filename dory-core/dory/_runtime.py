@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import threading
+from collections.abc import Sequence
 from typing import Any, Callable, Optional
 
 from ._attempt import Attempt, current_attempt
@@ -219,6 +220,7 @@ def run_db_step(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
     database_url: str,
+    parents: Optional[Sequence[str]] = None,
 ) -> Any:
     """A db step the workflow function called; returns its result.
 
@@ -227,8 +229,11 @@ def run_db_step(
                   SQL going through session, a session Dory controls
     args, kwargs  the call's arguments
     database_url  the database the step function expects; it must be the
-                  business database"""
-    return _attempt().run_db_step(name, invoke, args, kwargs, database_url)
+                  business database
+    parents       the names of the earlier steps whose outputs or database
+                  writes the call reads, each the latest call of that name
+                  (§3.1); [] for none. None: every earlier step"""
+    return _attempt().run_db_step(name, invoke, args, kwargs, database_url, parents)
 
 
 def run_compute_step(
@@ -238,6 +243,7 @@ def run_compute_step(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
     retry: RetryPolicy,
+    parents: Optional[Sequence[str]] = None,
 ) -> Any:
     """A compute step the workflow function called; returns its result.
 
@@ -247,8 +253,9 @@ def run_compute_step(
                   (§7.1), defaults to a digest of fn's code
     fn            the step function, called as fn(*args, **kwargs); for
                   an async one this returns a coroutine to await
-    retry         how to retry it when it raises (§7.3)"""
-    return _attempt().run_compute_step(name, options, fn, args, kwargs, retry)
+    retry         how to retry it when it raises (§7.3)
+    parents       as for run_db_step"""
+    return _attempt().run_compute_step(name, options, fn, args, kwargs, retry, parents)
 
 
 def refuse(operation: str) -> None:

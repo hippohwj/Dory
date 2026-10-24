@@ -431,6 +431,7 @@ class AsyncSQLAlchemyDatasource(ABC):
         **kwargs: P.kwargs,
     ) -> R:
         name, isolation_level = _parse_ds_options(ds_options, func)
+        dory_adapter.take_parents(kwargs)
 
         if not inspect.iscoroutinefunction(func):
             raise DBOSException(
@@ -604,6 +605,7 @@ class AsyncSQLAlchemyDatasource(ABC):
             async def wrapper(*args: Any, **kwargs: Any) -> Any:
                 return await self.run_tx_step_async(ds_options, f, *args, **kwargs)
 
+            wrapper.dory_step_name = name or f.__qualname__  # type: ignore[attr-defined]  # for dory_parents
             return wrapper
 
         if func is not None:
@@ -859,6 +861,7 @@ class SQLAlchemyDatasource(ABC):
         **kwargs: P.kwargs,
     ) -> R:
         name, isolation_level = _parse_ds_options(ds_options, func)
+        parents = dory_adapter.take_parents(kwargs)
 
         if inspect.iscoroutinefunction(func):
             raise DBOSException(
@@ -872,7 +875,7 @@ class SQLAlchemyDatasource(ABC):
             # ds.sql_session() bound to it: no database transaction of its own,
             # no checkpoint (Dory design §6.1).
             return cast(
-                R, dory_adapter.run_tx_step(ctx, self.engine, name, func, args, kwargs)
+                R, dory_adapter.run_tx_step(ctx, self.engine, name, func, args, kwargs, parents)
             )
         in_wf = ctx is not None and ctx.is_workflow()
         if ctx is not None and in_wf and self not in ctx.used_datasources:
@@ -1018,6 +1021,7 @@ class SQLAlchemyDatasource(ABC):
             def wrapper(*args: Any, **kwargs: Any) -> Any:
                 return self.run_tx_step(ds_options, f, *args, **kwargs)
 
+            wrapper.dory_step_name = name or f.__qualname__  # type: ignore[attr-defined]  # for dory_parents
             return wrapper
 
         if func is not None:

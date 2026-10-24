@@ -13,6 +13,8 @@ through it: LangGraph is not changed, and nothing of DBOS is used.
                                                   through sql_session()
     a node with metadata {"dory": "compute"}    → run_compute_step; the node's
         and its retry_policy                      RetryPolicy becomes Dory's
+    "parents": [node names] in the dict form    → parents
+        of the marking
     interrupt() in a node, sql_session()        → refuse
         outside a db node
     a store, a cache, a subgraph, interrupts    → refused when the graph is
@@ -25,7 +27,9 @@ through it: LangGraph is not changed, and nothing of DBOS is used.
                                                   same thread and input
 
 So a db node is a db step of the Dory workflow and a compute node a compute
-step. Any other node is workflow code: prepare and repair run it again, and
+step. The dict form of a marking, {"kind": "db" or "compute", "parents":
+[...], "version": ...} (version for compute nodes), names the nodes whose
+latest runs the node reads (Dory design §3.1); "parents": [] for none. Any other node is workflow code: prepare and repair run it again, and
 it may not use the database. The nodes of one super-step run one at a time,
 in LangGraph's task order, on the thread that runs the graph, so every run
 numbers the steps alike.
@@ -238,7 +242,7 @@ class DoryGraph:
     # --- nodes -----------------------------------------------------------------
 
     def _node(self, name: str, node: Any) -> Any:
-        kind, options = _marking(name, node.metadata)
+        kind, options, parents = _marking(name, node.metadata)
         policies = list(node.retry_policy or ())
         if policies and kind != COMPUTE:
             raise DoryError(
@@ -258,7 +262,7 @@ class DoryGraph:
                     finally:
                         _session.reset(token)
 
-                return dory.run_db_step(name, invoke, (state,), {}, database_url)
+                return dory.run_db_step(name, invoke, (state,), {}, database_url, parents)
 
             wrapper: Callable[..., Any] = db_node
         elif kind == COMPUTE:
@@ -269,7 +273,7 @@ class DoryGraph:
                     return _refuse_interrupt(name, lambda: bound.invoke(s, config))
 
                 step.__wrapped__ = function  # type: ignore[attr-defined]  # the contract version digests the node's code
-                return dory.run_compute_step(name, options, step, (state,), {}, retry)
+                return dory.run_compute_step(name, options, step, (state,), {}, retry, parents)
 
             wrapper = compute_node
         else:
@@ -309,21 +313,31 @@ def _check_graph(compiled: CompiledStateGraph) -> None:
             refuse(f"{name}: a cache_policy")
 
 
-def _marking(name: str, metadata: Optional[Mapping[str, Any]]) -> tuple[Optional[str], DoryStepOptions]:
+def _marking(
+    name: str, metadata: Optional[Mapping[str, Any]]
+) -> tuple[Optional[str], DoryStepOptions, Optional[list[str]]]:
+    """A node's marking: its kind, its compute step options and its parents."""
     value = (metadata or {}).get("dory")
     if value is None:
-        return None, {}
+        return None, {}, None
     if value in (DB, COMPUTE):
-        return value, {}
-    if isinstance(value, Mapping) and value.get("kind") == COMPUTE and set(value) <= {"kind", "version"}:
-        options: DoryStepOptions = {}
-        if "version" in value:
-            options["version"] = str(value["version"])
-        return COMPUTE, options
+        return value, {}, None
+    if isinstance(value, Mapping):
+        kind = value.get("kind")
+        keys = {"kind", "parents"} | ({"version"} if kind == COMPUTE else set())
+        parents = value.get("parents")
+        if kind in (DB, COMPUTE) and set(value) <= keys and (
+            parents is None
+            or (isinstance(parents, (list, tuple)) and all(isinstance(p, str) for p in parents))
+        ):
+            options: DoryStepOptions = {}
+            if "version" in value:
+                options["version"] = str(value["version"])
+            return kind, options, None if parents is None else list(parents)
     raise DoryError(
         Reason.UNSUPPORTED,
         f'{name}: node metadata "dory" must be "db", "compute" or'
-        ' {"kind": "compute", "version": ...}',
+        ' {"kind": "db" or "compute", "parents": [node names], "version": ...}',
     )
 
 

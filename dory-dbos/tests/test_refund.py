@@ -106,7 +106,7 @@ def test_refund_agent_deviates_repairs_and_commits(
             "a1 PREPARE run outside V 3:read_refund_total: 40000",
             "a1 VALIDATE miss 3:read_refund_total: recorded 40000, now 70000",
             "a1 VALIDATE deviation at step 3: roll back V",
-            "a1 REPAIR run the function, keep 3 memo entries",
+            "a1 REPAIR run the function, deviations at steps 3",
             "a1 REPAIR run outside V 3:read_refund_total: 70000",
             'a1 REPAIR result 4:review_refund: {"amount_cents":20000}',
             "a1 VALIDATE commit",

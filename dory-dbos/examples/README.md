@@ -6,14 +6,16 @@
 
 `refund_agent(customer_id, order_id)` refunds an order and keeps each customer's refunds within 50000 cents:
 
-| Step | Kind | Function | What it does |
-| --- | --- | --- | --- |
-| 0 | db step | `read_order` | reads the order: customer `c-17`, 40000 cents |
-| 1 | compute step | `propose_refund` | asks the model for a refund amount |
-| 2 | db step | `create_refund` | inserts the refund under the workflow ID |
-| 3 | db step | `read_refund_total` | sums the customer's refunds, this one included |
-| 4 | compute step | `review_refund` | asks the model to review the amount against the 50000 cap |
-| 5 | db step | `adjust_refund` | writes the lower amount, only when it changed |
+| Step | Kind | Function | What it does | Parents |
+| --- | --- | --- | --- | --- |
+| 0 | db step | `read_order` | reads the order: customer `c-17`, 40000 cents | none |
+| 1 | compute step | `propose_refund` | asks the model for a refund amount | 0 |
+| 2 | db step | `create_refund` | inserts the refund under the workflow ID | 1 |
+| 3 | db step | `read_refund_total` | sums the customer's refunds, this one included | 2 (reads its row) |
+| 4 | compute step | `review_refund` | asks the model to review the amount against the 50000 cap | 1, 3 |
+| 5 | db step | `adjust_refund` | writes the lower amount, only when it changed | 1, 3, 4 |
+
+Each call names its parents with `dory_parents`: the step functions whose results, or whose database writes, it reads, each meaning that function's latest call; `dory_parents=[]` for none. When validate finds a deviation, repair runs again only the steps it affects, that is the deviated step and its descendants; it claims the others without executing them. A call that names no parents depends on every earlier step. DBOS takes `dory_parents` out of the call, so the step functions never see it.
 
 The two compute steps call a chat model through the OpenAI Python client (`openai`), over the chat completions API. Each is an `@DBOS.step(dory=True)` function that takes the model's name and its data as arguments, sends a prompt and parses a JSON reply; a reply in another format, or an API error such as a rate limit, fails that try and the step tries again as `compute_retry` in `DBOSConfig["dory"]` says, set once for the application (up to 3 tries, each counted in Dory's step budget). The cap is a business rule, so the workflow function also enforces it in code, whatever the model answers.
 
@@ -66,7 +68,7 @@ The last line is the workflow's result, `{'amount_cents': 40000}`. The script:
 
 ```
 Dory refund-0001 taken by execution 0e52356c-0bb5-488d-9f64-bc3e4f6efbaf
-Dory refund-0001 a1 PREPARE run the function, keep 0 memo entries
+Dory refund-0001 a1 PREPARE run the function
 Dory refund-0001 a1 PREPARE run outside V 0:read_order: {"amount_cents":40000,"customer_id":"c-17"}
 Dory refund-0001 a1 PREPARE execute 1:propose_refund
 Dory refund-0001 a1 PREPARE result 1:propose_refund: {"amount_cents":40000}
@@ -138,7 +140,7 @@ The Dory lines, with the test's function names shortened:
 
 ```
 Dory refund-cf3cb5ae taken by execution 4c7be176-f3ff-461e-bdb5-2460356f4a19
-Dory refund-cf3cb5ae a1 PREPARE run the function, keep 0 memo entries
+Dory refund-cf3cb5ae a1 PREPARE run the function
 Dory refund-cf3cb5ae a1 PREPARE run outside V 0:read_order: {"amount_cents":40000,"customer_id":"c-17"}
 Dory refund-cf3cb5ae a1 PREPARE execute 1:propose_refund
 Dory refund-cf3cb5ae a1 PREPARE result 1:propose_refund: {"amount_cents":40000}
@@ -153,14 +155,18 @@ Dory refund-cf3cb5ae a1 VALIDATE take recorded output 1:propose_refund
 Dory refund-cf3cb5ae a1 VALIDATE replay 2:create_refund
 Dory refund-cf3cb5ae a1 VALIDATE replay 3:read_refund_total
 Dory refund-cf3cb5ae a1 VALIDATE miss 3:read_refund_total: recorded 40000, now 70000
+Dory refund-cf3cb5ae a1 VALIDATE skip 4:review_refund: a parent is affected
 Dory refund-cf3cb5ae a1 VALIDATE deviation at step 3: roll back V
-Dory refund-cf3cb5ae a1 REPAIR run the function, keep 3 memo entries
+Dory refund-cf3cb5ae a1 REPAIR run the function, deviations at steps 3
 Dory refund-cf3cb5ae a1 REPAIR claim 0:read_order
 Dory refund-cf3cb5ae a1 REPAIR claim 1:propose_refund
 Dory refund-cf3cb5ae a1 REPAIR claim 2:create_refund
+Dory refund-cf3cb5ae a1 REPAIR affected 3:read_refund_total: it deviated
 Dory refund-cf3cb5ae a1 REPAIR run outside V 3:read_refund_total: 70000
+Dory refund-cf3cb5ae a1 REPAIR affected 4:review_refund: a parent is affected
 Dory refund-cf3cb5ae a1 REPAIR execute 4:review_refund
 Dory refund-cf3cb5ae a1 REPAIR result 4:review_refund: {"amount_cents":20000}
+Dory refund-cf3cb5ae a1 REPAIR affected 5:adjust_refund: a parent is affected
 Dory refund-cf3cb5ae a1 REPAIR run outside V 5:adjust_refund: null
 Dory refund-cf3cb5ae a1 REPAIR memo complete
 Dory refund-cf3cb5ae a1 VALIDATE begin V
@@ -176,9 +182,9 @@ Dory refund-cf3cb5ae committed SUCCESS in attempt 1
 
 Step by step:
 
-1. validate replays `read_refund_total` and gets 70000 instead of the recorded 40000.
+1. validate replays `read_refund_total` and gets 70000 instead of the recorded 40000. It skips `review_refund`, which depends on it, and goes on with the steps that do not; here there are none left.
 2. V is rolled back before any model call.
-3. repair runs the function again outside V. It claims steps 0–2 from the memo and executes from step 3 on: the review now lowers the refund to 20000, and step 5 writes it. These calls overwrite the memo from step 3 on.
+3. repair runs the function again outside V on a new memo. It claims steps 0–2 from the old memo. Step 3 deviated and runs again; steps 4 and 5 depend on it, so they are affected and execute too: the review now lowers the refund to 20000, and step 5 writes it. A step after the deviation that does not depend on it would be claimed as well, and an affected compute step whose input did not change would reuse its old output.
 4. The second validate matches every step and commits.
 
 The customer's refunds are now 20000 and 30000, 50000 in all. The proposal step ran once and the review step twice.

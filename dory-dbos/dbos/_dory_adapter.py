@@ -19,11 +19,16 @@ functions below, and converts its own data on the way:
     the @DBOS.step wrapper, DBOS.run_step in an attempt   → dory.run_compute_step
         @DBOS.step(dory=True or {...}) and its retry      → DoryStepOptions, RetryPolicy
         options
+    dory_parents=[...] in a call of a step or a        → parents, as step names
+    transaction function
     an AsyncSQLAlchemyDatasource transaction, and any
     other DBOS operation in an attempt                    → dory.refuse
 
 So an @ds.transaction() function is a db step of the Dory workflow, and an
-@DBOS.step(dory=True) function a compute step.
+@DBOS.step(dory=True) function a compute step. A call of either may name
+its parents with dory_parents: the step functions whose latest calls it
+reads (Dory design §3.1); dory_parents=[] for none. DBOS takes the keyword
+out of the call, in a Dory workflow or not.
 """
 
 from __future__ import annotations
@@ -88,6 +93,32 @@ def unshare_logger() -> None:
     if _set_level:
         dory_logger.setLevel(logging.NOTSET)
         _set_level = False
+
+
+# The keyword with which a call of a step or transaction function names its
+# parents (Dory design §3.1).
+PARENTS_KEYWORD = "dory_parents"
+
+
+def take_parents(kwargs: dict[str, Any]) -> Any:
+    """Take dory_parents out of a call's keyword arguments, before the step
+    function gets them; None when the call names no parents."""
+    return kwargs.pop(PARENTS_KEYWORD, None)
+
+
+def _parent_names(name: str, parents: Any) -> Optional[list[str]]:
+    """The step names of the parents a call named: step and transaction
+    functions, or their names."""
+    if parents is None:
+        return None
+    if not isinstance(parents, (list, tuple)):
+        raise DoryError(Reason.UNSUPPORTED, f"{name}: dory_parents must be a list of step functions")
+    from ._registrations import get_dbos_func_name  # _registrations imports DBOS's context
+
+    return [
+        p if isinstance(p, str) else str(getattr(p, "dory_step_name", None) or get_dbos_func_name(p))
+        for p in parents
+    ]
 
 
 def in_attempt() -> bool:
@@ -186,6 +217,7 @@ def run_tx_step(
     func: Callable[..., Any],
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
+    parents: Any = None,
 ) -> Any:
     """An @ds.transaction() call inside a Dory attempt: a db step. Dory runs
     it on its own session; ds.sql_session() returns that session while the
@@ -199,7 +231,7 @@ def run_tx_step(
             ctx.sync_ds_session = None
 
     url = engine.url.render_as_string(hide_password=True)
-    return dory.run_db_step(name, invoke, args, kwargs, url)
+    return dory.run_db_step(name, invoke, args, kwargs, url, _parent_names(name, parents))
 
 
 def run_step(
@@ -209,13 +241,16 @@ def run_step(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
     retry: RetryPolicy,
+    parents: Any = None,
 ) -> Any:
     """An @DBOS.step call inside a Dory attempt: a compute step. Only a step
     declared with dory=True or dory={...} is allowed (Dory Appendix A.4)."""
     if options is None or options is False:
         dory.refuse(f"{name}: a step without @DBOS.step(dory=True)")
     step_options: DoryStepOptions = {} if options is True else options  # type: ignore[assignment]
-    return dory.run_compute_step(name, step_options, func, args, kwargs, retry)
+    return dory.run_compute_step(
+        name, step_options, func, args, kwargs, retry, _parent_names(name, parents)
+    )
 
 
 async def run_step_async(
@@ -225,9 +260,10 @@ async def run_step_async(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
     retry: RetryPolicy,
+    parents: Any = None,
 ) -> Any:
     """DBOS.run_step_async in a Dory attempt: a compute step, sync or async."""
-    result = run_step(name, options, func, args, kwargs, retry)
+    result = run_step(name, options, func, args, kwargs, retry, parents)
     return await result if inspect.isawaitable(result) else result
 
 

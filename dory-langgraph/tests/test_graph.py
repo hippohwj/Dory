@@ -6,8 +6,10 @@ The cases: a commit and its steps; a concurrent write that makes validate
 miss and repair run, with a chat model over HTTP; an invoke tried again
 after the commit but before the checkpoint was written; the next turn of a
 thread; parallel nodes and Send; what a Dory graph refuses; a compute node's
-retry_policy, and compute_retry for one without; a Dory graph called from a node of another graph that is
-resumed; a ToolNode as a db node; an explicit workflow ID; cancellation.
+retry_policy, and compute_retry for one without; parents in node metadata,
+with which repair claims a node a deviation does not affect; a Dory graph
+called from a node of another graph that is resumed; a ToolNode as a db
+node; an explicit workflow ID; cancellation.
 """
 
 from __future__ import annotations
@@ -351,6 +353,80 @@ def test_a_compute_node_is_tried_again_as_its_retry_policy_says(
     story = events.of(wid)
     assert in_order(story, ["a1 PREPARE try 1 failed 0:ask: ", "a1 PREPARE result 0:ask", "committed SUCCESS"]), story
     assert any("RateLimitError" in line for line in story), story
+
+
+def test_parents_in_node_metadata_decide_what_repair_runs_again(
+    business: Business, runtime: DoryRuntime, events: Events
+) -> None:
+    """read_refunds deviates. draft names read_order as its parent and reads
+    only "orders" (input_schema): it is not affected, and repair claims it.
+    review names read_refunds and runs again."""
+    orders, refunds = f"{business.prefix}orders", f"{business.prefix}refunds"
+    with business.engine.begin() as conn:
+        conn.exec_driver_sql(f"CREATE TABLE {orders} (v text)")
+        conn.exec_driver_sql(f"CREATE TABLE {refunds} (v text)")
+        conn.exec_driver_sql(f"INSERT INTO {orders} VALUES ('o-42')")
+    calls: list[str] = []
+
+    class Notes(TypedDict, total=False):
+        orders: int
+        refunds: int
+        draft: str
+        review: str
+
+    class DraftInput(TypedDict):
+        orders: int
+
+    def count(table: str) -> int:
+        return int(sql_session().execute(text(f"SELECT count(*) FROM {table}")).scalar_one())
+
+    def read_order(state: Notes) -> Notes:
+        return {"orders": count(orders)}
+
+    def read_refunds(state: Notes) -> Notes:
+        return {"refunds": count(refunds)}
+
+    def draft(state: DraftInput) -> Notes:
+        calls.append("draft")
+        if calls.count("draft") == 1:
+            with business.engine.begin() as conn:  # another workflow refunds: validate misses
+                conn.exec_driver_sql(f"INSERT INTO {refunds} VALUES ('other')")
+        return {"draft": f"draft {state['orders']}"}
+
+    def review(state: Notes) -> Notes:
+        calls.append("review")
+        return {"review": f"review {state['refunds']}"}
+
+    builder = StateGraph(Notes)
+    builder.add_node("read_order", read_order, metadata={"dory": {"kind": "db", "parents": []}})
+    builder.add_node("read_refunds", read_refunds, metadata={"dory": {"kind": "db", "parents": []}})
+    builder.add_node(
+        "draft",
+        draft,
+        input_schema=DraftInput,
+        metadata={"dory": {"kind": "compute", "parents": ["read_order"]}},
+    )
+    builder.add_node("review", review, metadata={"dory": {"kind": "compute", "parents": ["read_refunds"]}})
+    builder.add_edge(START, "read_order")
+    builder.add_edge("read_order", "read_refunds")
+    builder.add_edge("read_refunds", "draft")
+    builder.add_edge("draft", "review")
+    builder.add_edge("review", END)
+    agent = dory_langgraph.graph(builder.compile(), runtime)
+    assert agent.invoke({}) == {"orders": 1, "refunds": 1, "draft": "draft 1", "review": "review 1"}
+    assert calls == ["draft", "review", "review"]
+    [wid] = events.workflows()
+    story = events.of(wid)
+    assert in_order(
+        story,
+        [
+            "a1 VALIDATE miss 1:read_refunds",
+            "a1 VALIDATE skip 3:review: a parent is affected",
+            "a1 REPAIR claim 2:draft: not affected",
+            "a1 REPAIR affected 3:review: a parent is affected",
+            "a1 VALIDATE commit",
+        ],
+    ), story
 
 
 def test_compute_retry_retries_the_compute_nodes_without_a_retry_policy(business: Business) -> None:

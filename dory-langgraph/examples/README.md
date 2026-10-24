@@ -16,7 +16,7 @@ Each invoke refunds an order and keeps each customer's refunds within 50000 cent
 | – | workflow code | `decide` | enforces the cap in code, whatever the model answered |
 | 5 | db step | `adjust_refund` | writes the lower amount, only when it changed (a conditional edge) |
 
-The db nodes are marked `metadata={"dory": "db"}` and run their SQL through `dory_langgraph.sql_session()`; the model nodes are marked `{"dory": "compute"}` and call a chat model through LangChain's `ChatOpenAI`. The model nodes are retried as the setting `compute_retry` of the Dory runtime says, set once for the application (3 tries): a reply in another format, or an API error such as a rate limit, fails that try, and every try counts in Dory's step budget. A node's own `retry_policy` would take its place. `decide` has no marking: it is workflow code, which prepare and repair run again.
+The db nodes are marked `"kind": "db"` in their metadata and run their SQL through `dory_langgraph.sql_session()`; the model nodes are marked `"kind": "compute"` and call a chat model through LangChain's `ChatOpenAI`. Each marking also names the node's parents, the nodes whose state updates or database writes it reads, for example `metadata={"dory": {"kind": "db", "parents": ["create_refund"]}}` on `read_refund_total`, which reads the refund that `create_refund` wrote; `"parents": []` for none. When validate finds a deviation, repair runs again only the nodes it affects: the deviated node and its descendants. A marking without parents depends on every earlier node. The model nodes are retried as the setting `compute_retry` of the Dory runtime says, set once for the application (3 tries): a reply in another format, or an API error such as a rate limit, fails that try, and every try counts in Dory's step budget. A node's own `retry_policy` would take its place. `decide` has no marking: it is workflow code, which prepare and repair run again.
 
 By default the script starts a fake model server in its own process, `dory.FakeLLMServer`, which answers after 0.5 to 1.5 seconds with the answers of `refund_model.py`: the order's amount as the proposal, and a review that keeps the customer's refunds within the cap. "Use a real model" below switches to a model of your own.
 
@@ -58,7 +58,7 @@ The last line is the result, `{'amount_cents': 40000}`. The script creates `dory
 
 ```
 Dory refund-thread-1/start/05128dd305c23b16 taken by execution c455b15f76ed47eb95bed5e5fa4c7a28
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE run the function, keep 0 memo entries
+Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE run the function
 Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE run outside V 0:read_order: {"order":{"amount_cents":40000,"customer_id":"c-17"}}
 Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE execute 1:propose_refund
 Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE result 1:propose_refund: {"proposal":{"amount_cents":40000}}
@@ -129,14 +129,18 @@ Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE take recorded output 1:p
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 2:create_refund
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 3:read_refund_total
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE miss 3:read_refund_total: recorded {"total_cents":40000}, now {"total_cents":70000}
+Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE skip 4:review_refund: a parent is affected
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE deviation at step 3: roll back V
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR run the function, keep 3 memo entries
+Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR run the function, deviations at steps 3
 Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR claim 0:read_order
 Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR claim 1:propose_refund
 Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR claim 2:create_refund
+Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR affected 3:read_refund_total: it deviated
 Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR run outside V 3:read_refund_total: {"total_cents":70000}
+Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR affected 4:review_refund: a parent is affected
 Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR execute 4:review_refund
 Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR result 4:review_refund: {"decision":{"amount_cents":20000}}
+Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR affected 5:adjust_refund: a parent is affected
 Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR run outside V 5:adjust_refund: {}
 Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR memo complete
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE begin V
@@ -146,7 +150,7 @@ Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE commit
 Dory refund-thread-1/start/05128dd305c23b16 committed SUCCESS in attempt 1
 ```
 
-validate replays `read_refund_total` and gets 70000 instead of the recorded 40000, so V is rolled back before any model call. repair runs the graph again outside V: it claims steps 0–2 from the memo and executes from step 3 on, so the review lowers the refund to 20000, `decide` takes the other branch and `adjust_refund` writes it. The second validate matches every step and commits. The customer's refunds are now 20000 and 30000, 50000 in all; the proposal was asked once and the review twice.
+validate replays `read_refund_total` and gets 70000 instead of the recorded 40000. It skips `review_refund`, whose parent it is, and rolls V back before any model call. repair runs the graph again outside V on a new memo: it claims steps 0–2 from the old memo; step 3 deviated and runs again, and steps 4 and 5 depend on it, so they run too. The review lowers the refund to 20000, `decide` takes the other branch and `adjust_refund` writes it. A node that does not depend on the deviation would be claimed; with `input_schema` a node receives only the state keys it reads, so a change elsewhere in the state leaves its input unchanged. The second validate matches every step and commits. The customer's refunds are now 20000 and 30000, 50000 in all; the proposal was asked once and the review twice.
 
 ## Start over
 

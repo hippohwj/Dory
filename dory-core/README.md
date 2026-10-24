@@ -26,9 +26,11 @@ pip install -e dory-core       # imports as dory
 | `DoryRuntime.input_digest(args, kwargs)` | the digest of a workflow input, for a host that derives workflow IDs from it |
 | `in_attempt()` | whether an attempt is running in this context |
 | `current_workflow_id()` | the workflow ID of the running attempt |
-| `run_db_step(name, invoke, args, kwargs, database_url)` | a db step the running function called; `invoke(session, args, kwargs)` runs it on a session Dory controls |
-| `run_compute_step(name, options, fn, args, kwargs, retry)` | a compute step the running function called |
+| `run_db_step(name, invoke, args, kwargs, database_url, parents=None)` | a db step the running function called; `invoke(session, args, kwargs)` runs it on a session Dory controls |
+| `run_compute_step(name, options, fn, args, kwargs, retry, parents=None)` | a compute step the running function called |
 | `refuse(operation)` | any other operation of the host the function started; raises `DoryError` UNSUPPORTED |
+
+`parents` names the earlier steps whose outputs or database writes the call reads, by step name, each meaning the latest call of that name in the run; `[]` for none, and None, the default, for every earlier step. When validate finds a deviation, the deviated step and its descendants are affected: validate skips them and goes on, and repair claims the steps that are not affected, runs the affected db steps again, and lets an affected compute step reuse its output when its input did not change.
 
 The host also decides the two identities: the workflow ID, the same in every execution of the workflow (it commits at most once), and the execution ID, new for every execution (the newest one owns the workflow). When `run` raises `DoryError` with reason `UNKNOWN_OUTCOME`, Dory could not tell whether the workflow committed; the host runs it again later under the same workflow ID, and that execution returns the committed outcome or commits it once.
 
