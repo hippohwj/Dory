@@ -40,7 +40,6 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import RetryPolicy
 from sqlalchemy import create_engine, text
 
 CAP_CENTS = 50_000
@@ -55,10 +54,6 @@ LLM_API_KEY = os.environ.get("DORY_LLM_API_KEY") or os.environ.get("OPENAI_API_K
 LLM_MODEL = os.environ.get("DORY_LLM_MODEL", "gpt-5.4-mini")
 FAKE_LLM_LATENCY = os.environ.get("DORY_FAKE_LLM_LATENCY", "0.5,1.5")  # seconds, low,high
 
-# A model node's retries are Dory's: each try counts against the step budget.
-# Every exception is retried, a reply in another format included.
-MODEL_RETRY = RetryPolicy(max_attempts=3, initial_interval=1.0, retry_on=Exception)
-
 
 class RefundState(TypedDict, total=False):
     customer_id: str
@@ -71,8 +66,8 @@ class RefundState(TypedDict, total=False):
 
 
 def chat_model() -> ChatOpenAI:
-    """The chat model the model nodes call. Retries are left to the nodes'
-    retry_policy, so each try counts against Dory's step budget."""
+    """The chat model the model nodes call. Retries are left to Dory
+    (compute_retry below), so the client itself does not retry."""
     base_url, api_key = LLM_BASE_URL, LLM_API_KEY
     if base_url is None and api_key is None:
         low, high = (float(s) for s in FAKE_LLM_LATENCY.split(","))
@@ -180,10 +175,10 @@ def build(llm: BaseChatModel) -> StateGraph:
 
     builder = StateGraph(RefundState)
     builder.add_node("read_order", read_order, metadata={"dory": "db"})  # step 0
-    builder.add_node("propose_refund", propose_refund, metadata={"dory": "compute"}, retry_policy=MODEL_RETRY)  # 1
+    builder.add_node("propose_refund", propose_refund, metadata={"dory": "compute"})  # step 1
     builder.add_node("create_refund", create_refund, metadata={"dory": "db"})  # step 2, write
     builder.add_node("read_refund_total", read_refund_total, metadata={"dory": "db"})  # step 3
-    builder.add_node("review_refund", review_refund, metadata={"dory": "compute"}, retry_policy=MODEL_RETRY)  # 4
+    builder.add_node("review_refund", review_refund, metadata={"dory": "compute"})  # step 4
     builder.add_node("decide", decide)  # workflow code
     builder.add_node("adjust_refund", adjust_refund, metadata={"dory": "db"})  # step 5, write
     builder.add_edge(START, "read_order")
@@ -225,7 +220,16 @@ def create_schema(database_url: str) -> None:
 if __name__ == "__main__":
     logging.basicConfig(format="%(message)s")
     logging.getLogger("dory").setLevel(LOG_LEVEL)
-    runtime = dory.DoryRuntime({"database_url": DSN, "tenant_id": "shop", "max_attempts": 3})
+    runtime = dory.DoryRuntime(
+        {
+            "database_url": DSN,
+            "tenant_id": "shop",
+            "max_attempts": 3,
+            # Every model node is retried this way unless it has a retry_policy
+            # of its own; each try counts against Dory's step budget.
+            "compute_retry": {"max_attempts": 3, "interval_seconds": 1.0},
+        }
+    )
     runtime.migrate()  # dory_meta, on PostgreSQL
     create_schema(DSN)
     compiled = build(chat_model()).compile(checkpointer=InMemorySaver())

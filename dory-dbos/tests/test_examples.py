@@ -4,7 +4,7 @@ The test runs the script in new Python processes at DORY_LOG_LEVEL=DEBUG,
 on SQLite files in the test's directory or on two new PostgreSQL databases
 (with DORY_TEST_DATABASE_URL; the role must be allowed to create databases,
 as DBOS creates its system database at launch). The model steps call the
-fake model server the script starts (they need langchain-openai), with a
+fake model server the script starts (they need openai), with a
 short latency. The test checks what the script prints, the Dory events it
 logs and the refunds it commits. On PostgreSQL it also checks dory_meta,
 that DBOS writes no step checkpoints, and that Dory returns the recorded
@@ -83,7 +83,7 @@ class Example:
 
 @pytest.fixture(params=["sqlite", "postgresql"])
 def example(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Example]:
-    pytest.importorskip("langchain_openai")
+    pytest.importorskip("openai")
     env = {k: v for k, v in os.environ.items() if k not in SETTINGS}  # always the fake model
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT), str(CORE), env.get("PYTHONPATH")]))
     env["DORY_LOG_LEVEL"] = "DEBUG"

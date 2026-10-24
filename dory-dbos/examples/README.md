@@ -15,7 +15,7 @@
 | 4 | compute step | `review_refund` | asks the model to review the amount against the 50000 cap |
 | 5 | db step | `adjust_refund` | writes the lower amount, only when it changed |
 
-The two compute steps call a chat model through LangChain's `ChatOpenAI`, which speaks the OpenAI chat completions API. Each is an `@DBOS.step(dory=True)` function that takes the model and its data as arguments, sends a prompt and parses a JSON reply; a reply in another format, or an API error such as a rate limit, fails that try and the step tries again (up to 3 tries, each counted in Dory's step budget). The cap is a business rule, so the workflow function also enforces it in code, whatever the model answers.
+The two compute steps call a chat model through the OpenAI Python client (`openai`), over the chat completions API. Each is an `@DBOS.step(dory=True)` function that takes the model's name and its data as arguments, sends a prompt and parses a JSON reply; a reply in another format, or an API error such as a rate limit, fails that try and the step tries again as `compute_retry` in `DBOSConfig["dory"]` says, set once for the application (up to 3 tries, each counted in Dory's step budget). The cap is a business rule, so the workflow function also enforces it in code, whatever the model answers.
 
 By default the script starts a fake model server in its own process, `dory.FakeLLMServer`. It answers the same HTTP requests a model would, after 0.5 to 1.5 seconds, with the answers of `refund_model.py`: the order's amount as the proposal, and a review that keeps the customer's refunds within the cap. "Use a real model" below switches to a model of your own.
 
@@ -37,7 +37,7 @@ export PGHOST=db.example.com PGPORT=5432 PGUSER=dory PGPASSWORD='...'
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -e dory-core -e dory-dbos  # the Dory runtime, and DBOS with its Dory adapter (installs as dbos)
-pip install langchain-openai      # the model client
+pip install openai                # the model client
 ```
 
 ## 2. Create the business database

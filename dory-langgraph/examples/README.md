@@ -16,7 +16,7 @@ Each invoke refunds an order and keeps each customer's refunds within 50000 cent
 | – | workflow code | `decide` | enforces the cap in code, whatever the model answered |
 | 5 | db step | `adjust_refund` | writes the lower amount, only when it changed (a conditional edge) |
 
-The db nodes are marked `metadata={"dory": "db"}` and run their SQL through `dory_langgraph.sql_session()`; the model nodes are marked `{"dory": "compute"}` and call a chat model through LangChain's `ChatOpenAI`. A model node's `retry_policy` (3 tries) becomes Dory's: a reply in another format, or an API error such as a rate limit, fails that try, and every try counts in Dory's step budget. `decide` has no marking: it is workflow code, which prepare and repair run again.
+The db nodes are marked `metadata={"dory": "db"}` and run their SQL through `dory_langgraph.sql_session()`; the model nodes are marked `{"dory": "compute"}` and call a chat model through LangChain's `ChatOpenAI`. The model nodes are retried as the setting `compute_retry` of the Dory runtime says, set once for the application (3 tries): a reply in another format, or an API error such as a rate limit, fails that try, and every try counts in Dory's step budget. A node's own `retry_policy` would take its place. `decide` has no marking: it is workflow code, which prepare and repair run again.
 
 By default the script starts a fake model server in its own process, `dory.FakeLLMServer`, which answers after 0.5 to 1.5 seconds with the answers of `refund_model.py`: the order's amount as the proposal, and a review that keeps the customer's refunds within the cap. "Use a real model" below switches to a model of your own.
 

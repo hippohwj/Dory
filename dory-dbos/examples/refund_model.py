@@ -1,5 +1,5 @@
 """The model's answers to the refund agent's prompts, scripted for the fake
-model server (dory.FakeLLMServer).
+model server (dory.FakeLLMServer), and that server.
 
 It reads the JSON the agent sends in its user message, as a model would, and
 answers in the format the prompts ask for: a proposal is the order's amount;
@@ -23,3 +23,9 @@ def answer(request: dory.ChatRequest) -> str:
         others = data["refunds_total_cents"] - proposal
         amount = max(0, min(proposal, data["cap_cents"] - others))
     return json.dumps({"amount_cents": amount})
+
+
+def fake_server(latency_seconds: tuple[float, float]) -> dory.FakeLLMServer:
+    """A fake model server in this process, started, that gives these
+    answers after a latency drawn from latency_seconds."""
+    return dory.FakeLLMServer(answer, latency_seconds=latency_seconds).start()
