@@ -9,8 +9,8 @@ not affected, even after the deviation; an affected db step runs again
 outside V, and an affected compute step reuses its old output when its input
 is unchanged. A value computed from results carries no lineage, unless a
 step computed it; a call whose input changed counts as affected whatever
-its parents say. Small integers and short strings are tracked too, and step
-functions get plain values. The tests run on SQLite and PostgreSQL.
+its parents say. Small integers and one-character strings are tracked
+too, and step functions get plain values. The tests run on SQLite and PostgreSQL.
 """
 
 from __future__ import annotations

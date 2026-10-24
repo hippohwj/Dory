@@ -34,9 +34,10 @@ runs the graph, so every run numbers the steps alike.
 
 Nodes pass data through the state, not through return values, so a step's
 parents (Dory design §3.1) are the steps that wrote, earlier in the run, a
-key of the state the node gets: the whole state, or the keys of its
-input_schema. A key that workflow code writes gets the writers of the state
-that code got. A key's writers accumulate; a later write does not replace
+key of the state the node gets: the whole state, or the keys of a TypedDict
+input_schema (a dataclass or pydantic state or input_schema gives the node
+an object, so its parents are the writers of every key). A key that
+workflow code writes gets the writers of the state that code got. A key's writers accumulate; a later write does not replace
 them.
 """
 
