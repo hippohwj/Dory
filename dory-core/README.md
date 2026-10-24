@@ -26,11 +26,12 @@ pip install -e dory-core       # imports as dory
 | `DoryRuntime.input_digest(args, kwargs)` | the digest of a workflow input, for a host that derives workflow IDs from it |
 | `in_attempt()` | whether an attempt is running in this context |
 | `current_workflow_id()` | the workflow ID of the running attempt |
-| `run_db_step(name, invoke, args, kwargs, database_url, parents=None)` | a db step the running function called; `invoke(session, args, kwargs)` runs it on a session Dory controls |
-| `run_compute_step(name, options, fn, args, kwargs, retry, parents=None)` | a compute step the running function called |
+| `run_db_step(name, invoke, args, kwargs, database_url, parents=())` | a db step the running function called; `invoke(session, args, kwargs)` runs it on a session Dory controls |
+| `run_compute_step(name, options, fn, args, kwargs, retry, parents=())` | a compute step the running function called |
+| `sources_of(value)` | the steps the objects in a value came from |
 | `refuse(operation)` | any other operation of the host the function started; raises `DoryError` UNSUPPORTED |
 
-`parents` names the earlier steps whose outputs or database writes the call reads, by step name, each meaning the latest call of that name in the run; `[]` for none, and None, the default, for every earlier step. When validate finds a deviation, the deviated step and its descendants are affected: validate skips them and goes on, and repair claims the steps that are not affected, runs the affected db steps again, and lets an affected compute step reuse its output when its input did not change.
+A step call returns its result as a plain value, and Dory records which step each result object came from (`_origins.py`): the steps the objects in a later call's arguments came from, through tuples, lists, dicts and sets, are its parents (a result's object fields count too, such as a model reply's `content`, but an object the workflow code builds does not pass on the results in its fields), and a db step also has the run's previous db step as a parent. A value the workflow code computes from results carries no lineage, unless an operation computed it: `@dory.op` makes a pure function one, and `dory.min`, `dory.sub`, `dory.format` and the other ready-made ones are (`_ops.py`). Small integers and one-character strings, which Python shares, come back as `TrackedInt` and `TrackedStr`, equal to them; step functions get plain values. `parents` adds further steps the call reads; LangGraph's adapter gives the steps that wrote the state a node gets. When validate finds a deviation, the deviated step and its descendants are affected: validate skips them and goes on, and repair claims the steps that are not affected, runs the affected db steps again, and lets an affected compute step reuse its output when its input did not change.
 
 The host also decides the two identities: the workflow ID, the same in every execution of the workflow (it commits at most once), and the execution ID, new for every execution (the newest one owns the workflow). When `run` raises `DoryError` with reason `UNKNOWN_OUTCOME`, Dory could not tell whether the workflow committed; the host runs it again later under the same workflow ID, and that execution returns the committed outcome or commits it once.
 
@@ -41,7 +42,9 @@ The host also decides the two identities: the workflow ID, the same in every exe
 | `_runtime.py` | the interface above |
 | `_lifecycle.py` | the lifecycle controller: takes the workflow, runs attempts, keeps the budgets |
 | `_attempt.py` | one attempt: prepare, validate, repair |
-| `_memo.py` | the memo: every step call's input and output by step_id, in memory |
+| `_memo.py` | the memo: every step call's input, output and parents by step_id, in memory |
+| `_origins.py` | which step each value of a run came from, by the object's identity |
+| `_ops.py` | `op` and the ready-made operations, which compute on step results and keep their lineage |
 | `_binding.py` | the business database: V, the transactions outside V, the controlled session, the commit guard |
 | `_status.py` | `dory_meta.workflow_status`: execution IDs, budgets, the outcome |
 | `_codec.py`, `_langchain.py` | the canonical encoding of inputs and results, and the projection rules (LangChain objects among them) |

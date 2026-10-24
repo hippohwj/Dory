@@ -44,21 +44,19 @@ PENDING = StepResult()
 class MemoEntry:
     call: StepCall
     result: StepResult
-    # The earlier steps whose outputs or database writes the call reads, as
-    # the host declared them (§3.1); None when it declared none: then the
-    # call depends on every earlier step.
-    parents: Optional[tuple[StepKey, ...]] = None
+    # The earlier steps whose results or database writes the call reads
+    # (§3.1): those its arguments came from and those the host gave, and for
+    # a db step the run's previous db step.
+    parents: tuple[StepKey, ...] = ()
 
     def depends_on(self, affected: Collection[int]) -> bool:
         """Whether a parent of the call is among the affected step_ids."""
         return depends_on(self.parents, affected)
 
 
-def depends_on(parents: Optional[tuple[StepKey, ...]], affected: Collection[int]) -> bool:
+def depends_on(parents: tuple[StepKey, ...], affected: Collection[int]) -> bool:
     """Whether a step with these parents is affected by the affected earlier
-    steps; undeclared parents are every earlier step."""
-    if parents is None:
-        return bool(affected)
+    steps."""
     return any(p.step_id in affected for p in parents)
 
 
@@ -94,7 +92,7 @@ class Memo:
         return old
 
     def add(
-        self, call: StepCall, result: StepResult, parents: Optional[tuple[StepKey, ...]] = None
+        self, call: StepCall, result: StepResult, parents: tuple[StepKey, ...] = ()
     ) -> MemoEntry:
         # The index is the step_id: a call is appended right after the ones before it.
         assert call.key.step_id == len(self._entries), (call.key, len(self._entries))
@@ -102,7 +100,7 @@ class Memo:
         self._entries.append(entry)
         return entry
 
-    def reserve(self, call: StepCall, parents: Optional[tuple[StepKey, ...]] = None) -> None:
+    def reserve(self, call: StepCall, parents: tuple[StepKey, ...] = ()) -> None:
         """The entry of a step that has started; fill gives its result."""
         self.add(call, PENDING, parents)
 

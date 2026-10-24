@@ -6,9 +6,9 @@ same agent written for DBOS. Compared with a plain LangGraph graph, three
 things differ: the nodes that use the database are marked "db" in their
 metadata and run their SQL through dory_langgraph.sql_session(), the nodes
 that call the model are marked "compute", and the compiled graph is wrapped
-by dory_langgraph.graph(...). Each marking also names the node's parents,
-which is optional. In Dory's terms each db node is a db step and
-each model node a compute step; decide is workflow code.
+by dory_langgraph.graph(...). In Dory's terms each db node is a db step and
+each model node a compute step; decide is workflow code. Dory finds each
+node's parents itself: the nodes that wrote the state it reads.
 
 The two model nodes call a chat model through LangChain's ChatOpenAI, over
 any OpenAI-compatible API. With neither DORY_LLM_BASE_URL nor an API key
@@ -174,44 +174,17 @@ def build(llm: BaseChatModel) -> StateGraph:
     def adjusted(state: RefundState) -> str:
         return "adjust_refund" if state["amount_cents"] != state["proposal"]["amount_cents"] else END
 
-    # "parents" names the nodes a node reads, through the state they wrote or the
-    # rows they wrote: when validate finds a deviation, repair runs again only
-    # the nodes it affects. [] means none; leaving it out means every earlier node.
+    # The parents of a node are the nodes that wrote the state it reads, through
+    # decide too, and a db node also has the db node before it: when validate
+    # finds a deviation, repair runs again only the nodes it affects.
     builder = StateGraph(RefundState)
-    builder.add_node(  # step 0
-        "read_order", read_order, metadata={"dory": {"kind": "db", "parents": []}}
-    )
-    builder.add_node(  # step 1
-        "propose_refund",
-        propose_refund,
-        metadata={"dory": {"kind": "compute", "parents": ["read_order"]}},
-    )
-    builder.add_node(  # step 2, write
-        "create_refund",
-        create_refund,
-        metadata={"dory": {"kind": "db", "parents": ["propose_refund"]}},
-    )
-    builder.add_node(  # step 3
-        "read_refund_total",
-        read_refund_total,
-        metadata={"dory": {"kind": "db", "parents": ["create_refund"]}},
-    )
-    builder.add_node(  # step 4
-        "review_refund",
-        review_refund,
-        metadata={"dory": {"kind": "compute", "parents": ["propose_refund", "read_refund_total"]}},
-    )
+    builder.add_node("read_order", read_order, metadata={"dory": "db"})  # step 0
+    builder.add_node("propose_refund", propose_refund, metadata={"dory": "compute"})  # step 1
+    builder.add_node("create_refund", create_refund, metadata={"dory": "db"})  # step 2, write
+    builder.add_node("read_refund_total", read_refund_total, metadata={"dory": "db"})  # step 3
+    builder.add_node("review_refund", review_refund, metadata={"dory": "compute"})  # step 4
     builder.add_node("decide", decide)  # workflow code
-    builder.add_node(  # step 5, write
-        "adjust_refund",
-        adjust_refund,
-        metadata={
-            "dory": {
-                "kind": "db",
-                "parents": ["propose_refund", "read_refund_total", "review_refund"],
-            }
-        },
-    )
+    builder.add_node("adjust_refund", adjust_refund, metadata={"dory": "db"})  # step 5, write
     builder.add_edge(START, "read_order")
     builder.add_edge("read_order", "propose_refund")
     builder.add_edge("propose_refund", "create_refund")

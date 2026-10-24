@@ -10,11 +10,14 @@ of the host's own (its context, status types, decorators) crosses it.
     current_workflow_id    the workflow ID of the running attempt
     run_db_step            a db step the running workflow function called
     run_compute_step       a compute step the running workflow function called
+    sources_of             the steps the objects in a value came from
     refuse                 any other host operation the function started
 
 The host calls DoryRuntime.run in place of the workflow function. While the
 function runs, the host sends each step call it makes to run_db_step or
-run_compute_step. Each host does this in an adapter of its own (DBOS:
+run_compute_step, and hands the function the plain value they return. Dory
+records which step each value came from (_origins.py): the steps the values
+in a later call's arguments came from are that call's parents. Each host does this in an adapter of its own (DBOS:
 dbos/_dory_adapter.py in dory-dbos; LangGraph: dory_langgraph/_adapter.py
 in dory-langgraph).
 """
@@ -24,7 +27,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterable
 from typing import Any, Callable, Optional
 
 from ._attempt import Attempt, current_attempt
@@ -39,6 +42,7 @@ from ._types import (
     DoryWorkflowOptions,
     DbStepInvoker,
     RetryPolicy,
+    StepKey,
     WorkflowSpec,
     WorkflowStatus,
 )
@@ -220,19 +224,19 @@ def run_db_step(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
     database_url: str,
-    parents: Optional[Sequence[str]] = None,
+    parents: Iterable[StepKey] = (),
 ) -> Any:
     """A db step the workflow function called; returns its result.
 
     name          the step function's name, part of its step key (§3.3)
     invoke        runs the step function on (session, args, kwargs), its
                   SQL going through session, a session Dory controls
-    args, kwargs  the call's arguments
+    args, kwargs  the call's arguments; the steps the objects in them came
+                  from are its parents (§3.1)
     database_url  the database the step function expects; it must be the
                   business database
-    parents       the names of the earlier steps whose outputs or database
-                  writes the call reads, each the latest call of that name
-                  (§3.1); [] for none. None: every earlier step"""
+    parents       further steps the call reads (LangGraph: the steps that
+                  wrote the node's state)"""
     return _attempt().run_db_step(name, invoke, args, kwargs, database_url, parents)
 
 
@@ -243,19 +247,26 @@ def run_compute_step(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
     retry: RetryPolicy,
-    parents: Optional[Sequence[str]] = None,
+    parents: Iterable[StepKey] = (),
 ) -> Any:
-    """A compute step the workflow function called; returns its result.
+    """A compute step the workflow function called; returns its result, or
+    for an async step function a coroutine that does.
 
     name          the step function's name, part of its step key (§3.3)
     options       DoryStepOptions, possibly empty: the host marked the step as
                   a compute step. version, the step's contract version
                   (§7.1), defaults to a digest of fn's code
-    fn            the step function, called as fn(*args, **kwargs); for
-                  an async one this returns a coroutine to await
+    fn            the step function, called as fn(*args, **kwargs)
+    args, kwargs  as for run_db_step
     retry         how to retry it when it raises (§7.3)
     parents       as for run_db_step"""
     return _attempt().run_compute_step(name, options, fn, args, kwargs, retry, parents)
+
+
+def sources_of(value: Any) -> set[StepKey]:
+    """The steps the objects in value came from, in the running function's
+    run: step results and what operations computed from them (§3.1)."""
+    return _attempt().sources_of(value)
 
 
 def refuse(operation: str) -> None:

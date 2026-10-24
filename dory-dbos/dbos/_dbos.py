@@ -1539,13 +1539,10 @@ class DBOS:
         else:
             pass
 
-        parents = dory_adapter.take_parents(kwargs)
         if dory_adapter.in_attempt():
             # In a Dory attempt the Dory runtime runs the step, not DBOS
             # (Dory design §6.1); snapshot_step_context would take a function id.
-            return await run_dory_step_async(
-                func, dbos_step_options or {}, args, kwargs, parents
-            )
+            return await run_dory_step_async(func, dbos_step_options or {}, args, kwargs)
         step_ctx = snapshot_step_context(reserve_sleep_id=False)
         await cls._configure_asyncio_thread_pool()
         return await run_step_async(

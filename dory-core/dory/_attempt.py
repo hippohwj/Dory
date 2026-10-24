@@ -23,18 +23,22 @@ the run's own writes, and is then rolled back (§4.5). Every business
 transaction Dory opens is SERIALIZABLE; V differs only in that it commits.
 Compute steps execute.
 
-Each step call names its parents: the earlier steps whose outputs or
-database writes it reads (§3.1). The host gives them, as step names, each
-meaning the latest call of that name before this one; none given means
-every earlier step. A step is affected when it deviated, or when one of its
-parents is affected.
+Each step call has parents: the earlier steps whose results or database
+writes it reads (§3.1). A step call returns its result as a plain value,
+and the run records which step each result object came from (Origins,
+_origins.py); the steps the objects in a call's arguments came from are its
+parents, as an RDD's parent is the RDD it was made from. An operation
+(@dory.op, _ops.py) records its result as coming from the steps of its
+arguments. A host may add parents (LangGraph: the steps that wrote the
+state a node reads). A db step also has the run's previous db step as a
+parent, since it may read the rows that step wrote. A step is affected when
+it deviated, or when one of its parents is affected.
 
 validate opens V and checks the memo entry by entry: a db step hits when V
 re-executes it with the recorded input and gets the recorded result; a
 compute step is taken as recorded. An entry that misses is a deviation: its
-writes are rolled back to its savepoint, its descendants are skipped, and
-validate goes on with the other entries, so that one validate finds every
-deviation. When every entry hits and the function ran to the end, it commits
+descendants, every later db step among them, are skipped, and validate goes
+on with the other entries. When every entry hits and the function ran to the end, it commits
 V with the workflow's outcome. Otherwise it rolls V back and reports the
 deviations.
 
@@ -77,7 +81,8 @@ import inspect
 import logging
 import threading
 import time
-from collections.abc import Awaitable, Coroutine, Iterator, Sequence
+import types
+from collections.abc import Awaitable, Coroutine, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -101,6 +106,7 @@ from ._errors import (
     ValidationConflict,
 )
 from ._memo import PENDING, Memo, MemoEntry, depends_on
+from ._origins import Origins, plain
 from ._status import BudgetKind, WorkflowStatusManager
 from ._types import (
     DoryStepOptions,
@@ -128,6 +134,13 @@ PREPARE, VALIDATE, REPAIR = "PREPARE", "VALIDATE", "REPAIR"
 
 # The attempt running in this context, set by Attempt.entered().
 _current: ContextVar[Optional[Attempt]] = ContextVar("dory_attempt", default=None)
+
+# The iterators an operation reads before it runs (Attempt.run_op).
+_ITERATORS = (
+    types.GeneratorType, map, filter, zip, enumerate, reversed,
+    type(iter([])), type(iter(())), type(iter({})), type(iter({}.values())),
+    type(iter({}.items())), type(iter(set())), type(iter(range(0))),
+)
 
 # The step whose function runs in this context (thread or asyncio task):
 # a step call from inside it is refused, and stable_id derives from its key.
@@ -211,7 +224,8 @@ class Attempt:
         self._deviations: frozenset[int] = frozenset()
         self._first = 0
         self._affected: set[int] = set()
-        self._latest: dict[str, int] = {}  # step name -> step_id of its latest call in this run
+        self._last_db: Optional[StepKey] = None  # the latest db step of this run
+        self._origins = Origins()  # where the values of the running function's run came from
         self.v: Optional[BusinessTx] = None
         self.next_step_id = 0  # reset for each run of the function (§3.3)
         self._open = False  # step calls are accepted: the function's run has not ended
@@ -277,7 +291,7 @@ class Attempt:
                 continue
             self.event(VALIDATE, "replay", call)
             try:
-                out = self.execute_db_step(v, call, expected=entry.result)
+                out = self.execute_db_step(v, call)
             except RetryableDbError as exc:
                 tx, self.v = v, None
                 self.binding.rollback(tx)  # validate begins a new V next time
@@ -325,12 +339,13 @@ class Attempt:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         database_url: str,
-        parents: Optional[Sequence[str]] = None,
+        parents: Iterable[StepKey] = (),
     ) -> Any:
         """A db step the workflow function called. It runs in a savepoint of
         V or of a transaction outside V, never in a transaction of its own.
         database_url is the database its function expects: it must be the
-        business database. parents names the steps it reads (§3.1)."""
+        business database. parents are further steps it reads, as well as
+        those its arguments came from (§3.1)."""
         with self._failing_run():
             if not self.binding.same_database(database_url):
                 raise DoryError(
@@ -348,14 +363,15 @@ class Attempt:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         retry: RetryPolicy,
-        parents: Optional[Sequence[str]] = None,
+        parents: Iterable[StepKey] = (),
     ) -> Any:
         """A compute step the workflow function called. The host must have
         marked it as one (options, possibly empty; Appendix A.4); its
         contract version is the declared one or a digest of its code
         (§7.1). A step without retries of its own gets the settings'
         compute_retry (§7.3). For an async step function this returns a
-        coroutine, which runs the step when it is awaited."""
+        coroutine, which runs the step when it is awaited. parents as for
+        run_db_step."""
         with self._failing_run():
             if options is None:
                 raise DoryError(
@@ -381,7 +397,7 @@ class Attempt:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         retry: Optional[RetryPolicy] = None,
-        parents: Optional[Sequence[str]] = None,
+        parents: Iterable[StepKey] = (),
     ) -> Any:
         """Handle one step call of the running function, a db step or a
         sync compute step. Returns a decoded copy of the canonical result,
@@ -397,7 +413,7 @@ class Attempt:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         retry: RetryPolicy,
-        parents: Optional[Sequence[str]] = None,
+        parents: Iterable[StepKey] = (),
     ) -> Any:
         """An async compute step. It gets its step ID now, when it starts;
         other steps may run while it waits for its result (§3.3)."""
@@ -437,11 +453,13 @@ class Attempt:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         retry: Optional[RetryPolicy],
-        parents: Optional[Sequence[str]],
-    ) -> tuple[StepCall, Optional[tuple[StepKey, ...]]]:
+        parents: Iterable[StepKey],
+    ) -> tuple[StepCall, tuple[StepKey, ...]]:
         """A step call reaches the running function's run: check that it may
-        run here, find its parent steps, and give it the next step key. Each
-        parent is the latest call of that name in this run (§3.1)."""
+        run here, find its parent steps, and give it the next step key. The
+        parents are the steps the objects in its arguments came from and
+        those the host gave; a db step's also the run's previous db step
+        (§3.1). The step function gets its arguments as plain values."""
         executing = _executing.get()
         if executing is not None:
             raise DoryError(
@@ -457,21 +475,19 @@ class Attempt:
                 f"{name} called from another thread than the workflow function's",
                 attempt=self.attempt,
             )
-        keys: Optional[tuple[StepKey, ...]] = None
-        if parents is not None:
-            if isinstance(parents, str):
-                parents = [parents]
-            unknown = [p for p in parents if p not in self._latest]
-            if unknown:
-                raise DoryError(
-                    Reason.UNSUPPORTED,
-                    f"{name}: parent {', '.join(unknown)} has not been called in this run",
-                    attempt=self.attempt,
-                )
-            keys = tuple(sorted({StepKey(self._latest[p], p) for p in parents}))
+        keys = set(parents)
+        if not all(isinstance(k, StepKey) for k in keys):
+            raise DoryError(
+                Reason.UNSUPPORTED, f"{name}: a parent that is not a step key", attempt=self.attempt
+            )
+        keys |= self._origins.sources_of((args, kwargs))
+        args, kwargs = plain((args, kwargs))
+        if kind is StepKind.DB and self._last_db is not None:
+            keys.add(self._last_db)
         call = self._new_call(kind, name, version, fn, args, kwargs, retry)
-        self._latest[name] = call.key.step_id
-        return call, keys
+        if kind is StepKind.DB:
+            self._last_db = call.key
+        return call, tuple(sorted(keys))
 
     def _hand(self, call: StepCall, result: StepResult) -> Any:
         if result.error is not None:
@@ -479,7 +495,42 @@ class Attempt:
                 raise ComputeStepError(result.error, str(call.key))
             raise StepError(result.error, str(call.key))
         assert result.output is not None
-        return self.canon.decode(result.output)
+        return self._origins.record(self.canon.decode(result.output), call.key)
+
+    def run_op(self, fn: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        """An operation the workflow function called (@dory.op): fn runs on
+        the values as they are, and its result is recorded as coming from
+        the steps its arguments came from. Elsewhere, as in a step function,
+        it is a plain call."""
+        if not self._in_run():
+            return fn(*args, **kwargs)
+        # An iterator (a generator, map, zip, ...) can be read once: read it
+        # here, so that the values it yields count, and give fn one over them.
+        read: list[list[Any]] = []
+
+        def reread(v: Any) -> Any:
+            if isinstance(v, _ITERATORS):
+                items = list(v)
+                read.append(items)
+                return iter(items)
+            return v
+
+        args = tuple(reread(a) for a in args)
+        kwargs = {k: reread(v) for k, v in kwargs.items()}
+        sources = self._origins.sources_of((args, kwargs, read))
+        return self._origins.derive(fn(*args, **kwargs), sources)
+
+    def sources_of(self, value: Any) -> set[StepKey]:
+        """The steps the objects in value came from, in the running function's run."""
+        return self._origins.sources_of(value) if self._in_run() else set()
+
+    def _in_run(self) -> bool:
+        return (
+            self.phase is not None
+            and self._open
+            and _executing.get() is None
+            and threading.get_ident() == self._run_thread
+        )
 
     def refuse(self, operation: str) -> None:
         """The workflow function started an operation of the host other than
@@ -539,7 +590,8 @@ class Attempt:
         exception becomes the outcome. A DoryError raised into the function
         ends the run although the function caught it."""
         self.next_step_id = 0
-        self._latest = {}
+        self._last_db = None
+        self._origins = Origins()
         self._run_no += 1
         self._failure = None
         self._open = True
@@ -600,10 +652,10 @@ class Attempt:
             raise exc
         if exc is not None:
             return self._error_outcome(exc)
-        return Outcome("output", self.canon.result_bytes(output))
+        return Outcome("output", self.canon.result_bytes(plain(output)))
 
     def _from_memo(
-        self, call: StepCall, parents: Optional[tuple[StepKey, ...]]
+        self, call: StepCall, parents: tuple[StepKey, ...]
     ) -> Optional[StepResult]:
         """Repair: the result the call takes from the old memo, written into
         the new one, or None when it must execute (§4.4). Before the first
@@ -640,14 +692,14 @@ class Attempt:
         self,
         call: StepCall,
         result: StepResult,
-        parents: Optional[tuple[StepKey, ...]],
+        parents: tuple[StepKey, ...],
         action: str,
         why: str = "",
     ) -> StepResult:
         self.event(REPAIR, action, call, why)
         return self.memo.add(call, result, parents).result
 
-    def _handle(self, call: StepCall, parents: Optional[tuple[StepKey, ...]]) -> StepResult:
+    def _handle(self, call: StepCall, parents: tuple[StepKey, ...]) -> StepResult:
         """Take the call's result from the old memo, or execute it and write
         it into the memo."""
         taken = self._from_memo(call, parents)
@@ -742,12 +794,9 @@ class Attempt:
 
     # --- shared ---------------------------------------------------------------
 
-    def execute_db_step(
-        self, tx: BusinessTx, call: StepCall, expected: Optional[StepResult] = None
-    ) -> StepResult:
-        """Run one db step in a savepoint of tx (V); a result other than the
-        expected one rolls back to it."""
-        return self.binding.run_in_savepoint(tx, call, self._runner(call), expected)
+    def execute_db_step(self, tx: BusinessTx, call: StepCall) -> StepResult:
+        """Run one db step in a savepoint of tx (V)."""
+        return self.binding.run_in_savepoint(tx, call, self._runner(call))
 
     def _runner(self, call: StepCall) -> StepRunner:
         """Runs the db step's function through the host's invoker, on fresh
@@ -863,7 +912,7 @@ class Attempt:
             data = {
                 "kind": "declared",
                 "type": f"{type(exc).__module__}.{type(exc).__qualname__}",
-                "args": list(exc.args),
+                "args": plain(list(exc.args)),
             }
         else:
             kind = "error"

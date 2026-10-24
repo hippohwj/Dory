@@ -6,8 +6,9 @@ The cases: a commit and its steps; a concurrent write that makes validate
 miss and repair run, with a chat model over HTTP; an invoke tried again
 after the commit but before the checkpoint was written; the next turn of a
 thread; parallel nodes and Send; what a Dory graph refuses; a compute node's
-retry_policy, and compute_retry for one without; parents in node metadata,
-with which repair claims a node a deviation does not affect; a Dory graph
+retry_policy, and compute_retry for one without; a node's parents, the
+writers of the state keys it reads, through workflow code too, with which
+repair claims a node a deviation does not affect; a Dory graph
 called from a node of another graph that is resumed; a ToolNode as a db
 node; an explicit workflow ID; cancellation.
 """
@@ -355,12 +356,15 @@ def test_a_compute_node_is_tried_again_as_its_retry_policy_says(
     assert any("RateLimitError" in line for line in story), story
 
 
-def test_parents_in_node_metadata_decide_what_repair_runs_again(
+def test_a_node_s_parents_are_the_writers_of_the_state_it_reads(
     business: Business, runtime: DoryRuntime, events: Events
 ) -> None:
-    """read_refunds deviates. draft names read_order as its parent and reads
-    only "orders" (input_schema): it is not affected, and repair claims it.
-    review names read_refunds and runs again."""
+    """read_refunds deviates. draft reads only "orders" (input_schema), which
+    read_order wrote: it is not affected, and repair claims it. review gets
+    the whole state, so read_refunds is its parent: it runs again. flag is
+    workflow code: the key it writes gets the writers of the state it got,
+    so note, which reads only that key, is affected too, and reuses its
+    output since its input did not change."""
     orders, refunds = f"{business.prefix}orders", f"{business.prefix}refunds"
     with business.engine.begin() as conn:
         conn.exec_driver_sql(f"CREATE TABLE {orders} (v text)")
@@ -373,9 +377,14 @@ def test_parents_in_node_metadata_decide_what_repair_runs_again(
         refunds: int
         draft: str
         review: str
+        many: bool
+        note: str
 
     class DraftInput(TypedDict):
         orders: int
+
+    class NoteInput(TypedDict):
+        many: bool
 
     def count(table: str) -> int:
         return int(sql_session().execute(text(f"SELECT count(*) FROM {table}")).scalar_one())
@@ -397,36 +406,95 @@ def test_parents_in_node_metadata_decide_what_repair_runs_again(
         calls.append("review")
         return {"review": f"review {state['refunds']}"}
 
+    def flag(state: Notes) -> Notes:
+        return {"many": state["refunds"] > 5}
+
+    def note(state: NoteInput) -> Notes:
+        calls.append("note")
+        return {"note": "many" if state["many"] else "few"}
+
     builder = StateGraph(Notes)
-    builder.add_node("read_order", read_order, metadata={"dory": {"kind": "db", "parents": []}})
-    builder.add_node("read_refunds", read_refunds, metadata={"dory": {"kind": "db", "parents": []}})
-    builder.add_node(
-        "draft",
-        draft,
-        input_schema=DraftInput,
-        metadata={"dory": {"kind": "compute", "parents": ["read_order"]}},
-    )
-    builder.add_node("review", review, metadata={"dory": {"kind": "compute", "parents": ["read_refunds"]}})
+    builder.add_node("read_order", read_order, metadata={"dory": "db"})
+    builder.add_node("read_refunds", read_refunds, metadata={"dory": "db"})
+    builder.add_node("draft", draft, input_schema=DraftInput, metadata={"dory": "compute"})
+    builder.add_node("review", review, metadata={"dory": "compute"})
+    builder.add_node("flag", flag)
+    builder.add_node("note", note, input_schema=NoteInput, metadata={"dory": "compute"})
     builder.add_edge(START, "read_order")
     builder.add_edge("read_order", "read_refunds")
     builder.add_edge("read_refunds", "draft")
     builder.add_edge("draft", "review")
-    builder.add_edge("review", END)
+    builder.add_edge("review", "flag")
+    builder.add_edge("flag", "note")
+    builder.add_edge("note", END)
     agent = dory_langgraph.graph(builder.compile(), runtime)
-    assert agent.invoke({}) == {"orders": 1, "refunds": 1, "draft": "draft 1", "review": "review 1"}
-    assert calls == ["draft", "review", "review"]
+    assert agent.invoke({}) == {
+        "orders": 1,
+        "refunds": 1,
+        "draft": "draft 1",
+        "review": "review 1",
+        "many": False,
+        "note": "few",
+    }
+    assert calls == ["draft", "review", "note", "review"]
     [wid] = events.workflows()
     story = events.of(wid)
     assert in_order(
         story,
         [
             "a1 VALIDATE miss 1:read_refunds",
+            "a1 VALIDATE take recorded output 2:draft",
             "a1 VALIDATE skip 3:review: a parent is affected",
+            "a1 VALIDATE skip 4:note: a parent is affected",
             "a1 REPAIR claim 2:draft: not affected",
             "a1 REPAIR affected 3:review: a parent is affected",
+            "a1 REPAIR affected 4:note: a parent is affected",
+            "a1 REPAIR reuse 4:note: input unchanged",
             "a1 VALIDATE commit",
         ],
     ), story
+
+
+def test_an_operation_in_workflow_code_writes_a_plain_float(
+    business: Business, runtime: DoryRuntime
+) -> None:
+    """halve is workflow code that computes with dory.truediv. Its float goes
+    into the state, through the checkpointers, and back to the caller as a
+    plain float."""
+    table = f"{business.prefix}nums"
+    with business.engine.begin() as conn:
+        conn.exec_driver_sql(f"CREATE TABLE {table} (v int)")
+        conn.exec_driver_sql(f"INSERT INTO {table} VALUES (7)")
+
+    class Nums(TypedDict, total=False):
+        n: int
+        half: float
+        note: str
+
+    class HalfInput(TypedDict):
+        half: float
+
+    def read(state: Nums) -> Nums:
+        return {"n": int(sql_session().execute(text(f"SELECT v FROM {table}")).scalar_one())}
+
+    def halve(state: Nums) -> Nums:
+        return {"half": dory.truediv(state["n"], 2)}
+
+    def note(state: HalfInput) -> Nums:
+        return {"note": f"half is {state['half']}"}
+
+    builder = StateGraph(Nums)
+    builder.add_node("read", read, metadata={"dory": "db"})
+    builder.add_node("halve", halve)
+    builder.add_node("note", note, input_schema=HalfInput, metadata={"dory": "compute"})
+    builder.add_edge(START, "read")
+    builder.add_edge("read", "halve")
+    builder.add_edge("halve", "note")
+    builder.add_edge("note", END)
+    agent = dory_langgraph.graph(builder.compile(checkpointer=InMemorySaver()), runtime)
+    result = agent.invoke({}, {"configurable": {"thread_id": f"t-{uuid.uuid4().hex[:8]}"}})
+    assert result == {"n": 7, "half": 3.5, "note": "half is 3.5"}
+    assert type(result["half"]) is float
 
 
 def test_compute_retry_retries_the_compute_nodes_without_a_retry_policy(business: Business) -> None:

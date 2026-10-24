@@ -13,8 +13,7 @@ through it: LangGraph is not changed, and nothing of DBOS is used.
                                                   through sql_session()
     a node with metadata {"dory": "compute"}    → run_compute_step; the node's
         and its retry_policy                      RetryPolicy becomes Dory's
-    "parents": [node names] in the dict form    → parents
-        of the marking
+    the steps that wrote the state a node gets  → parents
     interrupt() in a node, sql_session()        → refuse
         outside a db node
     a store, a cache, a subgraph, interrupts    → refused when the graph is
@@ -27,12 +26,18 @@ through it: LangGraph is not changed, and nothing of DBOS is used.
                                                   same thread and input
 
 So a db node is a db step of the Dory workflow and a compute node a compute
-step. The dict form of a marking, {"kind": "db" or "compute", "parents":
-[...], "version": ...} (version for compute nodes), names the nodes whose
-latest runs the node reads (Dory design §3.1); "parents": [] for none. Any other node is workflow code: prepare and repair run it again, and
-it may not use the database. The nodes of one super-step run one at a time,
-in LangGraph's task order, on the thread that runs the graph, so every run
-numbers the steps alike.
+step; the dict form of a marking is {"kind": "db" or "compute", "version":
+...} (version for compute nodes). Any other node is workflow code: prepare
+and repair run it again, and it may not use the database. The nodes of one
+super-step run one at a time, in LangGraph's task order, on the thread that
+runs the graph, so every run numbers the steps alike.
+
+Nodes pass data through the state, not through return values, so a step's
+parents (Dory design §3.1) are the steps that wrote, earlier in the run, a
+key of the state the node gets: the whole state, or the keys of its
+input_schema. A key that workflow code writes gets the writers of the state
+that code got. A key's writers accumulate; a later write does not replace
+them.
 """
 
 from __future__ import annotations
@@ -45,7 +50,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from dory import _runtime as dory
 from dory._errors import DoryError, Reason
-from dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy, WorkflowStatus
+from dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy, StepKey, WorkflowStatus
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langchain_core.runnables.config import ensure_config
 from langgraph._internal._constants import CONFIG_KEY_RUNNER_SUBMIT
@@ -53,6 +58,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver, CheckpointTuple
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphInterrupt
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
 
 if TYPE_CHECKING:
     from dory import DoryRuntime
@@ -211,7 +217,11 @@ class DoryGraph:
             "metadata": dict(config.get("metadata") or {}),
             "recursion_limit": config["recursion_limit"],
         }
-        output = inner.invoke(graph_input, inner_config, durability="exit")
+        token = _lineage.set(_Lineage())
+        try:
+            output = inner.invoke(graph_input, inner_config, durability="exit")
+        finally:
+            _lineage.reset(token)
         checkpoint = None
         if self.checkpointer is not None:
             final = saver.get_tuple(_thread(thread_id))
@@ -242,7 +252,7 @@ class DoryGraph:
     # --- nodes -----------------------------------------------------------------
 
     def _node(self, name: str, node: Any) -> Any:
-        kind, options, parents = _marking(name, node.metadata)
+        kind, options = _marking(name, node.metadata)
         policies = list(node.retry_policy or ())
         if policies and kind != COMPUTE:
             raise DoryError(
@@ -262,7 +272,12 @@ class DoryGraph:
                     finally:
                         _session.reset(token)
 
-                return dory.run_db_step(name, invoke, (state,), {}, database_url, parents)
+                lineage = _lineage.get()
+                update = dory.run_db_step(
+                    name, invoke, (state,), {}, database_url, lineage.parents(state)
+                )
+                lineage.wrote(update, dory.sources_of(update))
+                return update
 
             wrapper: Callable[..., Any] = db_node
         elif kind == COMPUTE:
@@ -273,19 +288,81 @@ class DoryGraph:
                     return _refuse_interrupt(name, lambda: bound.invoke(s, config))
 
                 step.__wrapped__ = function  # type: ignore[attr-defined]  # the contract version digests the node's code
-                return dory.run_compute_step(name, options, step, (state,), {}, retry, parents)
+                lineage = _lineage.get()
+                update = dory.run_compute_step(
+                    name, options, step, (state,), {}, retry, lineage.parents(state)
+                )
+                lineage.wrote(update, dory.sources_of(update))
+                return update
 
             wrapper = compute_node
         else:
 
             def code_node(state: Any, config: RunnableConfig) -> Any:
-                return _refuse_interrupt(name, lambda: bound.invoke(state, config))
+                lineage = _lineage.get()
+                update = _refuse_interrupt(name, lambda: bound.invoke(state, config))
+                lineage.wrote(update, lineage.parents(state))
+                return update
 
             wrapper = code_node
         return node.copy({"bound": RunnableLambda(wrapper, name=name), "retry_policy": None})
 
 
 _OWN_KEYS = frozenset({"thread_id", "checkpoint_ns", "checkpoint_id", "checkpoint_map", "dory_workflow_id"})
+
+
+class _Lineage:
+    """The step calls that wrote each state key in one run of the graph."""
+
+    def __init__(self) -> None:
+        self._writers: dict[str, set[StepKey]] = {}
+        self._anywhere: set[StepKey] = set()  # the writers of updates whose keys are not known
+
+    def parents(self, state: Any) -> set[StepKey]:
+        """The writers of the keys of the state a node gets: its parents."""
+        keys = set(state) if isinstance(state, Mapping) else None
+        found = set(self._anywhere)
+        for key, writers in self._writers.items():
+            if keys is None or key in keys:
+                found |= writers
+        return found
+
+    def wrote(self, update: Any, writers: set[StepKey]) -> None:
+        """A node returned update; writers are the steps it carries."""
+        if not writers:
+            return
+        keys = _written(update)
+        if keys is None:
+            self._anywhere |= writers
+            return
+        for key in keys:
+            self._writers.setdefault(key, set()).update(writers)
+
+
+# The lineage of the run of the graph in progress, set by DoryGraph._run.
+_lineage: contextvars.ContextVar[_Lineage] = contextvars.ContextVar("dory_lineage")
+
+
+def _written(update: Any) -> Optional[set[str]]:
+    """The state keys a node's update writes; None when that is not known."""
+    if update is None:
+        return set()
+    if isinstance(update, Mapping):
+        return set(update)
+    if isinstance(update, Command):
+        return _written(update.update) if update.update is not None else set()
+    if isinstance(update, (list, tuple)):
+        keys: set[str] = set()
+        for item in update:
+            if isinstance(item, tuple) and len(item) == 2 and isinstance(item[0], str):
+                keys.add(item[0])  # a (key, value) pair of Command.update
+                continue
+            written = _written(item)
+            if written is None:
+                return None
+            keys |= written
+        return keys
+    return None
 
 
 def _thread(thread_id: str) -> RunnableConfig:
@@ -315,29 +392,25 @@ def _check_graph(compiled: CompiledStateGraph) -> None:
 
 def _marking(
     name: str, metadata: Optional[Mapping[str, Any]]
-) -> tuple[Optional[str], DoryStepOptions, Optional[list[str]]]:
-    """A node's marking: its kind, its compute step options and its parents."""
+) -> tuple[Optional[str], DoryStepOptions]:
+    """A node's marking: its kind and its compute step options."""
     value = (metadata or {}).get("dory")
     if value is None:
-        return None, {}, None
+        return None, {}
     if value in (DB, COMPUTE):
-        return value, {}, None
+        return value, {}
     if isinstance(value, Mapping):
         kind = value.get("kind")
-        keys = {"kind", "parents"} | ({"version"} if kind == COMPUTE else set())
-        parents = value.get("parents")
-        if kind in (DB, COMPUTE) and set(value) <= keys and (
-            parents is None
-            or (isinstance(parents, (list, tuple)) and all(isinstance(p, str) for p in parents))
-        ):
+        keys = {"kind"} | ({"version"} if kind == COMPUTE else set())
+        if kind in (DB, COMPUTE) and set(value) <= keys:
             options: DoryStepOptions = {}
             if "version" in value:
                 options["version"] = str(value["version"])
-            return kind, options, None if parents is None else list(parents)
+            return kind, options
     raise DoryError(
         Reason.UNSUPPORTED,
         f'{name}: node metadata "dory" must be "db", "compute" or'
-        ' {"kind": "db" or "compute", "parents": [node names], "version": ...}',
+        ' {"kind": "db" or "compute", "version": ...}',
     )
 
 

@@ -34,6 +34,7 @@ from pydantic import BaseModel, SecretStr  # noqa: E402
 from conftest import Business  # noqa: E402
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource  # noqa: E402
 from dory._codec import Canonicalizer, Projector, TaggedJsonCodec  # noqa: E402
+from dory import _runtime  # noqa: E402
 
 
 @pytest.fixture
@@ -194,6 +195,7 @@ def test_chat_steps_through_a_repair(dbos: None, business: Business) -> None:
     ds = SQLAlchemyDatasource.create(business.url)
     llm = EchoChat(model="m1", api_key=SecretStr("sk-test"), callbacks=[Noisy()])
     calls: list[str] = []
+    lineage: list[Any] = []
 
     @DBOS.step(dory={"version": "chat-v1"})
     def chat(model: EchoChat, messages: list[BaseMessage]) -> AIMessage:
@@ -213,7 +215,12 @@ def test_chat_steps_through_a_repair(dbos: None, business: Business) -> None:
         first = chat(llm, messages)
         assert isinstance(first, AIMessage)  # a message, not a dict
         messages += [first, HumanMessage(f"Total so far: {total()}")]
-        return str(chat(llm, messages).content)
+        second = chat(llm, messages)
+        # A message's fields count as coming from its step; a new message,
+        # which shares constants with both, comes from none.
+        steps = [{k.step_id for k in _runtime.sources_of(v)} for v in (first.content, AIMessage(content="x"))]
+        lineage.append(steps)
+        return str(second.content)
 
     DBOS.launch()
     with SetWorkflowID(f"wf-{uuid.uuid4().hex[:8]}"):
@@ -222,3 +229,4 @@ def test_chat_steps_through_a_repair(dbos: None, business: Business) -> None:
     # claimed the first answer (same model, same messages after projection)
     # and asked the second question again with 40000.
     assert calls == ["Refund o-42?", "Total so far: 10000", "Total so far: 40000"]
+    assert lineage[-1] == [{0}, set()]

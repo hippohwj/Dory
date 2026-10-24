@@ -2,10 +2,12 @@
 
 Compared with a plain DBOS application, three things differ:
 DBOSConfig["dory"], @DBOS.workflow(dory=True) on the agent, and dory=True on
-the model steps; and each step call names its parents (dory_parents), which
-is optional. Database access is DBOS's own @ds.transaction() with
+the model steps. Database access is DBOS's own @ds.transaction() with
 ds.sql_session(). In Dory's terms each @ds.transaction() call is a db step
-and each model step a compute step.
+and each model step a compute step. Dory finds each step call's parents
+itself, from where its arguments came from; apply_cap is a Dory operation
+(@dory.op), which is optional, so that the amount it computes carries the
+lineage too.
 
 The two model steps call a chat model through the OpenAI Python client, over
 any OpenAI-compatible API. With neither DORY_LLM_BASE_URL nor an API key
@@ -29,6 +31,7 @@ import json
 import os
 from typing import Any
 
+import dory
 import refund_model
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 from openai import OpenAI
@@ -178,6 +181,15 @@ def adjust_refund(workflow_id: str, amount_cents: int) -> None:
     )
 
 
+# The cap is a business rule: the code enforces it, whatever the model said.
+# As a Dory operation, its result counts as coming from the steps its
+# arguments came from, so adjust_refund gets those steps as parents.
+@dory.op
+def apply_cap(proposal: dict[str, Any], total_cents: int, decision: dict[str, Any]) -> int:
+    allowed = max(0, CAP_CENTS - (total_cents - proposal["amount_cents"]))
+    return min(decision["amount_cents"], allowed)
+
+
 # The agent: a plain DBOS workflow with dory=True. Its writes commit
 # together, in one transaction, or not at all. When validate finds that
 # what it read has changed, Dory repairs it and validates again, and after
@@ -186,27 +198,19 @@ def adjust_refund(workflow_id: str, amount_cents: int) -> None:
 def refund_agent(customer_id: str, order_id: str) -> dict[str, Any]:
     wid = DBOS.workflow_id
     assert wid is not None
-    # dory_parents names the steps a call reads, through their results or the
-    # rows they wrote: when validate finds a deviation, repair runs again only
-    # the steps it affects. [] means none; leaving it out means every earlier step.
-    order = read_order(order_id, dory_parents=[])  # step 0, db step
-    proposal = propose_refund(LLM_MODEL, order, dory_parents=[read_order])  # step 1, compute step
-    create_refund(  # step 2, db step, write
-        wid, customer_id, proposal["amount_cents"], dory_parents=[propose_refund]
-    )
-    total = read_refund_total(customer_id, dory_parents=[create_refund])  # step 3, db step
-    decision = review_refund(  # step 4, compute step
-        LLM_MODEL, proposal, total, CAP_CENTS, dory_parents=[propose_refund, read_refund_total]
-    )
-    # The cap is a business rule: the code enforces it, whatever the model said.
+    # Dory records which step each result came from: the results a call gets
+    # give it its parents, and a db step also has the db step before it. When
+    # validate finds a deviation, repair runs again only the steps it affects.
+    order = read_order(order_id)  # step 0, db step
+    proposal = propose_refund(LLM_MODEL, order)  # step 1, compute step
+    create_refund(wid, customer_id, proposal["amount_cents"])  # step 2, db step, write
+    total = read_refund_total(customer_id)  # step 3, db step
+    decision = review_refund(LLM_MODEL, proposal, total, CAP_CENTS)  # step 4, compute step
     # Code outside steps runs again whenever prepare or repair runs the
     # function, which repair does from the top.
-    allowed = max(0, CAP_CENTS - (total - proposal["amount_cents"]))
-    amount = min(decision["amount_cents"], allowed)
+    amount = apply_cap(proposal, total, decision)
     if amount != proposal["amount_cents"]:
-        adjust_refund(  # step 5, db step, write
-            wid, amount, dory_parents=[propose_refund, read_refund_total, review_refund]
-        )
+        adjust_refund(wid, amount)  # step 5, db step, write
     return {"amount_cents": amount}
 
 

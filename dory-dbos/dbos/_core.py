@@ -2452,7 +2452,6 @@ def run_step(
     kwargs: dict[str, Any],
 ) -> R:
     options = normalize_step_options(options)
-    parents = dory_adapter.take_parents(kwargs)
     # If the step is called from a workflow, run it as a step.
     # Otherwise, run it as a normal function.
     ctx = get_local_dbos_context()
@@ -2467,7 +2466,6 @@ def run_step(
                 args,
                 kwargs,
                 _retry_policy(options),
-                parents,
             ),
         )
     if ctx and ctx.is_workflow():
@@ -2557,7 +2555,6 @@ async def run_dory_step_async(
     options: StepOptions,
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
-    parents: Any = None,
 ) -> R:
     """DBOS.run_step_async in a Dory attempt: the Dory runtime runs the step
     (Dory design §6.1)."""
@@ -2571,7 +2568,6 @@ async def run_dory_step_async(
             args,
             kwargs,
             _retry_policy(options),
-            parents,
         ),
     )
 
@@ -2638,7 +2634,6 @@ def decorate_step(
 
         @wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
-            parents = dory_adapter.take_parents(kwargs)
             # If the step is called from a workflow, run it as a step.
             # Otherwise, run it as a normal function.
             ctx = get_local_dbos_context()
@@ -2646,7 +2641,7 @@ def decorate_step(
                 # In a Dory attempt the Dory runtime runs the step, not DBOS
                 # (Dory design §6.1). Checked before snapshot_step_ctx, which
                 # would take a function id.
-                return dory_adapter.run_step(step_name, dory, func, args, kwargs, retry, parents)
+                return dory_adapter.run_step(step_name, dory, func, args, kwargs, retry)
             if ctx and ctx.is_workflow():
                 if dbosreg.dbos is None:
                     raise DBOSException(
