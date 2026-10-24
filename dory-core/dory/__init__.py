@@ -9,11 +9,9 @@ host has an adapter of its own, outside it (DBOS: dbos/_dory_adapter.py in
 dory-dbos; LangGraph: dory_langgraph in dory-langgraph).
 
 From this module: DoryRuntime (for a host, or an application that sets up
-its host itself), op and the ready-made operations (dory.min, dory.add,
-dory.format, ...) that compute on step results and keep their lineage,
-stable_id, migrate, register_projection, the option and settings types, the
-errors a Dory workflow raises, and FakeLLMServer, an OpenAI-compatible fake
-model server for examples and tests.
+its host itself), stable_id, migrate, register_projection, the option and
+settings types, the errors a Dory workflow raises, and FakeLLMServer, an
+OpenAI-compatible fake model server for examples and tests.
 """
 
 from __future__ import annotations
@@ -25,8 +23,6 @@ from ._config import ComputeRetry, DorySettings
 from ._errors import CanonicalError, ComputeStepError, DoryError, Reason, StepError
 from ._fake_llm import ChatRequest, FakeLLMServer
 from ._ids import stable_id
-from . import _ops
-from ._ops import op
 from ._runtime import DoryRuntime, projector
 from ._types import DoryStepOptions, DoryWorkflowOptions
 
@@ -62,13 +58,6 @@ __all__ = [
     "Reason",
     "StepError",
     "migrate",
-    "op",
     "register_projection",
     "stable_id",
 ]
-
-# The ready-made operations, dory.min, dory.add, ...: they are not in
-# __all__, since their names are those of builtins.
-for _name in _ops.OPERATIONS:
-    globals()[_name] = getattr(_ops, _name)
-del _name

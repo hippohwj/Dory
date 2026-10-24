@@ -5,9 +5,9 @@ A step call returns its result as a plain value, as the host would without
 Dory. For the run of the workflow function, the attempt records which step
 call produced each result object and each value inside it, by the object's
 identity. A later step call looks up the objects in its arguments, through
-tuples, lists, dicts and sets: the steps found are its parents. So the
-lineage forms from how the workflow function passes results along, and the
-function's code is the same with Dory as without:
+tuples, lists and the values of dicts: the steps found are its parents. So
+the lineage forms from how the workflow function passes results along, and
+the function's code is the same with Dory as without:
 
     order = read_order(order_id)                  # parents none
     proposal = propose_refund(model, order)       # parents: read_order
@@ -17,17 +17,15 @@ The fields of other objects are recorded with a result (reply.content of a
 model's reply), but not followed when arguments are looked up: an object the
 workflow code built shares constants with recorded ones, which would make
 steps its parents that it does not read. Computing on results makes new
-objects, which carry no lineage, as an RDD's data does not once collected.
-Dory's operations (_ops.py: @dory.op, dory.min, ...) compute the same values
-and record them as coming from the steps of their inputs, as an RDD's
-transformations do.
+objects, which carry no lineage, as an RDD's data does not once collected; a
+computation that is a step of its own keeps it, since its result comes from
+it and the steps of its arguments are its parents.
 
 Python shares some objects across the process: None, True and False, small
 integers and one-character strings. Their identity cannot tell where they
-came from, so a step's or an operation's result that would be a shared
-integer or string is handed out as an object of its own, of a subclass
-(TrackedInt, TrackedStr) equal to it and usable wherever it is. None and
-booleans carry no lineage. A step function gets its arguments as plain
+came from, so a step's result that would be a shared integer or string is
+handed out as an object of its own, of a subclass (TrackedInt, TrackedStr)
+equal to it and usable wherever it is. None and booleans carry no lineage. A step function gets its arguments as plain
 values of their own types.
 """
 
@@ -36,7 +34,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import types
-from collections.abc import Collection, ItemsView, Iterator, KeysView, ValuesView
+from collections.abc import Iterator
 from typing import Any
 
 from ._types import StepKey
@@ -46,13 +44,13 @@ _DEPTH = 8
 
 
 class TrackedInt(int):
-    """An int a step or an operation produced, with an identity of its own."""
+    """An int a step produced, with an identity of its own."""
 
     __slots__ = ()
 
 
 class TrackedStr(str):
-    """A str a step or an operation produced, with an identity of its own."""
+    """A str a step produced, with an identity of its own."""
 
     __slots__ = ()
 
@@ -83,26 +81,11 @@ class Origins:
     def record(self, value: Any, step: StepKey) -> Any:
         """A step's decoded result, a new value of this run: record it and
         everything in it as coming from step."""
-        return self._own(value, frozenset({step}), copy_scalars=False, seen={})
-
-    def derive(self, value: Any, sources: Collection[StepKey]) -> Any:
-        """An operation's result: record it as coming from sources. Its
-        scalars and builtin containers are new objects, and a recorded object
-        it returns as it is comes back as a copy, so that the values it
-        shares with its inputs keep their own steps."""
-        if not sources:
-            return value
-        if _container(value) is None and type(value) not in _TRACKED and type(value) is not float:
-            if self._known(value):
-                try:
-                    value = copy.copy(value)
-                except Exception:  # noqa: BLE001 - an object that cannot be copied keeps its steps
-                    return value
-        return self._own(value, frozenset(sources), copy_scalars=True, seen={})
+        return self._own(value, frozenset({step}), seen={})
 
     def sources_of(self, value: Any) -> set[StepKey]:
         """The steps the objects in value came from, as far as recorded:
-        value and what tuples, lists, dicts and sets in it hold."""
+        value and what tuples, lists and dicts in it hold."""
         found: set[StepKey] = set()
         for obj in _walk(value, fields=False):
             entry = self._table.get(id(obj))
@@ -110,20 +93,13 @@ class Origins:
                 found |= entry[1]
         return found
 
-    def _own(
-        self, v: Any, sources: frozenset[StepKey], *, copy_scalars: bool, seen: dict[int, Any]
-    ) -> Any:
+    def _own(self, v: Any, sources: frozenset[StepKey], seen: dict[int, Any]) -> Any:
         t = type(v)
         if v is None or t is bool:
             return v
         if t in _TRACKED:
-            if copy_scalars or _shared(v):
+            if _shared(v):
                 v = _TRACKED[t](v)
-            self._add(v, sources)
-            return v
-        if t is float:
-            if copy_scalars:
-                v = v * 1.0  # a new float: an operation may return one of its inputs
             self._add(v, sources)
             return v
         if t in (dict, list, tuple):
@@ -135,13 +111,13 @@ class Origins:
                 new: Any = {}
                 seen[id(v)] = new
                 for k, x in v.items():
-                    new[k] = self._own(x, sources, copy_scalars=copy_scalars, seen=seen)
+                    new[k] = self._own(x, sources, seen)
             elif t is list:
                 new = []
                 seen[id(v)] = new
-                new.extend(self._own(x, sources, copy_scalars=copy_scalars, seen=seen) for x in v)
+                new.extend(self._own(x, sources, seen) for x in v)
             else:
-                new = tuple(self._own(x, sources, copy_scalars=copy_scalars, seen=seen) for x in v)
+                new = tuple(self._own(x, sources, seen) for x in v)
                 seen[id(v)] = new
             self._add(new, sources)
             return new
@@ -162,21 +138,19 @@ class Origins:
 
 
 def _container(v: Any) -> Any:
-    """The items of v if it is a tuple, list, dict, set or dict view to
-    look into; None otherwise."""
-    if isinstance(v, (list, tuple, set, frozenset, KeysView, ItemsView)):
+    """The items of v if it is a tuple, list or dict (its values) to look
+    into; None otherwise."""
+    if isinstance(v, (list, tuple)):
         return v
     if isinstance(v, dict):
         return v.values()
-    if isinstance(v, ValuesView):
-        return v
     return None
 
 
 def _walk(value: Any, *, fields: bool) -> Iterator[Any]:
-    """value and the objects in it, each once: through tuples, lists, dicts,
-    sets and dict views, and with fields also through the fields of other
-    objects (dataclasses, pydantic models, objects with a __dict__)."""
+    """value and the objects in it, each once: through tuples, lists and the
+    values of dicts, and with fields also through the fields of other objects
+    (dataclasses, pydantic models, objects with a __dict__)."""
     seen: set[int] = set()
     stack: list[tuple[Any, int]] = [(value, 0)]
     while stack:

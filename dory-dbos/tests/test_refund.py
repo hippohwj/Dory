@@ -79,6 +79,11 @@ def test_refund_agent_deviates_repairs_and_commits(
         others = total_cents - proposal["amount_cents"]
         return {"amount_cents": max(0, min(proposal["amount_cents"], CAP_CENTS - others))}
 
+    @DBOS.step(dory={"version": "cap-v1"})
+    def apply_cap(proposal: dict[str, Any], total_cents: int, decision: dict[str, Any], cap_cents: int) -> int:
+        allowed = max(0, cap_cents - (total_cents - proposal["amount_cents"]))
+        return min(decision["amount_cents"], allowed)
+
     @DBOS.workflow(dory=True)
     def refund_agent(customer_id: str, order_id: str) -> dict[str, Any]:
         wid = DBOS.workflow_id
@@ -88,9 +93,10 @@ def test_refund_agent_deviates_repairs_and_commits(
         create_refund(wid, customer_id, proposal["amount_cents"])
         total = read_refund_total(customer_id)
         decision = review_refund(proposal, total)
-        if decision["amount_cents"] != proposal["amount_cents"]:
-            adjust_refund(wid, decision["amount_cents"])
-        return decision
+        amount = apply_cap(proposal, total, decision, CAP_CENTS)
+        if amount != proposal["amount_cents"]:
+            adjust_refund(wid, amount)
+        return {"amount_cents": amount}
 
     DBOS.launch()
     wid = f"refund-{uuid.uuid4().hex[:8]}"
@@ -109,6 +115,8 @@ def test_refund_agent_deviates_repairs_and_commits(
             "a1 REPAIR run the function, deviations at steps 3",
             "a1 REPAIR run outside V 3:read_refund_total: 70000",
             'a1 REPAIR result 4:review_refund: {"amount_cents":20000}',
+            "a1 REPAIR result 5:apply_cap: 20000",
+            "a1 REPAIR run outside V 6:adjust_refund: null",
             "a1 VALIDATE commit",
             "committed SUCCESS in attempt 1",
         ],
@@ -134,4 +142,4 @@ def check_dory_meta(engine: sa.Engine, tenant: str, wid: str) -> None:
             sa.text("SELECT * FROM dory_meta.workflow_status WHERE tenant_id = :t AND workflow_id = :w"),
             {"t": tenant, "w": wid},
         ).one()
-    assert (status.status, status.attempts_used, status.step_executions_used) == ("SUCCESS", 1, 3)
+    assert (status.status, status.attempts_used, status.step_executions_used) == ("SUCCESS", 1, 5)

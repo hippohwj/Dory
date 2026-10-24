@@ -27,12 +27,12 @@ Each step call has parents: the earlier steps whose results or database
 writes it reads (§3.1). A step call returns its result as a plain value,
 and the run records which step each result object came from (Origins,
 _origins.py); the steps the objects in a call's arguments came from are its
-parents, as an RDD's parent is the RDD it was made from. An operation
-(@dory.op, _ops.py) records its result as coming from the steps of its
-arguments. A host may add parents (LangGraph: the steps that wrote the
-state a node reads). A db step also has the run's previous db step as a
-parent, since it may read the rows that step wrote. A step is affected when
-it deviated, or when one of its parents is affected.
+parents, as an RDD's parent is the RDD it was made from. A value the
+function computes from results is a new object, with no steps. A host may
+add parents (LangGraph: the steps that wrote the state a node reads). A db
+step also has the run's previous db step as a parent, since it may read the
+rows that step wrote. A step is affected when it deviated, or when one of
+its parents is affected.
 
 validate opens V and checks the memo entry by entry: a db step hits when V
 re-executes it with the recorded input and gets the recorded result; a
@@ -81,7 +81,6 @@ import inspect
 import logging
 import threading
 import time
-import types
 from collections.abc import Awaitable, Coroutine, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -134,13 +133,6 @@ PREPARE, VALIDATE, REPAIR = "PREPARE", "VALIDATE", "REPAIR"
 
 # The attempt running in this context, set by Attempt.entered().
 _current: ContextVar[Optional[Attempt]] = ContextVar("dory_attempt", default=None)
-
-# The iterators an operation reads before it runs (Attempt.run_op).
-_ITERATORS = (
-    types.GeneratorType, map, filter, zip, enumerate, reversed,
-    type(iter([])), type(iter(())), type(iter({})), type(iter({}.values())),
-    type(iter({}.items())), type(iter(set())), type(iter(range(0))),
-)
 
 # The step whose function runs in this context (thread or asyncio task):
 # a step call from inside it is refused, and stable_id derives from its key.
@@ -496,29 +488,6 @@ class Attempt:
             raise StepError(result.error, str(call.key))
         assert result.output is not None
         return self._origins.record(self.canon.decode(result.output), call.key)
-
-    def run_op(self, fn: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
-        """An operation the workflow function called (@dory.op): fn runs on
-        the values as they are, and its result is recorded as coming from
-        the steps its arguments came from. Elsewhere, as in a step function,
-        it is a plain call."""
-        if not self._in_run():
-            return fn(*args, **kwargs)
-        # An iterator (a generator, map, zip, ...) can be read once: read it
-        # here, so that the values it yields count, and give fn one over them.
-        read: list[list[Any]] = []
-
-        def reread(v: Any) -> Any:
-            if isinstance(v, _ITERATORS):
-                items = list(v)
-                read.append(items)
-                return iter(items)
-            return v
-
-        args = tuple(reread(a) for a in args)
-        kwargs = {k: reread(v) for k, v in kwargs.items()}
-        sources = self._origins.sources_of((args, kwargs, read))
-        return self._origins.derive(fn(*args, **kwargs), sources)
 
     def sources_of(self, value: Any) -> set[StepKey]:
         """The steps the objects in value came from, in the running function's run."""

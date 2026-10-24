@@ -7,11 +7,10 @@ their descendants.
 validate skips affected steps and goes on. repair claims the steps that are
 not affected, even after the deviation; an affected db step runs again
 outside V, and an affected compute step reuses its old output when its input
-is unchanged. A value computed from results carries no lineage, unless an
-operation (@dory.op, dory.floordiv, ...) computed it; a call whose input
-changed counts as affected whatever its parents say. Small integers and
-short strings are tracked too, and step functions get plain values. The
-tests run on SQLite and PostgreSQL.
+is unchanged. A value computed from results carries no lineage, unless a
+step computed it; a call whose input changed counts as affected whatever
+its parents say. Small integers and short strings are tracked too, and step
+functions get plain values. The tests run on SQLite and PostgreSQL.
 """
 
 from __future__ import annotations
@@ -23,7 +22,6 @@ import uuid
 from collections import Counter, OrderedDict
 from typing import Any
 
-import dory
 import sqlalchemy as sa
 
 from conftest import Business, Events, in_order
@@ -194,13 +192,13 @@ def test_a_db_step_follows_the_one_before_it(
     assert sum("REPAIR run the function" in line for line in story) == 1, story
 
 
-def test_an_operation_keeps_the_lineage_plain_code_loses_it(
+def test_a_step_keeps_the_lineage_plain_code_loses_it(
     dbos: None, business: Business, events: Events
 ) -> None:
-    """The same bucket of the refunds count, computed by dory.floordiv and by
-    plain code. bucketed's input comes from the deviated step through the
-    operation: it is affected and reuses its output, since the bucket is
-    still 0. plain's input has no lineage and did not change: claimed."""
+    """The same bucket of the refunds count, computed by the step bucket and
+    by plain code. bucketed's input comes from the deviated step through
+    bucket: it is affected and reuses its output, since the bucket is still
+    0. plain's input has no lineage and did not change: claimed."""
     (refunds,) = tables(business, "refunds")
     ds = SQLAlchemyDatasource.create(business.url)
     calls: Counter[str] = Counter()
@@ -217,37 +215,45 @@ def test_an_operation_keeps_the_lineage_plain_code_loses_it(
         return "noted"
 
     @DBOS.step(dory=True)
-    def bucketed(bucket: int) -> str:
-        calls["bucketed"] += 1
-        return f"bucket {bucket}"
+    def bucket(n: int) -> int:
+        calls["bucket"] += 1
+        return n // 1000
 
     @DBOS.step(dory=True)
-    def plain(bucket: int) -> str:
+    def bucketed(b: int) -> str:
+        calls["bucketed"] += 1
+        return f"bucket {b}"
+
+    @DBOS.step(dory=True)
+    def plain(b: int) -> str:
         calls["plain"] += 1
-        return f"bucket {bucket}"
+        return f"bucket {b}"
 
     @DBOS.workflow(dory=True)
     def wf() -> list[Any]:
         n = read_refunds()  # 0: deviates, 0 then 1
         note()  # 1
-        return [bucketed(dory.floordiv(n, 1000)), plain(n // 1000)]  # 2, 3
+        return [bucketed(bucket(n)), plain(n // 1000)]  # 2 and 3, 4
 
     DBOS.launch()
     wid = new_id()
     with SetWorkflowID(wid):
         assert wf() == ["bucket 0", "bucket 0"]
-    assert calls == {"note": 1, "bucketed": 1, "plain": 1}
-    story = events.of(wid, strip="test_an_operation_keeps_the_lineage_plain_code_loses_it.<locals>.")
+    assert calls == {"note": 1, "bucket": 2, "bucketed": 1, "plain": 1}
+    story = events.of(wid, strip="test_a_step_keeps_the_lineage_plain_code_loses_it.<locals>.")
     assert in_order(
         story,
         [
             "a1 VALIDATE miss 0:read_refunds",
-            "a1 VALIDATE skip 2:bucketed: a parent is affected",
-            "a1 VALIDATE take recorded output 3:plain",
+            "a1 VALIDATE skip 2:bucket: a parent is affected",
+            "a1 VALIDATE skip 3:bucketed: a parent is affected",
+            "a1 VALIDATE take recorded output 4:plain",
             "a1 REPAIR claim 1:note: not affected",
-            "a1 REPAIR affected 2:bucketed: a parent is affected",
-            "a1 REPAIR reuse 2:bucketed: input unchanged",
-            "a1 REPAIR claim 3:plain: not affected",
+            "a1 REPAIR affected 2:bucket: a parent is affected",
+            "a1 REPAIR execute 2:bucket",
+            "a1 REPAIR affected 3:bucketed: a parent is affected",
+            "a1 REPAIR reuse 3:bucketed: input unchanged",
+            "a1 REPAIR claim 4:plain: not affected",
             "a1 VALIDATE commit",
         ],
     ), story
@@ -294,7 +300,7 @@ def test_a_changed_input_counts_as_affected(dbos: None, business: Business, even
     ), story
 
 
-def test_operations_record_the_steps_of_their_arguments(dbos: None, business: Business) -> None:
+def test_results_and_the_values_in_them_record_their_steps(dbos: None, business: Business) -> None:
     seen: list[Any] = []
 
     def steps(value: Any) -> set[str]:
@@ -308,60 +314,26 @@ def test_operations_record_the_steps_of_their_arguments(dbos: None, business: Bu
     def high() -> dict[str, Any]:
         return {"amount": 50000, "count": 3, "code": "x"}
 
-    @dory.op
+    @DBOS.step(dory=True)
     def spread(a: int, b: dict[str, Any]) -> dict[str, int]:
         return {"spread": b["amount"] - a}
 
     @DBOS.workflow(dory=True)
     def wf() -> int:
         a, b = low(), high()
-        m = dory.min(a, b["amount"])  # a itself, as a value of its own
         s = spread(a, b)
-        seen.append(
-            [steps(a), steps(b["count"]), steps(b["code"]), steps(m), steps(s["spread"]), steps(a - 1)]
-        )
-        seen.append([m is a, m == a, isinstance(b["count"], int), b["count"] == 3, steps(a)])
-        return m
+        seen.append([steps(a), steps(b["count"]), steps(b["code"]), steps(s["spread"]), steps(a - 1)])
+        seen.append([isinstance(b["count"], int), b["count"] == 3])
+        return s["spread"]
 
     DBOS.launch()
     with SetWorkflowID(new_id()):
-        assert wf() == 40000
-    assert seen[0] == [{"low"}, {"high"}, {"high"}, {"low", "high"}, {"low", "high"}, set()]
-    assert seen[1] == [False, True, True, True, {"low"}]  # a keeps its own step
-    assert dory.min(3, 4) == 3  # outside a Dory workflow, a plain call
+        assert wf() == 10000
+    assert seen[0] == [{"low"}, {"high"}, {"high"}, {"spread"}, set()]
+    assert seen[1] == [True, True]
 
 
-def test_operations_read_iterators_sets_and_views(dbos: None, business: Business) -> None:
-    seen: list[Any] = []
-
-    def steps(value: Any) -> set[str]:
-        return {k.function_name.rsplit(".", 1)[-1] for k in _runtime.sources_of(value)}
-
-    @DBOS.step(dory=True)
-    def first() -> int:
-        return 40000
-
-    @DBOS.step(dory=True)
-    def second() -> dict[str, int]:
-        return {"amount": 50000}
-
-    @DBOS.workflow(dory=True)
-    def wf() -> list[int]:
-        a, b = first(), second()
-        total = dory.sum(x for x in [a, b["amount"]])  # a generator
-        values = dory.sum(b.values())  # a dict view
-        biggest = dory.max({a, b["amount"]})  # a set
-        names = dory.join(",", map(dory.str, [a, b["amount"]]))  # a map over an operation
-        seen.append([steps(total), steps(values), steps(biggest), steps(names)])
-        return [total, values, biggest]
-
-    DBOS.launch()
-    with SetWorkflowID(new_id()):
-        assert wf() == [90000, 50000, 50000]
-    assert seen == [[{"first", "second"}, {"second"}, {"first", "second"}, {"first", "second"}]]
-
-
-def test_operations_in_async_workflows_and_in_steps(dbos: None, business: Business) -> None:
+def test_lineage_in_async_workflows(dbos: None, business: Business) -> None:
     seen: list[Any] = []
 
     def steps(value: Any) -> set[str]:
@@ -377,16 +349,15 @@ def test_operations_in_async_workflows_and_in_steps(dbos: None, business: Busine
         return 50000
 
     @DBOS.step(dory=True)
-    def halve(n: int) -> float:
-        return dory.truediv(n, 2)  # inside a step: a plain call
+    def halve(a: int, b: int) -> float:
+        return (a + b) / 2
 
     @DBOS.workflow(dory=True)
     async def wf() -> list[Any]:
         a, b = await asyncio.gather(low(), high())
-        s = dory.add(a, b)
-        h = halve(s)
-        seen.append([steps(s), steps(h), type(dory.truediv(s, 2)) is float])
-        return [s, h]
+        h = halve(a, b)
+        seen.append([steps(a), steps(b), steps([a, b]), steps(h), steps(a + b)])
+        return [a + b, h]
 
     DBOS.launch()
 
@@ -395,7 +366,7 @@ def test_operations_in_async_workflows_and_in_steps(dbos: None, business: Busine
             return await wf()
 
     assert asyncio.run(main()) == [90000, 45000.0]
-    assert seen == [[{"low", "high"}, {"halve"}, True]]
+    assert seen == [[{"low"}, {"high"}, {"low", "high"}, {"halve"}, set()]]
 
 
 def test_results_stay_plain_values(dbos: None, business: Business) -> None:

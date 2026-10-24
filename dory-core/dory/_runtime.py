@@ -265,7 +265,7 @@ def run_compute_step(
 
 def sources_of(value: Any) -> set[StepKey]:
     """The steps the objects in value came from, in the running function's
-    run: step results and what operations computed from them (§3.1)."""
+    run: step results and the values in them (§3.1)."""
     return _attempt().sources_of(value)
 
 

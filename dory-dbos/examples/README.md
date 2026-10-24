@@ -13,11 +13,12 @@
 | 2 | db step | `create_refund` | inserts the refund under the workflow ID | 1, and 0 before it |
 | 3 | db step | `read_refund_total` | sums the customer's refunds, this one included | 2 before it (reads its row) |
 | 4 | compute step | `review_refund` | asks the model to review the amount against the 50000 cap | 1, 3 |
-| 5 | db step | `adjust_refund` | writes the lower amount, only when it changed | 1, 3, 4 through `apply_cap`, and 3 before it |
+| 5 | compute step | `apply_cap` | enforces the cap in code, whatever the model answered | 1, 3, 4 |
+| 6 | db step | `adjust_refund` | writes the lower amount, only when it changed | 5, and 3 before it |
 
-No call names its parents: Dory finds them. A step call returns its result as DBOS would, and Dory records which step it came from; the results a call gets, or values taken out of them such as `proposal["amount_cents"]`, make the steps they came from its parents. A db step also has the db step before it as a parent, since it may read that step's rows: `read_refund_total` reads the refund `create_refund` wrote. When validate finds a deviation, repair runs again only the steps it affects, that is the deviated step and its descendants; it claims the others without executing them. A value the workflow code computes from results is a new value, which carries no lineage, as with Spark's RDDs. `apply_cap` is a Dory operation (`@dory.op`), so the amount it computes counts as coming from steps 1, 3 and 4. It is optional: without it the workflow runs the same, and `adjust_refund`, as a db step, still follows `read_refund_total`. Ready-made operations such as `dory.min`, `dory.sub` and `dory.format` do the same for single computations.
+No call names its parents: Dory finds them. A step call returns its result as DBOS would, and Dory records which step it came from; the results a call gets, or values taken out of them such as `proposal["amount_cents"]`, make the steps they came from its parents. A db step also has the db step before it as a parent, since it may read that step's rows: `read_refund_total` reads the refund `create_refund` wrote. When validate finds a deviation, repair runs again only the steps it affects, that is the deviated step and its descendants; it claims the others without executing them. A value the workflow code computes from results is a new value, which carries no lineage, as with Spark's RDDs, so the amount is computed by a step, `apply_cap`: it comes from that step, whose parents are steps 1, 3 and 4. Computed in plain code instead, the amount would carry no lineage, and the workflow would run the same: `adjust_refund`, as a db step, still follows `read_refund_total`.
 
-The two compute steps call a chat model through the OpenAI Python client (`openai`), over the chat completions API. Each is an `@DBOS.step(dory=True)` function that takes the model's name and its data as arguments, sends a prompt and parses a JSON reply; a reply in another format, or an API error such as a rate limit, fails that try and the step tries again as `compute_retry` in `DBOSConfig["dory"]` says, set once for the application (up to 3 tries, each counted in Dory's step budget). The cap is a business rule, so `apply_cap` also enforces it in code, whatever the model answers.
+The two model steps, `propose_refund` and `review_refund`, call a chat model through the OpenAI Python client (`openai`), over the chat completions API. Each is an `@DBOS.step(dory=True)` function that takes the model's name and its data as arguments, sends a prompt and parses a JSON reply; a reply in another format, or an API error such as a rate limit, fails that try and the step tries again as `compute_retry` in `DBOSConfig["dory"]` says, set once for the application (up to 3 tries, each counted in Dory's step budget). The cap is a business rule, so `apply_cap`, a compute step without a model, also enforces it in code, whatever the model answers.
 
 By default the script starts a fake model server in its own process, `dory.FakeLLMServer`. It answers the same HTTP requests a model would, after 0.5 to 1.5 seconds, with the answers of `refund_model.py`: the order's amount as the proposal, and a review that keeps the customer's refunds within the cap. "Use a real model" below switches to a model of your own.
 
@@ -76,6 +77,8 @@ Dory refund-0001 a1 PREPARE run outside V 2:create_refund: null
 Dory refund-0001 a1 PREPARE run outside V 3:read_refund_total: 40000
 Dory refund-0001 a1 PREPARE execute 4:review_refund
 Dory refund-0001 a1 PREPARE result 4:review_refund: {"amount_cents":40000}
+Dory refund-0001 a1 PREPARE execute 5:apply_cap
+Dory refund-0001 a1 PREPARE result 5:apply_cap: 40000
 Dory refund-0001 a1 PREPARE memo complete
 Dory refund-0001 a1 VALIDATE begin V
 Dory refund-0001 a1 VALIDATE replay 0:read_order
@@ -83,13 +86,14 @@ Dory refund-0001 a1 VALIDATE take recorded output 1:propose_refund
 Dory refund-0001 a1 VALIDATE replay 2:create_refund
 Dory refund-0001 a1 VALIDATE replay 3:read_refund_total
 Dory refund-0001 a1 VALIDATE take recorded output 4:review_refund
+Dory refund-0001 a1 VALIDATE take recorded output 5:apply_cap
 Dory refund-0001 a1 VALIDATE commit
 Dory refund-0001 committed SUCCESS in attempt 1
 ```
 
 In these lines, `a1` is attempt 1 and the number before a step's name is its step ID. The two phases are:
 
-- **prepare** (`PREPARE`) runs the workflow function outside V and logs each result. Each db step runs in a SERIALIZABLE transaction that first re-executes the earlier db steps, so step 3 sees the refund of step 2; the transaction is then rolled back. Each compute step asks the model once, about a second each with the fake server.
+- **prepare** (`PREPARE`) runs the workflow function outside V and logs each result. Each db step runs in a SERIALIZABLE transaction that first re-executes the earlier db steps, so step 3 sees the refund of step 2; the transaction is then rolled back. Each model step asks the model once, about a second each with the fake server, and `apply_cap` computes the capped amount.
 - **validate** (`VALIDATE`) opens V, a single SERIALIZABLE transaction. It replays the db steps with their recorded inputs and takes the compute steps' recorded outputs without asking the model. Every result matches, so V commits the refund and the outcome together.
 
 ## 4. Look at the outcome
@@ -109,7 +113,7 @@ psql -d refund_demo_dbos_sys -c "SELECT count(*) AS step_checkpoints FROM dbos.o
 
  tenant_id | workflow_id | status  | attempts_used | step_executions_used |         output
 -----------+-------------+---------+---------------+----------------------+------------------------
- shop      | refund-0001 | SUCCESS |             1 |                    2 | {"amount_cents":40000}
+ shop      | refund-0001 | SUCCESS |             1 |                    3 | {"amount_cents":40000}
 
  workflow_uuid |     name     | status
 ---------------+--------------+---------
@@ -120,7 +124,7 @@ psql -d refund_demo_dbos_sys -c "SELECT count(*) AS step_checkpoints FROM dbos.o
                 0
 ```
 
-`step_executions_used` counts the compute step executions; there are two. DBOS records the workflow's status but no step checkpoints: in a Dory workflow, the memo in memory takes their place.
+`step_executions_used` counts the compute step executions; there are three. DBOS records the workflow's status but no step checkpoints: in a Dory workflow, the memo in memory takes their place.
 
 If you run the script again, it prints the same result and runs nothing. DBOS finds `refund-0001` already SUCCESS (at DEBUG: `Workflow refund-0001 already run with status SUCCESS`), and `refunds` still holds one row. Even without DBOS's record (after dropping the system database), Dory finds its own row in `dory_meta` and returns the recorded outcome (`Dory refund-0001 is SUCCESS already: return the recorded outcome`).
 
@@ -148,6 +152,8 @@ Dory refund-cf3cb5ae a1 PREPARE run outside V 2:create_refund: null
 Dory refund-cf3cb5ae a1 PREPARE run outside V 3:read_refund_total: 40000
 Dory refund-cf3cb5ae a1 PREPARE execute 4:review_refund
 Dory refund-cf3cb5ae a1 PREPARE result 4:review_refund: {"amount_cents":40000}
+Dory refund-cf3cb5ae a1 PREPARE execute 5:apply_cap
+Dory refund-cf3cb5ae a1 PREPARE result 5:apply_cap: 40000
 Dory refund-cf3cb5ae a1 PREPARE memo complete
 Dory refund-cf3cb5ae a1 VALIDATE begin V
 Dory refund-cf3cb5ae a1 VALIDATE replay 0:read_order
@@ -156,6 +162,7 @@ Dory refund-cf3cb5ae a1 VALIDATE replay 2:create_refund
 Dory refund-cf3cb5ae a1 VALIDATE replay 3:read_refund_total
 Dory refund-cf3cb5ae a1 VALIDATE miss 3:read_refund_total: recorded 40000, now 70000
 Dory refund-cf3cb5ae a1 VALIDATE skip 4:review_refund: a parent is affected
+Dory refund-cf3cb5ae a1 VALIDATE skip 5:apply_cap: a parent is affected
 Dory refund-cf3cb5ae a1 VALIDATE deviation at step 3: roll back V
 Dory refund-cf3cb5ae a1 REPAIR run the function, deviations at steps 3
 Dory refund-cf3cb5ae a1 REPAIR claim 0:read_order
@@ -166,8 +173,11 @@ Dory refund-cf3cb5ae a1 REPAIR run outside V 3:read_refund_total: 70000
 Dory refund-cf3cb5ae a1 REPAIR affected 4:review_refund: a parent is affected
 Dory refund-cf3cb5ae a1 REPAIR execute 4:review_refund
 Dory refund-cf3cb5ae a1 REPAIR result 4:review_refund: {"amount_cents":20000}
-Dory refund-cf3cb5ae a1 REPAIR affected 5:adjust_refund: a parent is affected
-Dory refund-cf3cb5ae a1 REPAIR run outside V 5:adjust_refund: null
+Dory refund-cf3cb5ae a1 REPAIR affected 5:apply_cap: a parent is affected
+Dory refund-cf3cb5ae a1 REPAIR execute 5:apply_cap
+Dory refund-cf3cb5ae a1 REPAIR result 5:apply_cap: 20000
+Dory refund-cf3cb5ae a1 REPAIR affected 6:adjust_refund: a parent is affected
+Dory refund-cf3cb5ae a1 REPAIR run outside V 6:adjust_refund: null
 Dory refund-cf3cb5ae a1 REPAIR memo complete
 Dory refund-cf3cb5ae a1 VALIDATE begin V
 Dory refund-cf3cb5ae a1 VALIDATE replay 0:read_order
@@ -175,19 +185,20 @@ Dory refund-cf3cb5ae a1 VALIDATE take recorded output 1:propose_refund
 Dory refund-cf3cb5ae a1 VALIDATE replay 2:create_refund
 Dory refund-cf3cb5ae a1 VALIDATE replay 3:read_refund_total
 Dory refund-cf3cb5ae a1 VALIDATE take recorded output 4:review_refund
-Dory refund-cf3cb5ae a1 VALIDATE replay 5:adjust_refund
+Dory refund-cf3cb5ae a1 VALIDATE take recorded output 5:apply_cap
+Dory refund-cf3cb5ae a1 VALIDATE replay 6:adjust_refund
 Dory refund-cf3cb5ae a1 VALIDATE commit
 Dory refund-cf3cb5ae committed SUCCESS in attempt 1
 ```
 
 Step by step:
 
-1. validate replays `read_refund_total` and gets 70000 instead of the recorded 40000. It skips `review_refund`, which depends on it, and goes on with the steps that do not; here there are none left.
+1. validate replays `read_refund_total` and gets 70000 instead of the recorded 40000. It skips `review_refund` and `apply_cap`, which depend on it, and goes on with the steps that do not; here there are none left.
 2. V is rolled back before any model call.
-3. repair runs the function again outside V on a new memo. It claims steps 0–2 from the old memo. Step 3 deviated and runs again; steps 4 and 5 depend on it, so they are affected and execute too: the review now lowers the refund to 20000, and step 5 writes it. A step after the deviation that does not depend on it would be claimed as well, and an affected compute step whose input did not change would reuse its old output.
+3. repair runs the function again outside V on a new memo. It claims steps 0–2 from the old memo. Step 3 deviated and runs again; steps 4 to 6 depend on it, so they are affected and execute too: the review now lowers the refund to 20000, `apply_cap` keeps it, and step 6 writes it. A step after the deviation that does not depend on it would be claimed as well, and an affected compute step whose input did not change would reuse its old output.
 4. The second validate matches every step and commits.
 
-The customer's refunds are now 20000 and 30000, 50000 in all. The proposal step ran once and the review step twice.
+The customer's refunds are now 20000 and 30000, 50000 in all. The proposal step ran once, the review step and `apply_cap` twice.
 
 ## Other events
 

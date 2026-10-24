@@ -455,48 +455,6 @@ def test_a_node_s_parents_are_the_writers_of_the_state_it_reads(
     ), story
 
 
-def test_an_operation_in_workflow_code_writes_a_plain_float(
-    business: Business, runtime: DoryRuntime
-) -> None:
-    """halve is workflow code that computes with dory.truediv. Its float goes
-    into the state, through the checkpointers, and back to the caller as a
-    plain float."""
-    table = f"{business.prefix}nums"
-    with business.engine.begin() as conn:
-        conn.exec_driver_sql(f"CREATE TABLE {table} (v int)")
-        conn.exec_driver_sql(f"INSERT INTO {table} VALUES (7)")
-
-    class Nums(TypedDict, total=False):
-        n: int
-        half: float
-        note: str
-
-    class HalfInput(TypedDict):
-        half: float
-
-    def read(state: Nums) -> Nums:
-        return {"n": int(sql_session().execute(text(f"SELECT v FROM {table}")).scalar_one())}
-
-    def halve(state: Nums) -> Nums:
-        return {"half": dory.truediv(state["n"], 2)}
-
-    def note(state: HalfInput) -> Nums:
-        return {"note": f"half is {state['half']}"}
-
-    builder = StateGraph(Nums)
-    builder.add_node("read", read, metadata={"dory": "db"})
-    builder.add_node("halve", halve)
-    builder.add_node("note", note, input_schema=HalfInput, metadata={"dory": "compute"})
-    builder.add_edge(START, "read")
-    builder.add_edge("read", "halve")
-    builder.add_edge("halve", "note")
-    builder.add_edge("note", END)
-    agent = dory_langgraph.graph(builder.compile(checkpointer=InMemorySaver()), runtime)
-    result = agent.invoke({}, {"configurable": {"thread_id": f"t-{uuid.uuid4().hex[:8]}"}})
-    assert result == {"n": 7, "half": 3.5, "note": "half is 3.5"}
-    assert type(result["half"]) is float
-
-
 def test_compute_retry_retries_the_compute_nodes_without_a_retry_policy(business: Business) -> None:
     runtime = DoryRuntime(
         {

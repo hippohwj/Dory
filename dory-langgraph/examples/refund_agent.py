@@ -90,7 +90,8 @@ def parse_amount(content: Any, most: int) -> dict[str, int]:
 
 
 def build(llm: BaseChatModel) -> StateGraph:
-    """The graph: six steps, as in the DBOS version, and decide in between."""
+    """The graph: six steps, and decide in between, where the DBOS version
+    has the step apply_cap."""
 
     def read_order(state: RefundState) -> RefundState:
         row = sql_session().execute(

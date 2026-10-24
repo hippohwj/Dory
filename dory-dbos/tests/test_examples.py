@@ -135,7 +135,7 @@ def test_refund_agent(example: Example) -> None:
             "SELECT status, attempts_used, step_executions_used, convert_from(output_bytes, 'UTF8')"
             " FROM dory_meta.workflow_status WHERE workflow_id = 'refund-0001'",
         )
-        assert tuple(status) == ("SUCCESS", 1, 2, '{"amount_cents":40000}')
+        assert tuple(status) == ("SUCCESS", 1, 3, '{"amount_cents":40000}')
         [(checkpoints,)] = example.query(example.system_url, "SELECT count(*) FROM dbos.operation_outputs")
         assert checkpoints == 0
 
