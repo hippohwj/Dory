@@ -5,10 +5,10 @@ LangGraph hosts Dory here beside DBOS, not through it; dory-dbos has the
 same agent written for DBOS. Compared with a plain LangGraph graph, three
 things differ: the nodes that use the database are marked "db" in their
 metadata and run their SQL through dory_langgraph.sql_session(), the nodes
-that call the model are marked "compute", and the compiled graph is wrapped
-by dory_langgraph.graph(...). In Dory's terms each db node is a db step and
-each model node a compute step; decide is workflow code. Dory finds each
-node's parents itself: the nodes that wrote the state it reads.
+that call the model, and apply_cap, are marked "compute", and the compiled
+graph is wrapped by dory_langgraph.graph(...). In Dory's terms each db node
+is a db step and each compute node a compute step. Dory finds each node's
+parents itself: the nodes that wrote the state it reads.
 
 The two model nodes call a chat model through LangChain's ChatOpenAI, over
 any OpenAI-compatible API. With neither DORY_LLM_BASE_URL nor an API key
@@ -90,8 +90,7 @@ def parse_amount(content: Any, most: int) -> dict[str, int]:
 
 
 def build(llm: BaseChatModel) -> StateGraph:
-    """The graph: six steps, and decide in between, where the DBOS version
-    has the step apply_cap."""
+    """The graph: the seven steps of the DBOS version."""
 
     def read_order(state: RefundState) -> RefundState:
         row = sql_session().execute(
@@ -159,8 +158,10 @@ def build(llm: BaseChatModel) -> StateGraph:
         )
         return {"decision": parse_amount(reply.content, proposal["amount_cents"])}
 
-    def decide(state: RefundState) -> RefundState:
-        # The cap is a business rule: the code enforces it, whatever the model said.
+    # The cap is a business rule: the code enforces it, whatever the model said.
+    # As a compute node, apply_cap is a step: its result comes from it, and the
+    # nodes that wrote the state it reads are its parents.
+    def apply_cap(state: RefundState) -> RefundState:
         proposed = state["proposal"]["amount_cents"]
         allowed = max(0, CAP_CENTS - (state["total_cents"] - proposed))
         return {"amount_cents": min(state["decision"]["amount_cents"], allowed)}
@@ -175,24 +176,24 @@ def build(llm: BaseChatModel) -> StateGraph:
     def adjusted(state: RefundState) -> str:
         return "adjust_refund" if state["amount_cents"] != state["proposal"]["amount_cents"] else END
 
-    # The parents of a node are the nodes that wrote the state it reads, through
-    # decide too, and a db node also has the db node before it: when validate
-    # finds a deviation, repair runs again only the nodes it affects.
+    # The parents of a node are the nodes that wrote the state it reads, and a
+    # db node also has the db node before it: when validate finds a deviation,
+    # repair runs again only the nodes it affects.
     builder = StateGraph(RefundState)
     builder.add_node("read_order", read_order, metadata={"dory": "db"})  # step 0
     builder.add_node("propose_refund", propose_refund, metadata={"dory": "compute"})  # step 1
     builder.add_node("create_refund", create_refund, metadata={"dory": "db"})  # step 2, write
     builder.add_node("read_refund_total", read_refund_total, metadata={"dory": "db"})  # step 3
     builder.add_node("review_refund", review_refund, metadata={"dory": "compute"})  # step 4
-    builder.add_node("decide", decide)  # workflow code
-    builder.add_node("adjust_refund", adjust_refund, metadata={"dory": "db"})  # step 5, write
+    builder.add_node("apply_cap", apply_cap, metadata={"dory": "compute"})  # step 5
+    builder.add_node("adjust_refund", adjust_refund, metadata={"dory": "db"})  # step 6, write
     builder.add_edge(START, "read_order")
     builder.add_edge("read_order", "propose_refund")
     builder.add_edge("propose_refund", "create_refund")
     builder.add_edge("create_refund", "read_refund_total")
     builder.add_edge("read_refund_total", "review_refund")
-    builder.add_edge("review_refund", "decide")
-    builder.add_conditional_edges("decide", adjusted, ["adjust_refund", END])
+    builder.add_edge("review_refund", "apply_cap")
+    builder.add_conditional_edges("apply_cap", adjusted, ["adjust_refund", END])
     builder.add_edge("adjust_refund", END)
     return builder
 
@@ -230,7 +231,7 @@ if __name__ == "__main__":
             "database_url": DSN,
             "tenant_id": "shop",
             "max_attempts": 3,
-            # Every model node is retried this way unless it has a retry_policy
+            # Every compute node is retried this way unless it has a retry_policy
             # of its own; each try counts against Dory's step budget.
             "compute_retry": {"max_attempts": 3, "interval_seconds": 1.0},
         }

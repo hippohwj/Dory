@@ -59,7 +59,7 @@ DBOS(
             "database_url": DSN,
             "tenant_id": "shop",
             "max_attempts": 3,
-            # Every model step is retried this way unless it says otherwise;
+            # Every compute step is retried this way unless it says otherwise;
             # each try counts against Dory's step budget.
             "compute_retry": {"max_attempts": 3, "interval_seconds": 1.0},
         },

@@ -116,7 +116,7 @@ def test_refund_agent(example: Example) -> None:
         [status] = example.query(
             "SELECT status, attempts_used, step_executions_used FROM dory_meta.workflow_status"
         )
-        assert tuple(status) == ("SUCCESS", 1, 2)
+        assert tuple(status) == ("SUCCESS", 1, 3)
         # Run again, in a new process with an empty checkpointer: the same thread,
         # start and input give the same workflow ID, and Dory returns its outcome.
         printed, log = example.run()
@@ -143,7 +143,7 @@ def test_a_concurrent_refund_makes_repair_run(business: Business, events: Events
     """While the first review is asked, another workflow commits a refund of
     30000 for the same customer. validate misses at read_refund_total, repair
     claims steps 0-2 and runs from step 3 on: the review lowers the refund to
-    20000, and adjust_refund writes it."""
+    20000, apply_cap keeps it, and adjust_refund writes it."""
     from dory_langgraph import graph
     from langchain_openai import ChatOpenAI
     from langgraph.checkpoint.memory import InMemorySaver
@@ -190,8 +190,9 @@ def test_a_concurrent_refund_makes_repair_run(business: Business, events: Events
             "a1 REPAIR claim 2:create_refund",
             "a1 REPAIR run outside V 3:read_refund_total",
             "a1 REPAIR execute 4:review_refund",
-            "a1 REPAIR run outside V 5:adjust_refund",
-            "a1 VALIDATE replay 5:adjust_refund",
+            "a1 REPAIR execute 5:apply_cap",
+            "a1 REPAIR run outside V 6:adjust_refund",
+            "a1 VALIDATE replay 6:adjust_refund",
             "a1 VALIDATE commit",
             "committed SUCCESS in attempt 1",
         ],

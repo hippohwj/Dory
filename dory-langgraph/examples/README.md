@@ -13,10 +13,10 @@ Each invoke refunds an order and keeps each customer's refunds within 50000 cent
 | 2 | db step | `create_refund` | inserts the refund under the workflow ID |
 | 3 | db step | `read_refund_total` | sums the customer's refunds, this one included |
 | 4 | compute step | `review_refund` | asks the model to review the amount against the 50000 cap |
-| – | workflow code | `decide` | enforces the cap in code, whatever the model answered |
-| 5 | db step | `adjust_refund` | writes the lower amount, only when it changed (a conditional edge) |
+| 5 | compute step | `apply_cap` | enforces the cap in code, whatever the model answered |
+| 6 | db step | `adjust_refund` | writes the lower amount, only when it changed (a conditional edge) |
 
-The db nodes are marked `{"dory": "db"}` in their metadata and run their SQL through `dory_langgraph.sql_session()`; the model nodes are marked `{"dory": "compute"}` and call a chat model through LangChain's `ChatOpenAI`. No marking names parents: a node's parents are the step nodes that wrote the state it gets, and a db node also has the db node before it, since it may read that node's rows (`read_refund_total` reads the refund `create_refund` wrote). `decide` passes the writers of the state it read on to the key it writes, so `adjust_refund` follows `propose_refund`, `read_refund_total` and `review_refund`. When validate finds a deviation, repair runs again only the nodes it affects: the deviated node and its descendants. The model nodes are retried as the setting `compute_retry` of the Dory runtime says, set once for the application (3 tries): a reply in another format, or an API error such as a rate limit, fails that try, and every try counts in Dory's step budget. A node's own `retry_policy` would take its place. `decide` has no marking: it is workflow code, which prepare and repair run again.
+The db nodes are marked `{"dory": "db"}` in their metadata and run their SQL through `dory_langgraph.sql_session()`; the model nodes are marked `{"dory": "compute"}` and call a chat model through LangChain's `ChatOpenAI`, and so is `apply_cap`, which computes the capped amount without a model. No marking names parents: a node's parents are the step nodes that wrote the state it gets, and a db node also has the db node before it, since it may read that node's rows (`read_refund_total` reads the refund `create_refund` wrote). `apply_cap` reads the state that `read_order`, `propose_refund`, `read_refund_total` and `review_refund` wrote, so they are its parents, and `adjust_refund` follows them and `apply_cap`. When validate finds a deviation, repair runs again only the nodes it affects: the deviated node and its descendants. The compute nodes are retried as the setting `compute_retry` of the Dory runtime says, set once for the application (3 tries): a reply in another format, or an API error such as a rate limit, fails that try, and every try counts in Dory's step budget. A node's own `retry_policy` would take its place. A node without a marking would be workflow code, which prepare and repair run again; the key it writes would get the writers of the state it read.
 
 By default the script starts a fake model server in its own process, `dory.FakeLLMServer`, which answers after 0.5 to 1.5 seconds with the answers of `refund_model.py`: the order's amount as the proposal, and a review that keeps the customer's refunds within the cap. "Use a real model" below switches to a model of your own.
 
@@ -66,6 +66,8 @@ Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE run outside V 2:create_re
 Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE run outside V 3:read_refund_total: {"total_cents":40000}
 Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE execute 4:review_refund
 Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE result 4:review_refund: {"decision":{"amount_cents":40000}}
+Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE execute 5:apply_cap
+Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE result 5:apply_cap: {"amount_cents":40000}
 Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE memo complete
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE begin V
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 0:read_order
@@ -73,14 +75,15 @@ Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE take recorded output 1:p
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 2:create_refund
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 3:read_refund_total
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE take recorded output 4:review_refund
+Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE take recorded output 5:apply_cap
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE commit
 Dory refund-thread-1/start/05128dd305c23b16 committed SUCCESS in attempt 1
 ```
 
 The workflow ID is the thread, the checkpoint the run started from (`start`: the thread had none) and a digest of the input. A step's result is the node's state update. The two phases are:
 
-- **prepare** (`PREPARE`) runs the graph outside V. Each db node runs in a SERIALIZABLE transaction that first re-executes the earlier db nodes, so step 3 sees the refund of step 2; the transaction is then rolled back. Each model node asks the model once.
-- **validate** (`VALIDATE`) opens V, a single SERIALIZABLE transaction. It replays the db nodes with their recorded inputs and takes the model nodes' recorded outputs without asking the model. Every result matches, so V commits the refund and the outcome together. Then the thread gets one checkpoint: the committed state.
+- **prepare** (`PREPARE`) runs the graph outside V. Each db node runs in a SERIALIZABLE transaction that first re-executes the earlier db nodes, so step 3 sees the refund of step 2; the transaction is then rolled back. Each model node asks the model once, and `apply_cap` computes the capped amount.
+- **validate** (`VALIDATE`) opens V, a single SERIALIZABLE transaction. It replays the db nodes with their recorded inputs and takes the compute nodes' recorded outputs without asking the model. Every result matches, so V commits the refund and the outcome together. Then the thread gets one checkpoint: the committed state.
 
 ## 4. Look at the outcome
 
@@ -96,10 +99,10 @@ psql -d refund_demo -c "SELECT tenant_id, workflow_id, status, attempts_used, st
 
  tenant_id |              workflow_id               | status  | attempts_used | step_executions_used
 -----------+----------------------------------------+---------+---------------+----------------------
- shop      | refund-thread-1/start/05128dd305c23b16 | SUCCESS |             1 |                    2
+ shop      | refund-thread-1/start/05128dd305c23b16 | SUCCESS |             1 |                    3
 ```
 
-`step_executions_used` counts the model node executions; there are two.
+`step_executions_used` counts the compute node executions; there are three.
 
 If you run the script again, it prints the same result and runs nothing. The script's checkpointer is in memory, so the new process again starts the thread with no checkpoint, and the same input gives the same workflow ID: Dory finds its row in `dory_meta` and returns the recorded outcome (`Dory refund-thread-1/start/05128dd305c23b16 is SUCCESS already: return the recorded outcome`). With a checkpointer that keeps the thread, a second invoke would start from the committed checkpoint instead, and be the thread's next turn: a new workflow.
 
@@ -122,6 +125,8 @@ The Dory lines:
 Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE run outside V 3:read_refund_total: {"total_cents":40000}
 Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE execute 4:review_refund
 Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE result 4:review_refund: {"decision":{"amount_cents":40000}}
+Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE execute 5:apply_cap
+Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE result 5:apply_cap: {"amount_cents":40000}
 Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE memo complete
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE begin V
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 0:read_order
@@ -130,6 +135,7 @@ Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 2:create_refund
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 3:read_refund_total
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE miss 3:read_refund_total: recorded {"total_cents":40000}, now {"total_cents":70000}
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE skip 4:review_refund: a parent is affected
+Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE skip 5:apply_cap: a parent is affected
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE deviation at step 3: roll back V
 Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR run the function, deviations at steps 3
 Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR claim 0:read_order
@@ -140,17 +146,20 @@ Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR run outside V 3:read_refun
 Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR affected 4:review_refund: a parent is affected
 Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR execute 4:review_refund
 Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR result 4:review_refund: {"decision":{"amount_cents":20000}}
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR affected 5:adjust_refund: a parent is affected
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR run outside V 5:adjust_refund: {}
+Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR affected 5:apply_cap: a parent is affected
+Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR execute 5:apply_cap
+Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR result 5:apply_cap: {"amount_cents":20000}
+Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR affected 6:adjust_refund: a parent is affected
+Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR run outside V 6:adjust_refund: {}
 Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR memo complete
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE begin V
 ...
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 5:adjust_refund
+Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 6:adjust_refund
 Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE commit
 Dory refund-thread-1/start/05128dd305c23b16 committed SUCCESS in attempt 1
 ```
 
-validate replays `read_refund_total` and gets 70000 instead of the recorded 40000. It skips `review_refund`, whose parent it is, and rolls V back before any model call. repair runs the graph again outside V on a new memo: it claims steps 0–2 from the old memo; step 3 deviated and runs again, and steps 4 and 5 depend on it, so they run too. The review lowers the refund to 20000, `decide` takes the other branch and `adjust_refund` writes it. A node that does not depend on the deviation would be claimed; with `input_schema` a node receives only the state keys it reads, so a change elsewhere in the state leaves its input unchanged. The second validate matches every step and commits. The customer's refunds are now 20000 and 30000, 50000 in all; the proposal was asked once and the review twice.
+validate replays `read_refund_total` and gets 70000 instead of the recorded 40000. It skips `review_refund` and `apply_cap`, whose parent it is, and rolls V back before any model call. repair runs the graph again outside V on a new memo: it claims steps 0–2 from the old memo; step 3 deviated and runs again, and steps 4 to 6 depend on it, so they run too. The review lowers the refund to 20000, `apply_cap` keeps it, the conditional edge takes the other branch and `adjust_refund` writes it. A node that does not depend on the deviation would be claimed; with `input_schema` a node receives only the state keys it reads, so a change elsewhere in the state leaves its input unchanged. The second validate matches every step and commits. The customer's refunds are now 20000 and 30000, 50000 in all; the proposal was asked once, the review twice, and `apply_cap` ran twice.
 
 ## Start over
 
