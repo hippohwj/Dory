@@ -313,8 +313,9 @@ class Attempt:
         """A compute step the workflow function called. The host must have
         marked it as one (options, possibly empty; Appendix A.4); its
         contract version is the declared one or a digest of its code
-        (§7.1). For an async step function this returns a coroutine, which
-        runs the step when it is awaited."""
+        (§7.1). A step without retries of its own gets the settings'
+        compute_retry (§7.3). For an async step function this returns a
+        coroutine, which runs the step when it is awaited."""
         with self._failing_run():
             if options is None:
                 raise DoryError(
@@ -323,6 +324,8 @@ class Attempt:
                     attempt=self.attempt,
                 )
             version = step_version(options, fn)
+            if not retry.retries_allowed and self.config.compute_retry is not None:
+                retry = self.config.compute_retry
             if inspect.iscoroutinefunction(fn):
                 return self._call_compute_async(name, version, fn, args, kwargs, retry)
             if inspect.iscoroutinefunction(retry.should_retry):

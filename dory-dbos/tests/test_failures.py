@@ -5,7 +5,8 @@ A DoryError raised into the workflow function, by a refused call, a refused
 DBOS operation or a budget, fails the workflow although the function catches
 it, and the run's later step calls raise it again. A compute step's result
 over the size limit fails the workflow at once, without retries. Every try
-of a compute step takes a unit of the step execution budget. A failed
+of a compute step takes a unit of the step execution budget, and a step
+without retries of its own is retried as the settings' compute_retry says. A failed
 compute step reaches the function as a ComputeStepError built from the
 recorded fields. A cancel that lands before Dory has taken the workflow is
 not lost, and a second execution of a running workflow waits for the first
@@ -211,6 +212,42 @@ def test_every_try_takes_a_unit_of_budget(
         story,
         [f"a1 PREPARE try {n} failed {failed}" for n in (1, 2, 3)] + ["fails: BUDGET_EXHAUSTED"],
     ), story
+
+
+def test_compute_retry_retries_the_steps_without_retries_of_their_own(
+    dbos: None, business: Business, tenant: str, tmp_path: Path
+) -> None:
+    start_dbos(business, tenant, tmp_path, compute_retry={"max_attempts": 3, "interval_seconds": 0.01})
+    flaky_calls: list[int] = []
+    once_calls: list[int] = []
+
+    @DBOS.step(dory={"version": "v1"})
+    def flaky() -> str:
+        flaky_calls.append(1)
+        if len(flaky_calls) < 3:
+            raise TimeoutError("rate limited")
+        return "answer"
+
+    @DBOS.step(dory={"version": "v1"}, retries_allowed=True, max_attempts=1)
+    def once() -> str:
+        once_calls.append(1)
+        if len(once_calls) == 1:
+            raise TimeoutError("rate limited")
+        return "again"
+
+    @DBOS.workflow(dory=True)
+    def wf() -> str:
+        answer = flaky()
+        try:
+            return f"{answer} {once()}"
+        except ComputeStepError:
+            return answer
+
+    DBOS.launch()
+    assert run(wf) == "answer again"
+    assert flaky_calls == [1, 1, 1]  # tried three times, as compute_retry says
+    # Its own options try once() only once: repair asked again.
+    assert once_calls == [1, 1]
 
 
 def test_a_failed_compute_step_reaches_the_function_in_canonical_form(

@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import Any, Callable, Optional
 
 from ._binding import business_engine, migrate_engine
-from ._config import DorySettings
+from ._config import ComputeRetry, DorySettings
 from ._errors import CanonicalError, ComputeStepError, DoryError, Reason, StepError
 from ._fake_llm import ChatRequest, FakeLLMServer
 from ._ids import stable_id
@@ -45,6 +45,7 @@ def register_projection(typ: type, rule: Callable[[Any], Any]) -> None:
 
 
 __all__ = [
+    "ComputeRetry",
     "DoryError",
     "DoryRuntime",
     "DorySettings",

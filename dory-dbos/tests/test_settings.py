@@ -61,6 +61,10 @@ def define_note_workflow(business: Business) -> Any:
 def test_unknown_settings_are_refused() -> None:
     with pytest.raises(ValueError, match="unknown dory settings: pool_size"):
         DoryConfig.from_settings({"database_url": "sqlite://", "tenant_id": "t", "pool_size": 3})  # type: ignore[typeddict-unknown-key]
+    with pytest.raises(ValueError, match="unknown dory compute_retry settings: retries"):
+        DoryConfig.from_settings(
+            {"database_url": "sqlite://", "tenant_id": "t", "compute_retry": {"retries": 3}}  # type: ignore[typeddict-unknown-key]
+        )
 
 
 def test_postgresql_defaults(pg_dbos: None) -> None:

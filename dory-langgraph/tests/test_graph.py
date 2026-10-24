@@ -6,7 +6,7 @@ The cases: a commit and its steps; a concurrent write that makes validate
 miss and repair run, with a chat model over HTTP; an invoke tried again
 after the commit but before the checkpoint was written; the next turn of a
 thread; parallel nodes and Send; what a Dory graph refuses; a compute node's
-retry_policy; a Dory graph called from a node of another graph that is
+retry_policy, and compute_retry for one without; a Dory graph called from a node of another graph that is
 resumed; a ToolNode as a db node; an explicit workflow ID; cancellation.
 """
 
@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import operator
 import threading
+import uuid
 from typing import Annotated, Any, TypedDict
 
 import pytest
@@ -350,6 +351,39 @@ def test_a_compute_node_is_tried_again_as_its_retry_policy_says(
     story = events.of(wid)
     assert in_order(story, ["a1 PREPARE try 1 failed 0:ask: ", "a1 PREPARE result 0:ask", "committed SUCCESS"]), story
     assert any("RateLimitError" in line for line in story), story
+
+
+def test_compute_retry_retries_the_compute_nodes_without_a_retry_policy(business: Business) -> None:
+    runtime = DoryRuntime(
+        {
+            "database_url": business.url,
+            "tenant_id": f"tenant-{uuid.uuid4().hex[:8]}",
+            "compute_retry": {"max_attempts": 3, "interval_seconds": 0.01},
+        }
+    )
+    runtime.migrate()
+    tries: list[int] = []
+
+    class Ask(TypedDict, total=False):
+        question: str
+        answer: str
+
+    def ask(state: Ask) -> Ask:
+        tries.append(1)
+        if len(tries) < 3:
+            raise TimeoutError("rate limited")
+        return {"answer": state["question"].upper()}
+
+    builder = StateGraph(Ask)
+    builder.add_node("ask", ask, metadata={"dory": "compute"})
+    builder.add_edge(START, "ask")
+    builder.add_edge("ask", END)
+    try:
+        agent = dory_langgraph.graph(builder.compile(), runtime)
+        assert agent.invoke({"question": "refund o-42?"})["answer"] == "REFUND O-42?"
+    finally:
+        runtime.destroy()
+    assert tries == [1, 1, 1]  # tried three times, as compute_retry says
 
 
 def test_called_from_a_node_of_another_graph(business: Business, runtime: DoryRuntime, events: Events) -> None:

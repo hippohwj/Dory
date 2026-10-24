@@ -6,7 +6,20 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
-from typing import Any, TypedDict
+from typing import Any, Optional, TypedDict
+
+from ._types import RetryPolicy
+
+
+class ComputeRetry(TypedDict, total=False):
+    """The retry of a compute step that has none of its own (§7.3): every
+    exception but Dory's own is retried, up to max_attempts tries, waiting
+    interval_seconds and then backoff_rate times longer each time. The
+    defaults are those of RetryPolicy."""
+
+    max_attempts: int
+    interval_seconds: float
+    backoff_rate: float
 
 
 class DorySettings(TypedDict, total=False):
@@ -28,6 +41,7 @@ class DorySettings(TypedDict, total=False):
     outside_v_statement_timeout_ms: int
     max_input_bytes: int
     max_result_bytes: int
+    compute_retry: ComputeRetry
     code_version: str
     policy_version: str
 
@@ -67,6 +81,9 @@ class DoryConfig:
     # Size limits for canonical inputs and results (§3.4).
     max_input_bytes: int = 1 << 20
     max_result_bytes: int = 1 << 20
+    # The retry of a compute step that has none of its own (§7.3), set once
+    # for the application. None: such a step is tried once.
+    compute_retry: Optional[RetryPolicy] = None
     # Recorded in workflow_status; part of the workflow binding (Appendix B).
     code_version: str = "0"
     policy_version: str = "0"
@@ -77,4 +94,14 @@ class DoryConfig:
         unknown = set(settings) - known
         if unknown:
             raise ValueError(f"unknown dory settings: {', '.join(sorted(unknown))}")
-        return DoryConfig(**settings)  # type: ignore[arg-type]
+        values: dict[str, Any] = dict(settings)
+        if "compute_retry" in values:
+            values["compute_retry"] = _compute_retry(values["compute_retry"])
+        return DoryConfig(**values)
+
+
+def _compute_retry(settings: ComputeRetry) -> RetryPolicy:
+    unknown = set(settings) - set(ComputeRetry.__annotations__)
+    if unknown:
+        raise ValueError(f"unknown dory compute_retry settings: {', '.join(sorted(unknown))}")
+    return RetryPolicy(retries_allowed=True, **settings)
