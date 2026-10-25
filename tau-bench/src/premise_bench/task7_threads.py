@@ -1108,6 +1108,378 @@ def run_attempt(
         )
 
 
+
+from typing import Any
+
+
+def get_reservation_details_sql(cursor, reservation_id: str):
+    # 1. Reservation
+    cursor.execute(
+        """
+        SELECT *
+        FROM reservations
+        WHERE reservation_id = %s
+        """,
+        (reservation_id,),
+    )
+    reservation = cursor.fetchone()
+
+    if reservation is None:
+        raise ValueError(f"Reservation {reservation_id} not found")
+
+    # 2. Flights
+    cursor.execute(
+        """
+        SELECT flight_number, origin, destination, date, price
+        FROM reservation_flights
+        WHERE reservation_id = %s
+        ORDER BY flight_index
+        """,
+        (reservation_id,),
+    )
+    flights = cursor.fetchall()
+
+    # 3. Passengers
+    cursor.execute(
+        """
+        SELECT first_name, last_name, dob
+        FROM reservation_passengers
+        WHERE reservation_id = %s
+        ORDER BY passenger_index
+        """,
+        (reservation_id,),
+    )
+    passengers = cursor.fetchall()
+
+    # 4. Payment history
+    cursor.execute(
+        """
+        SELECT payment_id, amount
+        FROM reservation_payments
+        WHERE reservation_id = %s
+        ORDER BY payment_index
+        """,
+        (reservation_id,),
+    )
+    payments = cursor.fetchall()
+
+    return {
+        **reservation,
+        "flights": flights,
+        "passengers": passengers,
+        "payment_history": payments,
+    }
+
+
+def check_other_upcoming_flights_and_total_sql(cursor, user_id: str):
+    """
+    Proposed implementation; this function was not in the
+    uploaded AirlineTools source.
+    """
+    cursor.execute(
+        """
+        SELECT
+            r.reservation_id,
+            r.status,
+            rf.flight_number,
+            rf.date,
+            rf.price
+        FROM reservations AS r
+        JOIN reservation_flights AS rf
+          ON r.reservation_id = rf.reservation_id
+        WHERE r.user_id = %s
+        ORDER BY rf.date, r.reservation_id
+        """,
+        (user_id,),
+    )
+
+    flights = cursor.fetchall()
+
+    return {
+        "flights": flights,
+        "total": sum(row["price"] for row in flights),
+    }
+
+
+def cancel_reservation_sql(cursor, reservation_id: str, user_id: str):
+    reservation = get_reservation_details_sql(cursor, reservation_id)
+
+    if reservation["user_id"] != user_id:
+        raise ValueError("Reservation does not belong to user")
+
+    cursor.execute(
+        """
+        SELECT payment_index, payment_id, amount
+        FROM reservation_payments
+        WHERE reservation_id = %s
+        ORDER BY payment_index
+        """,
+        (reservation_id,),
+    )
+
+    payments = cursor.fetchall()
+
+    next_index = (
+        max(p["payment_index"] for p in payments) + 1
+        if payments else 0
+    )
+
+    # Same refund behavior as original cancel_reservation.
+    for payment in payments:
+        cursor.execute(
+            """
+            INSERT INTO reservation_payments (
+                reservation_id,
+                payment_index,
+                payment_id,
+                amount
+            )
+            VALUES (%s, %s, %s, %s)
+            """,
+            (
+                reservation_id,
+                next_index,
+                payment["payment_id"],
+                -payment["amount"],
+            ),
+        )
+        next_index += 1
+
+    cursor.execute(
+        """
+        UPDATE reservations
+        SET status = 'cancelled'
+        WHERE reservation_id = %s
+        """,
+        (reservation_id,),
+    )
+
+    # Original tau2 behavior: cancellation does not release seats.
+    return get_reservation_details_sql(cursor, reservation_id)
+
+
+def update_reservation_flights_sql(
+    cursor,
+    reservation_id: str,
+    cabin: str,
+    flights: list[dict[str, Any]],
+    payment_id: str,
+):
+    reservation = get_reservation_details_sql(cursor, reservation_id)
+
+    passenger_count = len(reservation["passengers"])
+    total_price = 0
+    new_flights = []
+
+    for flight_info in flights:
+        flight_number = flight_info["flight_number"]
+        flight_date = str(flight_info["date"])
+
+        # Preserve existing flight price if both flight/date
+        # and cabin are unchanged.
+        matching = next(
+            (
+                f for f in reservation["flights"]
+                if f["flight_number"] == flight_number
+                and str(f["date"]) == flight_date
+                and cabin == reservation["cabin"]
+            ),
+            None,
+        )
+
+        if matching is not None:
+            total_price += matching["price"] * passenger_count
+            new_flights.append(matching)
+            continue
+
+        cursor.execute(
+            """
+            SELECT
+                f.flight_number,
+                f.origin,
+                f.destination,
+                fd.status,
+                fd.available_business,
+                fd.available_economy,
+                fd.available_basic_economy,
+                fd.price_business,
+                fd.price_economy,
+                fd.price_basic_economy
+            FROM flights AS f
+            JOIN flight_dates AS fd
+              ON f.flight_number = fd.flight_number
+            WHERE f.flight_number = %s
+              AND fd.date = %s
+            """,
+            (flight_number, flight_date),
+        )
+
+        row = cursor.fetchone()
+
+        if row is None:
+            raise ValueError(
+                f"Flight {flight_number} not found on {flight_date}"
+            )
+
+        if row["status"] != "available":
+            raise ValueError(f"Flight {flight_number} not available")
+
+        seat_column = {
+            "business": "available_business",
+            "economy": "available_economy",
+            "basic_economy": "available_basic_economy",
+        }[cabin]
+
+        price_column = {
+            "business": "price_business",
+            "economy": "price_economy",
+            "basic_economy": "price_basic_economy",
+        }[cabin]
+
+        if row[seat_column] < passenger_count:
+            raise ValueError(f"Not enough seats on {flight_number}")
+
+        price = row[price_column]
+
+        new_flights.append({
+            "flight_number": flight_number,
+            "origin": row["origin"],
+            "destination": row["destination"],
+            "date": flight_date,
+            "price": price,
+        })
+
+        total_price += price * passenger_count
+
+    # Deduct original flight cost.
+    total_price -= (
+        sum(f["price"] for f in reservation["flights"])
+        * passenger_count
+    )
+
+    # Payment validation.
+    cursor.execute(
+        """
+        SELECT source, amount
+        FROM user_payment_methods
+        WHERE user_id = %s
+          AND payment_method_id = %s
+        """,
+        (reservation["user_id"], payment_id),
+    )
+
+    payment_method = cursor.fetchone()
+
+    if payment_method is None:
+        raise ValueError("Payment method not found")
+
+    source = payment_method["source"]
+
+    if source == "certificate":
+        raise ValueError(
+            "Certificate cannot be used to update reservation"
+        )
+
+    if (
+        source == "gift_card"
+        and payment_method["amount"] < total_price
+    ):
+        raise ValueError("Gift card balance is not enough")
+
+    if source == "gift_card":
+        cursor.execute(
+            """
+            UPDATE user_payment_methods
+            SET amount = amount - %s
+            WHERE user_id = %s
+              AND payment_method_id = %s
+            """,
+            (
+                total_price,
+                reservation["user_id"],
+                payment_id,
+            ),
+        )
+
+    # Replace reservation flights.
+    cursor.execute(
+        """
+        DELETE FROM reservation_flights
+        WHERE reservation_id = %s
+        """,
+        (reservation_id,),
+    )
+
+    for i, flight in enumerate(new_flights):
+        cursor.execute(
+            """
+            INSERT INTO reservation_flights (
+                reservation_id,
+                flight_index,
+                flight_number,
+                origin,
+                destination,
+                date,
+                price
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                reservation_id,
+                i,
+                flight["flight_number"],
+                flight["origin"],
+                flight["destination"],
+                flight["date"],
+                flight["price"],
+            ),
+        )
+
+    cursor.execute(
+        """
+        UPDATE reservations
+        SET cabin = %s
+        WHERE reservation_id = %s
+        """,
+        (cabin, reservation_id),
+    )
+
+    if total_price != 0:
+        cursor.execute(
+            """
+            SELECT COALESCE(MAX(payment_index), -1) + 1 AS next_index
+            FROM reservation_payments
+            WHERE reservation_id = %s
+            """,
+            (reservation_id,),
+        )
+
+        next_index = cursor.fetchone()["next_index"]
+
+        cursor.execute(
+            """
+            INSERT INTO reservation_payments (
+                reservation_id,
+                payment_index,
+                payment_id,
+                amount
+            )
+            VALUES (%s, %s, %s, %s)
+            """,
+            (
+                reservation_id,
+                next_index,
+                payment_id,
+                total_price,
+            ),
+        )
+
+    return get_reservation_details_sql(cursor, reservation_id)
+
+
+
+
+
 # ============================================================
 # Run until successful completion
 # ============================================================

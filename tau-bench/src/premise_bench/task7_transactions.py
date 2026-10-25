@@ -131,11 +131,24 @@ def load_keys():
         row["reservation_id"]
         for row in cursor.fetchall()
     ]
+    
+    cursor.execute(
+        """
+        SELECT DISTINCT user_id
+        FROM reservations
+        WHERE user_id IS NOT NULL
+        """
+    )
+
+    user_keys = [
+        row["user_id"]
+        for row in cursor.fetchall()
+    ]
 
     cursor.close()
     conn.close()
 
-    return flight_keys, reservation_keys
+    return flight_keys, reservation_keys, user_keys
 
 
 def prioritize_key(keys, target):
@@ -288,6 +301,10 @@ def run_transaction(
             conn.close()
 
 
+
+
+
+
 # ============================================================
 # Task 7 interference workload
 # ============================================================
@@ -331,7 +348,7 @@ def task7_interference(
     # Load candidate keys.
     # --------------------------------------------------------
 
-    flight_keys, reservation_keys = load_keys()
+    flight_keys, reservation_keys, user_keys = load_keys()
 
     # Task 7's important keys get Zipf rank 1.
     flight_keys = prioritize_key(
@@ -343,6 +360,11 @@ def task7_interference(
         reservation_keys,
         "59XX6W",
     )
+    
+    user_keys = prioritize_key(
+        user_keys,
+        "daiki_muller_1116"
+    )
 
     theta = 1.2
 
@@ -353,6 +375,11 @@ def task7_interference(
 
     reservation_weights = make_zipf_weights(
         len(reservation_keys),
+        theta,
+    )
+    
+    user_weights = make_zipf_weights(
+        len(user_keys),
         theta,
     )
 
@@ -536,6 +563,8 @@ def task7_interference(
 
         return remove_insurance
 
+
+
     # ========================================================
     # Persistent closed-loop worker
     # ========================================================
@@ -566,7 +595,7 @@ def task7_interference(
             #
             # But EACH logical transaction samples a NEW key.
             # ------------------------------------------------
-
+            
             if worker_id % 2 == 0:
 
                 flight_number, flight_date = sample_key(
@@ -584,6 +613,11 @@ def task7_interference(
                     f"{flight_number}/{flight_date}; "
                     f"logical_tx={logical_tx_id}"
                 )
+                
+                
+                
+                
+               
 
             else:
 
@@ -600,6 +634,9 @@ def task7_interference(
                     f"remove insurance {reservation_id}; "
                     f"logical_tx={logical_tx_id}"
                 )
+                
+                
+                
 
             # ------------------------------------------------
             # Execute one logical transaction.
