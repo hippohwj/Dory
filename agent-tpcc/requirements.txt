@@ -1,0 +1,14 @@
+# LLM Agent
+openai
+openai-agents
+
+# DBOS workflow
+dbos
+dbos-openai-agents
+
+# Database drivers
+pyodbc
+mysql-connector-python
+
+# Utilities
+python-dotenv
