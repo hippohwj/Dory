@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - `dory-core/`, `dory-dbos/`, `dory-langgraph/` and `dory-tau2/`: **Dory**, the current work (on `main`). Dory was called AoD until 2026-10-21; older files and the design documents up to 1.7 keep that name.
 - `workspace/CLAUDE.md`: the guide for the wider design workspace (design-document sources, feasibility probes, an upstream DBOS checkout). Those pieces are not in this repository.
-- `CRMArena/`, `tau-bench/`, `AoD_Refund_DAG_Demo.py` with the top-level `README.md`: separate work (a colleague's; leave it unchanged). This file is about Dory; `dory-tau2/` reuses `tau-bench/`'s airline table schema.
+- `CRMArena/`, `tau-bench/`, `agent-tpcc/`, `AoD_Refund_DAG_Demo.py` with the top-level `README.md`: separate work (colleagues'; leave it unchanged). `agent-tpcc/` runs a TPC-C agent on the OpenAI Agents SDK, plain, on DBOS and on Dory (`mini_dory_runner.py`, through `dory-dbos`), so a change in Dory's behavior reaches it. This file is about Dory; `dory-tau2/` reuses `tau-bench/`'s airline table schema.
 
 ## Dory
 
