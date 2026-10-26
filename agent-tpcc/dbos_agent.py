@@ -48,7 +48,7 @@ from tpcc_dbos_tools import (
     get_item_details,
     find_alternative_warehouses,
     place_new_order,
-    read_latest_order_step,
+    get_latest_order,
 )
 
 
@@ -143,7 +143,7 @@ Important TPC-C semantics:
         get_item_details,
         find_alternative_warehouses,
         place_new_order,
-        read_latest_order_step
+        get_latest_order,
     ],
 )
 

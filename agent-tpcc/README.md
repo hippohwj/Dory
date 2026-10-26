@@ -174,3 +174,53 @@ Review its PostgreSQL username and connection settings before running it:
 ./reset_tpcc.sh
 
 Warning: this deletes the existing tpcc database and all of its data.
+
+
+## Running the DBOS Baseline
+
+The DBOS baseline uses the OpenAI Agents SDK and DBOS durable workflows to execute TPC-C supply chain tasks. Each database tool runs in an independent short transaction, without Dory's workflow-level validation and repair.
+
+### 1. Set Up the Python Environment
+
+From the `agent-tpcc` directory:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install dbos dbos-openai-agents openai-agents sqlalchemy "psycopg[binary]"
+```
+
+If `.venv` already exists, simply activate it.
+
+### 2. Configure the LLM
+
+The baseline uses an OpenAI-compatible API, such as OpenRouter.
+
+```bash
+export OPENROUTER_API_KEY="<your-api-key>"
+export OPENAI_BASE_URL="https://openrouter.ai/api/v1"
+export OPENAI_MODEL="<your-model-id>"
+```
+
+### 3. Configure PostgreSQL
+
+Ensure PostgreSQL is running and the following databases exist:
+
+- `tpcc` — TPC-C workload data.
+- `dbos_system` — DBOS workflow metadata.
+
+Update the PostgreSQL connection settings in the code if necessary.
+
+### 4. Run the Agent
+
+```bash
+python dbos_agent.py
+```
+
+To verify the dependencies:
+
+```bash
+python -c "import dbos, dbos_openai_agents, agents; print('Dependencies OK')"
+```
+
+**Note:** This baseline provides durable workflow execution
