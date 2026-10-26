@@ -11,7 +11,8 @@ dory-dbos; LangGraph: dory_langgraph in dory-langgraph).
 From this module: DoryRuntime (for a host, or an application that sets up
 its host itself), stable_id, migrate, register_projection, the option and
 settings types, the errors a Dory workflow raises, and FakeLLMServer, an
-OpenAI-compatible fake model server for examples and tests.
+OpenAI-compatible fake model server for examples and tests (ChatReply and
+ToolCallReply script a reply that calls tools).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from typing import Any, Callable, Optional
 from ._binding import business_engine, migrate_engine
 from ._config import ComputeRetry, DorySettings
 from ._errors import CanonicalError, ComputeStepError, DoryError, Reason, StepError
-from ._fake_llm import ChatRequest, FakeLLMServer
+from ._fake_llm import ChatReply, ChatRequest, FakeLLMServer, ToolCallReply
 from ._ids import stable_id
 from ._runtime import DoryRuntime, projector
 from ._types import DoryStepOptions, DoryWorkflowOptions
@@ -52,11 +53,13 @@ __all__ = [
     "DoryStepOptions",
     "DoryWorkflowOptions",
     "CanonicalError",
+    "ChatReply",
     "ChatRequest",
     "ComputeStepError",
     "FakeLLMServer",
     "Reason",
     "StepError",
+    "ToolCallReply",
     "migrate",
     "register_projection",
     "stable_id",

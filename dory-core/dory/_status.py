@@ -30,6 +30,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from ._config import DoryConfig
 from ._errors import DoryError, Reason
+from ._progress import OWN_XID, OwnTransactions
 from ._types import Outcome, WorkflowExecution, WorkflowStatus
 
 if TYPE_CHECKING:
@@ -265,14 +266,19 @@ class PostgresWorkflowStatusManager:
         self._config = config
         self._digest = digest
         self._codec = codec_name
+        self.own = OwnTransactions()  # this bookkeeping is not progress (_progress.py)
 
     @contextmanager
     def metadata_tx(self) -> Iterator[Connection]:
-        """A short metadata transaction on the business database."""
+        """A short metadata transaction on the business database. Its ID, if
+        it wrote, goes to own: Dory's bookkeeping is not progress."""
         with self._engine.connect() as conn:
             conn.execution_options(isolation_level="READ COMMITTED")
             with conn.begin():
                 yield conn
+                xid = conn.execute(sa.text(OWN_XID)).scalar()
+                if xid is not None:
+                    self.own.add(int(xid))
 
     def init_workflow(
         self, workflow_id: str, name: str, input_bytes: bytes, execution_id: str

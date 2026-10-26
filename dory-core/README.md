@@ -42,6 +42,7 @@ The host also decides the two identities: the workflow ID, the same in every exe
 | `_runtime.py` | the interface above |
 | `_lifecycle.py` | the lifecycle controller: takes the workflow, runs attempts, keeps the budgets |
 | `_attempt.py` | one attempt: prepare, validate, repair |
+| `_progress.py` | whether anyone committed on the database since a snapshot: contention, a step that is not deterministic, or a stall |
 | `_memo.py` | the memo: every step call's input, output and parents by step_id, in memory |
 | `_origins.py` | which step each value of a run came from, by the object's identity |
 | `_binding.py` | the business database: V, the transactions outside V, the controlled session, the commit guard |
@@ -49,7 +50,7 @@ The host also decides the two identities: the workflow ID, the same in every exe
 | `_codec.py`, `_langchain.py` | the canonical encoding of inputs and results, and the projection rules (LangChain objects among them) |
 | `_contract.py` | a compute step's contract version: declared, or a digest of its code |
 | `_config.py` | `DorySettings` and their defaults |
-| `_fake_llm.py` | `FakeLLMServer`, an OpenAI-compatible fake model server for examples and tests |
+| `_fake_llm.py` | `FakeLLMServer`, an OpenAI-compatible fake model server for examples and tests; a scripted reply is text or a `ChatReply` with tool calls |
 
 Dory logs what each workflow and attempt does to the `dory` logger at DEBUG, one line per event, each starting with `Dory <workflow ID>`.
 

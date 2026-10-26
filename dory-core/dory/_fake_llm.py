@@ -4,7 +4,8 @@ It speaks the OpenAI Chat Completions API over HTTP, so the code under test
 calls it with a real client (the openai SDK, LangChain's ChatOpenAI, ...)
 exactly as it would call a model; only the base URL differs. The answers
 come from a function the caller gives, the model's behaviour scripted, after
-a latency drawn from a range, like a real model's. It can fail the next
+a latency drawn from a range, like a real model's: text, or a ChatReply
+with tool calls. It can fail the next
 requests with an HTTP error, such as 429 when a provider limits the rate,
 and it keeps every request it received.
 
@@ -21,10 +22,10 @@ import random
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 _ERRORS = {
     429: ("rate_limit_error", "rate_limit_exceeded", "Rate limit reached for requests"),
@@ -49,17 +50,34 @@ class ChatRequest:
         raise LookupError(f"no {role} message")
 
 
+@dataclass(frozen=True)
+class ToolCallReply:
+    """One tool call of a ChatReply; the server makes up an ID when none is given."""
+
+    name: str
+    arguments: Mapping[str, Any]
+    id: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class ChatReply:
+    """An assistant reply that calls tools, possibly with text as well."""
+
+    content: Optional[str] = None
+    tool_calls: tuple[ToolCallReply, ...] = ()
+
+
 class FakeLLMServer:
     """A local server that answers chat completions with respond(request).
 
-    respond returns the assistant's reply as text; an exception it raises
-    becomes an HTTP 500. Each request waits a latency drawn uniformly from
+    respond returns the assistant's reply as text, or a ChatReply with tool
+    calls; an exception it raises becomes an HTTP 500. Each request waits a latency drawn uniformly from
     latency_seconds first. Use it as a context manager, or call start() and
     stop(); base_url is what a client takes as its base URL."""
 
     def __init__(
         self,
-        respond: Callable[[ChatRequest], str],
+        respond: Callable[[ChatRequest], Union[str, ChatReply]],
         *,
         latency_seconds: tuple[float, float] = (0.5, 1.5),
         host: str = "127.0.0.1",
@@ -135,11 +153,25 @@ class FakeLLMServer:
         if failure is not None:
             return failure, _error(failure)
         try:
-            content = self._respond(request)
+            reply = self._respond(request)
         except Exception as exc:
             return 500, _error(500, f"{type(exc).__name__}: {exc}")
+        if not isinstance(reply, ChatReply):
+            reply = ChatReply(content=reply)
+        message: dict[str, Any] = {"role": "assistant", "content": reply.content, "refusal": None}
+        calls = [
+            {
+                "id": call.id or f"call_{uuid.uuid4().hex[:24]}",
+                "type": "function",
+                "function": {"name": call.name, "arguments": json.dumps(dict(call.arguments))},
+            }
+            for call in reply.tool_calls
+        ]
+        if calls:
+            message["tool_calls"] = calls
         prompt = sum(len(_text(m.get("content"))) for m in request.messages) // 4 + 1
-        completion = len(content) // 4 + 1
+        written = len(reply.content or "") + sum(len(c["function"]["arguments"]) for c in calls)
+        completion = written // 4 + 1
         return 200, {
             "id": f"chatcmpl-{uuid.uuid4().hex}",
             "object": "chat.completion",
@@ -149,9 +181,9 @@ class FakeLLMServer:
             "choices": [
                 {
                     "index": 0,
-                    "message": {"role": "assistant", "content": content, "refusal": None},
+                    "message": message,
                     "logprobs": None,
-                    "finish_reason": "stop",
+                    "finish_reason": "tool_calls" if calls else "stop",
                 }
             ],
             "usage": {

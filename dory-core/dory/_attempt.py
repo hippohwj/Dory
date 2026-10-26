@@ -148,18 +148,32 @@ def executing_step() -> Optional[StepCall]:
 
 
 class DeviationTracker:
-    """Counts deviations per (function name, canonical input) over all
-    attempts of a workflow; past the limit the workflow fails with
-    NONDETERMINISTIC_STEP (§8.6)."""
+    """Tells a step that is not deterministic from contention (§8.6,
+    _progress.py). A db step whose result changed though nothing was
+    committed on the database since it read fails the workflow with
+    NONDETERMINISTIC_STEP. One whose data others changed is contention, and
+    the workflow goes on. With a limit (max_step_deviations, or where Dory
+    cannot tell, SQLite), deviations are also counted per (function name,
+    canonical input) over all attempts, and past the limit the workflow fails
+    with NONDETERMINISTIC_STEP whatever the reason."""
 
-    def __init__(self, limit: int) -> None:
+    def __init__(self, limit: Optional[int]) -> None:
         self._limit = limit
         self._counts: dict[tuple[str, bytes], int] = {}
 
-    def record(self, call: StepCall) -> None:
+    def record(self, call: StepCall, progressed: Optional[bool]) -> None:
+        """A deviation of call; progressed: whether anyone committed since it
+        read (None: cannot tell)."""
+        if progressed is False:
+            raise DoryError(
+                Reason.NONDETERMINISTIC_STEP,
+                f"{call.function_name} gave another result with the same input though "
+                "nothing was committed on the database since it read",
+                step_key=str(call.key),
+            )
         k = (call.function_name, call.input_bytes)
         self._counts[k] = self._counts.get(k, 0) + 1
-        if self._counts[k] >= self._limit:
+        if self._limit is not None and self._counts[k] >= self._limit:
             raise DoryError(
                 Reason.NONDETERMINISTIC_STEP,
                 f"{call.function_name} gave another result {self._counts[k]} times "
@@ -219,6 +233,10 @@ class Attempt:
         self._last_db: Optional[StepKey] = None  # the latest db step of this run
         self._origins = Origins()  # where the values of the running function's run came from
         self.v: Optional[BusinessTx] = None
+        # The snapshots each db step last read on outside V, by step_id, and
+        # the one of the latest V (_progress.py).
+        self._read_on: dict[int, Optional[str]] = {}
+        self.v_snapshot: Optional[str] = None
         self.next_step_id = 0  # reset for each run of the function (§3.3)
         self._open = False  # step calls are accepted: the function's run has not ended
         self._run_no = 0  # counts runs; a step that outlives its run is not recorded
@@ -256,6 +274,7 @@ class Attempt:
         complete; otherwise roll V back and report the deviations."""
         self.event(VALIDATE, "begin V")
         v = self.v = self.binding.begin()
+        self.v_snapshot = v.snapshot
         self.binding.savepoint(v, VALIDATE_START)  # for business errors (§8.4)
         affected: set[int] = set()
         deviations: list[int] = []
@@ -296,7 +315,10 @@ class Attempt:
                     call,
                     f"recorded {_show(entry.result)}, now {_show(out)}",
                 )
-                self.deviations.record(call)
+                progressed = self.binding.committed_since(self._read_on.get(call.key.step_id))
+                if progressed:
+                    self.event(VALIDATE, "others committed since it read", call)
+                self.deviations.record(call, progressed)
                 deviate(i)
         if memo.outcome is None:
             self.event(VALIDATE, f"the memo ends early at step {len(memo)}")
@@ -690,7 +712,9 @@ class Attempt:
         prior = self.memo.db_steps()
         for try_no in range(2):
             try:
-                return self.binding.run_outside_v(prior, call, self._runner)
+                result, snapshot = self.binding.run_outside_v(prior, call, self._runner)
+                self._read_on[call.key.step_id] = snapshot
+                return result
             except RetryableDbError as exc:
                 if try_no == 1:
                     raise EarlyEnd(f"{call.key} failed outside V with {exc.sqlstate}") from exc
