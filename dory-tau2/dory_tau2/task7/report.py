@@ -94,61 +94,133 @@ def table(header: list[str], rows: list[list[Any]]) -> list[str]:
 # --- figures -------------------------------------------------------------------------
 
 
-def figures(runs: list[dict[str, Any]], out: Path) -> list[dict[str, Any]]:
-    """The four figures and the CSV of the values they plot."""
+def figures(runs: list[dict[str, Any]], p: dict[str, Any], out: Path) -> list[dict[str, Any]]:
+    """The reference report's four figures, drawn the same way, and the raw
+    data: the values they plot (task_type_metrics.csv, the reference's
+    columns), one row per task (task_metrics.csv) and one per validation
+    transaction (transactions.csv)."""
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+    from matplotlib.ticker import FuncFormatter, MaxNLocator
 
     out.mkdir(exist_ok=True)
     values = []
     for run in runs:
+        window = run["window_seconds"]
         for kind in TYPES:
             rs = of(run, kind)
-            done = [r for r in rs if r["outcome"] == "committed"]
+            elapsed = [r["elapsed_seconds"] for r in rs]
+            done = sum(r["outcome"] == "committed" for r in rs)
             values.append({
-                "method": run["method"], "task_type": kind, "submitted": len(rs), "committed": len(done),
-                "e2e_mean_s": mean(r["elapsed_seconds"] for r in rs),
-                "goodput_tasks_per_s": len(done) / run["window_seconds"],
-                "aborted_transaction_mean_s": mean(aborted(r) for r in rs),
-                "new_calls_mean": mean(calls(r) for r in rs),
+                "method": run["method"], "task_type": kind, "submitted": len(rs), "committed": done,
+                "giveups": len(rs) - done, "e2e_seconds_mean": mean(elapsed), "e2e_seconds_min": min(elapsed),
+                "e2e_seconds_max": max(elapsed), "whole_experiment_window_seconds": window,
+                "whole_experiment_goodput_tasks_per_second": done / window,
+                "aborted_transaction_seconds_mean": mean(aborted(r) for r in rs),
+                "new_model_calls_mean": mean(calls(r) for r in rs),
             })
-    with (out / "task_type_metrics.csv").open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(values[0]))
-        writer.writeheader()
-        writer.writerows(values)
+    ordered = [(run, r) for run in runs for r in sorted(run["records"], key=_order)]
+    _csv(out / "task_type_metrics.csv", values)
+    _csv(out / "task_metrics.csv", [{
+        "method": run["method"], "workflow_id": r["workflow_id"], "task_type": r["task_type"],
+        "outcome": r["outcome"], "error": r["error"] or "", "arrival_seconds": r["arrival_seconds"],
+        "e2e_seconds": r["elapsed_seconds"], "finished_at_seconds": r["finished_at_seconds"],
+        "attempts": r["attempts"], "db_conflicts": r["db_conflicts"],
+        "deviation_rollbacks": r["deviation_rollbacks"], "other_aborts": r["other_aborts"],
+        "repairs": r["repairs"], "memo_reuses": r["reuses"], "validation_transaction_seconds": in_tx(r),
+        "aborted_transaction_seconds": aborted(r), "preparation_seconds": r["preparation_seconds"] or 0,
+        "repair_seconds": r["repair_seconds"] or 0, "backoff_seconds": r["backoff_seconds"] or 0,
+        "other_overhead_seconds": other(r), "new_agent_calls": r["new_agent_calls"],
+        "new_user_calls": r["new_user_calls"], "new_background_calls": r["new_background_calls"],
+        "new_model_calls": calls(r), "call_seconds": r["call_seconds"], "nominal_call_seconds": nominal(r, p),
+    } for run, r in ordered])
+    _csv(out / "transactions.csv", [
+        {"method": run["method"], "workflow_id": r["workflow_id"], "validation": i, "seconds": t["seconds"],
+         "outcome": t["outcome"]}
+        for run, r in ordered for i, t in enumerate(r["transactions"], 1)])
 
+    plt.rcParams.update({
+        "font.family": "DejaVu Sans", "font.size": 11, "axes.labelsize": 12, "axes.labelcolor": "#253347",
+        "xtick.color": "#253347", "ytick.color": "#253347", "axes.edgecolor": "#b8c1cc",
+        "axes.spines.top": False, "axes.spines.right": False, "axes.axisbelow": True, "pdf.fonttype": 42,
+        "savefig.facecolor": "white",
+    })
     methods = [run["method"] for run in runs]
+    data = {(v["method"], v["task_type"]): v for v in values}
     width = 0.8 / len(methods)
+    counts = "; ".join(kind.lower() + " " + ", ".join(
+        f"{data[m, kind]['committed']}/{data[m, kind]['submitted']}" for m in methods) for kind in TYPES)
+    windows = "; ".join(f"{LABELS[run['method']]} {run['window_seconds']:.3f}s" for run in runs)
     specs = [
-        ("01_e2e_latency", "e2e_mean_s", "Mean end-to-end time per task (s)", 1, True),
-        ("02_goodput", "goodput_tasks_per_s", "Committed tasks per second (whole-experiment window)", 4, True),
-        ("03_aborted_transaction_time", "aborted_transaction_mean_s",
-         "Mean accumulated aborted-transaction time per task (s)", 3, False),
-        ("04_model_calls", "new_calls_mean", "Mean new model calls per task", 1, False),
+        ("01_e2e_latency", "e2e_seconds_mean", "End-to-end time per task",
+         "Mean time to commit or give up, including all failed validations and repairs. Lower is better.",
+         "Mean end-to-end time (s)",
+         "Bars show means over all submitted tasks, including giveups. Completion counts are shown below.",
+         lambda v: f"{v:.2f}"),
+        ("02_goodput", "whole_experiment_goodput_tasks_per_second", "Successful-task goodput",
+         "Committed tasks of each type / whole-experiment duration. Higher is better.",
+         "Committed tasks per second",
+         f"Shared release to last task finish: {windows}. Finite-batch rates, including giveup time.",
+         lambda v: f"{v:.5f}"),
+        ("03_aborted_transaction_time", "aborted_transaction_seconds_mean", "Time spent in aborted transactions",
+         "Mean cumulative duration of validation transactions that rolled back, per submitted task. "
+         "Lower is better.",
+         "Mean accumulated duration (s)",
+         "Starts at zero; zero means no aborted validation. Prepare, repair and backoff are not included.",
+         lambda v: "0" if v == 0 else f"{v:.3f}"),
+        ("04_model_calls", "new_model_calls_mean", "New model calls per task",
+         "Mean newly executed calls, including calls from failed validations and repairs. Lower is better.",
+         "Mean new calls per submitted task",
+         "Foreground = agent + simulated-user calls; background = reasoning calls. Outputs reused from "
+         "Dory's memo are excluded.",
+         lambda v: f"{v:g}"),
     ]
-    for name, key, ylabel, digits, counts in specs:
-        fig, ax = plt.subplots(figsize=(8, 4.2))
+    for name, key, title, subtitle, ylabel, footer, fmt in specs:
+        fig, ax = plt.subplots(figsize=(12, 6.8))
+        fig.subplots_adjust(left=0.09, right=0.975, bottom=0.235, top=0.765)
         for j, m in enumerate(methods):
-            row = [v for v in values if v["method"] == m]
             xs = [i + (j - (len(methods) - 1) / 2) * width for i in range(len(TYPES))]
-            ax.bar(xs, [v[key] for v in row], width, label=LABELS[m], color=COLORS[m])
-            for x, v in zip(xs, row):
-                label = f"{v[key]:.{digits}f}" + (f"\n{v['committed']}/{v['submitted']}" if counts else "")
-                ax.annotate(label, (x, v[key]), xytext=(0, 2), textcoords="offset points",
-                            ha="center", va="bottom", fontsize=7)
-        ax.set_xticks(range(len(TYPES)), TYPES)
-        ax.set_ylim(bottom=0)
-        ax.margins(y=0.18)
-        ax.spines[["top", "right"]].set_visible(False)
-        ax.set_ylabel(ylabel)
-        ax.legend(frameon=False, fontsize=8)
-        fig.tight_layout()
-        fig.savefig(out / f"{name}.png", dpi=150)
-        fig.savefig(out / f"{name}.pdf")
+            ys = [data[m, kind][key] for kind in TYPES]
+            ax.bar(xs, ys, width * 0.88, color=COLORS[m], zorder=2)
+            for x, y in zip(xs, ys):
+                ax.annotate(fmt(y), (x, y), xytext=(0, 7), textcoords="offset points", ha="center",
+                            fontsize=10, weight="bold", color="#16263b", zorder=6,
+                            bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.92, "pad": 1})
+        ax.set_ylim(0, max(v[key] for v in values) * 1.19)
+        ax.set_xlim(-0.6, len(TYPES) - 0.4)
+        ax.set_xticks(range(len(TYPES)))
+        ax.set_xticklabels([f"{kind}\n(n={data[methods[0], kind]['submitted']} per method)" for kind in TYPES])
+        ax.tick_params(axis="x", length=0, pad=10)
+        ax.set_ylabel(ylabel, labelpad=10)
+        if key == "whole_experiment_goodput_tasks_per_second":
+            ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.2f}"))
+        else:
+            ax.yaxis.set_major_locator(MaxNLocator(nbins=6, integer=key != "aborted_transaction_seconds_mean"))
+        ax.grid(axis="y", color="#dce2e8", linewidth=0.8)
+        fig.text(0.09, 0.955, title, fontsize=20, weight="bold", color="#16263b", va="top")
+        fig.text(0.09, 0.897, subtitle, fontsize=11, color="#566579", va="top")
+        fig.legend(handles=[Patch(facecolor=COLORS[m], label=LABELS[m]) for m in methods], loc="upper left",
+                   bbox_to_anchor=(0.083, 0.858), ncol=4, frameon=False, handlelength=1.4, columnspacing=1.8)
+        fig.text(0.09, 0.117, footer, fontsize=10, color="#43536a", va="top")
+        fig.text(0.09, 0.078, f"Committed / submitted ({', '.join(LABELS[m] for m in methods)}): {counts}",
+                 fontsize=9.5, color="#43536a", va="top")
+        fig.text(0.09, 0.041, f"PostgreSQL SERIALIZABLE | simulated foreground calls {p['scripted_delay']:g}s / "
+                 f"background calls {p['reasoning_delay']:g}s | seed {p['seed']}, one run per method; "
+                 "no confidence intervals", fontsize=9, color="#68768a", va="top")
+        for extension in ("png", "pdf"):
+            fig.savefig(out / f"{name}.{extension}", dpi=180)
         plt.close(fig)
     return values
+
+
+def _csv(path: Path, rows: list[dict[str, Any]]) -> None:
+    with path.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 # --- the report ------------------------------------------------------------------------
@@ -157,7 +229,7 @@ def figures(runs: list[dict[str, Any]], out: Path) -> list[dict[str, Any]]:
 def write(directory: Path) -> Path:
     manifest, runs = load(directory)
     p = manifest["params"]
-    figures(runs, directory / "figures")
+    figures(runs, p, directory / "figures")
     L: list[str] = []
     add = L.append
     order = ", ".join(LABELS[r["method"]] for r in runs)
@@ -194,7 +266,9 @@ def write(directory: Path) -> Path:
     ])
 
     add("The four figures summarize the run before the detailed tables, one color per method throughout. "
-        "[Plotted values (CSV)](figures/task_type_metrics.csv).")
+        "The raw data is kept as CSV: [plotted values](figures/task_type_metrics.csv) (the reference's "
+        "columns), [one row per task](figures/task_metrics.csv) and [one row per validation "
+        "transaction](figures/transactions.csv).")
     add("")
     for title, name, text in [
         ("Figure 1: End-to-end time per task type.", "01_e2e_latency",

@@ -18,7 +18,7 @@ Each worker receives one logical task and stops after committing or giving up; v
 | Price update | 8 | `background-0, 2, 4, 6, 8, 10, 12, 14` | Two reasoning stages, then increment HAT005 / 2024-05-20 business price by $1. |
 | Baggage update | 8 | `background-1, 3, 5, 7, 9, 11, 13, 15` | Two reasoning stages, then increment 59XX6W.total_baggages by one. |
 
-The four figures summarize the run before the detailed tables, one color per method throughout. [Plotted values (CSV)](figures/task_type_metrics.csv).
+The four figures summarize the run before the detailed tables, one color per method throughout. The raw data is kept as CSV: [plotted values](figures/task_type_metrics.csv) (the reference's columns), [one row per task](figures/task_metrics.csv) and [one row per validation transaction](figures/transactions.csv).
 
 **Figure 1: End-to-end time per task type.** Mean time to commit or give up over all submitted tasks, including failed validations and repairs; committed/submitted counts under each value. [PDF](figures/01_e2e_latency.pdf).
 
