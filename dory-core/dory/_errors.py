@@ -14,7 +14,8 @@ class Reason(str, enum.Enum):
     WORKFLOW_ERROR = "WORKFLOW_ERROR"  # any other exception, confirmed by validate
     BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
     DEADLINE_EXCEEDED = "DEADLINE_EXCEEDED"
-    NONDETERMINISTIC_STEP = "NONDETERMINISTIC_STEP"  # same input keeps giving another result
+    NONDETERMINISTIC_STEP = "NONDETERMINISTIC_STEP"  # another result with nothing committed since it read
+    STALLED = "STALLED"  # validate kept failing while nothing was committed on the database
     NONDETERMINISTIC_WORKFLOW = "NONDETERMINISTIC_WORKFLOW"  # repair could not claim the kept memo entries, twice
     UNSUPPORTED = "UNSUPPORTED"  # violates Appendix A
     CANCELLED = "CANCELLED"

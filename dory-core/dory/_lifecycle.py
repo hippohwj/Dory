@@ -3,7 +3,7 @@ recorded outcome (design §2.4, §4, §8).
 
     init_workflow                        # take the workflow for this execution
     attempt 1: prepare
-               validate → commit, or repair → validate → ...  (max_validations)
+               validate → commit, or repair → validate → ...  (while others commit)
     attempt 2: prepare again ...                                (max_attempts)
 
 The controller works at the level of the workflow: it records the running
@@ -22,6 +22,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, Callable, Optional
 
+from . import _progress as progress
 from ._attempt import Attempt, Committed, DeviationTracker
 from ._binding import DatabaseBinding
 from ._codec import Canonicalizer
@@ -104,7 +105,7 @@ class LifecycleController:
         prepare; when validate has failed max_validations times, the next
         attempt starts again with prepare."""
         workflow_id = execution.workflow_id
-        deviations = DeviationTracker(self._config.max_step_deviations)
+        deviations = DeviationTracker(self._deviation_limit())
         strikes = 0
         try:
             for n in itertools.count(1):
@@ -146,19 +147,36 @@ class LifecycleController:
                     pass  # a newer execution owns the workflow now; keep exc
             raise
 
-    def _run_attempt(self, attempt: Attempt) -> Optional[Committed]:
-        """prepare, then validate and repair in turn. None when validate
-        failed max_validations times."""
+    def _validation_limit(self) -> Optional[int]:
         limit = self._config.max_validations
+        if limit is None and not self._binding.tracks_progress:
+            return progress.VALIDATIONS_WITHOUT_PROGRESS
+        return limit
+
+    def _deviation_limit(self) -> Optional[int]:
+        limit = self._config.max_step_deviations
+        if limit is None and not self._binding.tracks_progress:
+            return progress.DEVIATIONS_WITHOUT_PROGRESS
+        return limit
+
+    def _run_attempt(self, attempt: Attempt) -> Optional[Committed]:
+        """prepare, then validate and repair in turn, for as long as others
+        commit while validate fails (_progress.py). None when validate failed
+        max_validations times, if that is set (on SQLite, 5 times)."""
+        limit = self._validation_limit()
         name = f"a{attempt.attempt}"
         workflow_id = attempt.execution.workflow_id
         with attempt.entered():
             memo = attempt.prepare()
-            for n in range(1, limit + 1):
+            progressed_at = time.monotonic()
+            for n in itertools.count(1):
+                if limit is not None and n > limit:
+                    break
                 try:
                     result = attempt.validate(memo)
                 except ValidationConflict as exc:
                     # 40001/40P01/timing in V: back off, validate the same memo again.
+                    progressed_at = self._progress(attempt, progressed_at)
                     delay = self._config.conflict_backoff_seconds * n
                     _event(workflow_id, f"{name} VALIDATE {exc.sqlstate}: validate again in {delay:g}s")
                     time.sleep(delay)
@@ -166,10 +184,28 @@ class LifecycleController:
                 if result.committed is not None:
                     return result.committed
                 assert result.deviations
-                if n < limit:
+                progressed_at = self._progress(attempt, progressed_at)
+                if limit is None or n < limit:
                     attempt.repair(memo, result.deviations)  # runs again what the deviations affect
             _event(workflow_id, f"{name} validate failed {limit} times: the attempt ends")
             return None
+
+    def _progress(self, attempt: Attempt, progressed_at: float) -> float:
+        """After a failed validate: when the database last made progress. A
+        commit by anyone since that V began is progress; nothing committed
+        for progress_stall_seconds fails the workflow with STALLED."""
+        progressed = self._binding.committed_since(attempt.v_snapshot)
+        now = time.monotonic()
+        if progressed is None or progressed:
+            return now
+        stall = self._config.progress_stall_seconds
+        if now - progressed_at >= stall:
+            raise DoryError(
+                Reason.STALLED,
+                f"validate kept failing and nothing was committed on the database for {stall:g}s",
+                attempt=attempt.attempt,
+            )
+        return progressed_at
 
     def _deliver(self, workflow_id: str, outcome: Outcome) -> Any:
         data = self._canon.decode(outcome.payload)

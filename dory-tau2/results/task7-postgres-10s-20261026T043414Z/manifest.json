@@ -1,0 +1,24 @@
+{
+  "workload": "task-7 contention: one scripted foreground conversation, background workflows with two stable-fact reasoning stages and a hot price/baggage increment",
+  "reference": "branch hack-result, tau-bench/aod-results/postgres-onepair-10s-20261002T135345Z",
+  "params": {
+    "workers": 16,
+    "scripted_delay": 10.0,
+    "reasoning_delay": 10.0,
+    "seed": 0,
+    "arrival_jitter": 0.05,
+    "max_attempts": 8,
+    "max_step_deviations": null,
+    "deadline": 1800.0,
+    "lock_timeout": 10.0,
+    "max_steps": 100
+  },
+  "methods": [
+    "dory-tau2",
+    "dory-dbos",
+    "dory-langgraph"
+  ],
+  "total_workflows": 17,
+  "tau2_revision": "0c69df456a96aa76a1162591574dad9c427a34d7",
+  "task_sha256": "766ca9ef1c36900d649a8c92a4d1aa56c692a8b0fe8cfb39c7304222a27f4c20"
+}

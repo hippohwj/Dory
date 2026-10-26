@@ -37,6 +37,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine, NestedTransaction, Transaction
 from sqlalchemy.orm import Session
 
+from . import _progress as progress
 from ._codec import Canonicalizer
 from ._config import DoryConfig
 from ._errors import (
@@ -102,6 +103,9 @@ class BusinessTx:
     # V's session on the server (pid, backend_start), to end it when the
     # client loses the connection (§8.5). None outside V and on SQLite.
     backend: Optional[tuple[int, Any]] = None
+    # The PostgreSQL snapshot the transaction reads on, taken when it begins
+    # (_progress.py). None on SQLite.
+    snapshot: Optional[str] = None
 
 
 class ControlledSession(Session):
@@ -429,6 +433,7 @@ class DatabaseBinding:
                 conn.execution_options(isolation_level="SERIALIZABLE")
                 trans = conn.begin()
                 conn.exec_driver_sql(_ARM_GUARD)
+                snapshot = conn.execute(sa.text(progress.SNAPSHOT)).scalar_one()
                 if not outside_v:
                     pid, started = conn.execute(sa.text(_BACKEND)).one()
                     backend = (pid, started)
@@ -443,24 +448,49 @@ class DatabaseBinding:
         except Exception:
             conn.close()
             raise
-        return BusinessTx("outside-V" if outside_v else "V", conn, trans, backend=backend)
+        return BusinessTx(
+            "outside-V" if outside_v else "V", conn, trans, backend=backend,
+            snapshot=None if self._sqlite else snapshot,
+        )
+
+    @property
+    def tracks_progress(self) -> bool:
+        """Whether committed_since can tell (PostgreSQL, not SQLite)."""
+        return not self._sqlite
+
+    def committed_since(self, snapshot: Optional[str]) -> Optional[bool]:
+        """Whether any transaction but Dory's own bookkeeping in this process
+        committed on the database since snapshot was taken (_progress.py).
+        None when that cannot be told: on SQLite, or without a snapshot."""
+        if self._sqlite or snapshot is None:
+            return None
+        own = getattr(self._status, "own", None)
+        with self.engine.connect() as conn:
+            conn.execution_options(isolation_level="READ COMMITTED")
+            found = conn.execute(
+                sa.text(progress.COMMITTED_SINCE),
+                {"snapshot": snapshot, "own": own.recent() if own is not None else []},
+            ).scalar_one()
+            conn.rollback()
+        return bool(found)
 
     def run_outside_v(
         self,
         prior: Sequence[StepCall],
         call: StepCall,
         runner_for: Callable[[StepCall], StepRunner],
-    ) -> StepResult:
+    ) -> tuple[StepResult, Optional[str]]:
         """Run a db step of prepare or repair outside V (§4.5): in a new
         SERIALIZABLE transaction, re-execute this run's earlier db steps in
         order so that their writes are visible, run the call, then roll
         everything back. The re-executed results are not used; validate
-        checks the memo. Conflict and timing errors raise RetryableDbError."""
+        checks the memo. Returns the call's result and the snapshot it read
+        on. Conflict and timing errors raise RetryableDbError."""
         tx = self.begin(outside_v=True)
         try:
             for earlier in prior:
                 self.run_in_savepoint(tx, earlier, runner_for(earlier))
-            return self.run_in_savepoint(tx, call, runner_for(call))
+            return self.run_in_savepoint(tx, call, runner_for(call)), tx.snapshot
         finally:
             self.rollback(tx)
 

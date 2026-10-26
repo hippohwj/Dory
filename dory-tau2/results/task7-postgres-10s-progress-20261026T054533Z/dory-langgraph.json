@@ -1,0 +1,1078 @@
+{
+  "method": "dory-langgraph",
+  "run_id": "a429d334",
+  "namespace": "t7_dory_langgraph_a429d334",
+  "tenant": "t7-a429d334",
+  "params": {
+    "workers": 16,
+    "scripted_delay": 10.0,
+    "reasoning_delay": 10.0,
+    "seed": 0,
+    "arrival_jitter": 0.05,
+    "max_attempts": 8,
+    "dory_max_validations": null,
+    "max_step_deviations": null,
+    "deadline": 1800.0,
+    "lock_timeout": 10.0,
+    "max_steps": 100
+  },
+  "database": "PostgreSQL 16.11 (Debian 16.11-1.pgdg13+1)",
+  "isolation": "SERIALIZABLE",
+  "window_seconds": 113.53706081910059,
+  "records": [
+    {
+      "workflow_id": "background-0",
+      "task_type": "Price update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.04222109257625241,
+      "elapsed_seconds": 27.382970085949637,
+      "finished_at_seconds": 27.425401635002345,
+      "attempts": 11,
+      "db_conflicts": 4,
+      "deviation_rollbacks": 6,
+      "other_aborts": 0,
+      "repairs": 6,
+      "reuses": 34,
+      "transactions": [
+        {
+          "seconds": 0.17316269874572754,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.19048738479614258,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.17019438743591309,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.21029257774353027,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.2733738422393799,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.20828938484191895,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.1662139892578125,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.20197701454162598,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.20884418487548828,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.17395877838134766,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.2250375747680664,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 20.84137797355652,
+      "repair_seconds": 2.714390277862549,
+      "backoff_seconds": 1.0,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.000887666945346,
+      "output": {
+        "column": "price_business",
+        "delta": 1,
+        "table": "flight_dates"
+      }
+    },
+    {
+      "workflow_id": "background-1",
+      "task_type": "Baggage update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.006718212205620061,
+      "elapsed_seconds": 23.36971813708078,
+      "finished_at_seconds": 23.3767516980879,
+      "attempts": 5,
+      "db_conflicts": 2,
+      "deviation_rollbacks": 2,
+      "other_aborts": 0,
+      "repairs": 2,
+      "reuses": 14,
+      "transactions": [
+        {
+          "seconds": 0.19613265991210938,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.17869949340820312,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.1991114616394043,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16015386581420898,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.2895984649658203,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 21.25629496574402,
+      "repair_seconds": 0.7205610275268555,
+      "backoff_seconds": 0.2,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.00013408297673,
+      "output": {
+        "column": "total_baggages",
+        "delta": 1,
+        "table": "reservations"
+      }
+    },
+    {
+      "workflow_id": "background-2",
+      "task_type": "Price update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.047801713594462475,
+      "elapsed_seconds": 28.980263579986058,
+      "finished_at_seconds": 29.028196730068885,
+      "attempts": 14,
+      "db_conflicts": 6,
+      "deviation_rollbacks": 7,
+      "other_aborts": 0,
+      "repairs": 7,
+      "reuses": 42,
+      "transactions": [
+        {
+          "seconds": 0.17721247673034668,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.18813037872314453,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16490721702575684,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.19683098793029785,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16504859924316406,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.27513623237609863,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.1875779628753662,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.21940374374389648,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.1850142478942871,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.20780563354492188,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.19451284408569336,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.19198894500732422,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.2109830379486084,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.21963858604431152,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 21.074827194213867,
+      "repair_seconds": 2.715872287750244,
+      "backoff_seconds": 2.1,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.001208398141898,
+      "output": {
+        "column": "price_business",
+        "delta": 1,
+        "table": "flight_dates"
+      }
+    },
+    {
+      "workflow_id": "background-3",
+      "task_type": "Baggage update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.01189823135459457,
+      "elapsed_seconds": 21.413899575010873,
+      "finished_at_seconds": 21.426540862070397,
+      "attempts": 1,
+      "db_conflicts": 0,
+      "deviation_rollbacks": 0,
+      "other_aborts": 0,
+      "repairs": 0,
+      "reuses": 2,
+      "transactions": [
+        {
+          "seconds": 0.32874345779418945,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 20.685858249664307,
+      "repair_seconds": 0.0,
+      "backoff_seconds": 0.0,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.061383798951283,
+      "output": {
+        "column": "total_baggages",
+        "delta": 1,
+        "table": "reservations"
+      }
+    },
+    {
+      "workflow_id": "background-4",
+      "task_type": "Price update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.011802404486871726,
+      "elapsed_seconds": 23.906527727027424,
+      "finished_at_seconds": 23.91887591010891,
+      "attempts": 6,
+      "db_conflicts": 2,
+      "deviation_rollbacks": 3,
+      "other_aborts": 0,
+      "repairs": 3,
+      "reuses": 18,
+      "transactions": [
+        {
+          "seconds": 0.19678282737731934,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.18879127502441406,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16838860511779785,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.22234559059143066,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16718506813049316,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.2698862552642822,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 21.076518297195435,
+      "repair_seconds": 1.1178808212280273,
+      "backoff_seconds": 0.30000000000000004,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.00014154391829,
+      "output": {
+        "column": "price_business",
+        "delta": 1,
+        "table": "flight_dates"
+      }
+    },
+    {
+      "workflow_id": "background-5",
+      "task_type": "Baggage update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.0311450847444851,
+      "elapsed_seconds": 28.352054857998155,
+      "finished_at_seconds": 28.383356410078704,
+      "attempts": 13,
+      "db_conflicts": 6,
+      "deviation_rollbacks": 6,
+      "other_aborts": 0,
+      "repairs": 6,
+      "reuses": 38,
+      "transactions": [
+        {
+          "seconds": 0.3003857135772705,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16629815101623535,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.20686936378479004,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16921567916870117,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.30928778648376465,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.18846893310546875,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.19581151008605957,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.19405055046081543,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.1931767463684082,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.26001691818237305,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.20852208137512207,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.17471814155578613,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.21016216278076172,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 21.003482818603516,
+      "repair_seconds": 2.480780839920044,
+      "backoff_seconds": 1.8,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.001139697036706,
+      "output": {
+        "column": "total_baggages",
+        "delta": 1,
+        "table": "reservations"
+      }
+    },
+    {
+      "workflow_id": "background-6",
+      "task_type": "Price update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.03966700418808315,
+      "elapsed_seconds": 26.213595154928043,
+      "finished_at_seconds": 26.253422096022405,
+      "attempts": 9,
+      "db_conflicts": 3,
+      "deviation_rollbacks": 5,
+      "other_aborts": 0,
+      "repairs": 5,
+      "reuses": 28,
+      "transactions": [
+        {
+          "seconds": 0.20402145385742188,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.18308734893798828,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.2902846336364746,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.1912984848022461,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.19538021087646484,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.1790637969970703,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.23082327842712402,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.1700599193572998,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.20827174186706543,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 21.178889513015747,
+      "repair_seconds": 2.1479430198669434,
+      "backoff_seconds": 0.75,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.000451160944067,
+      "output": {
+        "column": "price_business",
+        "delta": 1,
+        "table": "flight_dates"
+      }
+    },
+    {
+      "workflow_id": "background-7",
+      "task_type": "Baggage update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.01619163824165812,
+      "elapsed_seconds": 24.427424383931793,
+      "finished_at_seconds": 24.443872074014507,
+      "attempts": 6,
+      "db_conflicts": 2,
+      "deviation_rollbacks": 3,
+      "other_aborts": 0,
+      "repairs": 3,
+      "reuses": 18,
+      "transactions": [
+        {
+          "seconds": 0.19538044929504395,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16874456405639648,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.16740942001342773,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.26718592643737793,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16711807250976562,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.22799921035766602,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 21.16482400894165,
+      "repair_seconds": 1.620649814605713,
+      "backoff_seconds": 0.25,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.001235064002685,
+      "output": {
+        "column": "total_baggages",
+        "delta": 1,
+        "table": "reservations"
+      }
+    },
+    {
+      "workflow_id": "background-8",
+      "task_type": "Price update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.011335292969052441,
+      "elapsed_seconds": 25.026401654002257,
+      "finished_at_seconds": 25.038185424054973,
+      "attempts": 8,
+      "db_conflicts": 3,
+      "deviation_rollbacks": 4,
+      "other_aborts": 0,
+      "repairs": 4,
+      "reuses": 24,
+      "transactions": [
+        {
+          "seconds": 0.19757294654846191,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.1825854778289795,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.1735832691192627,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.2213270664215088,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.18397092819213867,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.23996543884277344,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.17570829391479492,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.23515748977661133,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 21.142317533493042,
+      "repair_seconds": 1.4468376636505127,
+      "backoff_seconds": 0.6000000000000001,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.001195439021103,
+      "output": {
+        "column": "price_business",
+        "delta": 1,
+        "table": "flight_dates"
+      }
+    },
+    {
+      "workflow_id": "background-9",
+      "task_type": "Baggage update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.023150367890751075,
+      "elapsed_seconds": 25.6060325630242,
+      "finished_at_seconds": 25.629377386067063,
+      "attempts": 9,
+      "db_conflicts": 4,
+      "deviation_rollbacks": 4,
+      "other_aborts": 0,
+      "repairs": 4,
+      "reuses": 26,
+      "transactions": [
+        {
+          "seconds": 0.25467348098754883,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16654729843139648,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.18602466583251953,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.1698596477508545,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.20377755165100098,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16547274589538574,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.23126602172851562,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16527915000915527,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.21341848373413086,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 20.795315742492676,
+      "repair_seconds": 1.7365992069244385,
+      "backoff_seconds": 0.8,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.062529388000257,
+      "output": {
+        "column": "total_baggages",
+        "delta": 1,
+        "table": "reservations"
+      }
+    },
+    {
+      "workflow_id": "background-10",
+      "task_type": "Price update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.028570129734495676,
+      "elapsed_seconds": 21.897143309004605,
+      "finished_at_seconds": 21.92588227102533,
+      "attempts": 2,
+      "db_conflicts": 0,
+      "deviation_rollbacks": 1,
+      "other_aborts": 0,
+      "repairs": 1,
+      "reuses": 6,
+      "transactions": [
+        {
+          "seconds": 0.22971415519714355,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.2152724266052246,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 20.94921636581421,
+      "repair_seconds": 0.3434939384460449,
+      "backoff_seconds": 0.0,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.000118558993563,
+      "output": {
+        "column": "price_business",
+        "delta": 1,
+        "table": "flight_dates"
+      }
+    },
+    {
+      "workflow_id": "background-11",
+      "task_type": "Baggage update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.022618977675490932,
+      "elapsed_seconds": 29.890086111961864,
+      "finished_at_seconds": 29.912805809057318,
+      "attempts": 15,
+      "db_conflicts": 7,
+      "deviation_rollbacks": 7,
+      "other_aborts": 0,
+      "repairs": 7,
+      "reuses": 44,
+      "transactions": [
+        {
+          "seconds": 0.19194698333740234,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.1596081256866455,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.19607329368591309,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16524434089660645,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.24355864524841309,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.1815483570098877,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.24464130401611328,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.19286203384399414,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.1966567039489746,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.23973488807678223,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.1941211223602295,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.1802985668182373,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.2746419906616211,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.17184901237487793,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.21957063674926758,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 21.1111581325531,
+      "repair_seconds": 2.957321882247925,
+      "backoff_seconds": 2.45,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.00011998193804,
+      "output": {
+        "column": "total_baggages",
+        "delta": 1,
+        "table": "reservations"
+      }
+    },
+    {
+      "workflow_id": "background-12",
+      "task_type": "Price update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.023728533934427407,
+      "elapsed_seconds": 22.779957660939544,
+      "finished_at_seconds": 22.80396412999835,
+      "attempts": 4,
+      "db_conflicts": 1,
+      "deviation_rollbacks": 2,
+      "other_aborts": 0,
+      "repairs": 2,
+      "reuses": 12,
+      "transactions": [
+        {
+          "seconds": 0.1748201847076416,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.21223235130310059,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16032814979553223,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.21590971946716309,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 20.999680280685425,
+      "repair_seconds": 0.7273023128509521,
+      "backoff_seconds": 0.1,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.000784515053965,
+      "output": {
+        "column": "price_business",
+        "delta": 1,
+        "table": "flight_dates"
+      }
+    },
+    {
+      "workflow_id": "background-13",
+      "task_type": "Baggage update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.01295042458577368,
+      "elapsed_seconds": 26.929744582041167,
+      "finished_at_seconds": 26.94339261809364,
+      "attempts": 11,
+      "db_conflicts": 5,
+      "deviation_rollbacks": 5,
+      "other_aborts": 0,
+      "repairs": 5,
+      "reuses": 32,
+      "transactions": [
+        {
+          "seconds": 0.22754740715026855,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.22814631462097168,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.23484587669372559,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16320133209228516,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.2783346176147461,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.19884228706359863,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.19508957862854004,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16483521461486816,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.2754018306732178,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.21427226066589355,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.2071552276611328,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 21.099684476852417,
+      "repair_seconds": 1.908754825592041,
+      "backoff_seconds": 1.25,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.002657936071046,
+      "output": {
+        "column": "total_baggages",
+        "delta": 1,
+        "table": "reservations"
+      }
+    },
+    {
+      "workflow_id": "background-14",
+      "task_type": "Price update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.005341426885082785,
+      "elapsed_seconds": 20.911374089075252,
+      "finished_at_seconds": 20.917024271097034,
+      "attempts": 1,
+      "db_conflicts": 0,
+      "deviation_rollbacks": 0,
+      "other_aborts": 0,
+      "repairs": 0,
+      "reuses": 2,
+      "transactions": [
+        {
+          "seconds": 0.21038055419921875,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 20.636486291885376,
+      "repair_seconds": 0.0,
+      "backoff_seconds": 0.0,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.002609096001834,
+      "output": {
+        "column": "price_business",
+        "delta": 1,
+        "table": "flight_dates"
+      }
+    },
+    {
+      "workflow_id": "background-15",
+      "task_type": "Baggage update",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.04826210707760615,
+      "elapsed_seconds": 22.290492185973562,
+      "finished_at_seconds": 22.33897327701561,
+      "attempts": 3,
+      "db_conflicts": 1,
+      "deviation_rollbacks": 1,
+      "other_aborts": 0,
+      "repairs": 1,
+      "reuses": 8,
+      "transactions": [
+        {
+          "seconds": 0.19418072700500488,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.16657328605651855,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.23413634300231934,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 21.172147274017334,
+      "repair_seconds": 0.3329501152038574,
+      "backoff_seconds": 0.05,
+      "new_agent_calls": 0,
+      "new_user_calls": 0,
+      "new_background_calls": 2,
+      "call_seconds": 20.0019019410247,
+      "output": {
+        "column": "total_baggages",
+        "delta": 1,
+        "table": "reservations"
+      }
+    },
+    {
+      "workflow_id": "task7",
+      "task_type": "Foreground",
+      "outcome": "committed",
+      "error": null,
+      "arrival_seconds": 0.018076138745703758,
+      "elapsed_seconds": 113.51875173300505,
+      "finished_at_seconds": 113.53706081910059,
+      "attempts": 1,
+      "db_conflicts": 0,
+      "deviation_rollbacks": 0,
+      "other_aborts": 0,
+      "repairs": 0,
+      "reuses": 11,
+      "transactions": [
+        {
+          "seconds": 0.7184748649597168,
+          "outcome": "commit"
+        }
+      ],
+      "preparation_seconds": 112.68429255485535,
+      "repair_seconds": 0.0,
+      "backoff_seconds": 0.0,
+      "new_agent_calls": 8,
+      "new_user_calls": 3,
+      "new_background_calls": 0,
+      "call_seconds": 110.0015427917242,
+      "output": {
+        "tools": [
+          {
+            "arguments": {
+              "user_id": "daiki_muller_1116"
+            },
+            "content": "{\"user_id\": \"daiki_muller_1116\", \"name\": {\"first_name\": \"Daiki\", \"last_name\": \"Muller\"}, \"address\": {\"address1\": \"594 Chestnut Street\", \"address2\": \"Suite 244\", \"city\": \"Indianapolis\", \"country\": \"USA\", \"state\": \"IN\", \"zip\": \"46230\"}, \"email\": \"daiki.muller6236@example.com\", \"dob\": \"1954-07-04\", \"payment_methods\": {\"credit_card_2408938\": {\"source\": \"credit_card\", \"id\": \"credit_card_2408938\", \"brand\": \"visa\", \"last_four\": \"2135\"}, \"credit_card_4303738\": {\"source\": \"credit_card\", \"id\": \"credit_card_4303738\", \"brand\": \"visa\", \"last_four\": \"5541\"}}, \"saved_passengers\": [{\"first_name\": \"Amelia\", \"last_name\": \"Kim\", \"dob\": \"1978-04-20\"}], \"membership\": \"silver\", \"reservations\": [\"7WPL39\", \"XEHM4B\", \"59XX6W\", \"3EMQJ6\", \"A90KR2\", \"9MRJD4\"]}",
+            "error": false,
+            "name": "get_user_details"
+          },
+          {
+            "arguments": {
+              "reservation_id": "XEHM4B"
+            },
+            "content": "{\"reservation_id\": \"XEHM4B\", \"user_id\": \"daiki_muller_1116\", \"origin\": \"LAS\", \"destination\": \"ATL\", \"flight_type\": \"round_trip\", \"cabin\": \"basic_economy\", \"flights\": [{\"flight_number\": \"HAT005\", \"origin\": \"LAS\", \"destination\": \"ATL\", \"date\": \"2024-05-20\", \"price\": 65}, {\"flight_number\": \"HAT178\", \"origin\": \"ATL\", \"destination\": \"LAS\", \"date\": \"2024-05-30\", \"price\": 83}], \"passengers\": [{\"first_name\": \"Daiki\", \"last_name\": \"Muller\", \"dob\": \"1954-07-04\"}, {\"first_name\": \"Omar\", \"last_name\": \"Ito\", \"dob\": \"1975-09-19\"}], \"payment_history\": [{\"payment_id\": \"credit_card_2408938\", \"amount\": 296}], \"created_at\": \"2024-05-01T05:17:41\", \"total_baggages\": 0, \"nonfree_baggages\": 0, \"insurance\": \"no\", \"status\": null}",
+            "error": false,
+            "name": "get_reservation_details"
+          },
+          {
+            "arguments": {
+              "reservation_id": "59XX6W"
+            },
+            "content": "{\"reservation_id\": \"59XX6W\", \"user_id\": \"daiki_muller_1116\", \"origin\": \"LAS\", \"destination\": \"ATL\", \"flight_type\": \"round_trip\", \"cabin\": \"economy\", \"flights\": [{\"flight_number\": \"HAT007\", \"origin\": \"LAS\", \"destination\": \"ATL\", \"date\": \"2024-05-19\", \"price\": 168}, {\"flight_number\": \"HAT174\", \"origin\": \"ATL\", \"destination\": \"LAS\", \"date\": \"2024-05-29\", \"price\": 114}], \"passengers\": [{\"first_name\": \"Daiki\", \"last_name\": \"Muller\", \"dob\": \"1954-07-04\"}, {\"first_name\": \"Chen\", \"last_name\": \"Muller\", \"dob\": \"1982-03-25\"}], \"payment_history\": [{\"payment_id\": \"credit_card_2408938\", \"amount\": 624}], \"created_at\": \"2024-05-12T04:19:15\", \"total_baggages\": 8, \"nonfree_baggages\": 0, \"insurance\": \"yes\", \"status\": null}",
+            "error": false,
+            "name": "get_reservation_details"
+          },
+          {
+            "arguments": {
+              "cabin": "business",
+              "flights": [
+                {
+                  "date": "2024-05-20",
+                  "flight_number": "HAT005"
+                },
+                {
+                  "date": "2024-05-30",
+                  "flight_number": "HAT178"
+                }
+              ],
+              "payment_id": "credit_card_2408938",
+              "reservation_id": "XEHM4B"
+            },
+            "content": "{\"reservation_id\": \"XEHM4B\", \"user_id\": \"daiki_muller_1116\", \"origin\": \"LAS\", \"destination\": \"ATL\", \"flight_type\": \"round_trip\", \"cabin\": \"business\", \"flights\": [{\"flight_number\": \"HAT005\", \"origin\": \"LAS\", \"destination\": \"ATL\", \"date\": \"2024-05-20\", \"price\": 354}, {\"flight_number\": \"HAT178\", \"origin\": \"ATL\", \"destination\": \"LAS\", \"date\": \"2024-05-30\", \"price\": 338}], \"passengers\": [{\"first_name\": \"Daiki\", \"last_name\": \"Muller\", \"dob\": \"1954-07-04\"}, {\"first_name\": \"Omar\", \"last_name\": \"Ito\", \"dob\": \"1975-09-19\"}], \"payment_history\": [{\"payment_id\": \"credit_card_2408938\", \"amount\": 296}, {\"payment_id\": \"credit_card_2408938\", \"amount\": 1088}], \"created_at\": \"2024-05-01T05:17:41\", \"total_baggages\": 0, \"nonfree_baggages\": 0, \"insurance\": \"no\", \"status\": null}",
+            "error": false,
+            "name": "update_reservation_flights"
+          },
+          {
+            "arguments": {
+              "reservation_id": "XEHM4B"
+            },
+            "content": "{\"reservation_id\": \"XEHM4B\", \"user_id\": \"daiki_muller_1116\", \"origin\": \"LAS\", \"destination\": \"ATL\", \"flight_type\": \"round_trip\", \"cabin\": \"business\", \"flights\": [{\"flight_number\": \"HAT005\", \"origin\": \"LAS\", \"destination\": \"ATL\", \"date\": \"2024-05-20\", \"price\": 354}, {\"flight_number\": \"HAT178\", \"origin\": \"ATL\", \"destination\": \"LAS\", \"date\": \"2024-05-30\", \"price\": 338}], \"passengers\": [{\"first_name\": \"Daiki\", \"last_name\": \"Muller\", \"dob\": \"1954-07-04\"}, {\"first_name\": \"Omar\", \"last_name\": \"Ito\", \"dob\": \"1975-09-19\"}], \"payment_history\": [{\"payment_id\": \"credit_card_2408938\", \"amount\": 296}, {\"payment_id\": \"credit_card_2408938\", \"amount\": 1088}, {\"payment_id\": \"credit_card_2408938\", \"amount\": -296}, {\"payment_id\": \"credit_card_2408938\", \"amount\": -1088}], \"created_at\": \"2024-05-01T05:17:41\", \"total_baggages\": 0, \"nonfree_baggages\": 0, \"insurance\": \"no\", \"status\": \"cancelled\"}",
+            "error": false,
+            "name": "cancel_reservation"
+          },
+          {
+            "arguments": {
+              "reservation_id": "59XX6W"
+            },
+            "content": "{\"reservation_id\": \"59XX6W\", \"user_id\": \"daiki_muller_1116\", \"origin\": \"LAS\", \"destination\": \"ATL\", \"flight_type\": \"round_trip\", \"cabin\": \"economy\", \"flights\": [{\"flight_number\": \"HAT007\", \"origin\": \"LAS\", \"destination\": \"ATL\", \"date\": \"2024-05-19\", \"price\": 168}, {\"flight_number\": \"HAT174\", \"origin\": \"ATL\", \"destination\": \"LAS\", \"date\": \"2024-05-29\", \"price\": 114}], \"passengers\": [{\"first_name\": \"Daiki\", \"last_name\": \"Muller\", \"dob\": \"1954-07-04\"}, {\"first_name\": \"Chen\", \"last_name\": \"Muller\", \"dob\": \"1982-03-25\"}], \"payment_history\": [{\"payment_id\": \"credit_card_2408938\", \"amount\": 624}, {\"payment_id\": \"credit_card_2408938\", \"amount\": -624}], \"created_at\": \"2024-05-12T04:19:15\", \"total_baggages\": 8, \"nonfree_baggages\": 0, \"insurance\": \"yes\", \"status\": \"cancelled\"}",
+            "error": false,
+            "name": "cancel_reservation"
+          }
+        ],
+        "termination": "user_stop"
+      }
+    }
+  ],
+  "evaluation": {
+    "receipts_match": true,
+    "no_lost_updates": true,
+    "tool_replay_matches": true,
+    "tool_replay_count": 6,
+    "concurrency_checks_pass": true,
+    "foreground_database_goals": true,
+    "reservation_outcomes": {
+      "XEHM4B": {
+        "cancelled": true,
+        "cabin": "business",
+        "net_payment": 0
+      },
+      "59XX6W": {
+        "cancelled": true,
+        "cabin": "economy",
+        "net_payment": 0
+      }
+    },
+    "expected_price": 354,
+    "actual_price": 354,
+    "expected_baggages": 8,
+    "actual_baggages": 8,
+    "tau2_reward": null
+  }
+}

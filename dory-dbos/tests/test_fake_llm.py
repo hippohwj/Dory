@@ -100,6 +100,30 @@ def test_the_openai_client_reads_its_answers(server: dory.FakeLLMServer) -> None
         client.chat.completions.create(model="m2", messages=[{"role": "user", "content": "again"}])
 
 
+def test_a_reply_can_call_tools() -> None:
+    openai = pytest.importorskip("openai")
+
+    def lookup(request: dory.ChatRequest) -> dory.ChatReply:
+        return dory.ChatReply(
+            tool_calls=(
+                dory.ToolCallReply("get_order", {"order_id": "o-42"}, id="call_1"),
+                dory.ToolCallReply("get_customer", {"customer_id": "c-7"}),
+            )
+        )
+
+    with dory.FakeLLMServer(lookup, latency_seconds=(0, 0)) as server:
+        client = openai.OpenAI(base_url=server.base_url, api_key="fake", max_retries=0)
+        completion = client.chat.completions.create(
+            model="m3", messages=[{"role": "user", "content": "Refund o-42?"}]
+        )
+    [choice] = completion.choices
+    assert choice.finish_reason == "tool_calls" and choice.message.content is None
+    first, second = choice.message.tool_calls
+    assert (first.id, first.function.name) == ("call_1", "get_order")
+    assert json.loads(first.function.arguments) == {"order_id": "o-42"}
+    assert second.function.name == "get_customer" and second.id.startswith("call_")
+
+
 # --- Dory workflows calling a chat model over HTTP ------------------------------------------
 
 

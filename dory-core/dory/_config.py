@@ -30,10 +30,11 @@ class DorySettings(TypedDict, total=False):
     tenant_id: str
     engine_kwargs: dict[str, Any]
     max_attempts: int
-    max_validations: int
+    max_validations: Optional[int]
     max_step_executions: int
     deadline_seconds: float
-    max_step_deviations: int
+    max_step_deviations: Optional[int]
+    progress_stall_seconds: float
     conflict_backoff_seconds: float
     resolve_timeout_seconds: float
     recovery_delay_seconds: float
@@ -57,15 +58,23 @@ class DoryConfig:
     # override Dory's defaults, which are those of DBOS's system database.
     engine_kwargs: Mapping[str, Any] = field(default_factory=dict)
     # Budgets (§4.9, §8.2), persisted in dory_meta.workflow_status.
-    # Each attempt starts with prepare; within one, validate runs at most
-    # max_validations times (each failed validate is followed by repair).
+    # Each attempt starts with prepare; within one, validate runs again after
+    # each failure (a repair after deviations) as long as the database makes
+    # progress (_progress.py): a validate that failed while someone else
+    # committed was contention, and the workflow waits for its turn. With
+    # max_validations set, an attempt ends after that many validates anyway.
     max_attempts: int = 3
-    max_validations: int = 5
+    max_validations: Optional[int] = None
     max_step_executions: int = 32
     deadline_seconds: float = 600.0
-    # A step whose input is unchanged but keeps giving another result fails
-    # the workflow with NONDETERMINISTIC_STEP (§8.6).
-    max_step_deviations: int = 3
+    # A step whose result changed though nothing was committed on the
+    # database since it read fails the workflow with NONDETERMINISTIC_STEP
+    # (§8.6). With max_step_deviations set, so does a step whose result
+    # changed that many times with the same input, whatever the reason.
+    max_step_deviations: Optional[int] = None
+    # When validate keeps failing and nothing at all is committed on the
+    # database for this long, the workflow fails with STALLED.
+    progress_stall_seconds: float = 30.0
     conflict_backoff_seconds: float = 0.05
     # RESOLVING (§8.5): how long to wait for a V whose COMMIT acknowledgement
     # was lost to end, after ending its session, before giving up with
