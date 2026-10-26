@@ -8,6 +8,7 @@ It imports no agent framework. A framework hosts Dory through an adapter of its 
 | --- | --- |
 | DBOS | `../dory-dbos`, `dbos/_dory_adapter.py` |
 | LangGraph | `../dory-langgraph`, `dory_langgraph/_adapter.py` |
+| τ²-bench | `../dory-tau2`, `dory_tau2/_adapter.py` |
 
 ```bash
 pip install -e dory-core       # imports as dory
@@ -54,4 +55,4 @@ The host also decides the two identities: the workflow ID, the same in every exe
 
 Dory logs what each workflow and attempt does to the `dory` logger at DEBUG, one line per event, each starting with `Dory <workflow ID>`.
 
-The tests run through a host: see `../dory-dbos/README.md` and `../dory-langgraph/README.md`.
+The tests run through a host: see `../dory-dbos/README.md`, `../dory-langgraph/README.md` and `../dory-tau2/README.md`.

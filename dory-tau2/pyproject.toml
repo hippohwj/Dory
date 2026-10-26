@@ -1,0 +1,26 @@
+[project]
+name = "dory-tau2"
+version = "0.1.0"
+description = "τ²-bench on Dory: every simulation commits once, like one database transaction"
+requires-python = ">=3.12"  # τ²'s own requirement
+readme = "README.md"
+dependencies = [
+    "dory-core", # the Dory runtime, ../dory-core
+    "tau2", # sierra-research/tau2-bench, installed from a checkout at 0c69df4 (README); the adapter replaces two of its functions
+    "sqlalchemy>=2.0",
+]
+
+[project.optional-dependencies]
+postgresql = ["psycopg[binary]>=3.1"]
+# python -m dory_tau2.task7: also dory-dbos (../dory-dbos, the dbos package with Dory) and dory-langgraph
+task7 = ["psycopg[binary]>=3.1", "openai", "langchain-openai", "langgraph>=1.2,<1.3", "matplotlib"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["dory_tau2*"]
+
+[tool.pytest.ini_options]
+timeout = 300
