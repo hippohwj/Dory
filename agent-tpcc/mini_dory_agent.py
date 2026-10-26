@@ -31,23 +31,45 @@ DISTRICT_ID = 1
 CUSTOMER_ID = 2
 
 
+TPCC_DATABASE_URL = os.environ.get(
+    "TPCC_DATABASE_URL",
+    "postgresql+psycopg://junhaohu@localhost:5432/tpcc",
+)
+
+SYSTEM_DATABASE_URL = os.environ.get(
+    "DORY_SYSTEM_DATABASE_URL",
+    "postgresql+psycopg://junhaohu@localhost:5432/dbos_system",
+)
+
 DBOS(
     config={
         "name": "tpcc-agent",
-        "system_database_url": (
-            "postgresql://junhaohu@localhost:5432/dbos_system"
-        ),
+        "system_database_url": SYSTEM_DATABASE_URL,
+
+        "dory": {
+            "database_url": TPCC_DATABASE_URL,
+            "tenant_id": "tpcc",
+            "max_attempts": 3,
+            "max_validations": 5,
+            "max_step_executions": 256,
+            "deadline_seconds": AGENT_TIMEOUT,
+            "compute_retry": {
+                "max_attempts": 3,
+                "interval_seconds": 1.0,
+            },
+        },
     }
 )
 
 
-from tpcc_dbos_tools import (
+from mini_dory_tools import (
     DebugHooks,
     get_latest_pending_order,
     get_order_lines,
     get_item_details,
     find_alternative_warehouses,
     place_new_order,
+    get_latest_order,
 )
 
 
@@ -89,7 +111,7 @@ and decide whether to create a follow-up order.
 
 Rules:
 
-1. Inspect the customer's latest pending order first.
+1. Inspect the customer's latest order first.
 
 2. Inspect its order lines and retrieve relevant
    item and inventory information.
@@ -142,6 +164,7 @@ Important TPC-C semantics:
         get_item_details,
         find_alternative_warehouses,
         place_new_order,
+        get_latest_order,
     ],
 )
 
@@ -151,45 +174,26 @@ Important TPC-C semantics:
 # ============================================================
 
 REQUEST = """
-You are an internal supply chain operations agent
-for a wholesale distribution company.
+You are an internal supply chain operations agent for a wholesale distribution company.
 
-The operations team is preparing a follow-up order
-for Customer 2 (Warehouse 1, District 1), who is
-expected to continue purchasing products from
-their recent orders.
+Prepare a follow-up order for Customer 2 (Warehouse 1, District 1), based on the customer's latest order.
 
-Review the customer's latest pending order and
-investigate the inventory levels of its items
-across warehouses.
+First, retrieve the latest order and its order lines. Select 5 candidate products from the customer's recent purchase history.
 
-Identify which products can be supplied with
-relatively low inventory pressure and which
-may place excessive pressure on available stock.
+Use a local-first sourcing strategy. Prefer Warehouse 1 when its inventory is reasonably sufficient. Investigate 
+alternative warehouses only when necessary, and consider no more than two candidate supply warehouses per product.
 
-Prepare a follow-up order using a reasonable
-selection of products from the customer's
-recent purchase history.
+Avoid exhaustive inventory searches. The objective is to prepare a reasonable, feasible follow-up order rather than 
+globally optimize inventory allocation.
 
-Prefer warehouses with healthier inventory
-levels, avoid unnecessarily depleting scarce
-stock, and adjust quantities when appropriate.
+Adjust quantities to avoid unnecessarily depleting scarce stock. Each order line must have a quantity between 1 and 10.
 
-If a feasible order can be prepared, place it
-using the standard TPC-C NewOrder operation.
+Once a feasible order with 5 lines has been identified, place it using the standard TPC-C NewOrder operation. Do not modify 
+existing orders.
 
-The order must contain 5-15 order lines,
-with quantities between 1 and 10 per line.
+If a feasible order cannot be prepared, explain the constraints instead of placing an order.
 
-Do not modify existing orders.
-
-If inventory conditions do not support a
-reasonable follow-up order, explain the
-constraints instead of placing an order.
-
-Report the selected products, quantities,
-supply warehouses, and reasoning behind
-the sourcing decisions.
+Report the selected products, quantities, supply warehouses, and the reasoning behind the sourcing decisions.
 """
 
 
@@ -197,7 +201,7 @@ the sourcing decisions.
 # 5. DBOS Durable Workflow
 # ============================================================
 
-@DBOS.workflow()
+@DBOS.workflow(dory=True)
 async def supply_chain_workflow(
     request: str,
     warehouse_id: int,
@@ -258,36 +262,59 @@ async def supply_chain_workflow(
 # ============================================================
 # 6. Start Workflow
 # ============================================================
-
+import time
 async def main():
-
     workflow_id = f"tpcc-{uuid.uuid4()}"
 
     print(
-        "[DBOS] Starting workflow:",
+        "[DBOS] Starting Dory workflow:",
         workflow_id,
         flush=True,
     )
-
+    started_at = time.perf_counter()
     with SetWorkflowID(workflow_id):
-        handle = await DBOS.start_workflow_async(
-            supply_chain_workflow,
+        result = await supply_chain_workflow(
             REQUEST,
             WAREHOUSE_ID,
             DISTRICT_ID,
             CUSTOMER_ID,
         )
+    finished_at = time.perf_counter()
+    latency_seconds = (
+            finished_at - started_at
+        )
 
-    result = await handle.get_result()
+    print("\n=== LATENCY ===")
+    print(
+            json.dumps(
+                {
+                    "workflow_id": workflow_id,
+                    "latency_seconds": (
+                        latency_seconds
+                    ),
+                    "latency_ms": (
+                        latency_seconds * 1000
+                    ),
+                },
+                indent=2,
+            )
+        )
 
     print("\n=== WORKFLOW ID ===")
     print(workflow_id)
 
     print("\n=== WORKFLOW RESULT ===")
-    print(json.dumps(result, indent=2))
+    print(
+        json.dumps(
+            result,
+            indent=2,
+            default=str,
+        )
+    )
 
     print("\n=== AGENT OUTPUT ===")
     print(result["agent_output"])
+    
 
 
 # ============================================================

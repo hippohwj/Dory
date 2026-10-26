@@ -48,6 +48,7 @@ from tpcc_dbos_tools import (
     get_item_details,
     find_alternative_warehouses,
     place_new_order,
+    read_latest_order_step,
 )
 
 
@@ -89,7 +90,7 @@ and decide whether to create a follow-up order.
 
 Rules:
 
-1. Inspect the customer's latest pending order first.
+1. Inspect the customer's latest order first.
 
 2. Inspect its order lines and retrieve relevant
    item and inventory information.
@@ -142,6 +143,7 @@ Important TPC-C semantics:
         get_item_details,
         find_alternative_warehouses,
         place_new_order,
+        read_latest_order_step
     ],
 )
 
@@ -159,7 +161,7 @@ for Customer 2 (Warehouse 1, District 1), who is
 expected to continue purchasing products from
 their recent orders.
 
-Review the customer's latest pending order and
+Review the customer's latest order and
 investigate the inventory levels of its items
 across warehouses.
 

@@ -419,3 +419,92 @@ def place_new_order(
     state.new_order_result = result
 
     return result
+
+# ============================================================
+# Get Latest Order
+# ============================================================
+
+@DBOS.step()
+def read_latest_order_step(
+    warehouse_id: int,
+    district_id: int,
+    customer_id: int,
+) -> dict:
+    """
+    Find the customer's latest order regardless of whether
+    it is pending or completed.
+    """
+
+    def query(conn):
+        rows = query_all(
+            conn,
+            """
+            SELECT
+                o.o_w_id AS warehouse_id,
+                o.o_d_id AS district_id,
+                o.o_id AS order_id,
+                o.o_c_id AS customer_id,
+                o.o_entry_d AS entry_date,
+                o.o_carrier_id AS carrier_id,
+                CASE
+                    WHEN no.no_o_id IS NOT NULL
+                    THEN 1
+                    ELSE 0
+                END AS is_pending
+            FROM orders o
+            LEFT JOIN new_order no
+              ON no.no_w_id = o.o_w_id
+             AND no.no_d_id = o.o_d_id
+             AND no.no_o_id = o.o_id
+            WHERE o.o_w_id = ?
+              AND o.o_d_id = ?
+              AND o.o_c_id = ?
+            ORDER BY o.o_id DESC
+            LIMIT 1
+            """,
+            (
+                warehouse_id,
+                district_id,
+                customer_id,
+            ),
+        )
+
+        if not rows:
+            return {
+                "order": None,
+            }
+
+        order = rows[0]
+
+        if order["entry_date"] is not None:
+            order["entry_date"] = str(
+                order["entry_date"]
+            )
+
+        order["is_pending"] = bool(
+            order["is_pending"]
+        )
+
+        return {
+            "order": order,
+        }
+
+    return execute_read(query)
+
+
+@function_tool
+def get_latest_order(
+    ctx: RunContextWrapper[TPCCContext],
+) -> dict:
+    """
+    Find the customer's latest order, whether pending
+    or completed.
+    """
+
+    state = ctx.context
+
+    return read_latest_order_step(
+        warehouse_id=state.warehouse_id,
+        district_id=state.district_id,
+        customer_id=state.customer_id,
+    )

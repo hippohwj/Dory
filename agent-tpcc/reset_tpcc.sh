@@ -8,4 +8,4 @@ go-tpc tpcc prepare \
   -U junhaohu \
   -D tpcc \
   --conn-params sslmode=disable \
-  --warehouses 5
+  --warehouses 20
