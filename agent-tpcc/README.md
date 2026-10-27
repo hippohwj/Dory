@@ -182,9 +182,9 @@ Every NewOrder on (W1, D1), go-tpc's included, increments the district's `d_next
 - The model never sees values that move with every concurrent NewOrder: `place_new_order` returns the order without its ID and without the stock left after it, and `find_alternative_warehouses` returns a stock level (high, medium, low), not the quantity, which changes on far fewer of the NewOrders that order the item there. A model call whose input changed must run again before Dory can commit, and under go-tpc another NewOrder commits while it runs; with an unchanged input repair reuses the call's output.
 - `max_validations` is not set: while others commit on the database Dory validates again, until `WORKFLOW_DEADLINE` (the whole workflow). `AGENT_TIMEOUT` bounds one run of the agent loop.
 
-## Reproduce the contention without go-tpc
+## Test the Dory agent under concurrent NewOrder traffic, without go-tpc
 
-`repro/` runs the Dory agent unchanged against a small TPC-C database (3 warehouses, the subset of go-tpc's columns the agent uses), a scripted model (`dory.FakeLLMServer`, five turns) and a writer thread that commits NewOrder on (W1, D1) at a given rate, go-tpc's share for that district. It reloads the database before each run and prints, per run, Dory's outcome, attempts, validates, repairs, the steps that deviated, the model calls and the writer's commits. The business database it uses is dropped and reloaded:
+`repro/` runs the Dory agent unchanged against a small TPC-C database (3 warehouses, the subset of go-tpc's columns the agent uses), a scripted model (`dory.FakeLLMServer`, five turns) and writer threads that commit NewOrders while the agent runs: on (W1, D1), the agent's district, at `--rate` per second, go-tpc's share for that district; and with `--stock-rate`, on (W2, D1) and (W3, D1), each ordering one of the two items whose stock the scripted model checks there. `--rate` and `--stock-rate` take one or more values, and every pair of them is a cell that runs `--runs` times. Each run reloads the business database (it is dropped and reloaded), so point `TPCC_DATABASE_URL` at a database of its own. The full test:
 
 set -a
 source .env
@@ -193,9 +193,17 @@ set +a
 cd repro
 
 PYTHONPATH=../../dory-dbos:../../dory-core \
-  ../.venv/bin/python run_repro.py --rate 0.5 --runs 3
+  ../.venv/bin/python run_repro.py --rate 0 0.5 2 --stock-rate 0 0.2 0.5 --runs 5
 
-`--rate 0` turns the writer off; `--stock-rate R` adds NewOrders on (W2, D1) and (W3, D1), R per second in all, each ordering one of the two items whose stock the scripted model checks there; `--latency LOW HIGH` sets the model's latency (3-5 s by default); Dory's DEBUG events and the agent's output go to `repro/repro.log`.
+After each run, with the writers stopped, `checks.py` checks the database: the TPC-C consistency conditions NewOrder can break (clause 3.3.2, conditions 2 to 4: an order ID taken twice or skipped, an order without all its lines), the stock counters against the order lines written since the load, the customer's new orders against the one the workflow reported, and Dory's row in `dory_meta.workflow_status`. A run passes when the workflow committed and the checks found no problem; the exit status is 1 when a run did not pass.
+
+The results go to `repro/results/<UTC time>/` (or `--out`):
+
+- `summary.md`: per cell, the runs that passed and the median (min-max) of model calls, repairs, validates, conflicts in V, seconds and the writers' commits; then the runs that did not pass, with their problems.
+- `runs.jsonl`: a line per run, with Dory's outcome, attempts, validates, repairs, the steps that deviated and the conflicts (from its DEBUG events), the model calls, the writers' commits and failures, the time, the order ID, Dory's workflow status and the problems.
+- `config.json`: the settings and the commit; `events.log`: Dory's DEBUG events and the agent's output.
+
+`--latency LOW HIGH` sets the model's latency (3-5 s by default); `--seed` the writers' seeds, the same for run n of every cell.
 
 ## Reset the TPC-C database
 
