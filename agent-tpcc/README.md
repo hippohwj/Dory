@@ -162,8 +162,40 @@ Dory tpcc-... committed SUCCESS in attempt 1
 
 If the database changes between PREPARE and VALIDATE, Dory may run a REPAIR phase:
 
-Dory tpcc-... a1 VALIDATE miss ...
-Dory tpcc-... a1 REPAIR run the function ...
+Dory tpcc-... a1 VALIDATE others committed since it read 12:new_order_step
+Dory tpcc-... a1 VALIDATE deviation at step 12: roll back V
+Dory tpcc-... a1 REPAIR run the function, deviations at steps 12
+Dory tpcc-... a1 REPAIR run outside V 12:new_order_step: ...
+Dory tpcc-... a1 REPAIR reuse 13:_tool_message: input unchanged
+Dory tpcc-... a1 REPAIR reuse 14:_model_turn: input unchanged
+Dory tpcc-... committed SUCCESS in attempt 1
+
+(Step numbers depend on the tools the model calls.)
+
+The workflow result carries the order ID (`order_id`) and the whole NewOrder result (`new_order`).
+
+## Concurrent NewOrder traffic and Dory
+
+Every NewOrder on (W1, D1), go-tpc's included, increments the district's `d_next_o_id`, the counter the agent's NewOrder allocates its order ID from. Dory validates by re-executing the workflow's db steps in one SERIALIZABLE transaction, so a NewOrder that commits after the agent's is a deviation, and repair runs again what depends on it. The Dory agent is written so that this costs a database round trip and no model call:
+
+- The NewOrder is one db step (`new_order_step` in `mini_dory_tools.py`), as TPC-C defines it. Each Dory db step runs in a transaction of its own that is rolled back until the workflow commits, so an order ID allocated by one step would not be reserved for the next.
+- The model never sees values that move with concurrent traffic: `place_new_order` returns the order without its ID and without the stock left after it. A model call whose input changed must run again before Dory can commit, and under go-tpc another NewOrder on the district commits while it runs; with an unchanged input repair reuses the call's output.
+- `max_validations` is not set: while others commit on the database Dory validates again, until `WORKFLOW_DEADLINE` (the whole workflow). `AGENT_TIMEOUT` bounds one run of the agent loop.
+
+## Reproduce the contention without go-tpc
+
+`repro/` runs the Dory agent unchanged against a small TPC-C database (3 warehouses, the subset of go-tpc's columns the agent uses), a scripted model (`dory.FakeLLMServer`, five turns) and a writer thread that commits NewOrder on (W1, D1) at a given rate, go-tpc's share for that district. It reloads the database before each run and prints, per run, Dory's outcome, attempts, validates, repairs, the steps that deviated, the model calls and the writer's commits. The business database it uses is dropped and reloaded:
+
+set -a
+source .env
+set +a
+
+cd repro
+
+PYTHONPATH=../../dory-dbos:../../dory-core \
+  ../.venv/bin/python run_repro.py --rate 0.5 --runs 3
+
+`--rate 0` turns the writer off; `--latency LOW HIGH` sets the model's latency (3-5 s by default); Dory's DEBUG events and the agent's output go to `repro/repro.log`.
 
 ## Reset the TPC-C database
 
