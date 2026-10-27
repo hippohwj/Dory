@@ -23,7 +23,10 @@ from tpcc_context import TPCCContext
 # 1. Configuration
 # ============================================================
 
+# One run of the agent loop: prepare, or a repair that calls the model.
 AGENT_TIMEOUT = 180.0
+# The whole Dory workflow: every attempt, validate and repair.
+WORKFLOW_DEADLINE = 900.0
 MAX_TURNS = 20
 
 WAREHOUSE_ID = 1
@@ -49,10 +52,11 @@ DBOS(
         "dory": {
             "database_url": TPCC_DATABASE_URL,
             "tenant_id": "tpcc",
+            # No max_validations: while others commit on the
+            # database, Dory validates again until the deadline.
             "max_attempts": 3,
-            "max_validations": 5,
             "max_step_executions": 256,
-            "deadline_seconds": AGENT_TIMEOUT,
+            "deadline_seconds": WORKFLOW_DEADLINE,
             "compute_retry": {
                 "max_attempts": 3,
                 "interval_seconds": 1.0,
@@ -136,8 +140,11 @@ Rules:
 9. Never invent item IDs, prices, quantities,
    warehouse IDs, or order status.
 
-10. Explain the sourcing decision and report
-    the resulting order ID if one was created.
+10. Explain the sourcing decision. After
+    place_new_order succeeds, write the final
+    report without calling more tools. The order
+    ID is assigned when the workflow commits and
+    is reported by the system, not by you.
 
 Important TPC-C semantics:
 
@@ -151,11 +158,9 @@ Important TPC-C semantics:
   not necessarily a reason the NewOrder operation
   must fail.
 
-- Database tools execute in independent short
-  transactions, not one long transaction.
-
-- A successful place_new_order call commits
-  its database changes immediately.
+- The whole task commits as one transaction
+  when you finish; a successful place_new_order
+  becomes durable then.
 """,
 
     tools=[
@@ -214,10 +219,9 @@ async def supply_chain_workflow(
         flush=True,
     )
 
-    # The DBOS version does not keep a transaction open
-    # across LLM calls.
-    #
-    # Tools create their own short-lived connections.
+    # Under Dory the workflow is one transaction: its db
+    # steps are rolled back until it commits, and no
+    # transaction stays open across model calls.
     #
     # TPCCContext is reused only for the warehouse,
     # district, customer and agent state.
@@ -252,6 +256,12 @@ async def supply_chain_workflow(
             else "NO_ORDER"
         ),
         "order_created": ctx.order_created,
+        "order_id": (
+            ctx.new_order_result["order_id"]
+            if ctx.order_created
+            else None
+        ),
+        "new_order": ctx.new_order_result,
         "agent_output": str(result.final_output),
         "warehouse_id": warehouse_id,
         "district_id": district_id,
