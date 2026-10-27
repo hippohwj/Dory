@@ -1,0 +1,17 @@
+# TPC-C agent on Dory: contention experiment
+
+Started 2026-10-27 16:00:24 UTC, commit 962e895 with uncommitted changes. PostgreSQL, SERIALIZABLE; scripted model, 10 s per call; 0 background workflows plus the agent; reasoning 10 s per stage; seed 0; arrival jitter 0-0.05 s; at most 8 attempts; deadline 1800 s. Settings and metrics follow branch hack-result, tau-bench/aod-results/postgres-onepair-10s-20261002T135345Z.
+
+| Task type | Submitted | Committed | Giveups | E2E mean / min / max (s) | Whole-experiment goodput (tasks/s) | Type-batch goodput (tasks/s) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Agent | 1 | 1 | 0 | 52.012 / 52.012 / 52.012 | 0.019211 (window 52.054 s) | 0.019211 (window 52.054 s) |
+
+| Task type | Validations total / per task | Conflict aborts | All V aborts | Repairs | Aborted V time per task (s) | New model calls per task |
+| --- | --- | --- | --- | --- | --- | --- |
+| Agent | 1 / 1.000 | 0/1 (0.00%) | 0/1 (0.00%) | 0 | 0.000000 | 5.000 |
+
+| Workflow | Outcome | E2E (s) | Validations | Conflicts | Deviations | Repairs | Model calls |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| agent-a71dd3c4 | committed | 52.012 | 1 | 0 | 0 | 0 | 5 |
+
+Checks: all passed (TPC-C conditions 2-4, stock counters, the agent's order, the orders on each district against the committed workflows).

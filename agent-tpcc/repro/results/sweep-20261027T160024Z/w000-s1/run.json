@@ -1,0 +1,121 @@
+{
+  "config": {
+    "started": "2026-10-27 16:01:23 UTC",
+    "commit": "962e895 with uncommitted changes",
+    "run_id": "84052086",
+    "workers": 0,
+    "scripted_delay": 10.0,
+    "reasoning_delay": 10.0,
+    "seed": 1,
+    "arrival_jitter": 0.05,
+    "max_attempts": 8,
+    "deadline": 1800.0,
+    "pool_size": 20
+  },
+  "jobs": [],
+  "records": [
+    {
+      "workflow_id": "agent-84052086",
+      "task_type": "Agent",
+      "arrival_seconds": 0.0388678321350282,
+      "elapsed_seconds": 52.076661018887535,
+      "finished_at_seconds": 52.115607756888494,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "agent_output": "Placed the follow-up order for Customer 2 (W1, D1): item 240 x3 from W3; item 264 x5 from W2; item 548 x4 from W1; item 921 x5 from W1; item 9 x5 from W1. The first two items come from the alternative warehouse with the healthiest stock; the rest from Warehouse 1.",
+        "customer_id": 2,
+        "district_id": 1,
+        "new_order": {
+          "all_local": false,
+          "customer_credit": "GC",
+          "customer_id": 2,
+          "customer_last_name": "last2",
+          "district_id": 1,
+          "order_id": 31,
+          "order_line_count": 5,
+          "order_lines": [
+            {
+              "amount": "102.63",
+              "brand_generic": "G",
+              "item_id": 240,
+              "item_name": "wzsdpynkawlnqp",
+              "item_price": "34.21",
+              "line_number": 1,
+              "quantity": 3,
+              "stock_quantity_after": 66,
+              "supply_warehouse_id": 3
+            },
+            {
+              "amount": "60.20",
+              "brand_generic": "G",
+              "item_id": 264,
+              "item_name": "csybxdwvlgyyov",
+              "item_price": "12.04",
+              "line_number": 2,
+              "quantity": 5,
+              "stock_quantity_after": 47,
+              "supply_warehouse_id": 2
+            },
+            {
+              "amount": "123.72",
+              "brand_generic": "G",
+              "item_id": 548,
+              "item_name": "vyoiiffzrcpunj",
+              "item_price": "30.93",
+              "line_number": 3,
+              "quantity": 4,
+              "stock_quantity_after": 89,
+              "supply_warehouse_id": 1
+            },
+            {
+              "amount": "284.90",
+              "brand_generic": "G",
+              "item_id": 921,
+              "item_name": "lhacmjmsfxluhw",
+              "item_price": "56.98",
+              "line_number": 4,
+              "quantity": 5,
+              "stock_quantity_after": 64,
+              "supply_warehouse_id": 1
+            },
+            {
+              "amount": "494.70",
+              "brand_generic": "G",
+              "item_id": 9,
+              "item_name": "tlovbqmolxydqh",
+              "item_price": "98.94",
+              "line_number": 5,
+              "quantity": 5,
+              "stock_quantity_after": 22,
+              "supply_warehouse_id": 1
+            }
+          ],
+          "subtotal": "1066.15",
+          "total": "865.0930235010",
+          "warehouse_id": 1
+        },
+        "order_created": true,
+        "order_id": 31,
+        "status": "COMMITTED",
+        "warehouse_id": 1
+      },
+      "validations": 1,
+      "conflicts": 0,
+      "deviations": 0,
+      "repairs": 0,
+      "transactions": [
+        {
+          "seconds": 0.41799354553222656,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 0,
+      "model_calls": 5
+    }
+  ],
+  "checks": {
+    "problems": [],
+    "passed": true
+  }
+}

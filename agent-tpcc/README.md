@@ -214,7 +214,14 @@ cd repro
 PYTHONPATH=../../dory-dbos:../../dory-core \
   ../.venv/bin/python contention.py --seed 0
 
-Per task type it reports submitted, committed and given-up workflows, end-to-end time, goodput (committed workflows per second of the whole experiment and of the type's own window), validations and how they ended, the time spent in validations that rolled back and the model calls made; then it checks the database (TPC-C conditions 2-4, the stock counters, the agent's order, and the orders on each district against the workflows that committed). The results go to `repro/results/contention-<UTC time>/`: `summary.md`, `task_type_metrics.csv` (the report's columns), `run.json` and `events.log`. Each run uses a DBOS system database of its own, dropped afterwards.
+Per task type it reports submitted, committed and given-up workflows, end-to-end time, goodput (committed workflows per second of the whole experiment and of the type's own window), validations and how they ended, the time spent in validations that rolled back and the model calls made; then it checks the database (TPC-C conditions 2-4, the stock counters, the agent's order, and the orders on each district against the workflows that committed). The results go to `repro/results/contention-<UTC time>/`: `summary.md`, `task_type_metrics.csv` (the report's columns), `run.json` and `events.log`. Each run uses a DBOS system database of its own, dropped afterwards. Dory's business connection pool gets a connection for every workflow (`--pool-size`, by default the background workflows plus 2, at least 20): a validation or a db step outside V that waits for a row lock holds its connection, and with Dory's default pool of 20 more than 20 workflows committing on one district at once wait for connections and fail after 30 s.
+
+`repro/sweep.py` runs the experiment at rising concurrency, one process per number of background workflows and seed, and summarizes conflicts, latency and throughput per task type:
+
+PYTHONPATH=../../dory-dbos:../../dory-core \
+  ../.venv/bin/python sweep.py --workers 0 4 8 16 32 64 --seeds 0 1 2
+
+Its results go to `repro/results/sweep-<UTC time>/`: one directory per run, `sweep.csv` (a row per run and task type) and `summary.md` (the mean over the seeds).
 
 ## Reset the TPC-C database
 

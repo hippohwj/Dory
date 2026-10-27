@@ -258,6 +258,8 @@ def type_metrics(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows = []
     for kind in TYPES:
         rs = [r for r in records if r["task_type"] == kind]
+        if not rs:  # no background workflows
+            continue
         e2e = [r["elapsed_seconds"] for r in rs]
         committed = sum(r["outcome"] == "committed" for r in rs)
         type_window = max(r["finished_at_seconds"] for r in rs)
@@ -337,8 +339,12 @@ def main() -> None:
     parser.add_argument("--arrival-jitter", type=float, default=0.05)
     parser.add_argument("--max-attempts", type=int, default=8)
     parser.add_argument("--deadline", type=float, default=1800.0)
+    parser.add_argument("--pool-size", type=int,
+                        help="Dory's business connection pool (default: one per workflow, at least 20)")
     parser.add_argument("--out", help="results directory (default: results/contention-<UTC time>)")
     args = parser.parse_args()
+    if args.pool_size is None:
+        args.pool_size = max(20, args.workers + 2)
 
     started = datetime.now(timezone.utc)
     out = Path(args.out) if args.out else HERE / "results" / f"contention-{started:%Y%m%dT%H%M%SZ}"
@@ -370,9 +376,12 @@ def main() -> None:
             from dbos import _dbos
 
             background = define_background(reasoning_calls)
-            # The reference's limits replace the agent's own (3 attempts, 900 s).
+            # The reference's limits replace the agent's own (3 attempts, 900 s),
+            # and the business pool has a connection for every workflow: a
+            # validation waiting for a row lock holds its connection.
             _dbos._dbos_global_instance._dory_settings.update(
-                max_attempts=args.max_attempts, deadline_seconds=args.deadline)
+                max_attempts=args.max_attempts, deadline_seconds=args.deadline,
+                engine_kwargs={"pool_size": args.pool_size})
             DBOS.launch()
         for handler in list(dory_logger.handlers):
             dory_logger.removeHandler(handler)

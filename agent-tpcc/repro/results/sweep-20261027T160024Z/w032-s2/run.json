@@ -1,0 +1,3186 @@
+{
+  "config": {
+    "started": "2026-10-27 16:14:42 UTC",
+    "commit": "962e895 with uncommitted changes",
+    "run_id": "1a8302d7",
+    "workers": 32,
+    "scripted_delay": 10.0,
+    "reasoning_delay": 10.0,
+    "seed": 2,
+    "arrival_jitter": 0.05,
+    "max_attempts": 8,
+    "deadline": 1800.0,
+    "pool_size": 34
+  },
+  "jobs": [
+    {
+      "workflow_id": "neworder-0-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 1,
+      "items": [
+        {
+          "item_id": 464,
+          "supply_warehouse_id": 1,
+          "quantity": 5
+        },
+        {
+          "item_id": 52,
+          "supply_warehouse_id": 1,
+          "quantity": 3
+        },
+        {
+          "item_id": 979,
+          "supply_warehouse_id": 1,
+          "quantity": 10
+        },
+        {
+          "item_id": 794,
+          "supply_warehouse_id": 1,
+          "quantity": 3
+        },
+        {
+          "item_id": 490,
+          "supply_warehouse_id": 1,
+          "quantity": 7
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-1-1a8302d7",
+      "warehouse_id": 2,
+      "customer_id": 1,
+      "items": [
+        {
+          "item_id": 240,
+          "supply_warehouse_id": 2,
+          "quantity": 1
+        },
+        {
+          "item_id": 606,
+          "supply_warehouse_id": 2,
+          "quantity": 2
+        },
+        {
+          "item_id": 24,
+          "supply_warehouse_id": 2,
+          "quantity": 10
+        },
+        {
+          "item_id": 376,
+          "supply_warehouse_id": 2,
+          "quantity": 10
+        },
+        {
+          "item_id": 830,
+          "supply_warehouse_id": 2,
+          "quantity": 1
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-2-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 3,
+      "items": [
+        {
+          "item_id": 752,
+          "supply_warehouse_id": 1,
+          "quantity": 10
+        },
+        {
+          "item_id": 1,
+          "supply_warehouse_id": 1,
+          "quantity": 2
+        },
+        {
+          "item_id": 517,
+          "supply_warehouse_id": 1,
+          "quantity": 5
+        },
+        {
+          "item_id": 336,
+          "supply_warehouse_id": 1,
+          "quantity": 5
+        },
+        {
+          "item_id": 804,
+          "supply_warehouse_id": 1,
+          "quantity": 10
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-3-1a8302d7",
+      "warehouse_id": 3,
+      "customer_id": 2,
+      "items": [
+        {
+          "item_id": 240,
+          "supply_warehouse_id": 3,
+          "quantity": 4
+        },
+        {
+          "item_id": 118,
+          "supply_warehouse_id": 3,
+          "quantity": 5
+        },
+        {
+          "item_id": 738,
+          "supply_warehouse_id": 3,
+          "quantity": 5
+        },
+        {
+          "item_id": 998,
+          "supply_warehouse_id": 3,
+          "quantity": 7
+        },
+        {
+          "item_id": 577,
+          "supply_warehouse_id": 3,
+          "quantity": 2
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-4-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 4,
+      "items": [
+        {
+          "item_id": 542,
+          "supply_warehouse_id": 1,
+          "quantity": 6
+        },
+        {
+          "item_id": 6,
+          "supply_warehouse_id": 1,
+          "quantity": 2
+        },
+        {
+          "item_id": 816,
+          "supply_warehouse_id": 1,
+          "quantity": 10
+        },
+        {
+          "item_id": 622,
+          "supply_warehouse_id": 1,
+          "quantity": 9
+        },
+        {
+          "item_id": 214,
+          "supply_warehouse_id": 1,
+          "quantity": 10
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-5-1a8302d7",
+      "warehouse_id": 2,
+      "customer_id": 3,
+      "items": [
+        {
+          "item_id": 264,
+          "supply_warehouse_id": 2,
+          "quantity": 4
+        },
+        {
+          "item_id": 466,
+          "supply_warehouse_id": 2,
+          "quantity": 8
+        },
+        {
+          "item_id": 15,
+          "supply_warehouse_id": 2,
+          "quantity": 7
+        },
+        {
+          "item_id": 80,
+          "supply_warehouse_id": 2,
+          "quantity": 2
+        },
+        {
+          "item_id": 503,
+          "supply_warehouse_id": 2,
+          "quantity": 4
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-6-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 5,
+      "items": [
+        {
+          "item_id": 574,
+          "supply_warehouse_id": 1,
+          "quantity": 1
+        },
+        {
+          "item_id": 407,
+          "supply_warehouse_id": 1,
+          "quantity": 6
+        },
+        {
+          "item_id": 74,
+          "supply_warehouse_id": 1,
+          "quantity": 9
+        },
+        {
+          "item_id": 670,
+          "supply_warehouse_id": 1,
+          "quantity": 2
+        },
+        {
+          "item_id": 941,
+          "supply_warehouse_id": 1,
+          "quantity": 4
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-7-1a8302d7",
+      "warehouse_id": 3,
+      "customer_id": 4,
+      "items": [
+        {
+          "item_id": 264,
+          "supply_warehouse_id": 3,
+          "quantity": 2
+        },
+        {
+          "item_id": 210,
+          "supply_warehouse_id": 3,
+          "quantity": 7
+        },
+        {
+          "item_id": 803,
+          "supply_warehouse_id": 3,
+          "quantity": 10
+        },
+        {
+          "item_id": 683,
+          "supply_warehouse_id": 3,
+          "quantity": 6
+        },
+        {
+          "item_id": 777,
+          "supply_warehouse_id": 3,
+          "quantity": 3
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-8-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 6,
+      "items": [
+        {
+          "item_id": 919,
+          "supply_warehouse_id": 1,
+          "quantity": 2
+        },
+        {
+          "item_id": 149,
+          "supply_warehouse_id": 1,
+          "quantity": 1
+        },
+        {
+          "item_id": 562,
+          "supply_warehouse_id": 1,
+          "quantity": 7
+        },
+        {
+          "item_id": 903,
+          "supply_warehouse_id": 1,
+          "quantity": 7
+        },
+        {
+          "item_id": 399,
+          "supply_warehouse_id": 1,
+          "quantity": 6
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-9-1a8302d7",
+      "warehouse_id": 2,
+      "customer_id": 5,
+      "items": [
+        {
+          "item_id": 240,
+          "supply_warehouse_id": 2,
+          "quantity": 10
+        },
+        {
+          "item_id": 283,
+          "supply_warehouse_id": 2,
+          "quantity": 3
+        },
+        {
+          "item_id": 650,
+          "supply_warehouse_id": 2,
+          "quantity": 7
+        },
+        {
+          "item_id": 923,
+          "supply_warehouse_id": 2,
+          "quantity": 1
+        },
+        {
+          "item_id": 779,
+          "supply_warehouse_id": 2,
+          "quantity": 6
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-10-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 7,
+      "items": [
+        {
+          "item_id": 145,
+          "supply_warehouse_id": 1,
+          "quantity": 9
+        },
+        {
+          "item_id": 922,
+          "supply_warehouse_id": 1,
+          "quantity": 8
+        },
+        {
+          "item_id": 503,
+          "supply_warehouse_id": 1,
+          "quantity": 8
+        },
+        {
+          "item_id": 469,
+          "supply_warehouse_id": 1,
+          "quantity": 5
+        },
+        {
+          "item_id": 237,
+          "supply_warehouse_id": 1,
+          "quantity": 4
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-11-1a8302d7",
+      "warehouse_id": 3,
+      "customer_id": 6,
+      "items": [
+        {
+          "item_id": 240,
+          "supply_warehouse_id": 3,
+          "quantity": 4
+        },
+        {
+          "item_id": 535,
+          "supply_warehouse_id": 3,
+          "quantity": 5
+        },
+        {
+          "item_id": 561,
+          "supply_warehouse_id": 3,
+          "quantity": 3
+        },
+        {
+          "item_id": 939,
+          "supply_warehouse_id": 3,
+          "quantity": 5
+        },
+        {
+          "item_id": 646,
+          "supply_warehouse_id": 3,
+          "quantity": 1
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-12-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 8,
+      "items": [
+        {
+          "item_id": 100,
+          "supply_warehouse_id": 1,
+          "quantity": 10
+        },
+        {
+          "item_id": 489,
+          "supply_warehouse_id": 1,
+          "quantity": 1
+        },
+        {
+          "item_id": 378,
+          "supply_warehouse_id": 1,
+          "quantity": 9
+        },
+        {
+          "item_id": 202,
+          "supply_warehouse_id": 1,
+          "quantity": 10
+        },
+        {
+          "item_id": 341,
+          "supply_warehouse_id": 1,
+          "quantity": 5
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-13-1a8302d7",
+      "warehouse_id": 2,
+      "customer_id": 7,
+      "items": [
+        {
+          "item_id": 264,
+          "supply_warehouse_id": 2,
+          "quantity": 7
+        },
+        {
+          "item_id": 440,
+          "supply_warehouse_id": 2,
+          "quantity": 6
+        },
+        {
+          "item_id": 856,
+          "supply_warehouse_id": 2,
+          "quantity": 7
+        },
+        {
+          "item_id": 55,
+          "supply_warehouse_id": 2,
+          "quantity": 10
+        },
+        {
+          "item_id": 885,
+          "supply_warehouse_id": 2,
+          "quantity": 9
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-14-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 9,
+      "items": [
+        {
+          "item_id": 327,
+          "supply_warehouse_id": 1,
+          "quantity": 6
+        },
+        {
+          "item_id": 603,
+          "supply_warehouse_id": 1,
+          "quantity": 4
+        },
+        {
+          "item_id": 413,
+          "supply_warehouse_id": 1,
+          "quantity": 7
+        },
+        {
+          "item_id": 196,
+          "supply_warehouse_id": 1,
+          "quantity": 7
+        },
+        {
+          "item_id": 947,
+          "supply_warehouse_id": 1,
+          "quantity": 8
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-15-1a8302d7",
+      "warehouse_id": 3,
+      "customer_id": 8,
+      "items": [
+        {
+          "item_id": 264,
+          "supply_warehouse_id": 3,
+          "quantity": 1
+        },
+        {
+          "item_id": 752,
+          "supply_warehouse_id": 3,
+          "quantity": 3
+        },
+        {
+          "item_id": 80,
+          "supply_warehouse_id": 3,
+          "quantity": 2
+        },
+        {
+          "item_id": 661,
+          "supply_warehouse_id": 3,
+          "quantity": 9
+        },
+        {
+          "item_id": 671,
+          "supply_warehouse_id": 3,
+          "quantity": 7
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-16-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 10,
+      "items": [
+        {
+          "item_id": 763,
+          "supply_warehouse_id": 1,
+          "quantity": 5
+        },
+        {
+          "item_id": 892,
+          "supply_warehouse_id": 1,
+          "quantity": 2
+        },
+        {
+          "item_id": 464,
+          "supply_warehouse_id": 1,
+          "quantity": 5
+        },
+        {
+          "item_id": 922,
+          "supply_warehouse_id": 1,
+          "quantity": 3
+        },
+        {
+          "item_id": 571,
+          "supply_warehouse_id": 1,
+          "quantity": 2
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-17-1a8302d7",
+      "warehouse_id": 2,
+      "customer_id": 9,
+      "items": [
+        {
+          "item_id": 240,
+          "supply_warehouse_id": 2,
+          "quantity": 6
+        },
+        {
+          "item_id": 206,
+          "supply_warehouse_id": 2,
+          "quantity": 9
+        },
+        {
+          "item_id": 460,
+          "supply_warehouse_id": 2,
+          "quantity": 4
+        },
+        {
+          "item_id": 356,
+          "supply_warehouse_id": 2,
+          "quantity": 2
+        },
+        {
+          "item_id": 817,
+          "supply_warehouse_id": 2,
+          "quantity": 9
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-18-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 11,
+      "items": [
+        {
+          "item_id": 551,
+          "supply_warehouse_id": 1,
+          "quantity": 9
+        },
+        {
+          "item_id": 133,
+          "supply_warehouse_id": 1,
+          "quantity": 5
+        },
+        {
+          "item_id": 30,
+          "supply_warehouse_id": 1,
+          "quantity": 2
+        },
+        {
+          "item_id": 418,
+          "supply_warehouse_id": 1,
+          "quantity": 7
+        },
+        {
+          "item_id": 648,
+          "supply_warehouse_id": 1,
+          "quantity": 9
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-19-1a8302d7",
+      "warehouse_id": 3,
+      "customer_id": 10,
+      "items": [
+        {
+          "item_id": 240,
+          "supply_warehouse_id": 3,
+          "quantity": 8
+        },
+        {
+          "item_id": 860,
+          "supply_warehouse_id": 3,
+          "quantity": 3
+        },
+        {
+          "item_id": 161,
+          "supply_warehouse_id": 3,
+          "quantity": 4
+        },
+        {
+          "item_id": 815,
+          "supply_warehouse_id": 3,
+          "quantity": 4
+        },
+        {
+          "item_id": 252,
+          "supply_warehouse_id": 3,
+          "quantity": 6
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-20-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 12,
+      "items": [
+        {
+          "item_id": 640,
+          "supply_warehouse_id": 1,
+          "quantity": 8
+        },
+        {
+          "item_id": 181,
+          "supply_warehouse_id": 1,
+          "quantity": 8
+        },
+        {
+          "item_id": 692,
+          "supply_warehouse_id": 1,
+          "quantity": 6
+        },
+        {
+          "item_id": 794,
+          "supply_warehouse_id": 1,
+          "quantity": 7
+        },
+        {
+          "item_id": 477,
+          "supply_warehouse_id": 1,
+          "quantity": 9
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-21-1a8302d7",
+      "warehouse_id": 2,
+      "customer_id": 11,
+      "items": [
+        {
+          "item_id": 264,
+          "supply_warehouse_id": 2,
+          "quantity": 9
+        },
+        {
+          "item_id": 864,
+          "supply_warehouse_id": 2,
+          "quantity": 5
+        },
+        {
+          "item_id": 418,
+          "supply_warehouse_id": 2,
+          "quantity": 4
+        },
+        {
+          "item_id": 886,
+          "supply_warehouse_id": 2,
+          "quantity": 1
+        },
+        {
+          "item_id": 650,
+          "supply_warehouse_id": 2,
+          "quantity": 8
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-22-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 13,
+      "items": [
+        {
+          "item_id": 550,
+          "supply_warehouse_id": 1,
+          "quantity": 10
+        },
+        {
+          "item_id": 300,
+          "supply_warehouse_id": 1,
+          "quantity": 1
+        },
+        {
+          "item_id": 458,
+          "supply_warehouse_id": 1,
+          "quantity": 9
+        },
+        {
+          "item_id": 564,
+          "supply_warehouse_id": 1,
+          "quantity": 7
+        },
+        {
+          "item_id": 322,
+          "supply_warehouse_id": 1,
+          "quantity": 6
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-23-1a8302d7",
+      "warehouse_id": 3,
+      "customer_id": 12,
+      "items": [
+        {
+          "item_id": 264,
+          "supply_warehouse_id": 3,
+          "quantity": 7
+        },
+        {
+          "item_id": 397,
+          "supply_warehouse_id": 3,
+          "quantity": 6
+        },
+        {
+          "item_id": 725,
+          "supply_warehouse_id": 3,
+          "quantity": 10
+        },
+        {
+          "item_id": 462,
+          "supply_warehouse_id": 3,
+          "quantity": 10
+        },
+        {
+          "item_id": 872,
+          "supply_warehouse_id": 3,
+          "quantity": 6
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-24-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 14,
+      "items": [
+        {
+          "item_id": 486,
+          "supply_warehouse_id": 1,
+          "quantity": 4
+        },
+        {
+          "item_id": 189,
+          "supply_warehouse_id": 1,
+          "quantity": 7
+        },
+        {
+          "item_id": 753,
+          "supply_warehouse_id": 1,
+          "quantity": 5
+        },
+        {
+          "item_id": 598,
+          "supply_warehouse_id": 1,
+          "quantity": 9
+        },
+        {
+          "item_id": 316,
+          "supply_warehouse_id": 1,
+          "quantity": 4
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-25-1a8302d7",
+      "warehouse_id": 2,
+      "customer_id": 13,
+      "items": [
+        {
+          "item_id": 240,
+          "supply_warehouse_id": 2,
+          "quantity": 8
+        },
+        {
+          "item_id": 577,
+          "supply_warehouse_id": 2,
+          "quantity": 3
+        },
+        {
+          "item_id": 86,
+          "supply_warehouse_id": 2,
+          "quantity": 9
+        },
+        {
+          "item_id": 667,
+          "supply_warehouse_id": 2,
+          "quantity": 1
+        },
+        {
+          "item_id": 865,
+          "supply_warehouse_id": 2,
+          "quantity": 6
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-26-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 15,
+      "items": [
+        {
+          "item_id": 124,
+          "supply_warehouse_id": 1,
+          "quantity": 2
+        },
+        {
+          "item_id": 332,
+          "supply_warehouse_id": 1,
+          "quantity": 4
+        },
+        {
+          "item_id": 519,
+          "supply_warehouse_id": 1,
+          "quantity": 10
+        },
+        {
+          "item_id": 984,
+          "supply_warehouse_id": 1,
+          "quantity": 10
+        },
+        {
+          "item_id": 529,
+          "supply_warehouse_id": 1,
+          "quantity": 9
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-27-1a8302d7",
+      "warehouse_id": 3,
+      "customer_id": 14,
+      "items": [
+        {
+          "item_id": 240,
+          "supply_warehouse_id": 3,
+          "quantity": 1
+        },
+        {
+          "item_id": 113,
+          "supply_warehouse_id": 3,
+          "quantity": 6
+        },
+        {
+          "item_id": 958,
+          "supply_warehouse_id": 3,
+          "quantity": 7
+        },
+        {
+          "item_id": 480,
+          "supply_warehouse_id": 3,
+          "quantity": 3
+        },
+        {
+          "item_id": 83,
+          "supply_warehouse_id": 3,
+          "quantity": 7
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-28-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 16,
+      "items": [
+        {
+          "item_id": 368,
+          "supply_warehouse_id": 1,
+          "quantity": 6
+        },
+        {
+          "item_id": 856,
+          "supply_warehouse_id": 1,
+          "quantity": 6
+        },
+        {
+          "item_id": 186,
+          "supply_warehouse_id": 1,
+          "quantity": 5
+        },
+        {
+          "item_id": 730,
+          "supply_warehouse_id": 1,
+          "quantity": 3
+        },
+        {
+          "item_id": 30,
+          "supply_warehouse_id": 1,
+          "quantity": 1
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-29-1a8302d7",
+      "warehouse_id": 2,
+      "customer_id": 15,
+      "items": [
+        {
+          "item_id": 264,
+          "supply_warehouse_id": 2,
+          "quantity": 3
+        },
+        {
+          "item_id": 745,
+          "supply_warehouse_id": 2,
+          "quantity": 3
+        },
+        {
+          "item_id": 510,
+          "supply_warehouse_id": 2,
+          "quantity": 7
+        },
+        {
+          "item_id": 500,
+          "supply_warehouse_id": 2,
+          "quantity": 9
+        },
+        {
+          "item_id": 954,
+          "supply_warehouse_id": 2,
+          "quantity": 9
+        }
+      ]
+    },
+    {
+      "workflow_id": "neworder-30-1a8302d7",
+      "warehouse_id": 1,
+      "customer_id": 17,
+      "items": [
+        {
+          "item_id": 297,
+          "supply_warehouse_id": 1,
+          "quantity": 1
+        },
+        {
+          "item_id": 399,
+          "supply_warehouse_id": 1,
+          "quantity": 8
+        },
+        {
+          "item_id": 385,
+          "supply_warehouse_id": 1,
+          "quantity": 8
+        },
+        {
+          "item_id": 939,
+          "supply_warehouse_id": 1,
+          "quantity": 7
+        },
+        {
+          "item_id": 517,
+          "supply_warehouse_id": 1,
+          "quantity": 7
+        }
+      ]
+    },
+    {
+      "workflow_id": "stock-31-1a8302d7",
+      "warehouse_id": 3,
+      "customer_id": 16,
+      "items": [
+        {
+          "item_id": 264,
+          "supply_warehouse_id": 3,
+          "quantity": 5
+        },
+        {
+          "item_id": 686,
+          "supply_warehouse_id": 3,
+          "quantity": 8
+        },
+        {
+          "item_id": 186,
+          "supply_warehouse_id": 3,
+          "quantity": 8
+        },
+        {
+          "item_id": 344,
+          "supply_warehouse_id": 3,
+          "quantity": 10
+        },
+        {
+          "item_id": 381,
+          "supply_warehouse_id": 3,
+          "quantity": 4
+        }
+      ]
+    }
+  ],
+  "records": [
+    {
+      "workflow_id": "neworder-0-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.022422850895526425,
+      "elapsed_seconds": 52.69914216687903,
+      "finished_at_seconds": 52.721669357968494,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 41,
+        "warehouse_id": 1
+      },
+      "validations": 18,
+      "conflicts": 10,
+      "deviations": 7,
+      "repairs": 7,
+      "transactions": [
+        {
+          "seconds": 1.1598484516143799,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.46053647994995117,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.291949987411499,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.19340205192565918,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.1391267776489258,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.5488312244415283,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.9276943206787109,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.30669713020324707,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.4899728298187256,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.519996166229248,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.79032301902771,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.9942567348480225,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.5512046813964844,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.21451878547668457,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.9755723476409912,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.5243930816650391,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.30869150161743164,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.9927167892456055,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 14.397015571594238,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-1-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.02932158821138353,
+      "elapsed_seconds": 36.41183374985121,
+      "finished_at_seconds": 36.44126756093465,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 38,
+        "warehouse_id": 2
+      },
+      "validations": 15,
+      "conflicts": 7,
+      "deviations": 7,
+      "repairs": 7,
+      "transactions": [
+        {
+          "seconds": 0.5199413299560547,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6279788017272949,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.8136196136474609,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6665530204772949,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.766608715057373,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.7844698429107666,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.36658453941345215,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.8027894496917725,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.205549955368042,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.47826480865478516,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.3541586399078369,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.4735071659088135,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.21416807174682617,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.3015270233154297,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.30079126358032227,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 7.375720977783203,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-2-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.03637455701843408,
+      "elapsed_seconds": 27.66593031794764,
+      "finished_at_seconds": 27.702418092871085,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 32,
+        "warehouse_id": 1
+      },
+      "validations": 3,
+      "conflicts": 1,
+      "deviations": 1,
+      "repairs": 1,
+      "transactions": [
+        {
+          "seconds": 0.546525239944458,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.673595905303955,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.5303990840911865,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 2.220121145248413,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-3-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.005638186154178455,
+      "elapsed_seconds": 24.702004410792142,
+      "finished_at_seconds": 24.70796129386872,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 32,
+        "warehouse_id": 3
+      },
+      "validations": 3,
+      "conflicts": 1,
+      "deviations": 1,
+      "repairs": 1,
+      "transactions": [
+        {
+          "seconds": 1.1185967922210693,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.28740715980529785,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.0866146087646484,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 1.4060039520263672,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-4-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.026227276029125696,
+      "elapsed_seconds": 58.3791491149459,
+      "finished_at_seconds": 58.40552379586734,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 43,
+        "warehouse_id": 1
+      },
+      "validations": 22,
+      "conflicts": 12,
+      "deviations": 9,
+      "repairs": 9,
+      "transactions": [
+        {
+          "seconds": 0.8476781845092773,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.1545376777648926,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.7121827602386475,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.17684459686279297,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.6617977619171143,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 2.009450674057007,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.9313087463378906,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.29961609840393066,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.968177318572998,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.9936940670013428,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.162174940109253,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.675227165222168,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.8239872455596924,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.8345797061920166,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.4286787509918213,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.0207931995391846,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6673698425292969,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.7058360576629639,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.0203683376312256,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.22274541854858398,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.31475043296813965,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.6775445938110352,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 17.63179898262024,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-5-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.022518549864581072,
+      "elapsed_seconds": 33.23681523115374,
+      "finished_at_seconds": 33.25954996608198,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 36,
+        "warehouse_id": 2
+      },
+      "validations": 11,
+      "conflicts": 5,
+      "deviations": 5,
+      "repairs": 5,
+      "transactions": [
+        {
+          "seconds": 1.1251611709594727,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.3763620853424072,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.20035862922668457,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.49471092224121094,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.9195976257324219,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6155092716217041,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.5152149200439453,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6303086280822754,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.3554513454437256,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.30425548553466797,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.47204041481018066,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 6.536930084228516,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-6-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.027742748481518694,
+      "elapsed_seconds": 60.85300645488314,
+      "finished_at_seconds": 60.88088403688744,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 44,
+        "warehouse_id": 1
+      },
+      "validations": 24,
+      "conflicts": 13,
+      "deviations": 10,
+      "repairs": 10,
+      "transactions": [
+        {
+          "seconds": 1.6162691116333008,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.28796815872192383,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.4354586601257324,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.19886326789855957,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.4816904067993164,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.7002782821655273,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.9291071891784668,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.31005167961120605,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.6666460037231445,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.35986900329589844,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.519925594329834,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.36243534088134766,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.004371166229248,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.6785874366760254,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.1529560089111328,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.3655846118927002,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.4838595390319824,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.8588495254516602,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.8469140529632568,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.39534449577331543,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.8523199558258057,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.22142457962036133,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.31368446350097656,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.49031782150268555,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 19.042458534240723,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-7-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.01013388141128076,
+      "elapsed_seconds": 34.9953756229952,
+      "finished_at_seconds": 35.00571182789281,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 37,
+        "warehouse_id": 3
+      },
+      "validations": 13,
+      "conflicts": 6,
+      "deviations": 6,
+      "repairs": 6,
+      "transactions": [
+        {
+          "seconds": 0.8154811859130859,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.1791455745697021,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.3541560173034668,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6860795021057129,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.7902510166168213,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6070935726165771,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.6716301441192627,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.30417394638061523,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.5122537612915039,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6390550136566162,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.203385591506958,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.4776790142059326,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.36575818061828613,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 7.240384340286255,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-8-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.04450089191766624,
+      "elapsed_seconds": 34.5589706778992,
+      "finished_at_seconds": 34.60361102898605,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 36,
+        "warehouse_id": 1
+      },
+      "validations": 7,
+      "conflicts": 3,
+      "deviations": 3,
+      "repairs": 3,
+      "transactions": [
+        {
+          "seconds": 0.39395999908447266,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.4983124732971191,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.550926923751831,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.43833422660827637,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.863018274307251,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.7762386798858643,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.3396303653717041,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 5.5207905769348145,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-9-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.01361072571185078,
+      "elapsed_seconds": 22.050487717147917,
+      "finished_at_seconds": 22.064258909085765,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 31,
+        "warehouse_id": 2
+      },
+      "validations": 1,
+      "conflicts": 0,
+      "deviations": 0,
+      "repairs": 0,
+      "transactions": [
+        {
+          "seconds": 1.2456791400909424,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 0,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-10-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.006957838643985398,
+      "elapsed_seconds": 33.94835581118241,
+      "finished_at_seconds": 33.95547064207494,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 35,
+        "warehouse_id": 1
+      },
+      "validations": 6,
+      "conflicts": 2,
+      "deviations": 3,
+      "repairs": 3,
+      "transactions": [
+        {
+          "seconds": 1.470947027206421,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 2.219241142272949,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.1052546501159668,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.8986270427703857,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.9935503005981445,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.9511964321136475,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 7.687620162963867,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-11-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.025918523051831222,
+      "elapsed_seconds": 21.979977064067498,
+      "finished_at_seconds": 22.006077971076593,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 31,
+        "warehouse_id": 3
+      },
+      "validations": 1,
+      "conflicts": 0,
+      "deviations": 0,
+      "repairs": 0,
+      "transactions": [
+        {
+          "seconds": 1.2350616455078125,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 0,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-12-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.0048202989523021215,
+      "elapsed_seconds": 49.525032754056156,
+      "finished_at_seconds": 49.5300075779669,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 40,
+        "warehouse_id": 1
+      },
+      "validations": 15,
+      "conflicts": 7,
+      "deviations": 7,
+      "repairs": 7,
+      "transactions": [
+        {
+          "seconds": 1.9190483093261719,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.8581163883209229,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.10695743560791016,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.448146104812622,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.822814702987671,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.37611937522888184,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.35619640350341797,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.49103665351867676,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.5017423629760742,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6581013202667236,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.1542303562164307,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.5118091106414795,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.1478912830352783,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.304065465927124,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.148308277130127,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 13.656275272369385,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-13-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.021258871938398496,
+      "elapsed_seconds": 24.73950656899251,
+      "finished_at_seconds": 24.760935056954622,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 32,
+        "warehouse_id": 2
+      },
+      "validations": 3,
+      "conflicts": 1,
+      "deviations": 1,
+      "repairs": 1,
+      "transactions": [
+        {
+          "seconds": 0.6674160957336426,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.28754663467407227,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.0863215923309326,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 0.9549627304077148,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-14-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.01576765871939138,
+      "elapsed_seconds": 65.36051807086915,
+      "finished_at_seconds": 65.37645463296212,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 46,
+        "warehouse_id": 1
+      },
+      "validations": 28,
+      "conflicts": 15,
+      "deviations": 12,
+      "repairs": 12,
+      "transactions": [
+        {
+          "seconds": 2.229602336883545,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.3268709182739258,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.5636026859283447,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.17262053489685059,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.8409526348114014,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.390425205230713,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.9319071769714355,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.29831361770629883,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.142787218093872,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.8345718383789062,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.341578483581543,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.5178987979888916,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.1880168914794922,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.5267238616943359,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6184837818145752,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.8673408031463623,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.8439269065856934,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.5468413829803467,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6672775745391846,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.5541789531707764,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.4910619258880615,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.5545480251312256,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.48744797706604004,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.36494874954223633,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.4905989170074463,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.21802592277526855,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.3096747398376465,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.3164644241333008,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 21.32022786140442,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-15-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.036340130521729706,
+      "elapsed_seconds": 36.35898836888373,
+      "finished_at_seconds": 36.39565675589256,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 38,
+        "warehouse_id": 3
+      },
+      "validations": 15,
+      "conflicts": 7,
+      "deviations": 7,
+      "repairs": 7,
+      "transactions": [
+        {
+          "seconds": 0.35646677017211914,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.0011014938354492,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.5106148719787598,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.0276715755462646,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.4928605556488037,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.9462013244628906,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.3744466304779053,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6681294441223145,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.20604896545410156,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.4646313190460205,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.353560209274292,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.29851555824279785,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.3391096591949463,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.30193376541137695,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.30896878242492676,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 7.341292142868042,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-16-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.036896251463850886,
+      "elapsed_seconds": 32.6875601420179,
+      "finished_at_seconds": 32.724640446016565,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 34,
+        "warehouse_id": 1
+      },
+      "validations": 6,
+      "conflicts": 3,
+      "deviations": 2,
+      "repairs": 2,
+      "transactions": [
+        {
+          "seconds": 0.6997542381286621,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.8003852367401123,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.0041155815124512,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.18592119216918945,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.307945728302002,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 2.124985933303833,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 3.998121976852417,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-17-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.00995814518811996,
+      "elapsed_seconds": 31.453090961789712,
+      "finished_at_seconds": 31.463238773867488,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 35,
+        "warehouse_id": 2
+      },
+      "validations": 9,
+      "conflicts": 4,
+      "deviations": 4,
+      "repairs": 4,
+      "transactions": [
+        {
+          "seconds": 0.8220844268798828,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.2060520648956299,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.3496115207672119,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.006418228149414,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.46428585052490234,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.9542009830474854,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.20952582359313965,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.2922029495239258,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.6341164112091064,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 5.304381847381592,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-18-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.026657896536372967,
+      "elapsed_seconds": 38.65464660106227,
+      "finished_at_seconds": 38.68160122493282,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 37,
+        "warehouse_id": 1
+      },
+      "validations": 9,
+      "conflicts": 4,
+      "deviations": 4,
+      "repairs": 4,
+      "transactions": [
+        {
+          "seconds": 2.075716018676758,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 2.3902499675750732,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.11282920837402344,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.5948693752288818,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.3011035919189453,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.5299854278564453,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.3558166027069092,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.310377836227417,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.6246178150177002,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 8.670948028564453,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-19-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.041615120006571124,
+      "elapsed_seconds": 27.475534711033106,
+      "finished_at_seconds": 27.517510290024802,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 33,
+        "warehouse_id": 3
+      },
+      "validations": 5,
+      "conflicts": 2,
+      "deviations": 2,
+      "repairs": 2,
+      "transactions": [
+        {
+          "seconds": 0.20330500602722168,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6321189403533936,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.816192626953125,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.2301504611968994,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.47440481185913086,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 2.8817670345306396,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-20-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.03098346353303308,
+      "elapsed_seconds": 55.64485743804835,
+      "finished_at_seconds": 55.67603313201107,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 42,
+        "warehouse_id": 1
+      },
+      "validations": 20,
+      "conflicts": 11,
+      "deviations": 8,
+      "repairs": 8,
+      "transactions": [
+        {
+          "seconds": 0.991657018661499,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.9844729900360107,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.8564164638519287,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.18244481086730957,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 2.0168073177337646,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.0744690895080566,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.9288561344146729,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.31252336502075195,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.8429534435272217,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.20588397979736328,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.9814472198486328,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.8318548202514648,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.3688933849334717,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.3717803955078125,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.3249752521514893,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.2081601619720459,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.0301401615142822,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.3581576347351074,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.30747103691101074,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.837505578994751,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 16.179364681243896,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-21-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.04181687511660371,
+      "elapsed_seconds": 34.76531947986223,
+      "finished_at_seconds": 34.80745894787833,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 37,
+        "warehouse_id": 2
+      },
+      "validations": 13,
+      "conflicts": 6,
+      "deviations": 6,
+      "repairs": 6,
+      "transactions": [
+        {
+          "seconds": 0.21381235122680664,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.7990524768829346,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.6636762619018555,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.8363726139068604,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.6115586757659912,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.44780755043029785,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.6625840663909912,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.4694385528564453,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.504918098449707,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6808171272277832,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.20123696327209473,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.3049194812774658,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.33035993576049805,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 6.396194219589233,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-22-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.026581287491660652,
+      "elapsed_seconds": 23.121324602980167,
+      "finished_at_seconds": 23.148101442027837,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 31,
+        "warehouse_id": 1
+      },
+      "validations": 1,
+      "conflicts": 0,
+      "deviations": 0,
+      "repairs": 0,
+      "transactions": [
+        {
+          "seconds": 2.351590633392334,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 0,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-23-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.01914609622271044,
+      "elapsed_seconds": 33.2619895900134,
+      "finished_at_seconds": 33.28135249391198,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 36,
+        "warehouse_id": 3
+      },
+      "validations": 11,
+      "conflicts": 5,
+      "deviations": 5,
+      "repairs": 5,
+      "transactions": [
+        {
+          "seconds": 0.9638245105743408,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.7978284358978271,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.6630244255065918,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.8576176166534424,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.6420018672943115,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.7761855125427246,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.5251362323760986,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.46874380111694336,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.35852646827697754,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.29384827613830566,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.4752023220062256,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 6.3467371463775635,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-24-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.023504535921553535,
+      "elapsed_seconds": 46.13896171795204,
+      "finished_at_seconds": 46.1626863849815,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 39,
+        "warehouse_id": 1
+      },
+      "validations": 13,
+      "conflicts": 6,
+      "deviations": 6,
+      "repairs": 6,
+      "transactions": [
+        {
+          "seconds": 1.315319538116455,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 2.025646924972534,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.10344433784484863,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.7424099445343018,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.4830405712127686,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.6865007877349854,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.3562757968902588,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6642959117889404,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.3383197784423828,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.4755535125732422,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.3068807125091553,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.3354048728942871,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.275305986404419,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 11.83309268951416,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-25-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.02788760851424269,
+      "elapsed_seconds": 29.46345710498281,
+      "finished_at_seconds": 29.491558173904195,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 34,
+        "warehouse_id": 2
+      },
+      "validations": 7,
+      "conflicts": 3,
+      "deviations": 3,
+      "repairs": 3,
+      "transactions": [
+        {
+          "seconds": 0.3655524253845215,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.4571805000305176,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.9675571918487549,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.1803536415100098,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.306704044342041,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.28367137908935547,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.7853794097900391,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 3.5610191822052,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-26-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.005955994248198155,
+      "elapsed_seconds": 63.09091809298843,
+      "finished_at_seconds": 63.097180241020396,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 45,
+        "warehouse_id": 1
+      },
+      "validations": 26,
+      "conflicts": 14,
+      "deviations": 11,
+      "repairs": 11,
+      "transactions": [
+        {
+          "seconds": 1.7692492008209229,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.632549524307251,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.148115873336792,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.19410371780395508,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 2.1897974014282227,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.232506513595581,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.9336109161376953,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.2984580993652344,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.3196156024932861,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.6737668514251709,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.6917548179626465,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.21012043952941895,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.6511306762695312,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.9937758445739746,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.7969186305999756,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.6766300201416016,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.2053422927856445,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.20943140983581543,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.48494553565979004,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.7120561599731445,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.669039249420166,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.3835289478302002,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.692436933517456,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.2153620719909668,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.31221580505371094,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.3361780643463135,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 20.296462535858154,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-27-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.005416658866049373,
+      "elapsed_seconds": 31.517455959925428,
+      "finished_at_seconds": 31.523172036977485,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 35,
+        "warehouse_id": 3
+      },
+      "validations": 9,
+      "conflicts": 4,
+      "deviations": 4,
+      "repairs": 4,
+      "transactions": [
+        {
+          "seconds": 0.6583640575408936,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.46064329147338867,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.9697079658508301,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.310009241104126,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.0721266269683838,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.2874419689178467,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.7892923355102539,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.2932462692260742,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.6452546119689941,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 4.840831756591797,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-28-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.01775539250235313,
+      "elapsed_seconds": 42.52158094802871,
+      "finished_at_seconds": 42.53957122308202,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 38,
+        "warehouse_id": 1
+      },
+      "validations": 11,
+      "conflicts": 5,
+      "deviations": 5,
+      "repairs": 5,
+      "transactions": [
+        {
+          "seconds": 0.24970412254333496,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 2.5621981620788574,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.10204863548278809,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 2.0463101863861084,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.6540439128875732,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.8361194133758545,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.36101770401000977,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.8324577808380127,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.1820266246795654,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.2996785640716553,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.4666306972503662,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 10.12560510635376,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-29-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.036004593779832415,
+      "elapsed_seconds": 27.285119296051562,
+      "finished_at_seconds": 27.321359964087605,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 33,
+        "warehouse_id": 2
+      },
+      "validations": 5,
+      "conflicts": 2,
+      "deviations": 2,
+      "repairs": 2,
+      "transactions": [
+        {
+          "seconds": 0.9729485511779785,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.0361905097961426,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.504216194152832,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.3114888668060303,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 1.0430688858032227,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 2.8248441219329834,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "neworder-30-1a8302d7",
+      "task_type": "NewOrder on (W1, D1)",
+      "arrival_seconds": 0.014287251750015896,
+      "elapsed_seconds": 30.301736701047048,
+      "finished_at_seconds": 30.316253182012588,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 33,
+        "warehouse_id": 1
+      },
+      "validations": 3,
+      "conflicts": 0,
+      "deviations": 2,
+      "repairs": 2,
+      "transactions": [
+        {
+          "seconds": 0.10805106163024902,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.10289621353149414,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 2.3368465900421143,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 0.21094727516174316,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "stock-31-1a8302d7",
+      "task_type": "Stock in W2/W3",
+      "arrival_seconds": 0.033205330066172774,
+      "elapsed_seconds": 29.64142725802958,
+      "finished_at_seconds": 29.675053861923516,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "order_id": 34,
+        "warehouse_id": 3
+      },
+      "validations": 7,
+      "conflicts": 3,
+      "deviations": 3,
+      "repairs": 3,
+      "transactions": [
+        {
+          "seconds": 0.5050859451293945,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 1.3773739337921143,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.19899344444274902,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.5126090049743652,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.9391710758209229,
+          "outcome": "conflict"
+        },
+        {
+          "seconds": 0.4365990161895752,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.7916738986968994,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 3.969832420349121,
+      "model_calls": 2
+    },
+    {
+      "workflow_id": "agent-1a8302d7",
+      "task_type": "Agent",
+      "arrival_seconds": 0.04138804898928965,
+      "elapsed_seconds": 75.38462612801231,
+      "finished_at_seconds": 75.42625627387315,
+      "outcome": "committed",
+      "error": null,
+      "output": {
+        "agent_output": "Placed the follow-up order for Customer 2 (W1, D1): item 240 x3 from W3; item 264 x5 from W2; item 548 x4 from W1; item 921 x5 from W1; item 9 x5 from W1. The first two items come from the alternative warehouse with the healthiest stock; the rest from Warehouse 1.",
+        "customer_id": 2,
+        "district_id": 1,
+        "new_order": {
+          "all_local": false,
+          "customer_credit": "GC",
+          "customer_id": 2,
+          "customer_last_name": "last2",
+          "district_id": 1,
+          "order_id": 47,
+          "order_line_count": 5,
+          "order_lines": [
+            {
+              "amount": "102.63",
+              "brand_generic": "G",
+              "item_id": 240,
+              "item_name": "wzsdpynkawlnqp",
+              "item_price": "34.21",
+              "line_number": 1,
+              "quantity": 3,
+              "stock_quantity_after": 49,
+              "supply_warehouse_id": 3
+            },
+            {
+              "amount": "60.20",
+              "brand_generic": "G",
+              "item_id": 264,
+              "item_name": "csybxdwvlgyyov",
+              "item_price": "12.04",
+              "line_number": 2,
+              "quantity": 5,
+              "stock_quantity_after": 24,
+              "supply_warehouse_id": 2
+            },
+            {
+              "amount": "123.72",
+              "brand_generic": "G",
+              "item_id": 548,
+              "item_name": "vyoiiffzrcpunj",
+              "item_price": "30.93",
+              "line_number": 3,
+              "quantity": 4,
+              "stock_quantity_after": 89,
+              "supply_warehouse_id": 1
+            },
+            {
+              "amount": "284.90",
+              "brand_generic": "G",
+              "item_id": 921,
+              "item_name": "lhacmjmsfxluhw",
+              "item_price": "56.98",
+              "line_number": 4,
+              "quantity": 5,
+              "stock_quantity_after": 64,
+              "supply_warehouse_id": 1
+            },
+            {
+              "amount": "494.70",
+              "brand_generic": "G",
+              "item_id": 9,
+              "item_name": "tlovbqmolxydqh",
+              "item_price": "98.94",
+              "line_number": 5,
+              "quantity": 5,
+              "stock_quantity_after": 22,
+              "supply_warehouse_id": 1
+            }
+          ],
+          "subtotal": "1066.15",
+          "total": "865.0930235010",
+          "warehouse_id": 1
+        },
+        "order_created": true,
+        "order_id": 47,
+        "status": "COMMITTED",
+        "warehouse_id": 1
+      },
+      "validations": 3,
+      "conflicts": 0,
+      "deviations": 2,
+      "repairs": 2,
+      "transactions": [
+        {
+          "seconds": 0.17026615142822266,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.40096402168273926,
+          "outcome": "deviation"
+        },
+        {
+          "seconds": 0.4011354446411133,
+          "outcome": "commit"
+        }
+      ],
+      "aborted_seconds": 0.5712301731109619,
+      "model_calls": 7
+    }
+  ],
+  "checks": {
+    "problems": [],
+    "passed": true
+  }
+}
