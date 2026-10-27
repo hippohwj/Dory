@@ -192,7 +192,8 @@ def write_summary(path: Path, config: dict, rows: list[dict]) -> None:
     path.write_text("\n".join(out) + "\n")
 
 
-def _commit() -> str:
+def commit_label() -> str:
+    """The checked-out commit, and whether tracked files changed since."""
     try:
         head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=HERE,
                               capture_output=True, text=True, check=True).stdout.strip()
@@ -268,7 +269,7 @@ def main() -> None:
 
         config = {
             "started": started.strftime("%Y-%m-%d %H:%M:%S UTC"),
-            "commit": _commit(),
+            "commit": commit_label(),
             "rate": args.rate,
             "stock_rate": args.stock_rate,
             "runs": args.runs,

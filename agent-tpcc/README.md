@@ -205,6 +205,17 @@ The results go to `repro/results/<UTC time>/` (or `--out`):
 
 `--latency LOW HIGH` sets the model's latency (3-5 s by default); `--seed` the writers' seeds, the same for run n of every cell.
 
+## The contention experiment of the AoD report
+
+`repro/contention.py` runs the Dory agent in the structure and with the settings of the earlier AoD report's contention experiment (branch hack-result, `tau-bench/aod-results/postgres-onepair-10s-20261002T135345Z`), and reports its metrics per task type. The agent is the foreground workflow; 16 background Dory workflows are released with it, each with two reasoning stages and then a NewOrder: the even ones on (W1, D1), the agent's district, taking order IDs from the same `d_next_o_id`; the odd ones on (W2, D1) or (W3, D1), ordering an item whose stock the agent checks there. 10 s per model call and per reasoning stage, seed 0, arrival jitter 0-0.05 s, at most 8 attempts, deadline 1800 s:
+
+cd repro
+
+PYTHONPATH=../../dory-dbos:../../dory-core \
+  ../.venv/bin/python contention.py --seed 0
+
+Per task type it reports submitted, committed and given-up workflows, end-to-end time, goodput (committed workflows per second of the whole experiment and of the type's own window), validations and how they ended, the time spent in validations that rolled back and the model calls made; then it checks the database (TPC-C conditions 2-4, the stock counters, the agent's order, and the orders on each district against the workflows that committed). The results go to `repro/results/contention-<UTC time>/`: `summary.md`, `task_type_metrics.csv` (the report's columns), `run.json` and `events.log`. Each run uses a DBOS system database of its own, dropped afterwards.
+
 ## Reset the TPC-C database
 
 The repository includes reset_tpcc.sh. It recreates the tpcc database and prepares 20 warehouses.
