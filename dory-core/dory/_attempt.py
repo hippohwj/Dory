@@ -570,6 +570,7 @@ class Attempt:
                 )
             memo.outcome = outcome
         except EarlyEnd as exc:
+            memo.end_early()
             self.event(phase, "early end", detail=str(exc))
         finally:
             self.phase = None

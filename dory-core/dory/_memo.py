@@ -13,8 +13,11 @@ through the parents of the entries, and validate skips those. repair runs
 the function again on a new memo: the entries of steps that are not
 affected are claimed from the old memo, an affected compute step whose
 input did not change reuses its old output, and the other calls execute
-(§4.4). There are no versions: a run writes the memo anew. The memo is
-never looked up by input elsewhere than at the same position.
+(§4.4). There are no versions: a run writes the memo anew. A run that
+ends early (§4.5) writes the entries up to its end; the old ones past it
+stay, and the next repair compares its calls there with them, while
+validate checks only the run's own entries. The memo is never looked up by
+input elsewhere than at the same position.
 
 The entries are a list whose index is the step_id: every run of the
 function numbers its calls from 0, and each call is appended, executed or
@@ -68,6 +71,10 @@ class Memo:
         # Set when a run reached the end; None while the memo is incomplete,
         # as after a run that ended early (§4.5).
         self.outcome: Optional[Outcome] = None
+        # The entries the current run started from (start_run), and after a
+        # run that ended early, those of them past its end.
+        self._old: tuple[MemoEntry, ...] = ()
+        self._past_end: tuple[MemoEntry, ...] = ()
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -85,11 +92,18 @@ class Memo:
 
     def start_run(self) -> tuple[MemoEntry, ...]:
         """Begin a run of the function: drop the entries and the outcome, and
-        return the entries the run may claim (repair) or ignore (prepare)."""
-        old = tuple(self._entries)
+        return the entries the run may claim (repair) or ignore (prepare):
+        the last run's, and when it ended early, the old ones past its end."""
+        self._old = tuple(self._entries) + self._past_end
         self._entries.clear()
+        self._past_end = ()
         self.outcome = None
-        return old
+        return self._old
+
+    def end_early(self) -> None:
+        """The run ended early (§4.5): keep the entries it started from that
+        lie past its end, for the next run to compare with."""
+        self._past_end = self._old[len(self._entries):]
 
     def add(
         self, call: StepCall, result: StepResult, parents: tuple[StepKey, ...] = ()
