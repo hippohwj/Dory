@@ -1,2 +1,0 @@
-method,task_type,submitted,committed,giveups,e2e_seconds_mean,e2e_seconds_min,e2e_seconds_max,whole_experiment_window_seconds,whole_experiment_goodput_tasks_per_second,aborted_transaction_seconds_mean,new_model_calls_mean,type_window_seconds,type_goodput_tasks_per_second,validations,conflicts,deviations,repairs
-dory,Agent,1,1,0,52.076661018887535,52.076661018887535,52.076661018887535,52.115607756888494,0.019188109724534927,0,5,52.115607756888494,0.019188109724534927,1,0,0,0
