@@ -169,6 +169,7 @@ class LifecycleController:
         with attempt.entered():
             memo = attempt.prepare()
             progressed_at = time.monotonic()
+            since: Optional[str] = None  # the snapshot of the last failed validate's V
             for n in itertools.count(1):
                 if limit is not None and n > limit:
                     break
@@ -176,7 +177,7 @@ class LifecycleController:
                     result = attempt.validate(memo)
                 except ValidationConflict as exc:
                     # 40001/40P01/timing in V: back off, validate the same memo again.
-                    progressed_at = self._progress(attempt, progressed_at)
+                    progressed_at, since = self._progress(attempt, progressed_at, since)
                     delay = self._config.conflict_backoff_seconds * n
                     _event(workflow_id, f"{name} VALIDATE {exc.sqlstate}: validate again in {delay:g}s")
                     time.sleep(delay)
@@ -184,20 +185,26 @@ class LifecycleController:
                 if result.committed is not None:
                     return result.committed
                 assert result.deviations
-                progressed_at = self._progress(attempt, progressed_at)
+                progressed_at, since = self._progress(attempt, progressed_at, since)
                 if limit is None or n < limit:
                     attempt.repair(memo, result.deviations)  # runs again what the deviations affect
             _event(workflow_id, f"{name} validate failed {limit} times: the attempt ends")
             return None
 
-    def _progress(self, attempt: Attempt, progressed_at: float) -> float:
-        """After a failed validate: when the database last made progress. A
-        commit by anyone since that V began is progress; nothing committed
-        for progress_stall_seconds fails the workflow with STALLED."""
-        progressed = self._binding.committed_since(attempt.v_snapshot)
+    def _progress(
+        self, attempt: Attempt, progressed_at: float, since: Optional[str]
+    ) -> tuple[float, Optional[str]]:
+        """After a failed validate: when the database last made progress,
+        and the snapshot the next check starts from. A commit by anyone
+        since the previous failed validate's V began (for the first, since
+        this V began) is progress. Repair runs between the two and may call
+        a model for seconds; others commit then, and need not commit while
+        a V is open. Nothing committed for progress_stall_seconds fails the
+        workflow with STALLED."""
+        progressed = self._binding.committed_since(since or attempt.v_snapshot)
         now = time.monotonic()
         if progressed is None or progressed:
-            return now
+            return now, attempt.v_snapshot
         stall = self._config.progress_stall_seconds
         if now - progressed_at >= stall:
             raise DoryError(
@@ -205,7 +212,7 @@ class LifecycleController:
                 f"validate kept failing and nothing was committed on the database for {stall:g}s",
                 attempt=attempt.attempt,
             )
-        return progressed_at
+        return progressed_at, attempt.v_snapshot
 
     def _deliver(self, workflow_id: str, outcome: Outcome) -> Any:
         data = self._canon.decode(outcome.payload)

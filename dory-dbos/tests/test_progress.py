@@ -6,7 +6,8 @@ read deviate again and again; the workflow validates past the old limits (5
 validates, 3 deviations of a step) for as long as the other session commits,
 then commits on top of its increments. A step whose result changes though
 nothing was committed fails at once with NONDETERMINISTIC_STEP. A validate
-that keeps failing while nothing is committed ends with STALLED, and an
+that keeps failing while nothing is committed ends with STALLED, but not
+when others commit during repairs that call a model, between the Vs, and an
 explicit max_validations still caps an attempt. On SQLite, which has no
 snapshots, Dory counts as before.
 """
@@ -120,6 +121,54 @@ def test_a_step_that_changes_with_nothing_committed_fails_at_once(
     # Unrelated commits elsewhere on the database (autovacuum, other users)
     # could explain a deviation or two; without them it fails on the first.
     assert sum(e.endswith("VALIDATE begin V") for e in events.of(wid)) <= 3
+
+
+def test_slow_repairs_while_others_commit_do_not_stall(
+    pg_start: Callable[..., None], pg_business: Business
+) -> None:
+    # Another session commits every 0.2 s and each repair calls a model for
+    # 0.5 s, so few of its commits land while a V is open; it still makes
+    # progress, for 4 s, four times the stall time.
+    pg_start(progress_stall_seconds=1.0)
+    table = f"{pg_business.prefix}slow"
+    with pg_business.engine.begin() as conn:
+        conn.exec_driver_sql(f"CREATE TABLE {table} (id int PRIMARY KEY, n int NOT NULL)")
+        conn.exec_driver_sql(f"INSERT INTO {table} VALUES (1, 0)")
+    ds = SQLAlchemyDatasource.create(pg_business.url)
+
+    @ds.transaction()
+    def read() -> int:
+        return int(ds.sql_session().execute(sa.text(f"SELECT n FROM {table} WHERE id = 1")).scalar_one())
+
+    @DBOS.step(dory=True)
+    def model(n: int) -> int:  # its input changes with every commit of the other session
+        time.sleep(0.5)
+        return n
+
+    @DBOS.workflow(dory=True)
+    def wf() -> int:
+        return model(read())
+
+    DBOS.launch()
+    stop = threading.Event()
+
+    def increment() -> None:
+        while not stop.wait(0.2):
+            with pg_business.engine.begin() as conn:
+                conn.exec_driver_sql(f"UPDATE {table} SET n = n + 1 WHERE id = 1")
+
+    other = threading.Thread(target=increment)
+    other.start()
+    threading.Timer(4.0, stop.set).start()
+    started = time.monotonic()
+    try:
+        _, value = run(wf)
+    finally:
+        stop.set()
+        other.join()
+    assert time.monotonic() - started > 3.0
+    with pg_business.engine.connect() as conn:
+        assert conn.exec_driver_sql(f"SELECT n FROM {table} WHERE id = 1").scalar_one() == value
 
 
 def test_failing_validates_with_nothing_committed_stall(
