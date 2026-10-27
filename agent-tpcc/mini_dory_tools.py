@@ -343,6 +343,23 @@ from sqlalchemy import text, bindparam
 # Step 4: Find Alternative Warehouses
 # ============================================================
 
+# The step returns each warehouse's stock level, not its quantity.
+# Concurrent NewOrders on these stock rows change the quantity, and
+# Dory validates what the workflow read: a changed result means the
+# model calls after it run again before the workflow can commit. The
+# level changes on far fewer of those NewOrders.
+
+STOCK_LEVELS = ("high", "medium", "low")
+
+
+def stock_level(quantity: int) -> str:
+    if quantity >= 50:
+        return "high"
+    if quantity >= 20:
+        return "medium"
+    return "low"
+
+
 @ds.transaction()
 def find_alternative_warehouses_step(
     item_id: int,
@@ -372,9 +389,6 @@ def find_alternative_warehouses_step(
                 FROM stock AS s
                 WHERE s.s_i_id = :item_id
                   AND s.s_w_id IN :warehouse_ids
-                ORDER BY
-                    s.s_quantity DESC,
-                    s.s_w_id
                 """
             ).bindparams(
                 bindparam("warehouse_ids", expanding=True)
@@ -388,11 +402,27 @@ def find_alternative_warehouses_step(
         .all()
     )
 
+    warehouses = [
+        {
+            "warehouse_id": row["warehouse_id"],
+            "item_id": row["item_id"],
+            "stock_level": stock_level(
+                row["stock_quantity"]
+            ),
+        }
+        for row in rows
+    ]
+
+    # Healthiest first.
+    warehouses.sort(
+        key=lambda w: (
+            STOCK_LEVELS.index(w["stock_level"]),
+            w["warehouse_id"],
+        )
+    )
+
     return {
-        "warehouses": [
-            dict(row)
-            for row in rows
-        ],
+        "warehouses": warehouses,
     }
 
 
@@ -404,7 +434,9 @@ async def find_alternative_warehouses(
 ) -> dict:
     """
     Check stock availability for an item in selected
-    alternative warehouses.
+    alternative warehouses. Returns each warehouse's
+    stock level for the item, healthiest first: high
+    (50 or more), medium (20 to 49) or low (under 20).
 
     Args:
         item_id: The item to investigate.

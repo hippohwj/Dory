@@ -7,6 +7,9 @@ default isolation and committed at once, arriving as a Poisson process of
 the given rate. Its customers and items avoid the agent's customer and the
 items of that customer's latest order, so the only value of the agent's
 reads that it changes is the district's d_next_o_id.
+
+With include_items, every NewOrder also orders one of those items, so a
+writer on another warehouse changes the stock rows the agent reads there.
 """
 
 from __future__ import annotations
@@ -61,12 +64,13 @@ class NewOrderWriter:
 
     def __init__(self, url: str, rate: float, *, w: int = 1, d: int = 1,
                  avoid_customer: int = 2, avoid_items: frozenset[int] = frozenset(),
-                 seed: int = 11) -> None:
+                 include_items: tuple[int, ...] = (), seed: int = 11) -> None:
         self._url = psycopg_url(url)
         self._rate = rate
         self._w, self._d = w, d
         self._customers = [c for c in range(1, CUSTOMERS + 1) if c != avoid_customer]
         self._items = [i for i in range(1, ITEMS + 1) if i not in avoid_items]
+        self._include = include_items
         self._rng = random.Random(seed)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -88,6 +92,8 @@ class NewOrderWriter:
         with psycopg.connect(self._url) as conn:
             while not self._stop.wait(self._rng.expovariate(self._rate)):
                 items = self._rng.sample(self._items, self._rng.randint(5, 15))
+                if self._include:
+                    items[-1] = self._rng.choice(self._include)
                 try:
                     new_order(conn, self._rng, self._w, self._d,
                               self._rng.choice(self._customers), items)

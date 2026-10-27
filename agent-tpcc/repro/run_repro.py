@@ -8,10 +8,13 @@ Dory did.
 Each run reloads the small TPC-C database (tpcc_schema.py), starts the
 NewOrder writer on (W1, D1) at --rate transactions per second
 (neworder_writer.py), and runs mini_dory_agent's supply_chain_workflow
-unchanged against the scripted model (scripted_model.py). The table counts,
-per run, Dory's attempts, validates, repairs and the steps that deviated
-(from its DEBUG events), the model calls, the writer's commits, the time
-and the outcome. Dory's events and the agent's output go to --log.
+unchanged against the scripted model (scripted_model.py). With
+--stock-rate, writers on (W2, D1) and (W3, D1) also commit NewOrders that
+each order one of the two items whose stock the scripted model checks in W2
+and W3, so the stock rows it reads change too. The table counts, per run,
+Dory's attempts, validates, repairs and the steps that deviated (from its
+DEBUG events), the model calls, the writers' commits, the time and the
+outcome. Dory's events and the agent's output go to --log.
 """
 
 from __future__ import annotations
@@ -84,8 +87,16 @@ async def run_all(args, workflow, request, set_id, server, events, log) -> list[
     url = os.environ["TPCC_DATABASE_URL"]
     for n in range(1, args.runs + 1):
         tpcc_schema.load(url)
-        avoid = frozenset(tpcc_schema.latest_order_items(url, 1, 1, 2))
+        items = tpcc_schema.latest_order_items(url, 1, 1, 2)
+        avoid = frozenset(items)
         writer = NewOrderWriter(url, args.rate, avoid_items=avoid, seed=args.seed + n).start()
+        # The scripted model checks the first two items in W2 and W3.
+        checked = tuple(dict.fromkeys(items))[:2]
+        stock_writers = [
+            NewOrderWriter(url, args.stock_rate / 2, w=w, avoid_items=avoid,
+                           include_items=checked, seed=args.seed + 10 * n + w).start()
+            for w in (2, 3)
+        ]
         calls_before = len(server.requests)
         workflow_id = f"repro-{n}-{uuid.uuid4().hex[:8]}"
         error = result = None
@@ -96,12 +107,14 @@ async def run_all(args, workflow, request, set_id, server, events, log) -> list[
         except Exception as exc:  # the outcome is in the events too
             error = f"{type(exc).__name__}: {exc}"
         seconds = time.perf_counter() - started
-        writer.stop()
+        for w in (writer, *stock_writers):
+            w.stop()
         row = summarize(events.by_workflow.get(workflow_id, []))
         row.update(
             run=n,
             model_calls=len(server.requests) - calls_before,
             writer_commits=writer.committed,
+            stock_writer_commits=sum(w.committed for w in stock_writers),
             seconds=round(seconds, 1),
             order_id=(result or {}).get("order_id"),
             error=error,
@@ -111,6 +124,7 @@ async def run_all(args, workflow, request, set_id, server, events, log) -> list[
             f"run {n}: {row['outcome'][:70]:70} attempts={row['attempts']} "
             f"validates={row['validates']} repairs={row['repairs']} "
             f"model_calls={row['model_calls']} writer={row['writer_commits']} "
+            f"stock_writer={row['stock_writer_commits']} "
             f"db_errors={row['db_errors']} conflicts={row['conflicts']} "
             f"{row['seconds']}s order_id={row['order_id']} deviated={row['deviated']}",
             flush=True,
@@ -122,6 +136,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--rate", type=float, default=0.5,
                         help="NewOrder transactions per second on (W1, D1); 0 turns the writer off")
+    parser.add_argument("--stock-rate", type=float, default=0.0,
+                        help="NewOrder transactions per second on (W2, D1) and (W3, D1), each "
+                             "ordering an item whose stock the scripted model checks there")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--latency", type=float, nargs=2, default=(3.0, 5.0),
                         metavar=("LOW", "HIGH"), help="model latency range in seconds")
@@ -151,8 +168,9 @@ def main() -> None:
         dory_logger.addHandler(events)
         dory_logger.propagate = False
 
-        print(f"rate={args.rate}/s on (W1, D1), model latency {args.latency[0]}-"
-              f"{args.latency[1]}s, {args.runs} runs; events in {args.log}", flush=True)
+        print(f"rate={args.rate}/s on (W1, D1), stock rate={args.stock_rate}/s on W2 and W3, "
+              f"model latency {args.latency[0]}-{args.latency[1]}s, {args.runs} runs; "
+              f"events in {args.log}", flush=True)
         try:
             asyncio.run(
                 run_all(args, mini_dory_agent.supply_chain_workflow, mini_dory_agent.REQUEST, SetWorkflowID,

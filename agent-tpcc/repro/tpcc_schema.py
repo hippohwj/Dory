@@ -193,7 +193,7 @@ def load(url: str, seed: int = 7) -> None:
 
 
 def latest_order_items(url: str, w: int, d: int, c: int) -> list[int]:
-    """The items of customer c's latest order."""
+    """The items of customer c's latest order, by line number."""
     with psycopg.connect(psycopg_url(url)) as conn:
         rows = conn.execute(
             """
@@ -201,6 +201,7 @@ def latest_order_items(url: str, w: int, d: int, c: int) -> list[int]:
             WHERE ol_w_id = %s AND ol_d_id = %s AND ol_o_id = (
                 SELECT max(o_id) FROM orders
                 WHERE o_w_id = %s AND o_d_id = %s AND o_c_id = %s)
+            ORDER BY ol_number
             """,
             (w, d, w, d, c),
         ).fetchall()

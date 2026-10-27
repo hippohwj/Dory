@@ -91,6 +91,7 @@ def new_order(
             FROM district
             WHERE d_w_id = %s
               AND d_id = %s
+            FOR UPDATE
             """,
             (warehouse_id, district_id),
         )

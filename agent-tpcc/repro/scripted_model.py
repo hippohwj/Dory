@@ -9,7 +9,7 @@ makes up new ones each time, as a real API does):
     2. get_order_lines of that order
     3. find_alternative_warehouses for the first two items (W2, W3)
     4. place_new_order: five items, the first two from the alternative
-       warehouse with the most stock, the rest from W1
+       warehouse with the healthiest stock level, the rest from W1
     5. the final report, which names the order ID when the tool result has one
 """
 
@@ -102,5 +102,5 @@ def respond(request: ChatRequest) -> str | ChatReply:
     )
     return (
         f"{head} for Customer 2 (W1, D1): {summary}. The first two items come from the "
-        "alternative warehouse with the most stock; the rest from Warehouse 1."
+        "alternative warehouse with the healthiest stock; the rest from Warehouse 1."
     )
