@@ -499,6 +499,9 @@ def run_candidate(
             payment_id=payment_id,
         )
     )
+    
+    cancel_reservation_step(first_reservation_id)
+    cancel_reservation_step(second_reservation_id)
 
     return {
         "user_id": user_id,
