@@ -22,7 +22,12 @@ from premise_bench.db_connect import (
     connect_db,
     materialize_airline_db,
 )
+from concurrent.futures import (
+    ThreadPoolExecutor,
+    as_completed,
+)
 
+import threading
 # ============================================================
 # Configuration
 # ============================================================
@@ -230,7 +235,6 @@ def load_update_candidates(
     FROM reservations AS r
     WHERE r.cabin = 'economy'
       AND r.status IS NULL
-
       AND EXISTS (
           SELECT 1
           FROM reservation_flights AS rf
@@ -408,7 +412,7 @@ ORDER BY
 
 
 @DBOS.workflow()
-def main(
+def run_candidate(
     user_id: str,
     reservation_ids: list[str],
     payment_id: str,
@@ -416,8 +420,9 @@ def main(
     """
     Upgrade two reservations for one user back-to-back.
     """
-
+    print("hello")
     if len(reservation_ids) != 2:
+        print("Exactly two reservation IDs are required")
         raise ValueError(
             "Exactly two reservation IDs are required"
         )
@@ -560,7 +565,7 @@ def prepare_airline_database() -> None:
 #     finally:
 #         DBOS.destroy()
 
-
+N = 6
 if __name__ == "__main__":
     # Reset the SQL database to the db.json baseline.
     prepare_airline_database()
@@ -572,6 +577,7 @@ if __name__ == "__main__":
         f"Loaded {len(candidates)} candidates",
         flush=True,
     )
+    
 
     DBOS.launch()
 
@@ -579,76 +585,64 @@ if __name__ == "__main__":
     failures = []
 
     try:
-        for index, candidate in enumerate(
-            candidates,
-            start=1,
-        ):
+        def worker(candidate):
+            user_id = candidate["user_id"]
             workflow_id = (
-                "tau2-back-to-back-"
-                f"{index}-"
-                f"{uuid.uuid4()}"
+            f"tau2-task7-{user_id}-{uuid.uuid4()}"
             )
-
+            reservation_ids = candidate["reservation_ids"]
+            payment_id = candidate["payment_id"]
             print(
-                f"[{index}/{len(candidates)}] "
-                f"user={candidate['user_id']} "
-                f"reservations="
-                f"{candidate['reservation_ids']}",
+                f"START user={user_id} "
+                f"reservations={reservation_ids}",
                 flush=True,
             )
-
             try:
-                with SetWorkflowID(
-                    workflow_id
-                ):
-                    result = main(
-                        user_id=(
-                            candidate["user_id"]
-                        ),
-                        reservation_ids=(
-                            candidate[
-                                "reservation_ids"
-                            ]
-                        ),
-                        payment_id=(
-                            candidate["payment_id"]
-                        ),
+                with SetWorkflowID(workflow_id):
+                    result = run_candidate(
+                        user_id=candidate["user_id"],
+                        reservation_ids=candidate["reservation_ids"],
+                        payment_id=candidate["payment_id"],
+                    )
+                    print(
+                    f"SUCCESS user={user_id}",
+                    flush=True,
                     )
 
-                results.append(
-                    {
-                        "workflow_id": (
-                            workflow_id
-                        ),
+                    return {
                         "status": "SUCCESS",
-                        "candidate": candidate,
+                        "workflow_id": workflow_id,
+                        "user_id": user_id,
+                        "reservation_ids": reservation_ids,
                         "result": result,
                     }
-                )
-
-            except BaseException as exc:
+            except Exception as e:
                 print(
-                    f"FAILED user="
-                    f"{candidate['user_id']}: "
-                    f"{type(exc).__name__}: "
-                    f"{exc}",
+                    f"FAILED user={user_id}: "
+                    f"{type(e).__name__}: {e}",
                     flush=True,
                 )
 
-                failures.append(
-                    {
-                        "workflow_id": (
-                            workflow_id
-                        ),
-                        "status": "FAILED",
-                        "candidate": candidate,
-                        "error_type": (
-                            type(exc).__name__
-                        ),
-                        "error": str(exc),
-                    }
-                )
-
+                return {
+                    "status": "FAILED",
+                    "workflow_id": workflow_id,
+                    "user_id": user_id,
+                    "reservation_ids": reservation_ids,
+                    "error_type": type(e).__name__,
+                    "error": str(e),
+                }
+                        
+        print("hello1")
+        future_executor = []
+        with ThreadPoolExecutor(max_workers=N) as executor:
+            for candidate in candidates:
+                future_executor.append(executor.submit(worker, candidate))
+        for future in as_completed(future_executor):
+            execution = future.result()
+            if (execution["status"] == "SUCCESS"):
+                results.append(execution)
+            else:
+                failures.append(execution)
         print(
             json.dumps(
                 {
@@ -671,3 +665,4 @@ if __name__ == "__main__":
 
     finally:
         DBOS.destroy()
+
