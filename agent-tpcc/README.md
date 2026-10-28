@@ -162,8 +162,66 @@ Dory tpcc-... committed SUCCESS in attempt 1
 
 If the database changes between PREPARE and VALIDATE, Dory may run a REPAIR phase:
 
-Dory tpcc-... a1 VALIDATE miss ...
-Dory tpcc-... a1 REPAIR run the function ...
+Dory tpcc-... a1 VALIDATE others committed since it read 12:new_order_step
+Dory tpcc-... a1 VALIDATE deviation at step 12: roll back V
+Dory tpcc-... a1 REPAIR run the function, deviations at steps 12
+Dory tpcc-... a1 REPAIR run outside V 12:new_order_step: ...
+Dory tpcc-... a1 REPAIR reuse 13:_tool_message: input unchanged
+Dory tpcc-... a1 REPAIR reuse 14:_model_turn: input unchanged
+Dory tpcc-... committed SUCCESS in attempt 1
+
+(Step numbers depend on the tools the model calls.)
+
+The workflow result carries the order ID (`order_id`) and the whole NewOrder result (`new_order`).
+
+## Concurrent NewOrder traffic and Dory
+
+Every NewOrder on (W1, D1), go-tpc's included, increments the district's `d_next_o_id`, the counter the agent's NewOrder allocates its order ID from. Dory validates by re-executing the workflow's db steps in one SERIALIZABLE transaction, so a NewOrder that commits after the agent's is a deviation, and repair runs again what depends on it. The Dory agent is written so that this costs a database round trip and no model call:
+
+- The NewOrder is one db step (`new_order_step` in `mini_dory_tools.py`), as TPC-C defines it. Each Dory db step runs in a transaction of its own that is rolled back until the workflow commits, so an order ID allocated by one step would not be reserved for the next.
+- The model never sees values that move with every concurrent NewOrder: `place_new_order` returns the order without its ID and without the stock left after it, and `find_alternative_warehouses` returns a stock level (high, medium, low), not the quantity, which changes on far fewer of the NewOrders that order the item there. A model call whose input changed must run again before Dory can commit, and under go-tpc another NewOrder commits while it runs; with an unchanged input repair reuses the call's output.
+- `max_validations` is not set: while others commit on the database Dory validates again, until `WORKFLOW_DEADLINE` (the whole workflow). `AGENT_TIMEOUT` bounds one run of the agent loop.
+
+## Test the Dory agent under concurrent NewOrder traffic, without go-tpc
+
+`repro/` runs the Dory agent unchanged against a small TPC-C database (3 warehouses, the subset of go-tpc's columns the agent uses), a scripted model (`dory.FakeLLMServer`, five turns) and writer threads that commit NewOrders while the agent runs: on (W1, D1), the agent's district, at `--rate` per second, go-tpc's share for that district; and with `--stock-rate`, on (W2, D1) and (W3, D1), each ordering one of the two items whose stock the scripted model checks there. `--rate` and `--stock-rate` take one or more values, and every pair of them is a cell that runs `--runs` times. Each run reloads the business database (it is dropped and reloaded), so point `TPCC_DATABASE_URL` at a database of its own. The full test:
+
+set -a
+source .env
+set +a
+
+cd repro
+
+PYTHONPATH=../../dory-dbos:../../dory-core \
+  ../.venv/bin/python run_repro.py --rate 0 0.5 2 --stock-rate 0 0.2 0.5 --runs 5
+
+After each run, with the writers stopped, `checks.py` checks the database: the TPC-C consistency conditions NewOrder can break (clause 3.3.2, conditions 2 to 4: an order ID taken twice or skipped, an order without all its lines), the stock counters against the order lines written since the load, the customer's new orders against the one the workflow reported, and Dory's row in `dory_meta.workflow_status`. A run passes when the workflow committed and the checks found no problem; the exit status is 1 when a run did not pass.
+
+The results go to `repro/results/<UTC time>/` (or `--out`):
+
+- `summary.md`: per cell, the runs that passed and the median (min-max) of model calls, repairs, validates, conflicts in V, seconds and the writers' commits; then the runs that did not pass, with their problems.
+- `runs.jsonl`: a line per run, with Dory's outcome, attempts, validates, repairs, the steps that deviated and the conflicts (from its DEBUG events), the model calls, the writers' commits and failures, the time, the order ID, Dory's workflow status and the problems.
+- `config.json`: the settings and the commit; `events.log`: Dory's DEBUG events and the agent's output.
+
+`--latency LOW HIGH` sets the model's latency (3-5 s by default); `--seed` the writers' seeds, the same for run n of every cell.
+
+## The contention experiment of the AoD report
+
+`repro/contention.py` runs the Dory agent in the structure and with the settings of the earlier AoD report's contention experiment (branch hack-result, `tau-bench/aod-results/postgres-onepair-10s-20261002T135345Z`), and reports its metrics per task type. The agent is the foreground workflow; 16 background Dory workflows are released with it, each with two reasoning stages and then a NewOrder: the even ones on (W1, D1), the agent's district, taking order IDs from the same `d_next_o_id`; the odd ones on (W2, D1) or (W3, D1), ordering an item whose stock the agent checks there. 10 s per model call and per reasoning stage, seed 0, arrival jitter 0-0.05 s, at most 8 attempts, deadline 1800 s:
+
+cd repro
+
+PYTHONPATH=../../dory-dbos:../../dory-core \
+  ../.venv/bin/python contention.py --seed 0
+
+Per task type it reports submitted, committed and given-up workflows, end-to-end time, goodput (committed workflows per second of the whole experiment and of the type's own window), validations and how they ended, the time spent in validations that rolled back and the model calls made; then it checks the database (TPC-C conditions 2-4, the stock counters, the agent's order, and the orders on each district against the workflows that committed). The results go to `repro/results/contention-<UTC time>/`: `summary.md`, `task_type_metrics.csv` (the report's columns), `run.json` and `events.log`. Each run uses a DBOS system database of its own, dropped afterwards. Dory's business connection pool gets a connection for every workflow (`--pool-size`, by default the background workflows plus 2, at least 20): a validation or a db step outside V that waits for a row lock holds its connection, and with Dory's default pool of 20 more than 20 workflows committing on one district at once wait for connections and fail after 30 s.
+
+`repro/sweep.py` runs the experiment at rising concurrency, one process per number of background workflows and seed, and summarizes conflicts, latency and throughput per task type:
+
+PYTHONPATH=../../dory-dbos:../../dory-core \
+  ../.venv/bin/python sweep.py --workers 0 4 8 16 32 64 --seeds 0 1 2
+
+Its results go to `repro/results/sweep-<UTC time>/`: one directory per run, `sweep.csv` (a row per run and task type) and `summary.md` (the mean over the seeds).
 
 ## Reset the TPC-C database
 

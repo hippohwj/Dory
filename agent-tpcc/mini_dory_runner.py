@@ -25,7 +25,6 @@ from agents.tool import FunctionTool
 from agents.tool_context import ToolContext
 from dbos import DBOS
 from openai import AsyncOpenAI
-from dbos import dory
 
 
 # The client is process configuration, not step input. MiniDoryRunner.run()
@@ -197,14 +196,3 @@ class MiniDoryRunner:
                 messages.append(_tool_message(call["id"], result))
 
         raise RuntimeError(f"agent exceeded {max_turns} turns")
-
-
-print("hello")
-
-print("permission test")
-
-print("hello from mini dory runner")
-
-print("test")
-
-

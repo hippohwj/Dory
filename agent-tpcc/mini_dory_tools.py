@@ -10,8 +10,6 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from tpcc_context import TPCCContext
-from dbos import DBOS
-from dbos import dory
 
 # ============================================================
 # Dory Datasource
@@ -345,6 +343,23 @@ from sqlalchemy import text, bindparam
 # Step 4: Find Alternative Warehouses
 # ============================================================
 
+# The step returns each warehouse's stock level, not its quantity.
+# Concurrent NewOrders on these stock rows change the quantity, and
+# Dory validates what the workflow read: a changed result means the
+# model calls after it run again before the workflow can commit. The
+# level changes on far fewer of those NewOrders.
+
+STOCK_LEVELS = ("high", "medium", "low")
+
+
+def stock_level(quantity: int) -> str:
+    if quantity >= 50:
+        return "high"
+    if quantity >= 20:
+        return "medium"
+    return "low"
+
+
 @ds.transaction()
 def find_alternative_warehouses_step(
     item_id: int,
@@ -374,9 +389,6 @@ def find_alternative_warehouses_step(
                 FROM stock AS s
                 WHERE s.s_i_id = :item_id
                   AND s.s_w_id IN :warehouse_ids
-                ORDER BY
-                    s.s_quantity DESC,
-                    s.s_w_id
                 """
             ).bindparams(
                 bindparam("warehouse_ids", expanding=True)
@@ -390,11 +402,27 @@ def find_alternative_warehouses_step(
         .all()
     )
 
+    warehouses = [
+        {
+            "warehouse_id": row["warehouse_id"],
+            "item_id": row["item_id"],
+            "stock_level": stock_level(
+                row["stock_quantity"]
+            ),
+        }
+        for row in rows
+    ]
+
+    # Healthiest first.
+    warehouses.sort(
+        key=lambda w: (
+            STOCK_LEVELS.index(w["stock_level"]),
+            w["warehouse_id"],
+        )
+    )
+
     return {
-        "warehouses": [
-            dict(row)
-            for row in rows
-        ],
+        "warehouses": warehouses,
     }
 
 
@@ -406,7 +434,9 @@ async def find_alternative_warehouses(
 ) -> dict:
     """
     Check stock availability for an item in selected
-    alternative warehouses.
+    alternative warehouses. Returns each warehouse's
+    stock level for the item, healthiest first: high
+    (50 or more), medium (20 to 49) or low (under 20).
 
     Args:
         item_id: The item to investigate.
@@ -441,10 +471,15 @@ class OrderItem(BaseModel):
         le=10,
     )
 
-@DBOS.step(
-    dory={"version": "validate-new-order-v1"}
-)
-def validate_new_order_step(
+# TPC-C NewOrder is one transaction, so here it is one db step,
+# new_order_step below; the functions before it run inside it.
+#
+# Under Dory each db step runs in a transaction of its own that is
+# rolled back until the whole workflow commits. Split into several
+# steps, the order ID one step allocates is not reserved for the
+# next, and a concurrent NewOrder on the district can take it.
+
+def validate_new_order(
     district_id: int,
     items: list[dict],
 ) -> list[dict]:
@@ -479,8 +514,7 @@ def validate_new_order_step(
 
 
 
-@ds.transaction()
-def read_warehouse_step(
+def read_warehouse(
     warehouse_id: int,
 ) -> dict:
     row = (
@@ -513,8 +547,7 @@ def read_warehouse_step(
 
 
 
-@ds.transaction()
-def read_customer_step(
+def read_customer(
     warehouse_id: int,
     district_id: int,
     customer_id: int,
@@ -562,8 +595,7 @@ def read_customer_step(
 
 
 
-@ds.transaction()
-def allocate_order_id_step(
+def allocate_order_id(
     warehouse_id: int,
     district_id: int,
 ) -> dict:
@@ -626,8 +658,7 @@ def allocate_order_id_step(
 
 ## 5. insert Order Header
 
-@ds.transaction()
-def insert_order_header_step(
+def insert_order_header(
     warehouse_id: int,
     district_id: int,
     customer_id: int,
@@ -672,8 +703,7 @@ def insert_order_header_step(
 
 ## 6. insert NEW_ORDER
 
-@ds.transaction()
-def insert_new_order_step(
+def insert_new_order(
     warehouse_id: int,
     district_id: int,
     order_id: int,
@@ -702,8 +732,7 @@ def insert_new_order_step(
 
 
 
-@ds.transaction()
-def process_order_line_step(
+def process_order_line(
     warehouse_id: int,
     district_id: int,
     order_id: int,
@@ -915,10 +944,7 @@ def process_order_line_step(
 
 
 
-@DBOS.step(
-    dory={"version": "calculate-order-total-v1"}
-)
-def calculate_order_total_step(
+def calculate_order_total(
     order_lines: list[dict],
     customer_discount: str,
     warehouse_tax: str,
@@ -950,32 +976,33 @@ def calculate_order_total_step(
         "total": str(total),
     }
 
-## 9. place_new_order_step
+## 9. new_order_step: the whole NewOrder, one db step
 
 
 
-def place_new_order_steps(
+@ds.transaction()
+def new_order_step(
     warehouse_id: int,
     district_id: int,
     customer_id: int,
     items: list[dict],
 ) -> dict:
-    normalized_items = validate_new_order_step(
+    normalized_items = validate_new_order(
         district_id,
         items,
     )
 
-    warehouse = read_warehouse_step(
+    warehouse = read_warehouse(
         warehouse_id,
     )
 
-    customer = read_customer_step(
+    customer = read_customer(
         warehouse_id,
         district_id,
         customer_id,
     )
 
-    allocation = allocate_order_id_step(
+    allocation = allocate_order_id(
         warehouse_id,
         district_id,
     )
@@ -988,7 +1015,7 @@ def place_new_order_steps(
         for item in normalized_items
     )
 
-    insert_order_header_step(
+    insert_order_header(
         warehouse_id=warehouse_id,
         district_id=district_id,
         customer_id=customer_id,
@@ -997,7 +1024,7 @@ def place_new_order_steps(
         all_local=all_local,
     )
 
-    insert_new_order_step(
+    insert_new_order(
         warehouse_id=warehouse_id,
         district_id=district_id,
         order_id=order_id,
@@ -1009,7 +1036,7 @@ def place_new_order_steps(
         normalized_items,
         start=1,
     ):
-        line = process_order_line_step(
+        line = process_order_line(
             warehouse_id=warehouse_id,
             district_id=district_id,
             order_id=order_id,
@@ -1023,7 +1050,7 @@ def place_new_order_steps(
 
         order_lines.append(line)
 
-    totals = calculate_order_total_step(
+    totals = calculate_order_total(
         order_lines=order_lines,
         customer_discount=(
             customer["customer_discount"]
@@ -1064,7 +1091,8 @@ async def place_new_order(
 ) -> dict:
     """
     Place a new order through the TPC-C NewOrder
-    transaction.
+    transaction. The result leaves out the order ID,
+    which is assigned when the workflow commits.
     """
 
     state = ctx.context
@@ -1112,7 +1140,7 @@ async def place_new_order(
         for item in items
     ]
 
-    result = place_new_order_steps(
+    result = new_order_step(
         warehouse_id=state.warehouse_id,
         district_id=state.district_id,
         customer_id=state.customer_id,
@@ -1122,7 +1150,26 @@ async def place_new_order(
     state.order_created = True
     state.new_order_result = result
 
-    return result
+    # The model gets the order without its ID and the stock
+    # left after it: both change whenever another NewOrder
+    # commits on the district or the stock rows, and a model
+    # call whose input changed must run again before Dory can
+    # commit. The workflow returns the whole result.
+    return {
+        key: value
+        for key, value in result.items()
+        if key not in ("order_id", "order_lines")
+    } | {
+        "status": "PLACED",
+        "order_lines": [
+            {
+                key: value
+                for key, value in line.items()
+                if key != "stock_quantity_after"
+            }
+            for line in result["order_lines"]
+        ],
+    }
 
 # ============================================================
 # Get Latest Order (regardless of pending status)

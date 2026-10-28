@@ -9,3 +9,5 @@ __pycache__/
 .DS_Store
 dory-dbos/**/*.sqlite
 dory-langgraph/**/*.sqlite
+agent-tpcc/repro/*.log
+agent-tpcc/repro/results/

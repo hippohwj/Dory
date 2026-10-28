@@ -7,7 +7,8 @@ their descendants.
 validate skips affected steps and goes on. repair claims the steps that are
 not affected, even after the deviation; an affected db step runs again
 outside V, and an affected compute step reuses its old output when its input
-is unchanged. A value computed from results carries no lineage, unless a
+is unchanged, also after a run that ended early, which leaves the old
+entries past its end. A value computed from results carries no lineage, unless a
 step computed it; a call whose input changed counts as affected whatever
 its parents say. Small integers and one-character strings are tracked
 too, and step functions get plain values. The tests run on SQLite and PostgreSQL.
@@ -27,6 +28,8 @@ import sqlalchemy as sa
 from conftest import Business, Events, in_order
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 from dory import _runtime
+from dory._binding import DatabaseBinding
+from dory._errors import RetryableDbError
 
 
 def new_id() -> str:
@@ -254,6 +257,67 @@ def test_a_step_keeps_the_lineage_plain_code_loses_it(
             "a1 REPAIR affected 3:bucketed: a parent is affected",
             "a1 REPAIR reuse 3:bucketed: input unchanged",
             "a1 REPAIR claim 4:plain: not affected",
+            "a1 VALIDATE commit",
+        ],
+    ), story
+
+
+def test_a_run_that_ends_early_keeps_the_entries_past_its_end(
+    dbos: None, business: Business, events: Events, monkeypatch: Any
+) -> None:
+    """The first repair's read fails twice outside V (40001) and the run
+    ends early, writing no entry (§4.5). The old entries past its end stay
+    in the memo, so the next repair still reuses model, whose input did not
+    change; validate checks only the run's own entries."""
+    (refunds,) = tables(business, "refunds")
+    ds = SQLAlchemyDatasource.create(business.url)
+    calls: Counter[str] = Counter()
+
+    @ds.transaction()
+    def read_refunds() -> int:
+        return int(ds.sql_session().execute(sa.text(f"SELECT count(*) FROM {refunds}")).scalar_one())
+
+    @DBOS.step(dory=True)
+    def bucket(n: int) -> int:
+        calls["bucket"] += 1
+        return n // 1000
+
+    @DBOS.step(dory=True)
+    def model(b: int) -> str:
+        calls["model"] += 1
+        if calls["model"] == 1:
+            insert(business, refunds, "other")
+        return f"bucket {b}"
+
+    @DBOS.workflow(dory=True)
+    def wf() -> str:
+        return model(bucket(read_refunds()))  # 0: deviates, 0 then 1; 1; 2
+
+    run_outside_v = DatabaseBinding.run_outside_v
+    tries: Counter[str] = Counter()
+
+    def conflicted_in_the_first_repair(self: DatabaseBinding, *args: Any) -> Any:
+        tries["read"] += 1
+        if tries["read"] in (2, 3):  # prepare's read is the first
+            raise RetryableDbError("40001")
+        return run_outside_v(self, *args)
+
+    monkeypatch.setattr(DatabaseBinding, "run_outside_v", conflicted_in_the_first_repair)
+    DBOS.launch()
+    wid = new_id()
+    with SetWorkflowID(wid):
+        assert wf() == "bucket 0"
+    assert calls == {"bucket": 2, "model": 1}
+    story = events.of(wid, strip="test_a_run_that_ends_early_keeps_the_entries_past_its_end.<locals>.")
+    assert in_order(
+        story,
+        [
+            "a1 VALIDATE miss 0:read_refunds",
+            "a1 REPAIR early end",
+            "a1 VALIDATE the memo ends early at step 0",
+            "a1 REPAIR run outside V 0:read_refunds",
+            "a1 REPAIR execute 1:bucket",
+            "a1 REPAIR reuse 2:model: input unchanged",
             "a1 VALIDATE commit",
         ],
     ), story
