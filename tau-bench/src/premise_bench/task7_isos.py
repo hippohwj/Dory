@@ -27,6 +27,11 @@ from concurrent.futures import (
     as_completed,
 )
 
+from premise_bench.task7_transactions import (
+    task7_interference,
+)
+
+from time import sleep
 import threading
 # ============================================================
 # Configuration
@@ -433,7 +438,7 @@ def run_candidate(
     second_reservation_id = (
         reservation_ids[1]
     )
-
+    sleep(20)
     # Read both reservations first.
     first_before = (
         get_reservation_details_step(
@@ -446,7 +451,7 @@ def run_candidate(
             second_reservation_id
         )
     )
-
+    sleep(20)
     # First update.
     first_after = (
         update_reservation_flights_step(
@@ -469,6 +474,8 @@ def run_candidate(
             payment_id=payment_id,
         )
     )
+    
+    sleep(20)
 
     # Second update immediately after the first.
     second_after = (
@@ -566,6 +573,8 @@ def prepare_airline_database() -> None:
 #         DBOS.destroy()
 
 N = 6
+INTERFERENCE_CONCURRENCY = 4
+INTERFERENCE_REASONING_DELAY = 10
 if __name__ == "__main__":
     # Reset the SQL database to the db.json baseline.
     prepare_airline_database()
@@ -577,7 +586,42 @@ if __name__ == "__main__":
         f"Loaded {len(candidates)} candidates",
         flush=True,
     )
+    interference_stop_event = (
+        threading.Event()
+    )
+
+    interference_stats = {
+        "attempts": 0,
+        "commits": 0,
+        "aborts": 0,
+        "giveups": 0,
+    }
+
+    interference_stats_lock = (
+        threading.Lock()
+    )
     
+    interference_thread = threading.Thread(
+        target=task7_interference,
+        kwargs={
+            "reasoning_delay": (
+                INTERFERENCE_REASONING_DELAY
+            ),
+            "concurrency": (
+                INTERFERENCE_CONCURRENCY
+            ),
+            "stats": interference_stats,
+            "stats_lock": (
+                interference_stats_lock
+            ),
+            "stop_event": (
+                interference_stop_event
+            ),
+        },
+        name="task7-interference-controller",
+        daemon=False,
+    )
+    interference_thread.start()
 
     DBOS.launch()
 
@@ -665,4 +709,9 @@ if __name__ == "__main__":
 
     finally:
         DBOS.destroy()
+        if interference_thread is not None:
+            interference_stop_event.set()
+        if interference_thread is not None:
+            print("[INTERFERENCE] waiting for all transactions...")
+            interference_thread.join()
 
