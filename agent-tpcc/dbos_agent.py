@@ -17,7 +17,7 @@ from agents import (
 from dbos_openai_agents import DBOSRunner
 
 from tpcc_context import TPCCContext
-
+import time
 
 # ============================================================
 # 1. Configuration
@@ -264,7 +264,7 @@ async def supply_chain_workflow(
 async def main():
 
     workflow_id = f"tpcc-{uuid.uuid4()}"
-
+    started_at = time.perf_counter()
     print(
         "[DBOS] Starting workflow:",
         workflow_id,
@@ -284,6 +284,28 @@ async def main():
 
     print("\n=== WORKFLOW ID ===")
     print(workflow_id)
+    
+    
+    finished_at = time.perf_counter()
+    latency_seconds = (
+                finished_at - started_at
+            )
+    
+    print("\n=== LATENCY ===")
+    print(
+                json.dumps(
+                    {
+                        "workflow_id": workflow_id,
+                        "latency_seconds": (
+                            latency_seconds
+                        ),
+                        "latency_ms": (
+                            latency_seconds * 1000
+                        ),
+                    },
+                    indent=2,
+                )
+            )
 
     print("\n=== WORKFLOW RESULT ===")
     print(json.dumps(result, indent=2))
