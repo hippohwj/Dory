@@ -429,17 +429,9 @@ From the `tau-bench` directory:
 
 ```bash
 uv sync
+uv add dbos pyodbc
 ```
 
-Alternatively, using a virtual environment:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-
-pip install -e external/tau2-bench
-pip install -e .
-pip install dbos pyodbc
 ```
 
 ### Configure PostgreSQL
