@@ -396,54 +396,57 @@ generating controlled concurrent τ² workloads;
 
 ## Running the Task 7 DBOS Concurrency-Control Baseline
 
-This experiment runs multiple Task 7 airline workflows concurrently. Each
-workflow upgrades two reservations using one serializable database transaction.
-A background interference workload runs concurrently with the DBOS workflows.
+This experiment runs multiple Task 7 airline workflows concurrently.
+Each workflow upgrades two reservations within one serializable database
+transaction. A background interference workload runs concurrently.
 
 ### Prerequisites
 
-- Python 3.11 or later
+- Python 3.12
 - PostgreSQL
 - PostgreSQL ODBC driver
-- A PostgreSQL user with permission to create and modify databases
-- The `external/tau2-bench` source tree
+- PostgreSQL user with database creation and modification permissions
+- `external/tau2-bench` source tree
 
-On macOS, the PostgreSQL ODBC driver can be installed with Homebrew:
+On macOS, install the PostgreSQL ODBC driver:
 
 ```bash
 brew install psqlodbc
+```
 
-Verify the installed ODBC driver name:
+Verify the installed driver name:
 
+```bash
 odbcinst -q -d
+```
 
-Common driver names include:
+Common driver names include `PostgreSQL Unicode` and
+`PostgreSQL Unicode(x64)`.
 
-PostgreSQL Unicode
-PostgreSQL Unicode(x64)
+### Install Dependencies
 
-### Install dependencies
+From the `tau-bench` directory:
 
-From the tau-bench directory:
+```bash
+uv sync
+```
 
-cd tau-bench
+Alternatively, using a virtual environment:
 
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 
 pip install -e external/tau2-bench
 pip install -e .
 pip install dbos pyodbc
-
-Alternatively, if using uv:
-
-cd tau-bench
-uv sync
+```
 
 ### Configure PostgreSQL
 
-Configure the airline application database through environment variables:
+Configure the airline database:
 
+```bash
 export TAU2_DB_BACKEND=postgres
 
 export TAU2_POSTGRES_ODBC_DRIVER='PostgreSQL Unicode'
@@ -454,63 +457,80 @@ export TAU2_POSTGRES_PASSWORD='<postgres-password>'
 
 export TAU2_POSTGRES_DATABASE=tau2_airline
 export TAU2_POSTGRES_MAINTENANCE_DATABASE=postgres
+```
 
 Configure the DBOS system database:
 
+```bash
 export DBOS_SYSTEM_DATABASE_URL='postgresql://<postgres-user>:<postgres-password>@127.0.0.1:5432/dbos_system'
+```
 
 The application materializes the airline fixture into the configured
-tau2_airline database before starting the experiment.
+`tau2_airline` database before starting the experiment.
 
-The DBOS system database must exist before the experiment starts. For example:
+The DBOS system database must exist before the experiment starts:
 
+```bash
 createdb \
   -h 127.0.0.1 \
   -p 5432 \
   -U '<postgres-user>' \
   dbos_system
+```
 
-If the database already exists, this command is not required.
+Skip this command if the database already exists.
 
-### Run the experiment for baseline
+### Run the Experiments
 
-From the tau-bench directory:
+Run the **Serializable Long Transaction Baseline**:
 
+```bash
 PYTHONPATH=src:external/tau2-bench/src \
-  .venv/bin/python \
-  -m premise_bench.task7_dbos_cc
+  uv run python -m premise_bench.task7_dbos_cc
+```
 
-if it is for no cc version
+Run the **No Workflow-Level CC Baseline**:
+
+```bash
 PYTHONPATH=src:external/tau2-bench/src \
-  .venv/bin/python \  
-  -m premise_bench.task7_isos
+  uv run python -m premise_bench.task7_isos
+```
 
-The experiment:
+Each experiment uses the airline database and runs concurrent
+reservation operations. The CC baseline places each candidate
+workflow's operations within one serializable transaction.
 
-1. reloads the airline fixture database;
-2. selects users with at least two eligible economy reservations;
-3. starts the background Task 7 interference workload;
-4. launches concurrent DBOS workflows;
-5. upgrades two reservations per workflow in one serializable transaction;
-6. reports workflow successes, failures, and interference statistics.
-
-### Experiment configuration
+### Experiment Configuration
 
 The main workload parameters are defined near the bottom of
-src/premise_bench/task7_dbos_cc.py:
+`src/premise_bench/task7_dbos_cc.py`:
 
+```python
 N = 6
 INTERFERENCE_CONCURRENCY = 4
 INTERFERENCE_REASONING_DELAY = 10
+```
 
-- N controls the maximum number of concurrent DBOS workflows.
-- INTERFERENCE_CONCURRENCY controls the number of background interference
-  clients.
-- INTERFERENCE_REASONING_DELAY controls the simulated reasoning delay inside
+- `N`: Maximum number of concurrent candidate workflows.
+- `INTERFERENCE_CONCURRENCY`: Number of background interference workers.
+- `INTERFERENCE_REASONING_DELAY`: Simulated reasoning delay for
   interference transactions, in seconds.
 
-The candidate count is controlled by:
+The number of candidates is controlled by:
 
+```python
 candidates = load_update_candidates(5)
+```
 
-Change 5 to the desired number of candidate users
+Change `5` to the desired number of candidate users.
+
+### Experiment Output
+
+The experiment reports:
+
+- Number of successful and failed workflows.
+- Workflow IDs and candidate reservation IDs.
+- Database serialization failures.
+- Background interference statistics.
+
+The database is reset to the airline fixture before each experiment run.
