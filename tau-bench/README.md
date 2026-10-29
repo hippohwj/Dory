@@ -386,3 +386,131 @@ Current work focuses on:
 
 establishing reproducible concurrency-control baselines for long-running agent transactions;
 generating controlled concurrent τ² workloads;
+
+
+
+
+
+
+
+
+## Running the Task 7 DBOS Concurrency-Control Baseline
+
+This experiment runs multiple Task 7 airline workflows concurrently. Each
+workflow upgrades two reservations using one serializable database transaction.
+A background interference workload runs concurrently with the DBOS workflows.
+
+### Prerequisites
+
+- Python 3.11 or later
+- PostgreSQL
+- PostgreSQL ODBC driver
+- A PostgreSQL user with permission to create and modify databases
+- The `external/tau2-bench` source tree
+
+On macOS, the PostgreSQL ODBC driver can be installed with Homebrew:
+
+```bash
+brew install psqlodbc
+
+Verify the installed ODBC driver name:
+
+odbcinst -q -d
+
+Common driver names include:
+
+PostgreSQL Unicode
+PostgreSQL Unicode(x64)
+
+### Install dependencies
+
+From the tau-bench directory:
+
+cd tau-bench
+
+python3 -m venv .venv
+source .venv/bin/activate
+
+pip install -e external/tau2-bench
+pip install -e .
+pip install dbos pyodbc
+
+Alternatively, if using uv:
+
+cd tau-bench
+uv sync
+
+### Configure PostgreSQL
+
+Configure the airline application database through environment variables:
+
+export TAU2_DB_BACKEND=postgres
+
+export TAU2_POSTGRES_ODBC_DRIVER='PostgreSQL Unicode'
+export TAU2_POSTGRES_HOST=127.0.0.1
+export TAU2_POSTGRES_PORT=5432
+export TAU2_POSTGRES_USER='<postgres-user>'
+export TAU2_POSTGRES_PASSWORD='<postgres-password>'
+
+export TAU2_POSTGRES_DATABASE=tau2_airline
+export TAU2_POSTGRES_MAINTENANCE_DATABASE=postgres
+
+Configure the DBOS system database:
+
+export DBOS_SYSTEM_DATABASE_URL='postgresql://<postgres-user>:<postgres-password>@127.0.0.1:5432/dbos_system'
+
+The application materializes the airline fixture into the configured
+tau2_airline database before starting the experiment.
+
+The DBOS system database must exist before the experiment starts. For example:
+
+createdb \
+  -h 127.0.0.1 \
+  -p 5432 \
+  -U '<postgres-user>' \
+  dbos_system
+
+If the database already exists, this command is not required.
+
+### Run the experiment for baseline
+
+From the tau-bench directory:
+
+PYTHONPATH=src:external/tau2-bench/src \
+  .venv/bin/python \
+  -m premise_bench.task7_dbos_cc
+
+if it is for no cc version
+PYTHONPATH=src:external/tau2-bench/src \
+  .venv/bin/python \  
+  -m premise_bench.task7_isos
+
+The experiment:
+
+1. reloads the airline fixture database;
+2. selects users with at least two eligible economy reservations;
+3. starts the background Task 7 interference workload;
+4. launches concurrent DBOS workflows;
+5. upgrades two reservations per workflow in one serializable transaction;
+6. reports workflow successes, failures, and interference statistics.
+
+### Experiment configuration
+
+The main workload parameters are defined near the bottom of
+src/premise_bench/task7_dbos_cc.py:
+
+N = 6
+INTERFERENCE_CONCURRENCY = 4
+INTERFERENCE_REASONING_DELAY = 10
+
+- N controls the maximum number of concurrent DBOS workflows.
+- INTERFERENCE_CONCURRENCY controls the number of background interference
+  clients.
+- INTERFERENCE_REASONING_DELAY controls the simulated reasoning delay inside
+  interference transactions, in seconds.
+
+The candidate count is controlled by:
+
+candidates = load_update_candidates(5)
+
+Change 5 to the desired number of candidate users
