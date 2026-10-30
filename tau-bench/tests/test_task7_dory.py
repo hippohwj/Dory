@@ -54,11 +54,9 @@ def common(tmp_path_factory):
 @pytest.fixture(scope="module", params=["dbos", "langgraph"])
 def task7(request, common):
     """One version: run(workflow_id, candidate) on a fresh database."""
-    from premise_bench.odbc_db_connect import POSTGRES_ODBC_CONFIG
-
     if request.param == "dbos":
         pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos, not the official dbos")
-        reset_database(POSTGRES_ODBC_CONFIG)
+        common.reset_from_template(TEMPLATE)
         from dbos import DBOS
 
         from premise_bench import task7_dory
@@ -68,7 +66,7 @@ def task7(request, common):
         DBOS.destroy(destroy_registry=True)
     else:
         pytest.importorskip("dory_langgraph")
-        reset_database(POSTGRES_ODBC_CONFIG)
+        common.reset_from_template(TEMPLATE)
         from premise_bench import task7_langgraph
 
         runtime, graph = task7_langgraph.start()
@@ -78,48 +76,6 @@ def task7(request, common):
             events=common.count_dory_events(),
         )
         runtime.destroy()
-
-
-def reset_database(config) -> None:
-    """The test database as db.json has it: a copy of the template, which
-    is materialized the first time (that is slow on a distant server)."""
-    url = sa.URL.create(
-        "postgresql+psycopg",
-        username=config["user"] or None,
-        password=config["password"] or None,
-        host=config["server"],
-        port=config["port"],
-        database=config["maintenance_database"],
-    )
-    engine = sa.create_engine(url, isolation_level="AUTOCOMMIT")
-    try:
-        with engine.connect() as conn:
-            has_template = conn.scalar(
-                sa.text("SELECT 1 FROM pg_database WHERE datname = :name"),
-                {"name": TEMPLATE},
-            )
-            conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{DATABASE}" WITH (FORCE)'))
-            if not has_template:
-                from tau2.domains.airline.data_model import FlightDB
-                from tau2.utils.utils import DATA_DIR
-
-                from premise_bench.db_connect import materialize_airline_db
-
-                db = FlightDB.load(DATA_DIR / "tau2" / "domains" / "airline" / "db.json")
-                materialize_airline_db(db).close()
-                # The closed ODBC session may not have ended on the server yet.
-                conn.execute(
-                    sa.text(
-                        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                        "WHERE datname = :name AND pid <> pg_backend_pid()"
-                    ),
-                    {"name": DATABASE},
-                )
-                conn.execute(sa.text(f'CREATE DATABASE "{TEMPLATE}" TEMPLATE "{DATABASE}"'))
-                conn.execute(sa.text(f'DROP DATABASE "{DATABASE}" WITH (FORCE)'))
-            conn.execute(sa.text(f'CREATE DATABASE "{DATABASE}" TEMPLATE "{TEMPLATE}"'))
-    finally:
-        engine.dispose()
 
 
 @pytest.fixture(scope="module")

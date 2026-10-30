@@ -77,9 +77,12 @@ DORY_COUNTS = (
     "reasoning_reused",
 )
 
-# Threads print at once, so several of these can share a line.
-START = re.compile(r"START user=([^\s:\[]+)")
-END = re.compile(r"(SUCCESS|FAILED) user=([^\s:\[]+)")
+# Threads print at once, so several of these can share a line, with no
+# space between them ("SUCCESS user=chen_lee_6825SUCCESS user=..."): a
+# user ID ends with its digits.
+USER_ID = r"([A-Za-z]+(?:_[A-Za-z]+)*_\d+)"
+START = re.compile(r"START user=" + USER_ID)
+END = re.compile(r"(SUCCESS|FAILED) user=" + USER_ID)
 TRANSACTION = re.compile(
     r"\[concurrent transaction\] (BEGIN|COMMIT|ABORT|GIVE UP) "
 )
@@ -145,7 +148,11 @@ def run_method(
     method: str,
     log_path: Path,
     dory_root: Path,
+    module: str | None = None,
+    module_args: list[str] | None = None,
 ) -> dict[str, Any]:
+    """Run a version (by default its own main) and read its output."""
+
     env = dict(os.environ)
     if method in DORY_PATHS:
         env["PYTHONPATH"] = os.pathsep.join(
@@ -161,7 +168,7 @@ def run_method(
 
     began = time.monotonic()
     with open(log_path, "w") as log, subprocess.Popen(
-        [sys.executable, "-u", "-m", METHODS[method]],
+        [sys.executable, "-u", "-m", module or METHODS[method], *(module_args or [])],
         cwd=TAU_BENCH,
         env=env,
         stdout=subprocess.PIPE,
@@ -257,6 +264,8 @@ def workflows_of(
                 "status": execution["status"],
                 "error_type": execution.get("error_type"),
                 "error": execution.get("error"),
+                "started_at": start,
+                "ended_at": end,
                 "seconds": (
                     end - start
                     if start is not None and end is not None
@@ -265,6 +274,7 @@ def workflows_of(
                 "outcome": outcome(states),
                 "reservations": states,
                 "dory": execution.get("dory"),
+                "reasoning_calls": execution.get("reasoning_calls"),
             }
         )
     return sorted(workflows, key=lambda w: w["user_id"])

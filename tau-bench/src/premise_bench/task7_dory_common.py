@@ -21,13 +21,13 @@ import logging
 import os
 import re
 import threading
+import time
 import uuid
 from collections import Counter
 from concurrent.futures import (
     ThreadPoolExecutor,
     as_completed,
 )
-from time import sleep
 from typing import Any, Callable
 
 import sqlalchemy as sa
@@ -74,11 +74,16 @@ DORY_DATABASE_URL = os.environ.get(
 ) or server_url(POSTGRES_ODBC_CONFIG["database"])
 
 # Dory's settings besides the database: room for repairs, as one run
-# of the workflow is 9 steps.
-DORY_SETTINGS = {
+# of the workflow is 9 steps. TASK7_DORY_POOL_SIZE sizes Dory's pool of
+# business connections (20 by default) for more concurrent workflows.
+DORY_SETTINGS: dict[str, Any] = {
     "tenant_id": "tau2-task7",
     "max_step_executions": 200,
 }
+if os.environ.get("TASK7_DORY_POOL_SIZE"):
+    DORY_SETTINGS["engine_kwargs"] = {
+        "pool_size": int(os.environ["TASK7_DORY_POOL_SIZE"]),
+    }
 
 REASONING_SECONDS = float(
     os.environ.get("TASK7_REASONING_SECONDS", "20")
@@ -130,6 +135,46 @@ def prepare_airline_database() -> None:
     )
 
     connection.close()
+
+
+def reset_from_template(template: str) -> None:
+    """
+    The configured database as db.json has it, faster than
+    prepare_airline_database(): a copy of template, which is
+    materialized the first time. Nothing may be connected to the
+    database: run it before Dory or DBOS connects.
+    """
+
+    database = POSTGRES_ODBC_CONFIG["database"]
+    engine = sa.create_engine(
+        server_url(POSTGRES_ODBC_CONFIG["maintenance_database"]),
+        isolation_level="AUTOCOMMIT",
+    )
+    try:
+        with engine.connect() as conn:
+            def drop_connections(name: str) -> None:
+                conn.execute(
+                    sa.text(
+                        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                        "WHERE datname = :name AND pid <> pg_backend_pid()"
+                    ),
+                    {"name": name},
+                )
+
+            has_template = conn.scalar(
+                sa.text("SELECT 1 FROM pg_database WHERE datname = :name"),
+                {"name": template},
+            )
+            if not has_template:
+                prepare_airline_database()
+                # The closed ODBC session may not have ended on the server yet.
+                drop_connections(database)
+                conn.execute(sa.text(f'CREATE DATABASE "{template}" TEMPLATE "{database}"'))
+            conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{database}" WITH (FORCE)'))
+            drop_connections(template)
+            conn.execute(sa.text(f'CREATE DATABASE "{database}" TEMPLATE "{template}"'))
+    finally:
+        engine.dispose()
 
 
 # ============================================================
@@ -281,6 +326,30 @@ def cancel_reservation(
 # ============================================================
 # Reasoning
 # ============================================================
+
+# The reasoning pauses each workflow made: its model calls, as the
+# experiment has no model. run_experiment() names the workflow its
+# thread runs.
+reasoning_calls: Counter[str] = Counter()
+_calls_lock = threading.Lock()
+_current = threading.local()
+
+
+def counted(pause: Callable[[float], None]) -> Callable[[float], None]:
+    """pause, counting each call for the workflow of the calling thread."""
+
+    def sleep(seconds: float) -> None:
+        workflow_id = getattr(_current, "workflow_id", None)
+        if workflow_id is not None:
+            with _calls_lock:
+                reasoning_calls[workflow_id] += 1
+        pause(seconds)
+
+    return sleep
+
+
+sleep = counted(time.sleep)
+
 
 def reasoning(stage: str) -> dict[str, Any]:
     """
@@ -553,18 +622,26 @@ def run_experiment(
     run_candidate: Callable[[str, dict[str, Any]], dict[str, Any]],
     launch: Callable[[], None],
     destroy: Callable[[], None],
+    *,
+    candidate_count: int = 5,
+    workers: int = N,
+    interference_concurrency: int = INTERFERENCE_CONCURRENCY,
+    interference_delay: float = INTERFERENCE_REASONING_DELAY,
+    prepare: Callable[[], None] | None = prepare_airline_database,
 ) -> None:
     """
     task7_isos.py's main: reset the database, load the candidates,
     start the interference, run every candidate's workflow
-    (run_candidate(workflow_id, candidate)) and print the results.
+    (run_candidate(workflow_id, candidate)) in a pool of workers
+    and print the results. The defaults are task7_isos.py's.
     """
 
     # Reset the SQL database to the db.json baseline.
-    prepare_airline_database()
+    if prepare is not None:
+        prepare()
 
     # Run the candidate query after materialization.
-    candidates = load_update_candidates(5)
+    candidates = load_update_candidates(candidate_count)
 
     print(
         f"Loaded {len(candidates)} candidates",
@@ -583,8 +660,8 @@ def run_experiment(
     interference_thread = threading.Thread(
         target=task7_interference,
         kwargs={
-            "reasoning_delay": INTERFERENCE_REASONING_DELAY,
-            "concurrency": INTERFERENCE_CONCURRENCY,
+            "reasoning_delay": interference_delay,
+            "concurrency": interference_concurrency,
             "stats": interference_stats,
             "stats_lock": threading.Lock(),
             "stop_event": interference_stop_event,
@@ -612,6 +689,7 @@ def run_experiment(
                 f"reservations={reservation_ids}",
                 flush=True,
             )
+            _current.workflow_id = workflow_id
             try:
                 result = run_candidate(workflow_id, candidate)
                 print(
@@ -626,6 +704,7 @@ def run_experiment(
                     "reservation_ids": reservation_ids,
                     "result": result,
                     "dory": dory_events.of(workflow_id),
+                    "reasoning_calls": reasoning_calls[workflow_id],
                 }
             except Exception as e:
                 # A business error's own error is in DoryError.detail.
@@ -646,10 +725,11 @@ def run_experiment(
                     "error_type": type(e).__name__,
                     "error": error,
                     "dory": dory_events.of(workflow_id),
+                    "reasoning_calls": reasoning_calls[workflow_id],
                 }
 
         future_executor = []
-        with ThreadPoolExecutor(max_workers=N) as executor:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
             for candidate in candidates:
                 future_executor.append(executor.submit(worker, candidate))
         for future in as_completed(future_executor):
