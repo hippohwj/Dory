@@ -252,19 +252,38 @@ def get_item_details(
 
     return read_item_details_step(item_id)
 
-
 # ============================================================
 # Step 4: Find Alternative Warehouses
 # ============================================================
+
+def stock_level(quantity: int) -> str:
+    if quantity >= 50:
+        return "high"
+    elif quantity >= 20:
+        return "medium"
+    return "low"
+
 
 @DBOS.step()
 def find_alternative_warehouses_step(
     item_id: int,
     excluded_warehouse_id: int,
+    warehouse_ids: list[int],
 ) -> dict:
 
-    def query(conn):
+    candidate_ids = list(dict.fromkeys(
+        wid for wid in warehouse_ids
+        if wid != excluded_warehouse_id
+    ))
 
+    if not candidate_ids:
+        return {"warehouses": []}
+
+    # Use two placeholders even when one warehouse is selected.
+    if len(candidate_ids) == 1:
+        candidate_ids.append(candidate_ids[0])
+
+    def query(conn):
         rows = query_all(
             conn,
             """
@@ -275,16 +294,28 @@ def find_alternative_warehouses_step(
             FROM stock s
             WHERE s.s_i_id = ?
               AND s.s_w_id <> ?
-            ORDER BY s.s_quantity DESC, s.s_w_id
+              AND s.s_w_id IN (?, ?)
+            ORDER BY s.s_w_id
             """,
             (
                 item_id,
                 excluded_warehouse_id,
+                candidate_ids[0],
+                candidate_ids[1],
             ),
         )
 
         return {
-            "warehouses": rows
+            "warehouses": [
+                {
+                    "warehouse_id": row["warehouse_id"],
+                    "item_id": row["item_id"],
+                    "stock_level": stock_level(
+                        row["stock_quantity"]
+                    ),
+                }
+                for row in rows
+            ],
         }
 
     return execute_read(query)
@@ -294,15 +325,35 @@ def find_alternative_warehouses_step(
 def find_alternative_warehouses(
     ctx: RunContextWrapper[TPCCContext],
     item_id: int,
-    excluded_warehouse_id: int,
+    warehouse_ids: list[int],
 ) -> dict:
-    """Find other warehouses that hold the requested item."""
+    """
+    Check stock availability for an item in selected
+    alternative warehouses.
+
+    Returns each warehouse's inventory level:
+    high (50 or more), medium (20 to 49), or
+    low (under 20).
+
+    Args:
+        item_id: The item to investigate.
+        warehouse_ids: Warehouse IDs selected by
+            the agent. Choose at most 2 alternative
+            warehouses, excluding the home warehouse.
+    """
+
+    if not 1 <= len(warehouse_ids) <= 2:
+        return {
+            "error": "Choose 1 or 2 warehouse IDs."
+        }
+
+    state = ctx.context
 
     return find_alternative_warehouses_step(
-        item_id,
-        excluded_warehouse_id,
+        item_id=item_id,
+        excluded_warehouse_id=state.warehouse_id,
+        warehouse_ids=warehouse_ids,
     )
-
 
 # ============================================================
 # Step 5: Place New Order
