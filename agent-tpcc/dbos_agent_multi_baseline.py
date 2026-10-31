@@ -14,7 +14,7 @@ from agents import (
     set_tracing_disabled,
 )
 
-from dbos_openai_agents import DBOSRunner
+from mini_dbos_runner import MiniDBOSRunner
 from connect import connect_db
 from tpcc_context import TPCCContext
 import time
@@ -23,8 +23,12 @@ import numpy as np
 
 rng = np.random.default_rng(42)
 S = 1.2
-K = 5
-CONCURRENCY = 3
+K = 3
+# number of tasks per thread
+CONCURRENCY = 15
+# number of threads
+M = 1 
+# retry limit exponential backoff
 customer_ids = np.arange(1, 3001)
 weights = customer_ids ** (-S)
 weights = weights / weights.sum()
@@ -48,6 +52,8 @@ DBOS(
         "system_database_url": (
             "postgresql://junhaohu@localhost:5432/dbos_system"
         ),
+        "log_level": "INFO",
+        "console_log_level": "CRITICAL",
     }
 )
 
@@ -242,8 +248,10 @@ async def supply_chain_workflow(
             customer_id=customer_id,
         )
         
+        runner = MiniDBOSRunner(client)
+
         result = await asyncio.wait_for(
-            DBOSRunner.run(
+            runner.run(
                 agent,
                 request,
                 context=ctx,
