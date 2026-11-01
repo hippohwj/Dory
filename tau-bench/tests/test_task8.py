@@ -536,3 +536,274 @@ def test_blocked_booking_is_cancelled_at_the_deadline(fresh):
 
     assert rows(fresh, "SELECT * FROM booking_audit") == []
     assert seats(fresh, 0) == 400
+
+
+# ============================================================
+# Reasoning, workflow and checks
+# ============================================================
+
+@pytest.fixture
+def no_delay(monkeypatch):
+    """Reasoning without its pause, and execution counts from zero."""
+
+    from collections import Counter
+
+    monkeypatch.setattr(t8, "REASONING_SECONDS", 0.0)
+    monkeypatch.setattr(t8, "_executions", Counter())
+
+
+def manifest_request(n: int, policy: str = "private") -> dict:
+    return t8.make_manifest(40, policy, seed=0)["requests"][n - 1]
+
+
+def direct_db(engine, after=None):
+    """Each tool call in its own SERIALIZABLE transaction, committed; no DBOS."""
+
+    def db(name, **args):
+        with serializable(engine) as session:
+            value = t8.TOOLS[name](session, **args)
+        if after is not None:
+            after(name, value)
+        return value
+
+    return db
+
+
+def run_request(engine, req, reason=t8.simulated_reasoning, view=t8.full_view, after=None):
+    with t8.request_context(req["request_id"]):
+        return t8.task8_body(req, direct_db(engine, after), reason, view)
+
+
+def seen_for(price: int = 174, seats: int = 400, certificate: float = 500.0) -> dict:
+    """A confirm_booking input for request 1, with this price, seats and certificate."""
+
+    req = manifest_request(1)
+    person = t8.customer(1)
+    return {
+        "request": req["request_text"],
+        "user": {
+            "user_id": "customer_0001",
+            "name": {"first_name": person["first_name"], "last_name": person["last_name"]},
+            "dob": person["dob"],
+            "payment_methods": {
+                "certificate_0001": {"source": "certificate", "id": "certificate_0001", "amount": certificate},
+                "credit_card_0001": {"source": "credit_card", "id": "credit_card_0001", "brand": "visa", "last_four": "1001"},
+            },
+            "reservations": ["history_0001"],
+        },
+        "past": {"flights": [{
+            "flight_number": t8.TARGET_FLIGHT, "origin": t8.ORIGIN, "destination": t8.DESTINATION,
+            "date": t8.PAST_DATE, "price": t8.PAST_PRICE,
+        }]},
+        "params": {
+            "origin": t8.ORIGIN, "destination": t8.DESTINATION,
+            "date": req["date"], "flight_number": t8.TARGET_FLIGHT,
+        },
+        "search": [
+            {"flight_number": "HAT139", "available_seats": {"business": 7, "economy": 1, "basic_economy": 7},
+             "prices": {"business": 395, "economy": 114, "basic_economy": 65}},
+            {"flight_number": t8.TARGET_FLIGHT, "available_seats": {"business": 14, "economy": seats, "basic_economy": 20},
+             "prices": {"business": 338, "economy": price, "basic_economy": 83}},
+        ],
+    }
+
+
+def test_request_text_parses_back():
+    req = manifest_request(37)
+    assert t8.requested_date(req["request_text"]) == req["date"]
+    assert t8.requested_companion(req["request_text"]) == req["companion"]
+    assert t8.requested_budget(req["request_text"]) == t8.BUDGET
+
+
+def test_rule_books_two_passengers_within_budget():
+    seen = seen_for()
+    proposal = t8.decide(seen)
+
+    assert proposal["action"] == "book"
+    args = proposal["args"]
+    assert len(args["passengers"]) == 2
+    assert args["payment_methods"] == [{"payment_id": "certificate_0001", "amount": 348}]
+    assert args["flights"] == [{"flight_number": t8.TARGET_FLIGHT, "date": seen["params"]["date"]}]
+    assert t8.user_declines(seen, proposal) is None
+
+
+def test_rule_drops_the_companion_over_budget():
+    seen = seen_for(price=300)
+    proposal = t8.decide(seen)
+
+    assert [p["first_name"] for p in proposal["args"]["passengers"]] == [t8.customer(1)["first_name"]]
+    assert proposal["args"]["payment_methods"][0]["amount"] == 300
+    assert t8.user_declines(seen, proposal) is None
+
+
+def test_rule_declines_without_seats_or_certificate():
+    assert t8.decide(seen_for(seats=1)) == {
+        "action": "none",
+        "reason": f"not enough seats on {t8.TARGET_FLIGHT} on {seen_for()['params']['date']}",
+    }
+    assert t8.decide(seen_for(certificate=300.0))["reason"] == "no single certificate covers $348"
+
+
+def test_the_customer_declines_tampered_proposals():
+    seen = seen_for()
+    good = t8.decide(seen)
+
+    def tampered(**changes):
+        args = {**good["args"], **changes}
+        return t8.user_declines(seen, {"action": "book", "args": args})
+
+    flights = good["args"]["flights"]
+    assert tampered(flights=[{**flights[0], "flight_number": "HAT289"}]) == "not the same flight as my earlier trip"
+    assert tampered(flights=[{**flights[0], "date": t8.group_date(5)}]) == "not the date I asked for"
+    assert tampered(insurance="yes") == "I want no insurance and no bags"
+    assert tampered(payment_methods=[{"payment_id": "credit_card_0001", "amount": 348}]) == "I pay with exactly one certificate"
+    assert tampered(payment_methods=[{"payment_id": "certificate_0001", "amount": 520}]) == "$520 is over my $500 budget"
+    assert tampered(passengers=good["args"]["passengers"][:1]) == "not the passengers I asked for"
+    assert tampered(passengers=good["args"]["passengers"] * 2) == "not the passengers I asked for"
+    assert tampered(payment_methods=[{"payment_id": "certificate_0001", "amount": 300}]) == (
+        "$300 is not the fare for 2 passengers"
+    )
+
+
+def test_facts_view_changes_only_the_search():
+    seen = seen_for()
+    history = [[key, seen[key]] for key in ("request", "user", "past", "params", "search")]
+    projected = t8.facts_view(history)
+
+    assert [entry for entry in projected if entry[0] != "search"] == history[:-1]
+    assert dict(projected)["search"] == {
+        "flight_number": t8.TARGET_FLIGHT, "price": 174, "seats_for_2": True, "seats_for_1": True,
+    }
+    assert t8.facts_view(history[:-1]) == history[:-1]  # before the search: what dory sees
+
+
+def test_sleep_within_deadline():
+    started = time.monotonic()
+    with t8.request_deadline(0.2), pytest.raises(t8.DeadlineExceeded):
+        t8.sleep_within_deadline(5.0)
+    assert 0.15 < time.monotonic() - started < 1.0
+    t8.sleep_within_deadline(0.01)  # no deadline
+
+
+@needs_database
+def test_request_37_is_booked(fresh, no_delay):
+    req = manifest_request(37)
+    result = run_request(fresh, req)
+
+    assert result["outcome"] == "booked"
+    assert result["booking"]["reservation_id"] == "booking_0037"
+    assert result["search_seats"] == 400
+    assert "booking_0037 is booked" in result["reply"] and "$348" in result["reply"]
+    assert t8.reasoning_executions("request_0037") == {stage: 1 for stage in t8.STAGES}
+    assert t8.business_check(t8.TASK8_DATABASE, {"requests": [req]}, [result]) == []
+    assert t8.consistency_check(t8.TASK8_DATABASE, [result]) == []
+
+
+@needs_database
+def test_post_search_calls_see_exact_seat_counts(fresh, no_delay):
+    seen = {}
+
+    def recording(stage, history):
+        seen[stage] = history
+        return t8.simulated_reasoning(stage, history)
+
+    run_request(fresh, manifest_request(3), recording)
+
+    for stage in ("confirm_booking", "final_response"):
+        search = dict(seen[stage])["search"]
+        assert [f["available_seats"]["economy"] for f in search if f["flight_number"] == t8.TARGET_FLIGHT] == [400]
+    for stage in ("pick_history", "search_params"):
+        assert "search" not in dict(seen[stage])
+
+    seen.clear()
+    reset_engine(fresh)
+    run_request(fresh, manifest_request(3), recording, view=t8.facts_view)
+    assert dict(seen["confirm_booking"])["search"] == {
+        "flight_number": t8.TARGET_FLIGHT, "price": 174, "seats_for_2": True, "seats_for_1": True,
+    }
+
+
+def reset_engine(engine) -> None:
+    """The business database as the template has it again."""
+
+    engine.dispose()
+    t8.reset_business_database()
+
+
+@needs_database
+def test_reasoning_inputs_carry_no_clock(fresh, no_delay):
+    import json
+
+    def inputs_of_a_run() -> list[str]:
+        seen = []
+
+        def recording(stage, history):
+            seen.append(json.dumps([stage, history], sort_keys=True))
+            return t8.simulated_reasoning(stage, history)
+
+        run_request(fresh, manifest_request(5), recording)
+        return seen
+
+    first = inputs_of_a_run()
+    reset_engine(fresh)
+    time.sleep(1.1)
+    assert inputs_of_a_run() == first
+
+
+@needs_database
+def test_wrong_reasoning_is_an_agent_error(fresh, no_delay):
+    def wrong(stage, history):
+        answer = t8.simulated_reasoning(stage, history)
+        if stage == "search_params":
+            answer = {**answer, "date": t8.group_date(9)}
+        return answer
+
+    req = manifest_request(11)
+    result = run_request(fresh, req, wrong)
+
+    assert result["outcome"] == "agent_error"
+    assert t8.business_check(t8.TASK8_DATABASE, {"requests": [req]}, [result]) == []
+    assert rows(fresh, "SELECT * FROM booking_audit") == []
+
+
+@needs_database
+def test_consistency_check_finds_a_booking_between_search_and_booking(fresh, no_delay):
+    """Request 8 books on the same group between request 7's search and its
+    booking: both bookings are valid, but request 7 booked from 398 seats
+    after deciding on 400."""
+
+    manifest = t8.make_manifest(40, "hotspot:1", seed=0)
+    req7, req8 = manifest["requests"][6], manifest["requests"][7]
+    assert req7["target_group"] == req8["target_group"] == 0
+    others = []
+
+    def after(name, value):
+        if name == "search_direct_flight" and not others:
+            others.append(run_request(fresh, req8))
+
+    result7 = run_request(fresh, req7, after=after)
+    results = [result7, *others]
+
+    assert [r["outcome"] for r in results] == ["booked", "booked"]
+    assert t8.business_check(t8.TASK8_DATABASE, {"requests": [req7, req8]}, results) == []
+    assert t8.consistency_check(t8.TASK8_DATABASE, results) == [
+        {"request_id": "request_0007", "search_seats": 400, "seats_before": 398},
+    ]
+
+
+@needs_database
+def test_business_check_finds_problems(fresh, no_delay):
+    manifest = t8.make_manifest(40, "hotspot:1", seed=0)
+    req9, req10 = manifest["requests"][8], manifest["requests"][9]
+    result9 = run_request(fresh, req9)
+    claimed = {"request_id": "request_0010", "outcome": "booked", "search_seats": 398}
+
+    with fresh.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE flight_dates SET available_economy = 390 WHERE flight_number = :f AND date = :d"),
+            {"f": t8.TARGET_FLIGHT, "d": req9["date"]},
+        )
+
+    problems = t8.business_check(t8.TASK8_DATABASE, {"requests": [req9, req10]}, [result9, claimed])
+    assert "request_0010: booked, but no reservation booking_0010" in problems
+    assert f"{t8.TARGET_FLIGHT} on {req9['date']}: 390 seats left, expected {t8.TARGET_SEATS} - 2" in problems

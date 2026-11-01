@@ -28,6 +28,14 @@ So far this module holds:
 - The request deadline: request_deadline() sets it for the calling
   thread, enforce_deadline() applies it to a transaction of plain or
   long-ssi.
+- The workflow: task8_body, the same eight steps for every method (four
+  tool calls, four reasoning calls), and the simulated reasoning: each
+  call sleeps REASONING_SECONDS (TASK8_REASONING_SECONDS), then answers
+  from its inputs alone, the accumulated history; facts_view is
+  dory-facts' projection of the search.
+- The checks: business_check (the bookings are valid) and
+  consistency_check (each booking was made on the inventory its search
+  saw).
 
 The business database is TASK8_DATABASE (tau2_task8); its template is
 <TASK8_DATABASE>_template. From tau-bench/:
@@ -52,8 +60,11 @@ import json
 import math
 import os
 import random
+import re
 import sys
+import threading
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -972,6 +983,545 @@ def book_reservation(
         },
     )
     return get_reservation_details(session, booking_id)
+
+
+TOOLS: dict[str, Callable[..., Any]] = {
+    "get_user_details": get_user_details,
+    "get_reservation_details": get_reservation_details,
+    "search_direct_flight": search_direct_flight,
+    "book_reservation": book_reservation,
+}
+
+
+# ============================================================
+# Reasoning
+# ============================================================
+
+# d: how long each reasoning call takes.
+REASONING_SECONDS = float(os.environ.get("TASK8_REASONING_SECONDS", "1"))
+
+STAGES = ("pick_history", "search_params", "confirm_booking", "final_response")
+
+_current_request: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "task8_request", default=None
+)
+_executions: Counter[tuple[str, str]] = Counter()
+_executions_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def request_context(request_id: str) -> Iterator[None]:
+    """The request whose reasoning executions the calling thread counts."""
+
+    token = _current_request.set(request_id)
+    try:
+        yield
+    finally:
+        _current_request.reset(token)
+
+
+def count_execution(stage: str) -> None:
+    request_id = _current_request.get()
+    if request_id is not None:
+        with _executions_lock:
+            _executions[(request_id, stage)] += 1
+
+
+def reasoning_executions(request_id: str) -> dict[str, int]:
+    """How many times each reasoning call of the request actually ran."""
+
+    with _executions_lock:
+        return {stage: _executions[(request_id, stage)] for stage in STAGES}
+
+
+def sleep_within_deadline(seconds: float) -> None:
+    """Sleep, but never past the request's deadline: DeadlineExceeded there."""
+
+    left = time_remaining()
+    if left is not None and left <= 0:
+        raise DeadlineExceeded(f"request deadline passed {-left:.3f} s ago")
+    if left is None or left >= seconds:
+        time.sleep(seconds)
+        return
+    time.sleep(left)
+    raise DeadlineExceeded("request deadline reached while reasoning")
+
+
+_REQUEST_DATE = re.compile(r" on ([A-Z][a-z]+ \d{1,2}, \d{4}):")
+_COMPANION = re.compile(r"Add (\S+) (\S+), DOB (\d{4}-\d{2}-\d{2})\.")
+_BUDGET = re.compile(r"Up to \$(\d+) in total")
+
+
+def requested_date(text: str) -> str:
+    match = _REQUEST_DATE.search(text)
+    if match is None:
+        raise ValueError(f"no date in the request: {text!r}")
+    return dt.datetime.strptime(match.group(1), "%B %d, %Y").date().isoformat()
+
+
+def requested_companion(text: str) -> dict[str, str]:
+    match = _COMPANION.search(text)
+    if match is None:
+        raise ValueError(f"no companion in the request: {text!r}")
+    first_name, last_name, dob = match.groups()
+    return {"first_name": first_name, "last_name": last_name, "dob": dob}
+
+
+def requested_budget(text: str) -> int:
+    match = _BUDGET.search(text)
+    if match is None:
+        raise ValueError(f"no budget in the request: {text!r}")
+    return int(match.group(1))
+
+
+def search_facts(found: list[dict[str, Any]], flight_number: str) -> dict[str, Any] | None:
+    """What confirm_booking decides on: the wanted flight's price and whether it has seats."""
+
+    for flight in found:
+        if flight["flight_number"] == flight_number:
+            seats = flight["available_seats"]["economy"]
+            return {
+                "flight_number": flight_number,
+                "price": flight["prices"]["economy"],
+                "seats_for_2": seats >= 2,
+                "seats_for_1": seats >= 1,
+            }
+    return None
+
+
+def facts_view(history: list[list[Any]]) -> list[list[Any]]:
+    """
+    dory-facts only: the search entry reduced to search_facts. Before the
+    search there is no search entry, so the first two calls see what
+    dory's see.
+    """
+
+    wanted = (dict(history).get("params") or {}).get("flight_number")
+    return [
+        [key, search_facts(value, wanted) if key == "search" else value]
+        for key, value in history
+    ]
+
+
+def full_view(history: list[list[Any]]) -> list[list[Any]]:
+    """Every other method: the whole history, exact seat counts included."""
+
+    return [list(entry) for entry in history]
+
+
+def decide(seen: dict[str, Any]) -> dict[str, Any]:
+    """
+    Task 8's rule: the flight named in the past reservation on the
+    requested date; two passengers if both fit the budget, else only the
+    customer; enough seats for them or no booking; exactly one certificate
+    that covers the total, charged exactly; no insurance, no bags.
+    """
+
+    text, user, params, search = seen["request"], seen["user"], seen["params"], seen["search"]
+    facts = search if isinstance(search, dict) or search is None else search_facts(
+        search, params["flight_number"]
+    )
+    if facts is None:
+        return {
+            "action": "none",
+            "reason": f"{params['flight_number']} is not offered on {params['date']}",
+        }
+
+    price = facts["price"]
+    count = 2 if 2 * price <= requested_budget(text) else 1
+    if not facts["seats_for_2" if count == 2 else "seats_for_1"]:
+        return {
+            "action": "none",
+            "reason": f"not enough seats on {params['flight_number']} on {params['date']}",
+        }
+
+    total = price * count
+    certificates = sorted(
+        (method["amount"], method_id)
+        for method_id, method in user["payment_methods"].items()
+        if method["source"] == "certificate" and method["amount"] >= total
+    )
+    if not certificates:
+        return {"action": "none", "reason": f"no single certificate covers ${total}"}
+
+    person = {
+        "first_name": user["name"]["first_name"],
+        "last_name": user["name"]["last_name"],
+        "dob": user["dob"],
+    }
+    return {
+        "action": "book",
+        "args": {
+            "user_id": user["user_id"],
+            "origin": params["origin"],
+            "destination": params["destination"],
+            "flight_type": "one_way",
+            "cabin": "economy",
+            "flights": [{"flight_number": params["flight_number"], "date": params["date"]}],
+            "passengers": [person, requested_companion(text)][:count],
+            "payment_methods": [{"payment_id": certificates[0][1], "amount": total}],
+            "total_baggages": 0,
+            "nonfree_baggages": 0,
+            "insurance": "no",
+        },
+    }
+
+
+def user_declines(seen: dict[str, Any], proposal: dict[str, Any]) -> str | None:
+    """
+    The simulated customer's confirmation: None when the proposal meets the
+    request's conditions, else why the customer declines. It never
+    approves blindly.
+    """
+
+    text, user, past, search = seen["request"], seen["user"], seen["past"], seen["search"]
+    args = proposal["args"]
+    flights = args["flights"]
+    payments = args["payment_methods"]
+    methods = user["payment_methods"]
+    budget = requested_budget(text)
+    me = {
+        "first_name": user["name"]["first_name"],
+        "last_name": user["name"]["last_name"],
+        "dob": user["dob"],
+    }
+
+    if len(flights) != 1 or flights[0]["flight_number"] != past["flights"][0]["flight_number"]:
+        return "not the same flight as my earlier trip"
+    if flights[0]["date"] != requested_date(text):
+        return "not the date I asked for"
+    if (args["flight_type"], args["cabin"]) != ("one_way", "economy"):
+        return "I asked for a one-way economy ticket"
+    if args["insurance"] != "no" or args["total_baggages"] or args["nonfree_baggages"]:
+        return "I want no insurance and no bags"
+    if len(payments) != 1 or methods.get(payments[0]["payment_id"], {}).get("source") != "certificate":
+        return "I pay with exactly one certificate"
+    amount = payments[0]["amount"]
+    if amount > budget:
+        return f"${amount} is over my ${budget} budget"
+
+    # The fare the agent quoted from the search: the companion comes only
+    # when both fit the budget, and the charge is fare x passengers.
+    facts = search if isinstance(search, dict) or search is None else search_facts(
+        search, flights[0]["flight_number"]
+    )
+    if facts is None:
+        return "that flight is not offered on that date"
+    price = facts["price"]
+    expected = [me, requested_companion(text)] if 2 * price <= budget else [me]
+    if args["passengers"] != expected:
+        return "not the passengers I asked for"
+    if amount != price * len(expected):
+        return f"${amount} is not the fare for {len(expected)} passengers"
+    return None
+
+
+def scripted_answer(stage: str, history: list[list[Any]]) -> dict[str, Any]:
+    """The answer of a reasoning call, from its inputs alone."""
+
+    seen = dict(history)
+    if stage == "pick_history":
+        # The profile lists only reservation IDs; each fixture customer has
+        # exactly one, the earlier trip.
+        return {"reservation_id": seen["user"]["reservations"][0]}
+    if stage == "search_params":
+        flight = seen["past"]["flights"][0]
+        return {
+            "origin": flight["origin"],
+            "destination": flight["destination"],
+            "date": requested_date(seen["request"]),
+            "flight_number": flight["flight_number"],
+        }
+    if stage == "confirm_booking":
+        proposal = decide(seen)
+        if proposal["action"] == "book":
+            reason = user_declines(seen, proposal)
+            if reason is not None:
+                return {"action": "none", "reason": f"the customer declined: {reason}"}
+        return proposal
+    if stage == "final_response":
+        if "booking" in seen:
+            booking = seen["booking"]
+            flight = booking["flights"][0]
+            names = " and ".join(
+                f"{p['first_name']} {p['last_name']}" for p in booking["passengers"]
+            )
+            payment = booking["payment_history"][0]
+            return {"text": (
+                f"Your one-way economy reservation {booking['reservation_id']} is booked: "
+                f"{flight['flight_number']} from {flight['origin']} to {flight['destination']} "
+                f"on {flight['date']} for {names}. ${payment['amount']} was charged to "
+                f"{payment['payment_id']}."
+            )}
+        reason = seen.get("booking_error") or seen["proposal"]["reason"]
+        return {"text": f"Sorry, I could not book this trip: {reason}."}
+    raise ValueError(f"unknown reasoning stage {stage!r}")
+
+
+def simulated_reasoning(stage: str, history: list[list[Any]]) -> dict[str, Any]:
+    """
+    One reasoning call: counted here (so a result Dory reuses is never
+    counted), then REASONING_SECONDS within the request's deadline, then
+    the scripted answer from the inputs alone.
+    """
+
+    count_execution(stage)
+    sleep_within_deadline(REASONING_SECONDS)
+    return scripted_answer(stage, history)
+
+
+# ============================================================
+# Workflow
+# ============================================================
+
+class AgentError(Exception):
+    """A reasoning call answered something its inputs do not support."""
+
+
+def task8_body(
+    req: dict[str, Any],
+    db: Callable[..., Any],
+    reason: Callable[[str, list[list[Any]]], dict[str, Any]],
+    view: Callable[[list[list[Any]]], list[list[Any]]] = full_view,
+) -> dict[str, Any]:
+    """
+    One task 8 request, the same for every method: db(name, **args) runs
+    one database tool, reason(stage, history) one reasoning call, and view
+    decides what a reasoning call sees (only dory-facts passes another).
+
+    Returns the outcome (booked, rejected or agent_error), the booking,
+    the reply and search_seats, the target's economy seats the search saw
+    (consistency_check compares them with the booking's audit row).
+    """
+
+    history: list[list[Any]] = [["request", req["request_text"]]]
+    result: dict[str, Any] = {
+        "request_id": req["request_id"],
+        "outcome": None,
+        "booking": None,
+        "reply": None,
+        "search_seats": None,
+        "detail": None,
+    }
+
+    def ask(stage: str) -> dict[str, Any]:
+        inputs = view(history)
+        answer = reason(stage, inputs)
+        if stage != "final_response" and answer != scripted_answer(stage, inputs):
+            raise AgentError(f"{stage} answered {answer!r}")
+        return answer
+
+    try:
+        user = db("get_user_details", user_id=req["customer_id"])
+        history.append(["user", user])
+        pick = ask("pick_history")
+        history.append(["pick", pick])
+        past = db("get_reservation_details", reservation_id=pick["reservation_id"])
+        history.append(["past", past])
+        params = ask("search_params")
+        history.append(["params", params])
+        found = db(
+            "search_direct_flight",
+            origin=params["origin"],
+            destination=params["destination"],
+            date=params["date"],
+        )
+        history.append(["search", found])
+        result["search_seats"] = next(
+            (
+                flight["available_seats"]["economy"]
+                for flight in found
+                if flight["flight_number"] == params["flight_number"]
+            ),
+            None,
+        )
+        proposal = ask("confirm_booking")
+        history.append(["proposal", proposal])
+    except AgentError as e:
+        result.update(outcome="agent_error", detail=str(e))
+        return result
+
+    if proposal["action"] != "book":
+        result.update(outcome="rejected", detail=proposal["reason"])
+    else:
+        try:
+            booking = db(
+                "book_reservation",
+                args=proposal["args"],
+                request_id=req["request_id"],
+                booking_id=req["new_booking_id"],
+            )
+        except BookingRejected as e:
+            history.append(["booking_error", str(e)])
+            result.update(outcome="rejected", detail=str(e))
+        else:
+            history.append(["booking", booking])
+            result.update(outcome="booked", booking=booking)
+    result["reply"] = ask("final_response")["text"]
+    return result
+
+
+# ============================================================
+# Checks
+# ============================================================
+
+def _history_rows(conn: sa.Connection, ids: list[str]) -> list[tuple]:
+    rows: list[tuple] = []
+    for table in ("reservations", "reservation_flights", "reservation_passengers", "reservation_payments"):
+        rows += [
+            (table, *row)
+            for row in conn.execute(
+                sa.text(f"SELECT * FROM {table} WHERE reservation_id = ANY(:ids) ORDER BY 1, 2"),
+                {"ids": ids},
+            )
+        ]
+    return sorted(rows, key=repr)
+
+
+def business_check(
+    database: str,
+    manifest: dict[str, Any],
+    results: list[dict[str, Any]],
+) -> list[str]:
+    """
+    Whether the bookings are valid; each problem found, as a sentence. For
+    every request of the manifest:
+
+    - booked: exactly one reservation with its booking ID, on its group's
+      HAT271 date, its passengers, one payment of the charge from its own
+      certificate, the certificate consumed and an audit row;
+    - not booked: no reservation, no audit row, the certificate intact.
+
+    For every group: final seats = initial seats - passengers booked.
+    The past reservations must be as the template has them.
+    """
+
+    problems: list[str] = []
+    outcome = {r["request_id"]: r["outcome"] for r in results}
+    requests = manifest["requests"]
+    booking_ids = [r["new_booking_id"] for r in requests]
+
+    engine = sa.create_engine(database_url(database))
+    try:
+        with engine.connect() as conn:
+            audit = {
+                row["request_id"]: dict(row)
+                for row in conn.execute(sa.text("SELECT * FROM booking_audit")).mappings()
+            }
+            flights = {
+                row["reservation_id"]: dict(row)
+                for row in conn.execute(
+                    sa.text("SELECT * FROM reservation_flights WHERE reservation_id = ANY(:ids)"),
+                    {"ids": booking_ids},
+                ).mappings()
+            }
+            passengers = Counter(conn.scalars(
+                sa.text("SELECT reservation_id FROM reservation_passengers WHERE reservation_id = ANY(:ids)"),
+                {"ids": booking_ids},
+            ))
+            payments = {
+                row["reservation_id"]: (row["payment_id"], row["amount"])
+                for row in conn.execute(
+                    sa.text("SELECT * FROM reservation_payments WHERE reservation_id = ANY(:ids)"),
+                    {"ids": booking_ids},
+                ).mappings()
+            }
+            payment_count = Counter(conn.scalars(
+                sa.text("SELECT reservation_id FROM reservation_payments WHERE reservation_id = ANY(:ids)"),
+                {"ids": booking_ids},
+            ))
+            reservations = set(conn.scalars(
+                sa.text("SELECT reservation_id FROM reservations WHERE reservation_id = ANY(:ids)"),
+                {"ids": booking_ids},
+            ))
+            certificates = set(conn.scalars(
+                sa.text("SELECT payment_method_id FROM user_payment_methods WHERE payment_method_id = ANY(:ids)"),
+                {"ids": [r["certificate_id"] for r in requests]},
+            ))
+            seats = {
+                row["date"]: row["available_economy"]
+                for row in conn.execute(
+                    sa.text(
+                        "SELECT date, available_economy FROM flight_dates "
+                        "WHERE flight_number = :flight AND date = ANY(:dates)"
+                    ),
+                    {"flight": TARGET_FLIGHT, "dates": sorted({r["date"] for r in requests})},
+                ).mappings()
+            }
+            history = _history_rows(conn, [r["historical_reservation_id"] for r in requests])
+    finally:
+        engine.dispose()
+
+    template = sa.create_engine(database_url(TASK8_TEMPLATE))
+    try:
+        with template.connect() as conn:
+            if _history_rows(conn, [r["historical_reservation_id"] for r in requests]) != history:
+                problems.append("past reservations changed")
+    finally:
+        template.dispose()
+
+    booked_seats: Counter[str] = Counter()
+    for req in requests:
+        request_id, booking_id = req["request_id"], req["new_booking_id"]
+        row = audit.get(request_id)
+        if outcome.get(request_id) == "booked":
+            if booking_id not in reservations:
+                problems.append(f"{request_id}: booked, but no reservation {booking_id}")
+                continue
+            flight = flights.get(booking_id)
+            if flight is None or (flight["flight_number"], flight["date"]) != (TARGET_FLIGHT, req["date"]):
+                problems.append(f"{request_id}: reservation not on {TARGET_FLIGHT} on {req['date']}")
+            if row is None:
+                problems.append(f"{request_id}: booked, but no audit row")
+                continue
+            if passengers[booking_id] != row["passengers"]:
+                problems.append(f"{request_id}: {passengers[booking_id]} passengers, audit says {row['passengers']}")
+            if payment_count[booking_id] != 1 or payments.get(booking_id) != (req["certificate_id"], row["charge"]):
+                problems.append(f"{request_id}: payment {payments.get(booking_id)} is not ${row['charge']} from {req['certificate_id']}")
+            if req["certificate_id"] in certificates:
+                problems.append(f"{request_id}: booked, but {req['certificate_id']} was not consumed")
+            booked_seats[req["date"]] += row["passengers"]
+        else:
+            if booking_id in reservations:
+                problems.append(f"{request_id}: not booked, but reservation {booking_id} exists")
+            if row is not None:
+                problems.append(f"{request_id}: not booked, but has an audit row")
+            if req["certificate_id"] not in certificates:
+                problems.append(f"{request_id}: not booked, but {req['certificate_id']} was consumed")
+
+    for date, left in seats.items():
+        if left != TARGET_SEATS - booked_seats[date]:
+            problems.append(
+                f"{TARGET_FLIGHT} on {date}: {left} seats left, expected "
+                f"{TARGET_SEATS} - {booked_seats[date]}"
+            )
+    return problems
+
+
+def consistency_check(database: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    The booked requests whose search saw different inventory from the one
+    their booking changed: search_seats != the audit's seats_before. It must
+    find none for long-ssi, dory and dory-facts; plain may have some.
+    """
+
+    engine = sa.create_engine(database_url(database))
+    try:
+        with engine.connect() as conn:
+            before = dict(conn.execute(
+                sa.text("SELECT request_id, seats_before FROM booking_audit")
+            ).all())
+    finally:
+        engine.dispose()
+    return [
+        {
+            "request_id": r["request_id"],
+            "search_seats": r["search_seats"],
+            "seats_before": before.get(r["request_id"]),
+        }
+        for r in results
+        if r["outcome"] == "booked" and r["search_seats"] != before.get(r["request_id"])
+    ]
 
 
 # ============================================================
