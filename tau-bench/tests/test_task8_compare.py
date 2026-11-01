@@ -1,0 +1,143 @@
+"""
+task8_compare's runner on a small matrix (2 workers x 4 requests, private
+and h = 1, d = 0.05 s, every method, one seed), run through its command
+line: every run valid, with its own run ID, workflow IDs and manifest;
+the output files consistent with each other; --resume runs nothing again;
+and on private inventory no serialization failure saw changed data.
+
+Needs the database connect_db() uses (TAU2_POSTGRES_*), dory-dbos and
+dory-core on PYTHONPATH; uses its own database, TASK8_DATABASE
+(tau2_task8_test). From tau-bench/:
+
+    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+        python -m pytest -q tests/test_task8_compare.py
+"""
+
+from __future__ import annotations
+
+import csv
+import gzip
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+os.environ.setdefault("TASK8_DATABASE", "tau2_task8_test")
+
+import pytest
+
+if not os.environ.get("TAU2_POSTGRES_HOST"):
+    pytest.skip("needs TAU2_POSTGRES_HOST", allow_module_level=True)
+pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
+pytest.importorskip("dory")
+
+from premise_bench import task8_common as t8
+from premise_bench import task8_compare as compare
+
+TAU_BENCH = Path(__file__).resolve().parents[1]
+MATRIX = ["--workers", "2", "--policies", "private,hotspot:1", "--reasoning-seconds", "0.05", "--seeds", "0"]
+
+
+def runner(output: Path, *extra: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "premise_bench.task8_compare", "run", *MATRIX,
+         "--output", str(output), *extra],
+        cwd=TAU_BENCH,
+        env={**os.environ, "TASK8_DATABASE": t8.TASK8_DATABASE},
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+
+
+def lines(path: Path) -> list[dict]:
+    return [json.loads(text) for text in path.read_text().splitlines()]
+
+
+@pytest.fixture(scope="module")
+def output(tmp_path_factory):
+    try:
+        t8.odbc_config()
+    except RuntimeError as e:
+        pytest.skip(str(e))
+    out = tmp_path_factory.mktemp("compare") / "run"
+    done = runner(out)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return out
+
+
+def test_every_run_is_valid_and_its_own(output):
+    runs = lines(output / "runs.jsonl")
+    config = json.loads((output / "config.json").read_text())
+
+    assert {(r["method"], r["policy"]) for r in runs} == {
+        (m, p) for m in compare.METHODS for p in ("private", "hotspot:1")
+    }
+    assert len({r["run_id"] for r in runs}) == 8
+    for r in runs:
+        assert r["valid"], (r["method"], r["run_id"], r["problems"])
+        assert r["system_database"] == {"expected": 8, "found": 8, "missing": [], "unexpected": []}
+        assert all(p["waits"] == 0 and p["peak_checked_out"] <= p["size"] for p in r["pools"])
+        manifest = json.loads((output / "manifests" / f"{r['config']}-s0.json").read_text())
+        assert r["manifest_sha256"] == manifest["sha256"]
+        result = json.loads(gzip.decompress((output / "runs" / f"{r['method']}-{r['run_id']}.json.gz").read_bytes()))
+        assert result["run_id"] == r["run_id"]
+        assert result["reasoning_seconds"] == 0.05
+        assert result["server"]["max_connections"] and result["versions"]["dbos"]
+    # Logs and outputs name no path outside the repository.
+    for log in (output / "logs").iterdir():
+        assert str(TAU_BENCH.parent) not in log.read_text(), log.name
+    assert "(" not in config["server"]["server_version"]
+    # The methods ran in the seeded order, the same one config.json records.
+    for key in ("w2-priv-d0.05", "w2-h1-d0.05"):
+        assert config["orders"][f"{key}-s0"] == compare.method_order(list(compare.METHODS), key, 0)
+        ran = [r["method"] for r in runs if r["config"] == key]
+        assert ran == config["orders"][f"{key}-s0"]
+
+
+def test_requests_and_model_calls_match_the_runs(output):
+    runs = {r["run_id"]: r for r in lines(output / "runs.jsonl")}
+    requests = lines(output / "requests.jsonl")
+    calls = lines(output / "model_calls.jsonl")
+
+    assert len(requests) == 8 * 8
+    assert all(r["run_id"] in runs and "trace" not in r for r in requests)
+    assert all(r["workflow_status"] == "SUCCESS" for r in requests)
+    assert len(calls) == sum(sum(r["reasoning"].values()) for r in requests)
+    by_request = {}
+    for call in calls:
+        by_request.setdefault((call["run_id"], call["request_id"]), []).append(call["stage"])
+    for r in requests:
+        assert len(by_request[(r["run_id"], r["request_id"])]) == sum(r["reasoning"].values())
+
+    with open(output / "sweep.csv") as file:
+        rows = list(csv.DictReader(file))
+    assert len(rows) == 8
+    assert all(row["valid_runs"] == row["runs"] == "1" for row in rows)
+    assert "| plain | 2 | private | 0.05 | 1 / 1 |" in (output / "summary.md").read_text()
+
+
+def test_private_inventory_never_shows_a_changed_retry(output):
+    """Nothing a private request reads is written by another, so a
+    serialization failure's retry may never see changed data."""
+
+    for r in lines(output / "requests.jsonl"):
+        if r["policy"] != "private":
+            continue
+        assert r.get("serialization_failures", {}).get("changed", 0) == 0, r
+        if r.get("dory"):
+            assert r["dory"]["deviations"] == 0
+            assert r["dory"]["conflicts_unchanged"] == r["dory"]["conflicts"]
+
+
+def test_resume_runs_nothing_again(output):
+    before = (output / "runs.jsonl").read_text()
+
+    refused = runner(output)
+    assert refused.returncode != 0 and "--resume" in refused.stderr
+
+    done = runner(output, "--resume")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (output / "runs.jsonl").read_text() == before
+    assert len(lines(output / "requests.jsonl")) == 64
