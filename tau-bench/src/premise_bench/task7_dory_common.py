@@ -153,10 +153,14 @@ def reset_from_template(template: str) -> None:
     try:
         with engine.connect() as conn:
             def drop_connections(name: str) -> None:
+                # Client sessions only: a role that is not a superuser may not
+                # terminate an autovacuum worker, and CREATE/DROP DATABASE
+                # stop those themselves.
                 conn.execute(
                     sa.text(
                         "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                        "WHERE datname = :name AND pid <> pg_backend_pid()"
+                        "WHERE datname = :name AND pid <> pg_backend_pid() "
+                        "AND backend_type = 'client backend'"
                     ),
                     {"name": name},
                 )

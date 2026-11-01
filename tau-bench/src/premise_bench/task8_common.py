@@ -36,6 +36,11 @@ So far this module holds:
 - The checks: business_check (the bookings are valid) and
   consistency_check (each booking was made on the inventory its search
   saw).
+- Runs: a fresh DBOS system database per run, and run_workers, the
+  worker harness every method uses (a start barrier, each worker's
+  requests in sequence, the request deadline, one record per request).
+  INJECTIONS is a test seam: a hook for after_search or booking_snapshot
+  runs there, and nothing does in a measured run.
 
 The business database is TASK8_DATABASE (tau2_task8); its template is
 <TASK8_DATABASE>_template. From tau-bench/:
@@ -585,10 +590,13 @@ def build_template(force: bool = False) -> bool:
 
         with admin.connect() as conn:
             # The closed ODBC session may not have ended on the server yet.
+            # Client sessions only: autovacuum workers may not be terminated
+            # by this role, and CREATE DATABASE stops them itself.
             conn.execute(
                 sa.text(
                     "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
+                    "WHERE datname = :name AND pid <> pg_backend_pid() "
+                    "AND backend_type = 'client backend'"
                 ),
                 {"name": TASK8_DATABASE},
             )
@@ -796,6 +804,7 @@ def book_reservation(
         "SELECT request_id, arguments FROM booking_audit WHERE booking_id = :booking_id",
         booking_id=booking_id,
     )
+    inject("booking_snapshot", session=session)
     if recorded is not None:
         if recorded["request_id"] != request_id or recorded["arguments"] != arguments:
             raise BookingRejected(f"booking ID {booking_id} was used with other arguments")
@@ -1025,6 +1034,35 @@ def count_execution(stage: str) -> None:
     if request_id is not None:
         with _executions_lock:
             _executions[(request_id, stage)] += 1
+
+
+_tool_attempts: Counter[tuple[str, str]] = Counter()
+
+
+def count_tool_attempt(tool: str) -> None:
+    """One more transaction attempt of a tool call (DBOS's reruns included)."""
+
+    request_id = _current_request.get()
+    if request_id is not None:
+        with _executions_lock:
+            _tool_attempts[(request_id, tool)] += 1
+
+
+def tool_attempts(request_id: str) -> dict[str, int]:
+    with _executions_lock:
+        return {tool: _tool_attempts[(request_id, tool)] for tool in TOOLS}
+
+
+# A test seam: INJECTIONS[point](request_id=..., **info) runs at that point.
+# Points: after_search (in task8_body), booking_snapshot (in
+# book_reservation, after its first read). Empty in a measured run.
+INJECTIONS: dict[str, Callable[..., None]] = {}
+
+
+def inject(point: str, **info: Any) -> None:
+    hook = INJECTIONS.get(point)
+    if hook is not None:
+        hook(request_id=_current_request.get(), **info)
 
 
 def reasoning_executions(request_id: str) -> dict[str, int]:
@@ -1327,6 +1365,7 @@ def task8_body(
             date=params["date"],
         )
         history.append(["search", found])
+        inject("after_search")
         result["search_seats"] = next(
             (
                 flight["available_seats"]["economy"]
@@ -1522,6 +1561,131 @@ def consistency_check(database: str, results: list[dict[str, Any]]) -> list[dict
         for r in results
         if r["outcome"] == "booked" and r["search_seats"] != before.get(r["request_id"])
     ]
+
+
+# ============================================================
+# Runs
+# ============================================================
+
+def system_database_name(method: str, run_id: str) -> str:
+    name = re.sub(r"[^a-z0-9_]", "_", f"dbos_task8_{method}_{run_id}".lower())
+    return name[:63]
+
+
+def create_system_database(method: str, run_id: str) -> str:
+    """A fresh, empty DBOS system database for one run; its URL."""
+
+    name = system_database_name(method, run_id)
+    admin = admin_engine()
+    try:
+        with admin.connect() as conn:
+            conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+            conn.execute(sa.text(f'CREATE DATABASE "{name}"'))
+    finally:
+        admin.dispose()
+    return database_url(name)
+
+
+def drop_system_database(url: str) -> None:
+    name = sa.make_url(url).database
+    admin = admin_engine()
+    try:
+        with admin.connect() as conn:
+            conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+    finally:
+        admin.dispose()
+
+
+def sqlstate(error: BaseException) -> str | None:
+    return getattr(getattr(error, "orig", None), "sqlstate", None)
+
+
+def ended(req: dict[str, Any], outcome: str, detail: str) -> dict[str, Any]:
+    """The result of a request that ended without task8_body's result."""
+
+    return {
+        "request_id": req["request_id"],
+        "outcome": outcome,
+        "booking": None,
+        "reply": None,
+        "search_seats": None,
+        "detail": detail,
+    }
+
+
+def run_workers(
+    manifest: dict[str, Any],
+    execute: Callable[[dict[str, Any]], dict[str, Any]],
+    deadline: float = DEADLINE_SECONDS,
+) -> dict[str, Any]:
+    """
+    The worker harness every method uses: one thread per worker, released
+    together at a start barrier; each runs its requests in sequence (no
+    barrier between tasks, no replenishment; retries stay in the worker's
+    slot), each under its own deadline. execute(req) runs one logical
+    request and returns task8_body's result.
+
+    A request ends as timed_out at its deadline (DeadlineExceeded, or a
+    statement cancelled with 57014), as failed on any other error (its
+    reason recorded), else as task8_body says. Returns the records, in
+    request order, and the batch duration from the barrier's release to
+    the last request's end.
+    """
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    workers = manifest["workers"]
+    by_worker: dict[int, list[dict[str, Any]]] = {}
+    for req in manifest["requests"]:
+        by_worker.setdefault(req["worker_id"], []).append(req)
+
+    released: list[float] = []
+    barrier = threading.Barrier(workers, action=lambda: released.append(time.monotonic()))
+    records: list[dict[str, Any]] = []
+    records_lock = threading.Lock()
+
+    def worker(worker_id: int) -> None:
+        barrier.wait()
+        for req in sorted(by_worker.get(worker_id, []), key=lambda r: r["task_number"]):
+            started = time.monotonic()
+            with request_deadline(deadline), request_context(req["request_id"]):
+                try:
+                    result = execute(req)
+                except DeadlineExceeded as e:
+                    result = ended(req, "timed_out", str(e))
+                except Exception as e:
+                    if sqlstate(e) == "57014":
+                        result = ended(req, "timed_out", f"statement cancelled at the deadline: {e}")
+                    else:
+                        reason = f"{type(e).__name__}: {e}"
+                        if sqlstate(e):
+                            reason = f"{sqlstate(e)} {reason}"
+                        result = ended(req, "failed", reason)
+            finished = time.monotonic()
+            record = {
+                **result,
+                "worker_id": worker_id,
+                "task_number": req["task_number"],
+                "target_group": req["target_group"],
+                "start": started - released[0],
+                "end": finished - released[0],
+                "latency": finished - started,
+                "reasoning": reasoning_executions(req["request_id"]),
+                "tool_attempts": tool_attempts(req["request_id"]),
+            }
+            with records_lock:
+                records.append(record)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for future in [pool.submit(worker, w) for w in range(workers)]:
+            future.result()
+
+    order = {req["request_id"]: i for i, req in enumerate(manifest["requests"])}
+    records.sort(key=lambda r: order[r["request_id"]])
+    return {
+        "records": records,
+        "batch_seconds": max((r["end"] for r in records), default=0.0),
+    }
 
 
 # ============================================================
