@@ -1611,6 +1611,38 @@ def sqlstate(error: BaseException) -> str | None:
     return getattr(getattr(error, "orig", None), "sqlstate", None)
 
 
+def deadline_detail(error: BaseException) -> str | None:
+    """
+    Why an error is the request's deadline, or None. However a method
+    surfaces it: DeadlineExceeded itself; a statement cancelled with 57014;
+    Dory's DoryError(DEADLINE_EXCEEDED); or Dory's ComputeStepError for a
+    reasoning call that raised DeadlineExceeded (its canonical category),
+    also when it reaches the caller inside a workflow error.
+    """
+
+    seen: set[int] = set()
+    pending: list[Any] = [error]
+    while pending:
+        e = pending.pop()
+        if not isinstance(e, BaseException) or id(e) in seen:
+            continue
+        seen.add(id(e))
+        if isinstance(e, DeadlineExceeded):
+            return str(e)
+        if sqlstate(e) == "57014":
+            return f"statement cancelled at the deadline: {e}"
+        reason = getattr(e, "reason", None)
+        if getattr(reason, "value", reason) == "DEADLINE_EXCEEDED":
+            return f"Dory's deadline: {e}"
+        canonical = getattr(e, "error", None)
+        if getattr(canonical, "category", None) == "DeadlineExceeded":
+            return f"reasoning stopped at the deadline: {canonical.message}"
+        pending += [e.__cause__, e.__context__, getattr(e, "detail", None)]
+    if "DeadlineExceeded" in str(error):
+        return f"reasoning stopped at the deadline: {error}"
+    return None
+
+
 def ended(req: dict[str, Any], outcome: str, detail: str) -> dict[str, Any]:
     """The result of a request that ended without task8_body's result."""
 
@@ -1636,11 +1668,11 @@ def run_workers(
     slot), each under its own deadline. execute(req) runs one logical
     request and returns task8_body's result.
 
-    A request ends as timed_out at its deadline (DeadlineExceeded, or a
-    statement cancelled with 57014), as failed on any other error (its
-    reason recorded), else as task8_body says. Returns the records, in
-    request order, and the batch duration from the barrier's release to
-    the last request's end.
+    A request ends as timed_out at its deadline (deadline_detail: however
+    the method surfaces it), as failed on any other error (its reason
+    recorded), else as task8_body says. Returns the records, in request
+    order, and the batch duration from the barrier's release to the last
+    request's end.
     """
 
     from concurrent.futures import ThreadPoolExecutor
@@ -1662,11 +1694,10 @@ def run_workers(
             with request_deadline(deadline), request_context(req["request_id"]):
                 try:
                     result = execute(req)
-                except DeadlineExceeded as e:
-                    result = ended(req, "timed_out", str(e))
                 except Exception as e:
-                    if sqlstate(e) == "57014":
-                        result = ended(req, "timed_out", f"statement cancelled at the deadline: {e}")
+                    why = deadline_detail(e)
+                    if why is not None:
+                        result = ended(req, "timed_out", why)
                     else:
                         reason = f"{type(e).__name__}: {e}"
                         if sqlstate(e):
@@ -1708,6 +1739,8 @@ def run_on_dbos(
     workflow_id: Callable[[dict[str, Any]], str],
     deadline: float = DEADLINE_SECONDS,
     dbos_config: dict[str, Any] | None = None,
+    on_launch: Callable[[], dict[str, Any] | None] | None = None,
+    record_extra: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
     One run of a method on DBOS in this process: reset the business
@@ -1715,8 +1748,13 @@ def run_on_dbos(
     system database (dbos_config adds Dory's settings for the Dory methods),
     run the manifest in run_workers, then destroy DBOS and drop the system
     database. The business database is left as the run ended, for
-    business_check and consistency_check. Returns run_workers' records and
-    batch duration, and each workflow's DBOS status.
+    business_check and consistency_check.
+
+    on_launch runs right after DBOS.launch() and may return what the run
+    should record (the Dory methods: the runtime's effective limits);
+    record_extra(req) adds fields to that request's record after the run
+    (the Dory methods: Dory's event counts). Returns run_workers' records
+    and batch duration, and each workflow's DBOS status.
     """
 
     from dbos import DBOS
@@ -1735,11 +1773,18 @@ def run_on_dbos(
         })
         DBOS.launch()
         try:
+            launched = on_launch() if on_launch is not None else None
             outcome = run_workers(manifest, execute, deadline)
+            if launched:
+                outcome["launch"] = launched
             outcome["workflows"] = {}
+            requests = {req["request_id"]: req for req in manifest["requests"]}
             for req in manifest["requests"]:
                 status = DBOS.get_workflow_status(workflow_id(req))
                 outcome["workflows"][req["request_id"]] = None if status is None else status.status
+            if record_extra is not None:
+                for record in outcome["records"]:
+                    record.update(record_extra(requests[record["request_id"]]))
         finally:
             DBOS.destroy()
             datasource.engine.dispose()
@@ -1750,20 +1795,31 @@ def run_on_dbos(
 
 def method_cli(
     method: str,
-    run: Callable[[dict[str, Any], str, float], dict[str, Any]],
+    run: Callable[..., dict[str, Any]],
     description: str,
+    variants: tuple[str, ...] = (),
 ) -> None:
-    """A method module's command line: run a manifest, write the records and both checks."""
+    """
+    A method module's command line: run a manifest, write the records and
+    both checks. With variants (task8_dory: dory, dory-facts), --variant
+    picks one and is passed to run as variant=.
+    """
 
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--deadline", type=float, default=DEADLINE_SECONDS)
+    if variants:
+        parser.add_argument("--variant", choices=variants, default=variants[0])
     args = parser.parse_args()
 
     manifest = json.loads(args.manifest.read_text())
-    result = run(manifest, args.run_id, args.deadline)
+    if variants:
+        method = args.variant
+        result = run(manifest, args.run_id, args.deadline, variant=args.variant)
+    else:
+        result = run(manifest, args.run_id, args.deadline)
     result["business_check"] = business_check(TASK8_DATABASE, manifest, result["records"])
     result["consistency_check"] = consistency_check(TASK8_DATABASE, result["records"])
     args.out.write_text(json.dumps(result, indent=2, default=str))
