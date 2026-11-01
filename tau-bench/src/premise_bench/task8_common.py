@@ -16,8 +16,11 @@ So far this module holds:
 - The fixtures: db.json loaded by the colleague's loader, then 224
   flight/date groups (ORD->PHL's three flights cloned onto new dates; 64
   shared, 160 private) and 160 request fixtures (customer, past
-  reservation on HAT271, $500 certificate), saved as a template database
-  before any DBOS or Dory launch, so it holds no execution records.
+  reservation on HAT271, $500 certificate), then the physical design
+  (PHYSICAL_DESIGN: indexes and row layout chosen so that SSI's predicate
+  locks do not make unrelated requests conflict), saved as a template
+  database before any DBOS or Dory launch, so it holds no execution
+  records.
 - The manifest: which group each request books on, for a policy
   (private, hotspot:h or zipf:theta) and a seed.
 - The four database tools, each on the session it is given (it never
@@ -91,8 +94,11 @@ TASK8_TEMPLATE = f"{TASK8_DATABASE}_template"
 os.environ["TAU2_POSTGRES_DATABASE"] = TASK8_DATABASE
 
 # Raised when the fixtures change, so that build_template() rebuilds a kept
-# template.
-FIXTURE_VERSION = 1
+# template. 2: PHYSICAL_DESIGN (version 1 had only the two search indexes).
+# 3: PHYSICAL_DESIGN's hash index on booking_audit.booking_id. 4: a hash index
+# on reservations.reservation_id, and HASH_BUCKETS buckets in every hash index
+# (version 3 had 64).
+FIXTURE_VERSION = 4
 
 # The largest number of concurrent workers the design runs.
 MAX_WORKERS = 40
@@ -165,6 +171,82 @@ CREATE TABLE booking_audit (
     arguments TEXT NOT NULL
 )
 """
+
+# The physical design, applied after the rows are in: every business
+# transaction is SERIALIZABLE (SSI), whose predicate locks cover a whole
+# table after a sequential scan and a whole page in a btree index or after
+# more than max_pred_locks_per_page (2) row locks on one heap page. With
+# db.json's schema alone, unrelated requests conflicted through three such
+# locks (seen in long-ssi at 40 workers: 98% of its 40001s retried to the
+# same results). Tables, columns, constraints and rows stay as they are.
+# Every hash index gets at least HASH_BUCKETS buckets. A booking's insert
+# into a bucket page conflicts with every transaction holding a read lock
+# on that page, and in long-ssi about twice the workers hold such locks at
+# once (a committed transaction's locks stay while the transactions that
+# overlapped it run). Among 80 holders, another one reads a given bucket
+# about 7% of the time with 1024 buckets, and 70% with 64.
+HASH_BUCKETS = 1024
+# Entries per bucket before a hash index splits one, at fillfactor 10.
+HASH_BUCKET_ENTRIES = 40
+PHYSICAL_DESIGN = (
+    # get_user_details looks reservations up by user_id (equality; its
+    # ORDER BY sorts a few rows). Unindexed, that is a sequential scan, a
+    # lock on the whole table, and every booking inserts into it. A hash
+    # index locks one bucket page, where a btree would put the 160
+    # adjacent customer IDs on two leaf pages.
+    "CREATE INDEX reservations_user_id ON reservations USING hash (user_id) "
+    "WITH (fillfactor = 10)",
+    # A booking inserts its reservation, then its flights, passengers and
+    # payments, whose foreign keys look the new reservation ID up in
+    # reservations (a read that takes predicate locks too). Through the
+    # primary key that is the leaf page all 160 booking IDs go to, which
+    # every booking inserts into; a hash index takes the lookup instead
+    # (the planner prefers it, analyzed or not).
+    "CREATE INDEX reservations_reservation_id_hash ON reservations "
+    "USING hash (reservation_id) WITH (fillfactor = 10)",
+    # Every booking updates a flight_dates row. Free space on each page
+    # keeps the update HOT, so it adds no index entries for readers' index
+    # page locks to conflict with.
+    "ALTER TABLE flight_dates SET (fillfactor = 30)",
+    # Ordered by (flight_number, date), a date's three flights sit on three
+    # pages, so a search locks three rows; inserted together they shared a
+    # page with the rows of about 28 other dates, and the third row lock
+    # became a lock on that page.
+    "CLUSTER flight_dates USING flight_dates_pkey",
+    # Every booking looks its booking ID up in booking_audit (the
+    # idempotency check), then inserts it. The table starts empty, and its
+    # unique btree on booking_id is one leaf page, so every booking's
+    # insert conflicted with every other's lookup. A hash index takes the
+    # lookup instead (a bucket page each), and the btree, which nobody then
+    # reads, holds no predicate locks. The heap must keep its pages
+    # (vacuum_truncate) through VACUUM_AFTER_FIXTURES: with none, the
+    # lookup would plan a sequential scan, a lock on the whole table.
+    # Analyzed, the planner prefers the btree, so autovacuum, whose ANALYZE
+    # ran during runs, is off for this table.
+    "ALTER TABLE booking_audit SET (autovacuum_enabled = false, vacuum_truncate = false)",
+    "CREATE INDEX booking_audit_booking_id_hash ON booking_audit USING hash (booking_id) "
+    "WITH (fillfactor = 10)",
+    # CREATE INDEX sizes a hash index for the rows the table holds (64
+    # buckets for reservations, 2 for the empty booking_audit). Rows
+    # inserted and rolled back split each into HASH_BUCKETS or more; the
+    # buckets stay, and VACUUM_AFTER_FIXTURES removes the rows. The
+    # reservations rows take existing user IDs (a foreign key).
+    "SAVEPOINT presize_hash_indexes",
+    "INSERT INTO reservations (reservation_id, user_id, origin, destination, "
+    "flight_type, cabin, created_at, total_baggages, nonfree_baggages, insurance) "
+    "SELECT 'presize_' || i, users.ids[1 + i % cardinality(users.ids)], "
+    "'', '', '', '', '', 0, 0, '' "
+    "FROM (SELECT array_agg(user_id ORDER BY user_id) AS ids FROM users) AS users, "
+    f"generate_series(1, {HASH_BUCKETS * HASH_BUCKET_ENTRIES}) AS i",
+    "INSERT INTO booking_audit (request_id, booking_id, flight_number, date, "
+    "seats_before, seats_after, passengers, charge, arguments) "
+    "SELECT 'presize_' || i, 'presize_' || i, '', '', 0, 0, 0, 0, '' "
+    f"FROM generate_series(1, {HASH_BUCKETS * HASH_BUCKET_ENTRIES}) AS i",
+    "ROLLBACK TO SAVEPOINT presize_hash_indexes",
+)
+# Run in autocommit after the fixtures commit (VACUUM cannot run in a
+# transaction).
+VACUUM_AFTER_FIXTURES = ("VACUUM reservations", "VACUUM booking_audit")
 
 
 def required_connections(workers: int = MAX_WORKERS) -> int:
@@ -384,7 +466,7 @@ def candidate_flights(db: Any) -> list[str]:
 def add_task8_fixtures(conn: sa.Connection, db: Any) -> None:
     """
     On db.json's tables: the indexes the search uses, booking_audit, the
-    224 groups and the 160 request fixtures.
+    224 groups and the 160 request fixtures, then PHYSICAL_DESIGN.
     """
 
     conn.execute(sa.text(
@@ -537,6 +619,9 @@ def add_task8_fixtures(conn: sa.Connection, db: Any) -> None:
         )
     """), payments)
 
+    for statement in PHYSICAL_DESIGN:
+        conn.execute(sa.text(statement))
+
 
 def database_exists(conn: sa.Connection, name: str) -> bool:
     return bool(conn.scalar(
@@ -591,6 +676,9 @@ def build_template(force: bool = False) -> bool:
         try:
             with engine.begin() as conn:
                 add_task8_fixtures(conn, source_db)
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                for statement in VACUUM_AFTER_FIXTURES:
+                    conn.execute(sa.text(statement))
         finally:
             engine.dispose()
 

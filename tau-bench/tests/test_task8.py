@@ -213,6 +213,67 @@ def test_fixture_counts(engine):
 
 
 @needs_database
+def test_physical_design(engine):
+    """PHYSICAL_DESIGN is in place: the predicate locks the tools take stay off unrelated requests."""
+
+    from premise_bench.task7_dory_common import source_db
+
+    def plan(conn, sql: str) -> str:
+        return "\n".join(conn.scalars(sa.text(f"EXPLAIN (COSTS OFF) {sql}")).all())
+
+    with engine.connect() as conn:
+        assert conn.scalar(sa.text(
+            "SELECT am.amname FROM pg_class c JOIN pg_am am ON am.oid = c.relam "
+            "WHERE c.relname = 'reservations_user_id'"
+        )) == "hash"
+        assert "fillfactor=30" in conn.scalar(sa.text(
+            "SELECT array_to_string(reloptions, ',') FROM pg_class WHERE relname = 'flight_dates'"
+        ))
+        # A date's three flights on three pages: a search takes row locks only.
+        pages = conn.scalar(sa.text(
+            "SELECT count(DISTINCT (ctid::text::point)[0]) FROM flight_dates WHERE date = :date"
+        ), {"date": t8.group_date(0)})
+        assert pages == len(t8.candidate_flights(source_db))
+
+        # No lookup the tools make scans a table that bookings write.
+        lookups = [
+            "SELECT reservation_id FROM reservations WHERE user_id = 'customer_0001' "
+            "ORDER BY reservation_id",
+            "SELECT request_id, arguments FROM booking_audit WHERE booking_id = 'booking_0001'",
+            "SELECT * FROM user_payment_methods WHERE user_id = 'customer_0001' "
+            "ORDER BY payment_method_id",
+            f"SELECT * FROM flight_dates WHERE date = '{t8.group_date(0)}' "
+            f"AND flight_number = '{t8.TARGET_FLIGHT}'",
+        ]
+        for sql in lookups:
+            assert "Seq Scan" not in plan(conn, sql), sql
+
+        # Both hash indexes have their HASH_BUCKETS buckets (a metapage and
+        # a bitmap page besides). booking_audit's lookup goes through its
+        # hash index; the table is empty but keeps its pages, and autovacuum
+        # leaves it unanalyzed.
+        for index in (
+            "reservations_user_id", "reservations_reservation_id_hash", "booking_audit_booking_id_hash"
+        ):
+            assert conn.scalar(sa.text(
+                "SELECT pg_relation_size(:index) / current_setting('block_size')::int"
+            ), {"index": index}) >= t8.HASH_BUCKETS + 2, index
+        assert "booking_audit_booking_id_hash" in plan(conn, lookups[1])
+        assert "reservations_user_id" in plan(conn, lookups[0])
+        # The lookup a foreign key to reservations makes.
+        assert "reservations_reservation_id_hash" in plan(
+            conn,
+            "SELECT 1 FROM ONLY reservations x WHERE reservation_id = 'booking_0001' FOR KEY SHARE OF x",
+        )
+        assert conn.scalar(sa.text("SELECT count(*) FROM booking_audit")) == 0
+        assert conn.scalar(sa.text("SELECT pg_relation_size('booking_audit')")) > 0
+        options = conn.scalar(sa.text(
+            "SELECT array_to_string(reloptions, ',') FROM pg_class WHERE relname = 'booking_audit'"
+        ))
+        assert "autovacuum_enabled=false" in options and "vacuum_truncate=false" in options
+
+
+@needs_database
 def test_every_group_searches_the_same_candidates(engine):
     from sqlalchemy.orm import Session
 
