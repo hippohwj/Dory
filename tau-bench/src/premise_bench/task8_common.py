@@ -102,6 +102,10 @@ POOL_MARGIN = 5
 # Connections for psql, the audit and the template reset.
 ADMIN_CONNECTIONS = 10
 
+# Every pool of every run: a connection per worker at the largest run plus
+# the margin, so no request waits for a pooled connection.
+POOL_SIZE = MAX_WORKERS + POOL_MARGIN
+
 MIN_SERVER_VERSION_NUM = 160000
 
 # Server settings recorded with every run.
@@ -1049,8 +1053,15 @@ def count_tool_attempt(tool: str) -> None:
 
 
 def tool_attempts(request_id: str) -> dict[str, int]:
+    """Each tool's transaction attempts, and any other count a method keeps (long-ssi's whole attempts)."""
+
     with _executions_lock:
-        return {tool: _tool_attempts[(request_id, tool)] for tool in TOOLS}
+        counted = {
+            tool: count
+            for (counted_request, tool), count in _tool_attempts.items()
+            if counted_request == request_id
+        }
+    return {**{tool: 0 for tool in TOOLS}, **counted}
 
 
 # A test seam: INJECTIONS[point](request_id=..., **info) runs at that point.
@@ -1686,6 +1697,83 @@ def run_workers(
         "records": records,
         "batch_seconds": max((r["end"] for r in records), default=0.0),
     }
+
+
+def run_on_dbos(
+    method: str,
+    datasource: Any,
+    manifest: dict[str, Any],
+    run_id: str,
+    execute: Callable[[dict[str, Any]], dict[str, Any]],
+    workflow_id: Callable[[dict[str, Any]], str],
+    deadline: float = DEADLINE_SECONDS,
+    dbos_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    One run of a method on DBOS in this process: reset the business
+    database, migrate the datasource's tables on it, launch DBOS on a fresh
+    system database (dbos_config adds Dory's settings for the Dory methods),
+    run the manifest in run_workers, then destroy DBOS and drop the system
+    database. The business database is left as the run ended, for
+    business_check and consistency_check. Returns run_workers' records and
+    batch duration, and each workflow's DBOS status.
+    """
+
+    from dbos import DBOS
+
+    reset_business_database()
+    datasource.engine.dispose()
+    datasource.run_migrations()
+    system_url = create_system_database(method, run_id)
+    try:
+        DBOS(config={
+            "name": f"task8-{method}",
+            "system_database_url": system_url,
+            "sys_db_pool_size": POOL_SIZE,
+            "log_level": os.environ.get("DBOS_LOG_LEVEL", "WARNING"),
+            **(dbos_config or {}),
+        })
+        DBOS.launch()
+        try:
+            outcome = run_workers(manifest, execute, deadline)
+            outcome["workflows"] = {}
+            for req in manifest["requests"]:
+                status = DBOS.get_workflow_status(workflow_id(req))
+                outcome["workflows"][req["request_id"]] = None if status is None else status.status
+        finally:
+            DBOS.destroy()
+            datasource.engine.dispose()
+    finally:
+        drop_system_database(system_url)
+    return {"method": method, "run_id": run_id, **outcome}
+
+
+def method_cli(
+    method: str,
+    run: Callable[[dict[str, Any], str, float], dict[str, Any]],
+    description: str,
+) -> None:
+    """A method module's command line: run a manifest, write the records and both checks."""
+
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--deadline", type=float, default=DEADLINE_SECONDS)
+    args = parser.parse_args()
+
+    manifest = json.loads(args.manifest.read_text())
+    result = run(manifest, args.run_id, args.deadline)
+    result["business_check"] = business_check(TASK8_DATABASE, manifest, result["records"])
+    result["consistency_check"] = consistency_check(TASK8_DATABASE, result["records"])
+    args.out.write_text(json.dumps(result, indent=2, default=str))
+    outcomes = Counter(r["outcome"] for r in result["records"])
+    print(
+        f"{method} {args.run_id}: {len(result['records'])} requests "
+        f"({', '.join(f'{o} {n}' for o, n in sorted(outcomes.items()))}), "
+        f"batch {result['batch_seconds']:.2f} s, business problems "
+        f"{len(result['business_check'])}, inconsistent {len(result['consistency_check'])}"
+    )
 
 
 # ============================================================
