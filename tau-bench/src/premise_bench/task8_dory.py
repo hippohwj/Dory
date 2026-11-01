@@ -21,7 +21,10 @@ dory.StepError, built from canonical fields only; db() turns one whose
 category is BookingRejected back into BookingRejected, so task8_body ends
 the request as rejected. Each record carries Dory's event counts
 (task7_dory_common.DoryEvents: validates, conflicts, deviations, repairs,
-attempts, reasoning steps run and reused). Workflow IDs are
+attempts, reasoning steps run and reused; conflicts_unchanged: validate
+conflicts after which the next validate found no deviation) and the
+workflow's attempts and step executions from dory_meta.workflow_status.
+Workflow IDs are
 task8-<variant>-<run ID>-<request ID>. The business database must exist
 when this module is imported (build-template creates it). From tau-bench/:
 
@@ -33,13 +36,16 @@ when this module is imported (build-template creates it). From tau-bench/:
 from __future__ import annotations
 
 import dataclasses
+import logging
+from collections import Counter
 from typing import Any
 
+import sqlalchemy as sa
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 from dory import StepError
 
 from premise_bench import task8_common as common
-from premise_bench.task7_dory_common import count_dory_events
+from premise_bench.task7_dory_common import DoryEvents, count_dory_events
 
 
 VARIANTS = ("dory", "dory-facts")
@@ -153,6 +159,86 @@ def execute_logical_request(req: dict[str, Any], variant: str, run_id: str) -> d
 # A run
 # ============================================================
 
+class OrderedDoryEvents(DoryEvents):
+    """DoryEvents that also keeps, per workflow, the order of the events it counts."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.order: dict[str, list[str]] = {}
+
+    def emit(self, record: logging.LogRecord) -> None:
+        message = record.getMessage()
+        if not message.startswith("Dory "):
+            return
+        workflow_id = message.split(" ", 2)[1]
+        counts = self.counts.setdefault(workflow_id, Counter())
+        order = self.order.setdefault(workflow_id, [])
+        for name, pattern in self.patterns.items():
+            if pattern.search(message):
+                counts[name] += 1
+                order.append(name)
+
+    def of(self, workflow_id: str) -> dict[str, int]:
+        counts = super().of(workflow_id)
+        with self.lock:
+            order = list(self.order.get(workflow_id, []))
+        counts["conflicts_unchanged"] = conflicts_unchanged(order)
+        return counts
+
+
+def conflicts_unchanged(order: list[str]) -> int:
+    """
+    Validate conflicts (40001 or 40P01 in V) after which Dory's next
+    validate found no deviation before it committed or met another
+    conflict: serialization failures without an observed result change.
+    """
+
+    unchanged = 0
+    for i, name in enumerate(order):
+        if name != "conflicts":
+            continue
+        for later in order[i + 1:]:
+            if later == "deviations":
+                break
+            if later in ("conflicts", "commits", "repairs"):
+                unchanged += 1
+                break
+    return unchanged
+
+
+def ordered_dory_events() -> OrderedDoryEvents:
+    """count_dory_events with OrderedDoryEvents: after DBOS.launch()."""
+
+    dory_logger = logging.getLogger("dory")
+    existing = next(
+        (h for h in dory_logger.handlers if isinstance(h, OrderedDoryEvents)), None
+    )
+    # Sets the dory logger's levels; returns the existing handler (a
+    # DoryEvents too) or adds a plain DoryEvents, which ours replaces.
+    events = count_dory_events()
+    if existing is not None:
+        return existing
+    dory_logger.removeHandler(events)
+    ordered = OrderedDoryEvents()
+    dory_logger.addHandler(ordered)
+    return ordered
+
+
+def workflow_budgets() -> dict[str, dict[str, Any]]:
+    """Each task8 workflow's status, attempts and step executions, from Dory's status table."""
+
+    engine = sa.create_engine(BUSINESS_URL)
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(sa.text(
+                "SELECT workflow_id, status, error_reason, attempts_used, "
+                "step_executions_used, max_step_executions "
+                "FROM dory_meta.workflow_status WHERE tenant_id = 'task8'"
+            )).mappings().all()
+    finally:
+        engine.dispose()
+    return {row["workflow_id"]: dict(row) for row in rows}
+
 def effective_limits() -> dict[str, Any]:
     """The running Dory runtime's limits, as it resolved its settings (no database URL)."""
 
@@ -172,11 +258,26 @@ def run(
 ) -> dict[str, Any]:
     """One run of the manifest in this process (task8_common.run_on_dbos)."""
 
-    events = []
+    events: list[OrderedDoryEvents] = []
+    budgets: list[dict[str, dict[str, Any]]] = []
 
     def on_launch() -> dict[str, Any]:
-        events.append(count_dory_events())
+        events.append(ordered_dory_events())
         return effective_limits()
+
+    def record_extra(req: dict[str, Any]) -> dict[str, Any]:
+        if not budgets:
+            budgets.append(workflow_budgets())
+        wid = workflow_id(variant, run_id, req)
+        budget = budgets[0].get(wid, {})
+        return {"dory": {
+            **events[0].of(wid),
+            "status": budget.get("status"),
+            "error_reason": budget.get("error_reason"),
+            "attempts_used": budget.get("attempts_used"),
+            "step_executions": budget.get("step_executions_used"),
+            "max_step_executions": budget.get("max_step_executions"),
+        }}
 
     return common.run_on_dbos(
         variant,
@@ -188,7 +289,7 @@ def run(
         deadline=deadline,
         dbos_config={"dory": dory_settings(deadline)},
         on_launch=on_launch,
-        record_extra=lambda req: {"dory": events[0].of(workflow_id(variant, run_id, req))},
+        record_extra=record_extra,
     )
 
 

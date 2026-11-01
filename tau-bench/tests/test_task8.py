@@ -849,3 +849,109 @@ def test_a_manifest_with_seats_starts_with_them(fresh, no_delay):
             {"f": t8.TARGET_FLIGHT, "d": t8.group_date(1)},
         )
     assert other == t8.TARGET_SEATS
+
+
+# ============================================================
+# Traces: what records derive from them
+# ============================================================
+
+def tool_event(name, digest="d", error=None, seconds=0.01):
+    event = {"kind": "tool", "name": name, "t": 0.0, "start": 0.0, "seconds": seconds}
+    if error is None:
+        event["digest"] = f"{name}:{digest}"
+    else:
+        event["error"] = error
+    return event
+
+
+def error_event(at, sqlstate="40001", tool_name=None, database="business"):
+    return {"kind": "db_error", "t": 0.0, "sqlstate": sqlstate, "at": at, "tool": tool_name,
+            "database": database, "statement": None, "detail": None}
+
+
+def seats_event(before, after):
+    return {"kind": "seats", "t": 0.0, "flight": "HAT271", "date": "2024-08-03", "before": before, "after": after}
+
+
+ATTEMPT = {"kind": "attempt", "t": 0.0}
+SEARCH_AND_BOOK = [tool_event("get_user_details"), tool_event("get_reservation_details"), tool_event("search_direct_flight", "400")]
+
+
+def test_attempts_tell_a_changed_retry_from_an_unchanged_one():
+    events = [
+        # 1: fails at COMMIT; attempt 2 sees the same: no observed change.
+        ATTEMPT, *SEARCH_AND_BOOK, seats_event(400, 398), tool_event("book_reservation", "b"), error_event("commit"),
+        # 2: its booking statement fails (another booking committed): the
+        # results both completed agree, so 1's failure saw no change, but
+        # attempt 3's search saw 398 seats.
+        ATTEMPT, *SEARCH_AND_BOOK, error_event("statement", tool_name="book_reservation"),
+        tool_event("book_reservation", error="40001"),
+        ATTEMPT, tool_event("get_user_details"), tool_event("get_reservation_details"), tool_event("search_direct_flight", "398"),
+        seats_event(398, 396), tool_event("book_reservation", "b"),
+    ]
+    attempts = t8.attempts_of(events)
+
+    assert attempts == [
+        {"error": "40001 at commit", "unchanged": True},
+        {"error": "40001 at statement", "unchanged": False},
+        {"error": None, "unchanged": None},
+    ]
+    summary = t8.trace_summary(events, "attempts")
+    assert summary["serialization_failures"] == {"total": 2, "unchanged": 1, "changed": 1}
+    assert summary["db_errors"] == {"40001 at commit": 1, "40001 at statement": 1}
+    assert summary["tool_seconds"]["search_direct_flight"] == 0.03
+
+
+def test_tool_retries_compare_a_transaction_with_its_rerun():
+    events = [
+        tool_event("get_user_details"),
+        # A booking that fails at COMMIT and books the same on its rerun.
+        seats_event(400, 398), tool_event("book_reservation", "b"), error_event("commit"),
+        seats_event(400, 398), tool_event("book_reservation", "b"),
+        # One whose rerun saw other seats.
+        seats_event(398, 396), tool_event("book_reservation", "c"), error_event("commit"),
+        seats_event(396, 394), tool_event("book_reservation", "c"),
+        # A statement error: the failed execution completed nothing.
+        error_event("statement", tool_name="search_direct_flight"), tool_event("search_direct_flight", error="40001"),
+        tool_event("search_direct_flight"),
+        # Errors elsewhere are counted but not retries of a tool.
+        error_event("statement", sqlstate="40001", database="system"),
+        {"kind": "pool_wait", "t": 0.0, "database": "business", "seconds": 0.25},
+    ]
+    summary = t8.trace_summary(events, "tools")
+
+    assert [(r["tool"], r["error"], r["unchanged"]) for r in summary["tool_retries"]] == [
+        ("book_reservation", "40001 at commit", True),
+        ("book_reservation", "40001 at commit", False),
+        ("search_direct_flight", "40001 at statement", None),
+    ]
+    assert summary["serialization_failures"] == {"total": 3, "unchanged": 1, "changed": 1}
+    assert summary["db_errors"] == {
+        "40001 at commit": 2, "40001 at statement": 1, "40001 at statement (system)": 1,
+    }
+    assert summary["pool_waits"] == {"count": 1, "seconds": 0.25}
+
+
+def test_dory_conflicts_without_a_deviation_are_unchanged():
+    from premise_bench.task8_dory import conflicts_unchanged
+
+    order = [
+        "attempts", "validates", "conflicts", "validates", "deviations", "repairs",  # changed
+        "validates", "conflicts", "validates", "commits",                          # unchanged
+    ]
+    assert conflicts_unchanged(order) == 1
+    assert conflicts_unchanged(["validates", "conflicts", "validates", "conflicts", "validates", "commits"]) == 2
+
+
+def test_runner_configurations_and_orders():
+    from premise_bench import task8_compare as compare
+
+    assert compare.config_key(40, "hotspot:0.9", 1.0) == "w40-h0.9-d1"
+    assert compare.config_key(10, "zipf:1.2", 0.5) == "w10-z1.2-d0.5"
+    assert compare.config_key(1, "private", 5) == "w1-priv-d5"
+    methods = list(compare.METHODS)
+    first = compare.method_order(methods, "w10-h1-d1", 0)
+    assert sorted(first) == sorted(methods)
+    assert first == compare.method_order(methods, "w10-h1-d1", 0)
+    assert len({tuple(compare.method_order(methods, "w10-h1-d1", s)) for s in range(10)}) > 1
+    assert len(t8.system_database_name("dory-facts", "w40-h0.9-d1-s0-20261101T013256Z-" + "x" * 40)) == 63

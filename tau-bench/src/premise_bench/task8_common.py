@@ -58,6 +58,7 @@ import argparse
 import contextlib
 import contextvars
 import datetime as dt
+import functools
 import hashlib
 import importlib
 import importlib.metadata
@@ -66,6 +67,7 @@ import math
 import os
 import random
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -913,6 +915,13 @@ def book_reservation(
     ).scalar()
     if seats_after is None:
         raise BookingRejected(f"not enough seats on flight {flight['flight_number']}")
+    trace(
+        "seats",
+        flight=flight["flight_number"],
+        date=flight["date"],
+        before=seats_after + len(passengers),
+        after=seats_after,
+    )
 
     for payment, method in methods:
         if method["source"] == "certificate":
@@ -1032,11 +1041,53 @@ def book_reservation(
     return get_reservation_details(session, booking_id)
 
 
+def digest(value: Any) -> str:
+    """A short digest of a JSON value, to tell whether two executions returned the same."""
+
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, default=str).encode()
+    ).hexdigest()[:16]
+
+
+def _traced(name: str, tool: Callable[..., Any]) -> Callable[..., Any]:
+    """
+    The tool, leaving one trace event per execution: when it started, the
+    time inside its statements (lock waits included, the commit not), and
+    a digest of what it returned or the error it raised.
+    """
+
+    @functools.wraps(tool)
+    def call(*args: Any, **kwargs: Any) -> Any:
+        token = _current_tool.set(name)
+        started = time.monotonic()
+        try:
+            result = tool(*args, **kwargs)
+        except BaseException as e:
+            trace(
+                "tool", name=name, start=_since_release(started),
+                seconds=round(time.monotonic() - started, 6),
+                error=sqlstate(e) or type(e).__name__,
+            )
+            raise
+        finally:
+            _current_tool.reset(token)
+        trace(
+            "tool", name=name, start=_since_release(started),
+            seconds=round(time.monotonic() - started, 6), digest=digest(result),
+        )
+        return result
+
+    return call
+
+
 TOOLS: dict[str, Callable[..., Any]] = {
-    "get_user_details": get_user_details,
-    "get_reservation_details": get_reservation_details,
-    "search_direct_flight": search_direct_flight,
-    "book_reservation": book_reservation,
+    name: _traced(name, tool)
+    for name, tool in {
+        "get_user_details": get_user_details,
+        "get_reservation_details": get_reservation_details,
+        "search_direct_flight": search_direct_flight,
+        "book_reservation": book_reservation,
+    }.items()
 }
 
 
@@ -1052,8 +1103,45 @@ STAGES = ("pick_history", "search_params", "confirm_booking", "final_response")
 _current_request: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "task8_request", default=None
 )
+_current_tool: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "task8_tool", default=None
+)
 _executions: Counter[tuple[str, str]] = Counter()
 _executions_lock = threading.Lock()
+
+# Each request's trace: what its execution did, in order (see trace()).
+_trace: dict[str, list[dict[str, Any]]] = {}
+# When run_workers released its workers; trace times count from it.
+_release: list[float | None] = [None]
+
+
+def _since_release(moment: float | None = None) -> float | None:
+    origin = _release[0]
+    if origin is None:
+        return None
+    return round((time.monotonic() if moment is None else moment) - origin, 6)
+
+
+def trace(kind: str, **fields: Any) -> None:
+    """
+    One event of the calling thread's request, with its time since the
+    release. Kinds: tool (each tool execution), seats (the booking's seats
+    before and after), reason (each reasoning execution), attempt (each
+    long-ssi attempt), db_error (every database error with a SQLSTATE, at a
+    statement or at COMMIT), pool_wait (a checkout from an exhausted pool).
+    """
+
+    request_id = _current_request.get()
+    if request_id is None:
+        return
+    event = {"kind": kind, "t": _since_release(), **fields}
+    with _executions_lock:
+        _trace.setdefault(request_id, []).append(event)
+
+
+def request_trace(request_id: str) -> list[dict[str, Any]]:
+    with _executions_lock:
+        return list(_trace.get(request_id, []))
 
 
 @contextlib.contextmanager
@@ -1084,6 +1172,8 @@ def count_tool_attempt(tool: str) -> None:
     if request_id is not None:
         with _executions_lock:
             _tool_attempts[(request_id, tool)] += 1
+    if tool not in TOOLS:  # long-ssi's whole attempts; the tools trace themselves
+        trace(tool)
 
 
 def tool_attempts(request_id: str) -> dict[str, int]:
@@ -1349,7 +1439,14 @@ def simulated_reasoning(stage: str, history: list[list[Any]]) -> dict[str, Any]:
     """
 
     count_execution(stage)
-    sleep_within_deadline(REASONING_SECONDS)
+    started = time.monotonic()
+    try:
+        sleep_within_deadline(REASONING_SECONDS)
+    finally:
+        trace(
+            "reason", stage=stage, start=_since_release(started),
+            seconds=round(time.monotonic() - started, 6),
+        )
     return scripted_answer(stage, history)
 
 
@@ -1610,12 +1707,360 @@ def consistency_check(database: str, results: list[dict[str, Any]]) -> list[dict
 
 
 # ============================================================
+# Instrumentation
+# ============================================================
+
+RETRYABLE = ("40001", "40P01")
+
+_pool_stats: dict[int, dict[str, Any]] = {}
+_pool_lock = threading.Lock()
+_instrumented = [False]
+
+
+def _role(database: str | None) -> str | None:
+    """business, system (a run's DBOS system database), or the database's name."""
+
+    if database == TASK8_DATABASE:
+        return "business"
+    if database is not None and database.startswith("dbos_task8_"):
+        return "system"
+    return database
+
+
+def install_instrumentation() -> None:
+    """
+    In this process, once: every database error with a SQLSTATE becomes a
+    db_error trace event of the request that met it, also one raised at
+    COMMIT (SQLAlchemy reports it through the same handle_error event, with
+    no statement), so a rerun inside DBOS's loop keeps its code; and every
+    checkout from a QueuePool is watched: its pool's peak of checked-out
+    connections, and a pool_wait event when all of the pool's connections
+    were out, so the checkout had to wait.
+    """
+
+    if _instrumented[0]:
+        return
+    from sqlalchemy import event
+    from sqlalchemy.pool import QueuePool
+
+    original = QueuePool._do_get
+
+    def watched_do_get(self: Any) -> Any:
+        exhausted = (
+            self._max_overflow > -1
+            and self._overflow >= self._max_overflow
+            and self._pool.empty()
+        )
+        started = time.monotonic()
+        entry = original(self)
+        waited = time.monotonic() - started
+        with _pool_lock:
+            stats = _pool_stats.get(id(self))
+            if stats is None:
+                info = getattr(getattr(entry, "dbapi_connection", None), "info", None)
+                stats = _pool_stats[id(self)] = {
+                    "database": _role(getattr(info, "dbname", None)),
+                    "size": self.size(),
+                    "peak_checked_out": 0,
+                    "waits": 0,
+                    "wait_seconds": 0.0,
+                }
+            stats["peak_checked_out"] = max(stats["peak_checked_out"], self.checkedout())
+            if exhausted:
+                stats["waits"] += 1
+                stats["wait_seconds"] += waited
+        if exhausted:
+            trace("pool_wait", database=stats["database"], seconds=round(waited, 6))
+        return entry
+
+    def on_error(context: Any) -> None:
+        error = context.original_exception
+        code = getattr(error, "sqlstate", None)
+        if code is None:
+            return
+        diag = getattr(error, "diag", None)
+        statement = context.statement
+        trace(
+            "db_error",
+            sqlstate=code,
+            at="commit" if statement is None else "statement",
+            tool=_current_tool.get(),
+            database=_role(context.engine.url.database if context.engine is not None else None),
+            statement=None if statement is None else " ".join(statement.split())[:80],
+            detail=getattr(diag, "message_detail", None),
+        )
+
+    QueuePool._do_get = watched_do_get
+    event.listen(sa.Engine, "handle_error", on_error)
+    _instrumented[0] = True
+
+
+def reset_pool_stats() -> None:
+    with _pool_lock:
+        _pool_stats.clear()
+
+
+def pool_stats() -> list[dict[str, Any]]:
+    """Each pool used since reset_pool_stats: its database, size, peak checked out and waits."""
+
+    with _pool_lock:
+        return [
+            {**stats, "wait_seconds": round(stats["wait_seconds"], 6)}
+            for stats in _pool_stats.values()
+        ]
+
+
+def _unit_observations(events: list[dict[str, Any]]) -> list[Any]:
+    """What a unit of work observed, in order: each completed tool's digest and the booking's seats."""
+
+    seen: list[Any] = []
+    for e in events:
+        if e["kind"] == "tool" and "digest" in e:
+            seen.append((e["name"], e["digest"]))
+        elif e["kind"] == "seats":
+            seen.append(("seats", e["before"], e["after"]))
+    return seen
+
+
+def _retry_classification(failed: list[Any], retry: list[Any] | None) -> bool | None:
+    """
+    Whether a unit that failed with a serialization failure saw the same as
+    its retry: True when every result both completed is the same (no
+    observed result change), False when one differs, None when they have
+    none in common or there is no retry.
+    """
+
+    if retry is None:
+        return None
+    common = min(len(failed), len(retry))
+    if common == 0:
+        return None
+    return retry[:common] == failed[:common]
+
+
+def attempts_of(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    long-ssi: each whole attempt (between attempt events), with the first
+    business-database error it met and whether a serialization failure saw
+    the same results as the next attempt.
+    """
+
+    segments: list[list[dict[str, Any]]] = []
+    for e in events:
+        if e["kind"] == "attempt":
+            segments.append([])
+        elif segments:
+            segments[-1].append(e)
+    seen = [_unit_observations(segment) for segment in segments]
+    attempts = []
+    for i, segment in enumerate(segments):
+        error = next(
+            (e for e in segment if e["kind"] == "db_error" and e["database"] == "business"),
+            None,
+        )
+        attempt: dict[str, Any] = {
+            "error": None if error is None else f"{error['sqlstate']} at {error['at']}",
+            "unchanged": None,
+        }
+        if error is not None and error["sqlstate"] in RETRYABLE:
+            attempt["unchanged"] = _retry_classification(
+                seen[i], seen[i + 1] if i + 1 < len(seen) else None
+            )
+        attempts.append(attempt)
+    return attempts
+
+
+def tool_retries_of(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    plain: each tool transaction DBOS ran again after a serialization
+    failure, and whether the failed execution saw the same as its rerun.
+    A failure at COMMIT belongs to the tool execution before it, one at a
+    statement to the execution it ends.
+    """
+
+    executions: list[dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []
+    for e in events:
+        if e["kind"] == "seats":
+            pending.append(e)
+        elif e["kind"] == "tool":
+            executions.append({"event": e, "seen": _unit_observations([*pending, e]), "error": None})
+            pending = []
+        elif e["kind"] == "db_error" and e["database"] == "business":
+            if e["at"] == "commit" and executions:
+                executions[-1]["error"] = e
+            else:
+                # The statement's error comes before its tool's event.
+                pending_error = {"event": None, "seen": [], "error": e, "tool": e["tool"]}
+                executions.append(pending_error)
+    retries = []
+    for i, execution in enumerate(executions):
+        error = execution["error"]
+        if error is None or error["sqlstate"] not in RETRYABLE:
+            continue
+        name = execution["event"]["name"] if execution["event"] else execution.get("tool")
+        rerun = next(
+            (
+                x["seen"] for x in executions[i + 1:]
+                if x["event"] is not None and x["event"]["name"] == name and "digest" in x["event"]
+            ),
+            None,
+        )
+        retries.append({
+            "tool": name,
+            "error": f"{error['sqlstate']} at {error['at']}",
+            "unchanged": _retry_classification(execution["seen"], rerun),
+        })
+    return retries
+
+
+def trace_summary(events: list[dict[str, Any]], retry_units: str | None) -> dict[str, Any]:
+    """
+    What a record keeps from its request's trace: time inside each tool's
+    statements, database errors by SQLSTATE and where they came (business
+    database unless named), pool waits, and for retry_units "attempts"
+    (long-ssi) or "tools" (plain) each serialization failure with whether
+    its retry saw the same results.
+    """
+
+    tool_seconds: Counter[str] = Counter()
+    errors: Counter[str] = Counter()
+    waits, waited = 0, 0.0
+    for e in events:
+        if e["kind"] == "tool":
+            tool_seconds[e["name"]] += e["seconds"]
+        elif e["kind"] == "db_error":
+            where = "" if e["database"] == "business" else f" ({e['database']})"
+            errors[f"{e['sqlstate']} at {e['at']}{where}"] += 1
+        elif e["kind"] == "pool_wait":
+            waits += 1
+            waited += e["seconds"]
+    summary: dict[str, Any] = {
+        "tool_seconds": {name: round(sec, 6) for name, sec in sorted(tool_seconds.items())},
+        "db_errors": dict(sorted(errors.items())),
+        "pool_waits": {"count": waits, "seconds": round(waited, 6)},
+    }
+    retries: list[dict[str, Any]] | None = None
+    if retry_units == "attempts":
+        summary["attempts"] = attempts_of(events)
+        retries = [a for a in summary["attempts"] if a["error"] and a["error"][:5] in RETRYABLE]
+    elif retry_units == "tools":
+        retries = summary["tool_retries"] = tool_retries_of(events)
+    if retries is not None:
+        summary["serialization_failures"] = {
+            "total": len(retries),
+            "unchanged": sum(1 for r in retries if r["unchanged"] is True),
+            "changed": sum(1 for r in retries if r["unchanged"] is False),
+        }
+    return summary
+
+
+SERVER_SETTINGS = (
+    "max_connections",
+    "deadlock_timeout",
+    "default_transaction_isolation",
+    "max_pred_locks_per_transaction",
+    "max_pred_locks_per_relation",
+    "max_pred_locks_per_page",
+    "shared_buffers",
+    "synchronous_commit",
+)
+
+
+def server_settings() -> dict[str, Any]:
+    """The PostgreSQL version and the settings a run depends on."""
+
+    admin = admin_engine()
+    try:
+        with admin.connect() as conn:
+            settings = {
+                name: f"{setting}{unit or ''}"
+                for name, setting, unit in conn.execute(
+                    sa.text("SELECT name, setting, unit FROM pg_settings WHERE name = ANY(:names)"),
+                    {"names": list(SERVER_SETTINGS)},
+                )
+            }
+            return {"server_version": conn.scalar(sa.text("SHOW server_version")), **settings}
+    finally:
+        admin.dispose()
+
+
+def versions() -> dict[str, str | None]:
+    """
+    The packages' versions (one used from a source tree, not installed:
+    its pyproject.toml's version) and the repository's commit, with
+    "-dirty" when the working tree has changes.
+    """
+
+    found: dict[str, str | None] = {}
+    for name in ("dbos", "dory", "sqlalchemy", "psycopg"):
+        try:
+            found[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            found[name] = None
+            try:
+                module = importlib.import_module(name)
+                pyproject = Path(module.__file__).resolve().parents[1] / "pyproject.toml"
+                match = re.search(r'^version = "([^"]+)"', pyproject.read_text(), re.M)
+                found[name] = match.group(1) if match else None
+            except (ImportError, OSError, TypeError):
+                pass
+    try:
+        here = Path(__file__).resolve().parent
+        commit = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=here,
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"], cwd=here,
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        found["commit"] = commit + ("-dirty" if dirty else "")
+    except (OSError, subprocess.CalledProcessError):
+        found["commit"] = None
+    return found
+
+
+def dbos_retry_policy() -> dict[str, float]:
+    """DBOS's backoff between reruns of a transaction after a serialization failure."""
+
+    from dbos import _datasource
+
+    return {
+        "initial_wait_seconds": _datasource._INITIAL_RETRY_WAIT_SECONDS,
+        "backoff_factor": _datasource._RETRY_BACKOFF_FACTOR,
+        "max_wait_seconds": _datasource._MAX_RETRY_WAIT_SECONDS,
+    }
+
+
+def system_database_workflows(url: str, expected: set[str]) -> dict[str, Any]:
+    """Whether a run's system database holds exactly its own workflow IDs."""
+
+    engine = sa.create_engine(url)
+    try:
+        with engine.connect() as conn:
+            found = set(conn.scalars(sa.text("SELECT workflow_uuid FROM dbos.workflow_status")))
+    finally:
+        engine.dispose()
+    return {
+        "expected": len(expected),
+        "found": len(found),
+        "missing": sorted(expected - found)[:10],
+        "unexpected": sorted(found - expected)[:10],
+    }
+
+
+# ============================================================
 # Runs
 # ============================================================
 
 def system_database_name(method: str, run_id: str) -> str:
+    """dbos_task8_<method>_<run ID>; a digest ends a name past PostgreSQL's 63 bytes."""
+
     name = re.sub(r"[^a-z0-9_]", "_", f"dbos_task8_{method}_{run_id}".lower())
-    return name[:63]
+    if len(name) <= 63:
+        return name
+    return f"{name[:54]}_{hashlib.sha256(name.encode()).hexdigest()[:8]}"
 
 
 def create_system_database(method: str, run_id: str) -> str:
@@ -1695,6 +2140,7 @@ def run_workers(
     manifest: dict[str, Any],
     execute: Callable[[dict[str, Any]], dict[str, Any]],
     deadline: float = DEADLINE_SECONDS,
+    retry_units: str | None = None,
 ) -> dict[str, Any]:
     """
     The worker harness every method uses: one thread per worker, released
@@ -1705,9 +2151,11 @@ def run_workers(
 
     A request ends as timed_out at its deadline (deadline_detail: however
     the method surfaces it), as failed on any other error (its reason
-    recorded), else as task8_body says. Returns the records, in request
-    order, and the batch duration from the barrier's release to the last
-    request's end.
+    recorded), else as task8_body says. Each record carries the request's
+    trace and trace_summary's fields (retry_units: "attempts" for long-ssi,
+    "tools" for plain). Returns the records, in request order, the batch
+    duration from the barrier's release to the last request's end, and the
+    pools used (pool_stats).
     """
 
     from concurrent.futures import ThreadPoolExecutor
@@ -1717,14 +2165,23 @@ def run_workers(
     for req in manifest["requests"]:
         by_worker.setdefault(req["worker_id"], []).append(req)
 
+    install_instrumentation()
+    reset_pool_stats()
     released: list[float] = []
-    barrier = threading.Barrier(workers, action=lambda: released.append(time.monotonic()))
+
+    def release() -> None:
+        released.append(time.monotonic())
+        _release[0] = released[0]
+
+    barrier = threading.Barrier(workers, action=release)
     records: list[dict[str, Any]] = []
     records_lock = threading.Lock()
 
     def worker(worker_id: int) -> None:
         barrier.wait()
         for req in sorted(by_worker.get(worker_id, []), key=lambda r: r["task_number"]):
+            with _executions_lock:
+                _trace.pop(req["request_id"], None)
             started = time.monotonic()
             with request_deadline(deadline), request_context(req["request_id"]):
                 try:
@@ -1750,6 +2207,9 @@ def run_workers(
                 "reasoning": reasoning_executions(req["request_id"]),
                 "tool_attempts": tool_attempts(req["request_id"]),
             }
+            events = request_trace(req["request_id"])
+            record.update(trace_summary(events, retry_units))
+            record["trace"] = events
             with records_lock:
                 records.append(record)
 
@@ -1762,6 +2222,7 @@ def run_workers(
     return {
         "records": records,
         "batch_seconds": max((r["end"] for r in records), default=0.0),
+        "pools": pool_stats(),
     }
 
 
@@ -1776,6 +2237,7 @@ def run_on_dbos(
     dbos_config: dict[str, Any] | None = None,
     on_launch: Callable[[], dict[str, Any] | None] | None = None,
     record_extra: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    retry_units: str | None = None,
 ) -> dict[str, Any]:
     """
     One run of a method on DBOS in this process: reset the business
@@ -1789,8 +2251,11 @@ def run_on_dbos(
     on_launch runs right after DBOS.launch() and may return what the run
     should record (the Dory methods: the runtime's effective limits);
     record_extra(req) adds fields to that request's record after the run
-    (the Dory methods: Dory's event counts). Returns run_workers' records
-    and batch duration, and each workflow's DBOS status.
+    (the Dory methods: Dory's event counts). Returns run_workers' records,
+    batch duration and pools, each workflow's DBOS status, whether the
+    system database held exactly the run's workflow IDs, and the run's
+    facts: server settings, versions, DBOS's retry policy, the reasoning
+    delay and the deadline.
     """
 
     from dbos import DBOS
@@ -1810,7 +2275,7 @@ def run_on_dbos(
         DBOS.launch()
         try:
             launched = on_launch() if on_launch is not None else None
-            outcome = run_workers(manifest, execute, deadline)
+            outcome = run_workers(manifest, execute, deadline, retry_units)
             if launched:
                 outcome["launch"] = launched
             outcome["workflows"] = {}
@@ -1824,9 +2289,22 @@ def run_on_dbos(
         finally:
             DBOS.destroy()
             datasource.engine.dispose()
+        outcome["system_database"] = system_database_workflows(
+            system_url, {workflow_id(req) for req in manifest["requests"]}
+        )
     finally:
         drop_system_database(system_url)
-    return {"method": method, "run_id": run_id, **outcome}
+    return {
+        "method": method,
+        "run_id": run_id,
+        "manifest_sha256": manifest.get("sha256"),
+        "reasoning_seconds": REASONING_SECONDS,
+        "deadline_seconds": deadline,
+        "server": server_settings(),
+        "versions": versions(),
+        "dbos_retry": dbos_retry_policy(),
+        **outcome,
+    }
 
 
 def method_cli(

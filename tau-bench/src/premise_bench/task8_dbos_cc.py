@@ -96,6 +96,7 @@ def run(
         execute=lambda req: execute_logical_request(req, run_id),
         workflow_id=lambda req: workflow_id(run_id, req),
         deadline=deadline,
+        retry_units="attempts",
     )
 
 
