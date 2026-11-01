@@ -7,7 +7,8 @@ by cpusets to the same 4 logical CPUs (4 physical cores of one NUMA node):
 the client (the runner, the method processes and the lock sampler) and
 every PostgreSQL process. One run per cell. All 15 runs are valid; every
 request booked, and every booking saw the inventory it changed (consistent
-share 1.0).
+share 1.0). `RUNNING.md` says what fixture version 4 changes and how to run
+the sweep.
 
     python -m premise_bench.task8_compare run --methods long-ssi,dory,dory-facts \
         --workers 1,10,20,30,40 --policies hotspot:0.9 --reasoning-seconds 1 --seeds 0 \
