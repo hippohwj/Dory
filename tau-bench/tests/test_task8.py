@@ -47,6 +47,16 @@ def test_manifest_is_reproducible():
     assert len({r["request_id"] for r in first["requests"]}) == 160
 
 
+def test_seats_are_in_the_manifest_only_when_given():
+    plain = t8.make_manifest(4, "hotspot:1", seed=0, requests_per_worker=1)
+    capacity = t8.make_manifest(4, "hotspot:1", seed=0, requests_per_worker=1, seats=3)
+
+    assert "seats" not in plain and t8.initial_seats(plain) == t8.TARGET_SEATS
+    assert capacity["seats"] == 3 and t8.initial_seats(capacity) == 3
+    assert capacity["requests"] == plain["requests"]
+    assert capacity["sha256"] != plain["sha256"]
+
+
 def test_private_gives_each_request_its_own_group():
     manifest = t8.make_manifest(40, "private", seed=0)
     groups = [r["target_group"] for r in manifest["requests"]]
@@ -807,3 +817,35 @@ def test_business_check_finds_problems(fresh, no_delay):
     problems = t8.business_check(t8.TASK8_DATABASE, {"requests": [req9, req10]}, [result9, claimed])
     assert "request_0010: booked, but no reservation booking_0010" in problems
     assert f"{t8.TARGET_FLIGHT} on {req9['date']}: 390 seats left, expected {t8.TARGET_SEATS} - 2" in problems
+
+
+@needs_database
+def test_a_manifest_with_seats_starts_with_them(fresh, no_delay):
+    """prepare_business_database sets the requested dates' seats, and
+    business_check counts from them: of two two-passenger requests on 3
+    seats one books and the other is declined."""
+
+    manifest = t8.make_manifest(2, "hotspot:1", seed=0, requests_per_worker=1, seats=3)
+    first, second = manifest["requests"]
+    assert first["date"] == second["date"]
+    t8.prepare_business_database(manifest)
+    fresh.dispose()
+
+    results = [run_request(fresh, first), run_request(fresh, second)]
+
+    assert [r["outcome"] for r in results] == ["booked", "rejected"]
+    assert results[1]["detail"] == f"not enough seats on {t8.TARGET_FLIGHT} on {first['date']}"
+    assert results[1]["search_seats"] == 1
+    assert t8.business_check(t8.TASK8_DATABASE, manifest, results) == []
+    # Counted from TARGET_SEATS, the 1 seat left is wrong.
+    unseated = {k: v for k, v in manifest.items() if k != "seats"}
+    assert t8.business_check(t8.TASK8_DATABASE, unseated, results) == [
+        f"{t8.TARGET_FLIGHT} on {first['date']}: 1 seats left, expected {t8.TARGET_SEATS} - 2"
+    ]
+    # Other dates keep TARGET_SEATS.
+    with fresh.connect() as conn:
+        other = conn.scalar(
+            sa.text("SELECT available_economy FROM flight_dates WHERE flight_number = :f AND date = :d"),
+            {"f": t8.TARGET_FLIGHT, "d": t8.group_date(1)},
+        )
+    assert other == t8.TARGET_SEATS

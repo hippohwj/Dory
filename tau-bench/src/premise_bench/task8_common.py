@@ -623,6 +623,40 @@ def reset_business_database() -> None:
     reset_from_template(TASK8_TEMPLATE)
 
 
+def initial_seats(manifest: dict[str, Any]) -> int:
+    """The economy seats each requested HAT271 date starts with in a run of this manifest."""
+
+    return manifest.get("seats", TARGET_SEATS)
+
+
+def prepare_business_database(manifest: dict[str, Any]) -> None:
+    """
+    reset_business_database, then the manifest's starting inventory: a
+    manifest with seats (the capacity test) starts every requested HAT271
+    date with that many economy seats instead of TARGET_SEATS.
+    """
+
+    reset_business_database()
+    if "seats" not in manifest:
+        return
+    engine = sa.create_engine(database_url(TASK8_DATABASE))
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE flight_dates SET available_economy = :seats "
+                    "WHERE flight_number = :flight AND date = ANY(:dates)"
+                ),
+                {
+                    "seats": manifest["seats"],
+                    "flight": TARGET_FLIGHT,
+                    "dates": sorted({r["date"] for r in manifest["requests"]}),
+                },
+            )
+    finally:
+        engine.dispose()
+
+
 def table_hashes(database: str) -> dict[str, str]:
     """An md5 of each public table's rows, in a fixed order."""
 
@@ -1442,7 +1476,7 @@ def business_check(
       certificate, the certificate consumed and an audit row;
     - not booked: no reservation, no audit row, the certificate intact.
 
-    For every group: final seats = initial seats - passengers booked.
+    For every group: final seats = initial_seats(manifest) - passengers booked.
     The past reservations must be as the template has them.
     """
 
@@ -1539,11 +1573,12 @@ def business_check(
             if req["certificate_id"] not in certificates:
                 problems.append(f"{request_id}: not booked, but {req['certificate_id']} was consumed")
 
+    start = initial_seats(manifest)
     for date, left in seats.items():
-        if left != TARGET_SEATS - booked_seats[date]:
+        if left != start - booked_seats[date]:
             problems.append(
                 f"{TARGET_FLIGHT} on {date}: {left} seats left, expected "
-                f"{TARGET_SEATS} - {booked_seats[date]}"
+                f"{start} - {booked_seats[date]}"
             )
     return problems
 
@@ -1744,7 +1779,8 @@ def run_on_dbos(
 ) -> dict[str, Any]:
     """
     One run of a method on DBOS in this process: reset the business
-    database, migrate the datasource's tables on it, launch DBOS on a fresh
+    database (prepare_business_database: the template, and the manifest's
+    starting seats if it has any), migrate the datasource's tables on it, launch DBOS on a fresh
     system database (dbos_config adds Dory's settings for the Dory methods),
     run the manifest in run_workers, then destroy DBOS and drop the system
     database. The business database is left as the run ended, for
@@ -1759,7 +1795,7 @@ def run_on_dbos(
 
     from dbos import DBOS
 
-    reset_business_database()
+    prepare_business_database(manifest)
     datasource.engine.dispose()
     datasource.run_migrations()
     system_url = create_system_database(method, run_id)
@@ -1883,11 +1919,15 @@ def make_manifest(
     policy: str,
     seed: int,
     requests_per_worker: int = 4,
+    seats: int | None = None,
 ) -> dict[str, Any]:
     """
     The requests of one run: worker w's task t is request fixture
     w * requests_per_worker + t + 1, and its group comes from the policy
     and the seed. Every method of a comparison runs the same manifest.
+    seats (the capacity test only) starts every requested HAT271 date with
+    that many economy seats; without it the manifest has no seats key and
+    the dates keep TARGET_SEATS.
     """
 
     kind, value = parse_policy(policy)
@@ -1930,6 +1970,10 @@ def make_manifest(
         "fixture_version": FIXTURE_VERSION,
         "requests": requests,
     }
+    if seats is not None:
+        if seats < 0:
+            raise ValueError(f"{seats} seats")
+        body["seats"] = seats
     digest = hashlib.sha256(
         json.dumps(body, sort_keys=True).encode()
     ).hexdigest()
@@ -1963,6 +2007,11 @@ def main() -> None:
     manifest_parser.add_argument("--requests-per-worker", type=int, default=4)
     manifest_parser.add_argument("--policy", required=True)
     manifest_parser.add_argument("--seed", type=int, required=True)
+    manifest_parser.add_argument(
+        "--seats",
+        type=int,
+        help="start every requested HAT271 date with this many economy seats (the capacity test)",
+    )
     manifest_parser.add_argument("--write", type=Path, required=True)
 
     args = parser.parse_args()
@@ -1978,7 +2027,7 @@ def main() -> None:
         print(f"{TASK8_TEMPLATE}: {'built' if built else 'kept'} (fixture version {FIXTURE_VERSION})")
     elif args.command == "manifest":
         manifest = make_manifest(
-            args.workers, args.policy, args.seed, args.requests_per_worker
+            args.workers, args.policy, args.seed, args.requests_per_worker, args.seats
         )
         args.write.write_text(json.dumps(manifest, indent=2))
         print(f"{len(manifest['requests'])} requests, sha256 {manifest['sha256']}")
