@@ -174,6 +174,7 @@ def run_method(
         except subprocess.TimeoutExpired:
             exit_code = None
     seconds = time.monotonic() - began
+    repository_relative(log)
     result = None
     if exit_code == 0 and out.exists():
         result = json.loads(out.read_text())
@@ -181,6 +182,15 @@ def run_method(
             json.dump(result, packed)
         out.unlink()
     return {"exit_code": exit_code, "process_seconds": round(seconds, 3), "result": result}
+
+
+def repository_relative(log: Path) -> None:
+    """A log's paths inside the repository, written relative to it (tau2 logs its data directory)."""
+
+    root = str(TAU_BENCH.parent) + os.sep
+    text = log.read_text(errors="replace")
+    if root in text:
+        log.write_text(text.replace(root, ""))
 
 
 def named_requests(problems: list[str]) -> set[str]:

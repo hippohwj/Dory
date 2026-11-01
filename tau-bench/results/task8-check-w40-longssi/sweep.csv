@@ -1,0 +1,2 @@
+method,workers,policy,reasoning_seconds,runs,valid_runs,requests,booked,rejected,agent_error,failed,timed_out,batch_s,batch_s_min,batch_s_max,correct_per_s,latency_median_s,latency_p95_s,latency_mean_s,reasoning_per_request,db_step_executions_per_request,inconsistent,consistent_share,serialization_failures,unchanged_failures,pool_waits,booking_seconds_mean,attempt_retries_per_request
+long-ssi,40,hotspot:0,1.0,1,1,160,160,0,0,0,0,690.29,690.29,690.29,0.232,4.03,530.26,87.33,60.01,70.65,0,1.0,2666,2615,0,1.752,16.66

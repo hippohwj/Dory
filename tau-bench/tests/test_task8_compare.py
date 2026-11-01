@@ -85,6 +85,10 @@ def test_every_run_is_valid_and_its_own(output):
         assert result["run_id"] == r["run_id"]
         assert result["reasoning_seconds"] == 0.05
         assert result["server"]["max_connections"] and result["versions"]["dbos"]
+    # Logs and outputs name no path outside the repository.
+    for log in (output / "logs").iterdir():
+        assert str(TAU_BENCH.parent) not in log.read_text(), log.name
+    assert "(" not in config["server"]["server_version"]
     # The methods ran in the seeded order, the same one config.json records.
     for key in ("w2-priv-d0.05", "w2-h1-d0.05"):
         assert config["orders"][f"{key}-s0"] == compare.method_order(list(compare.METHODS), key, 0)

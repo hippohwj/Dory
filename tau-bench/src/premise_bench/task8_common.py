@@ -1968,7 +1968,7 @@ SERVER_SETTINGS = (
 
 
 def server_settings() -> dict[str, Any]:
-    """The PostgreSQL version and the settings a run depends on."""
+    """The PostgreSQL version number and the settings a run depends on."""
 
     admin = admin_engine()
     try:
@@ -1980,7 +1980,9 @@ def server_settings() -> dict[str, Any]:
                     {"names": list(SERVER_SETTINGS)},
                 )
             }
-            return {"server_version": conn.scalar(sa.text("SHOW server_version")), **settings}
+            # The version number only: the full string names the server's build and packaging.
+            version = conn.scalar(sa.text("SHOW server_version")).split()[0]
+            return {"server_version": version, **settings}
     finally:
         admin.dispose()
 

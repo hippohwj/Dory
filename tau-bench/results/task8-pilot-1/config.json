@@ -1,0 +1,57 @@
+{
+  "stage": "pilot",
+  "methods": [
+    "plain",
+    "long-ssi",
+    "dory",
+    "dory-facts"
+  ],
+  "workers": [
+    10
+  ],
+  "policies": [
+    "hotspot:0",
+    "hotspot:1"
+  ],
+  "reasoning_seconds": [
+    1.0
+  ],
+  "seeds": [
+    0
+  ],
+  "requests_per_worker": 4,
+  "deadline_seconds": 1200.0,
+  "orders": {
+    "w10-h0-d1-s0": [
+      "dory-facts",
+      "long-ssi",
+      "dory",
+      "plain"
+    ],
+    "w10-h1-d1-s0": [
+      "long-ssi",
+      "dory-facts",
+      "dory",
+      "plain"
+    ]
+  },
+  "server": {
+    "server_version": "16.9",
+    "deadlock_timeout": "1000ms",
+    "default_transaction_isolation": "read committed",
+    "max_connections": "200",
+    "max_pred_locks_per_page": "2",
+    "max_pred_locks_per_relation": "-2",
+    "max_pred_locks_per_transaction": "64",
+    "shared_buffers": "163848kB",
+    "synchronous_commit": "on"
+  },
+  "versions": {
+    "dbos": "3.3.0a9+dory",
+    "dory": "0.1.0",
+    "sqlalchemy": "2.1.6",
+    "psycopg": "3.3.6",
+    "commit": "deee2e2-dirty"
+  },
+  "pool_size": 45
+}
