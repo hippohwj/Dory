@@ -12,8 +12,7 @@ such a lock on is a read/write dependency, and enough of them abort one of
 the transactions with 40001. On db.json's schema (fixture version 1) the
 160 requests of a run conflicted with each other through such locks even
 when they shared no row: long-ssi at 40 workers, hotspot:0, took 691 s,
-and 2574 of its 2624 serialization failures retried to the same results
-(`task8-v1-w40-longssi-colocated`).
+and 2574 of its 2624 serialization failures retried to the same results.
 
 `task8_common.PHYSICAL_DESIGN` removes those conflicts with indexes and
 storage parameters only. Tables, columns, constraints, rows and the task
@@ -31,7 +30,7 @@ booking met that lock:
 | every hash index split into 1024 buckets or more | a booking's insert into a bucket page conflicts with every transaction holding a read lock on it, and in long-ssi about 80 transactions hold such locks at once (a committed transaction's locks stay while the transactions that overlapped it run). CREATE INDEX sizes a hash index for the rows the table holds (2 buckets for the empty booking_audit, 64 for reservations), so rows inserted in a savepoint and rolled back split each index into `HASH_BUCKETS` (1024) or more buckets; after the fixtures commit, `VACUUM_AFTER_FIXTURES` removes them. |
 
 Results of the change (40 workers, d = 1 s, seed 0, the runner beside the
-server, results committed beside this directory):
+server; the runs' records are in commit 278255a, under `tau-bench/results/`):
 
 - long-ssi at hotspot:0: 691 s on version 1, 40 s on version 4
   (`task8-v1-w40-longssi-colocated`, `task8-v4-w40-colocated`).
@@ -40,8 +39,8 @@ server, results committed beside this directory):
   (`task8-v4-w40-colocated`).
 - With booking_audit's hash index left at two buckets, long-ssi at private
   met 90 false conflicts against 5 (`task8-v4-booking-audit-presize-ab-colocated`).
-- `task8-v3-w40-longssi-private-colocated` is the per-object lock sampling
-  that found the foreign-key lookup and the bucket counts.
+- Per-object lock sampling found the foreign-key lookup and the bucket
+  counts (`task8-v3-w40-longssi-private-colocated`).
 
 `tests/test_task8.py::test_physical_design` checks the indexes, the bucket
 counts, the storage parameters and the plans of the lookups (the
@@ -137,4 +136,6 @@ system database's workflows as expected, the business check passed, no
 inconsistent booking (long-ssi, dory, dory-facts), pool waits at most 1% of
 the requests' latency, and the run's manifest the one given.
 `python -m premise_bench.task8_locks summarize $OUT/locks.jsonl`
-summarizes the lock samples.
+summarizes the lock samples. Of this sweep's output, git keeps only
+`summary.md`, `sweep.csv` and the two reports; the per-run records, logs,
+manifests and lock samples stay where the run wrote them.
