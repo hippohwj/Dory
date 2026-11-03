@@ -97,8 +97,9 @@ os.environ["TAU2_POSTGRES_DATABASE"] = TASK8_DATABASE
 # template. 2: PHYSICAL_DESIGN (version 1 had only the two search indexes).
 # 3: PHYSICAL_DESIGN's hash index on booking_audit.booking_id. 4: a hash index
 # on reservations.reservation_id, and HASH_BUCKETS buckets in every hash index
-# (version 3 had 64).
-FIXTURE_VERSION = 4
+# (version 3 had 64). 5: hash indexes on reservation_flights,
+# reservation_passengers and reservation_payments by reservation_id.
+FIXTURE_VERSION = 5
 
 # The largest number of concurrent workers the design runs.
 MAX_WORKERS = 48
@@ -226,11 +227,31 @@ PHYSICAL_DESIGN = (
     "ALTER TABLE booking_audit SET (autovacuum_enabled = false, vacuum_truncate = false)",
     "CREATE INDEX booking_audit_booking_id_hash ON booking_audit USING hash (booking_id) "
     "WITH (fillfactor = 10)",
+    # get_reservation_details reads a reservation's flights, passengers and
+    # payments by reservation_id. Through each table's btree primary key
+    # (reservation_id, index) that is the leaf page the 160 history_* IDs
+    # share with the new booking_* IDs, and every booking inserts into it:
+    # at d = 5 s and 48 workers up to 83 long-ssi transactions held a read
+    # lock on that one page, and on private inventory 232 attempts failed
+    # with nothing they read changed (fixture version 4). A hash index each
+    # takes the lookup (a bucket page), and the primary keys, read by
+    # nobody, hold no predicate locks. The planner prefers the hash indexes
+    # only with statistics (unanalyzed, it guesses about 20 rows per
+    # reservation and takes the btree), so VACUUM_AFTER_FIXTURES analyzes
+    # these three tables; a run's database copies the template's statistics.
+    "CREATE INDEX reservation_flights_reservation_id_hash ON reservation_flights "
+    "USING hash (reservation_id) WITH (fillfactor = 10)",
+    "CREATE INDEX reservation_passengers_reservation_id_hash ON reservation_passengers "
+    "USING hash (reservation_id) WITH (fillfactor = 10)",
+    "CREATE INDEX reservation_payments_reservation_id_hash ON reservation_payments "
+    "USING hash (reservation_id) WITH (fillfactor = 10)",
     # CREATE INDEX sizes a hash index for the rows the table holds (64
     # buckets for reservations, 2 for the empty booking_audit). Rows
     # inserted and rolled back split each into HASH_BUCKETS or more; the
     # buckets stay, and VACUUM_AFTER_FIXTURES removes the rows. The
-    # reservations rows take existing user IDs (a foreign key).
+    # reservations rows take existing user IDs (a foreign key); the rows of
+    # its three child tables belong to those reservations, and a flight row
+    # names an existing flight (foreign keys too).
     "SAVEPOINT presize_hash_indexes",
     "INSERT INTO reservations (reservation_id, user_id, origin, destination, "
     "flight_type, cabin, created_at, total_baggages, nonfree_baggages, insurance) "
@@ -242,11 +263,25 @@ PHYSICAL_DESIGN = (
     "seats_before, seats_after, passengers, charge, arguments) "
     "SELECT 'presize_' || i, 'presize_' || i, '', '', 0, 0, 0, 0, '' "
     f"FROM generate_series(1, {HASH_BUCKETS * HASH_BUCKET_ENTRIES}) AS i",
+    "INSERT INTO reservation_flights (reservation_id, flight_index, flight_number, "
+    "origin, destination, date, price) "
+    "SELECT 'presize_' || i, 0, (SELECT min(flight_number) FROM flights), '', '', '', 0 "
+    f"FROM generate_series(1, {HASH_BUCKETS * HASH_BUCKET_ENTRIES}) AS i",
+    "INSERT INTO reservation_passengers (reservation_id, passenger_index, first_name, "
+    "last_name, dob) "
+    "SELECT 'presize_' || i, 0, '', '', '' "
+    f"FROM generate_series(1, {HASH_BUCKETS * HASH_BUCKET_ENTRIES}) AS i",
+    "INSERT INTO reservation_payments (reservation_id, payment_index, payment_id, amount) "
+    "SELECT 'presize_' || i, 0, '', 0 "
+    f"FROM generate_series(1, {HASH_BUCKETS * HASH_BUCKET_ENTRIES}) AS i",
     "ROLLBACK TO SAVEPOINT presize_hash_indexes",
 )
 # Run in autocommit after the fixtures commit (VACUUM cannot run in a
 # transaction).
-VACUUM_AFTER_FIXTURES = ("VACUUM reservations", "VACUUM booking_audit")
+VACUUM_AFTER_FIXTURES = (
+    "VACUUM reservations", "VACUUM booking_audit", "VACUUM ANALYZE reservation_flights",
+    "VACUUM ANALYZE reservation_passengers", "VACUUM ANALYZE reservation_payments",
+)
 
 
 def required_connections(workers: int = MAX_WORKERS) -> int:

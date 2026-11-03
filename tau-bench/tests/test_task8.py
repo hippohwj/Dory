@@ -245,6 +245,17 @@ def test_physical_design(engine):
             f"SELECT * FROM flight_dates WHERE date = '{t8.group_date(0)}' "
             f"AND flight_number = '{t8.TARGET_FLIGHT}'",
         ]
+        # get_reservation_details' reads of a reservation's rows (the
+        # colleague's SQL), each through its table's hash index.
+        children = {
+            "reservation_flights": "SELECT flight_number, origin, destination, date, price "
+            "FROM reservation_flights WHERE reservation_id = 'history_0001' ORDER BY flight_index",
+            "reservation_passengers": "SELECT first_name, last_name, dob FROM reservation_passengers "
+            "WHERE reservation_id = 'history_0001' ORDER BY passenger_index",
+            "reservation_payments": "SELECT payment_id, amount FROM reservation_payments "
+            "WHERE reservation_id = 'history_0001' ORDER BY payment_index",
+        }
+        lookups += list(children.values())
         for sql in lookups:
             assert "Seq Scan" not in plan(conn, sql), sql
 
@@ -253,13 +264,16 @@ def test_physical_design(engine):
         # hash index; the table is empty but keeps its pages, and autovacuum
         # leaves it unanalyzed.
         for index in (
-            "reservations_user_id", "reservations_reservation_id_hash", "booking_audit_booking_id_hash"
+            "reservations_user_id", "reservations_reservation_id_hash", "booking_audit_booking_id_hash",
+            *(f"{table}_reservation_id_hash" for table in children),
         ):
             assert conn.scalar(sa.text(
                 "SELECT pg_relation_size(:index) / current_setting('block_size')::int"
             ), {"index": index}) >= t8.HASH_BUCKETS + 2, index
         assert "booking_audit_booking_id_hash" in plan(conn, lookups[1])
         assert "reservations_user_id" in plan(conn, lookups[0])
+        for table, sql in children.items():
+            assert f"{table}_reservation_id_hash" in plan(conn, sql), plan(conn, sql)
         # The lookup a foreign key to reservations makes.
         assert "reservations_reservation_id_hash" in plan(
             conn,
