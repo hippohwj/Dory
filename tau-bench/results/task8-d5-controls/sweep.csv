@@ -1,0 +1,9 @@
+method,workers,policy,reasoning_seconds,runs,valid_runs,requests,booked,rejected,agent_error,failed,timed_out,batch_s,batch_s_min,batch_s_max,correct_per_s,latency_median_s,latency_p95_s,latency_mean_s,reasoning_per_request,db_step_executions_per_request,inconsistent,consistent_share,serialization_failures,unchanged_failures,pool_waits,booking_seconds_mean,attempt_retries_per_request,dory_validates_per_request,dory_conflicts_per_request,dory_conflicts_unchanged_per_request,dory_deviations_per_request,dory_repairs_per_request,dory_reasoning_reused_per_request,dory_max_step_executions
+plain,48,hotspot:0,5.0,1,1,144,144,0,0,0,0,62.32,62.32,62.32,2.311,20.3,21.5,20.53,4,4.03,35,0.757,5,0,0,0.026,,,,,,,,
+long-ssi,48,hotspot:0,5.0,1,1,144,144,0,0,0,0,745.52,745.52,745.52,0.193,24.94,370.34,68.04,12.9,13.86,0,1.0,355,290,0,2.003,2.47,,,,,,,
+dory,48,hotspot:0,5.0,1,1,144,144,0,0,0,0,101.18,101.18,101.18,1.423,20.84,32.28,24.07,4.68,18.01,0,1.0,0,0,0,0.044,,1.49,0.15,0.12,0.34,0.34,0,10
+dory-facts,48,hotspot:0,5.0,1,1,144,144,0,0,0,0,63.51,63.51,63.51,2.267,20.28,22.84,20.78,4,17.82,0,1.0,0,0,0,0.064,,1.52,0.24,0.19,0.26,0.28,0.53,4
+plain,48,private,5.0,1,1,144,144,0,0,0,0,62.42,62.42,62.42,2.307,20.25,21.58,20.53,4,4,0,1.0,0,0,0,0.023,,,,,,,,
+long-ssi,48,private,5.0,1,1,144,144,0,0,0,0,731.89,731.89,731.89,0.197,20.06,252.15,53.24,10.44,10.44,0,1.0,232,232,0,0.048,1.61,,,,,,,
+dory,48,private,5.0,1,1,144,144,0,0,0,0,63.23,63.23,63.23,2.277,20.31,22.25,20.69,4,14.94,0,1.0,0,0,0,0.051,,1.24,0.24,0.24,0,0,0,4
+dory-facts,48,private,5.0,1,1,144,144,0,0,0,0,63.63,63.63,63.63,2.263,20.27,22.34,20.7,4,15.17,0,1.0,0,0,0,0.052,,1.29,0.29,0.29,0,0,0,4
