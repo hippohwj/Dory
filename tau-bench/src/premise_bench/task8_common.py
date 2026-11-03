@@ -12,7 +12,7 @@ So far this module holds:
   must import, psqlODBC must be installed (the colleague's AirlineTools
   import pyodbc), and the PostgreSQL server that connect_db() uses
   (TAU2_POSTGRES_*) must be recent enough, let the role create databases
-  and allow enough connections for 40 workers.
+  and allow enough connections for MAX_WORKERS (48) workers.
 - The fixtures: db.json loaded by the colleague's loader, then 224
   flight/date groups (ORD->PHL's three flights cloned onto new dates; 64
   shared, 160 private) and 160 request fixtures (customer, past
@@ -101,7 +101,7 @@ os.environ["TAU2_POSTGRES_DATABASE"] = TASK8_DATABASE
 FIXTURE_VERSION = 4
 
 # The largest number of concurrent workers the design runs.
-MAX_WORKERS = 40
+MAX_WORKERS = 48
 
 # Each pool a run opens (Dory's or the datasource's business pool, and
 # DBOS's system database pool) gets a connection per worker plus this many.
@@ -400,7 +400,7 @@ def check_env() -> tuple[bool, dict[str, Any]]:
 
         check("PostgreSQL 16 or later", version)
         check("role can create databases", create_databases)
-        check("max_connections covers 40 workers", connections)
+        check(f"max_connections covers {MAX_WORKERS} workers", connections)
 
     return all(c["passed"] for c in checks), {"checks": checks, "settings": settings}
 

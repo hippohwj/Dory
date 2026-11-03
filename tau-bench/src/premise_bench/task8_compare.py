@@ -2,11 +2,11 @@
 Task 8's runner: every method on the same manifests, one process per
 (method, configuration, seed), and the summaries.
 
-A configuration is (workers, policy, d): C workers with four requests
-each, the requests' groups drawn by the policy (private, hotspot:h or
-zipf:theta), d seconds per reasoning call. run takes a stage's matrix
-(--stage, the design's stages) or one of its own (--workers, --policies,
---reasoning-seconds, --seeds). For each seed, and each configuration in
+A configuration is (workers, policy, d): C workers with
+--requests-per-worker requests each (4 by default), the requests' groups
+drawn by the policy (private, hotspot:h or zipf:theta), d seconds per
+reasoning call. run takes a stage's matrix (--stage, the design's stages)
+or one of its own (--workers, --policies, --reasoning-seconds, --seeds). For each seed, and each configuration in
 it, one manifest (task8_common.make_manifest) serves every method; the
 methods run in an order the seed and configuration shuffle, each in a
 process of its own through its command line (task8_isos, task8_dbos_cc,
@@ -17,7 +17,8 @@ on a fresh DBOS system database, and checks the result. From tau-bench/:
         python -m premise_bench.task8_compare run --stage pilot \\
         --output results/task8-pilot
 
---resume keeps the runs already complete in --output and runs the rest.
+--resume keeps the runs already complete in --output and runs the rest;
+it refuses a --requests-per-worker other than the one --output was run with.
 summarize re-aggregates the runs of one or more output directories.
 
 An output directory holds:
@@ -219,6 +220,7 @@ def run_line(
         "policy": policy,
         "reasoning_seconds": d,
         "seed": seed,
+        "requests_per_worker": manifest["requests_per_worker"],
         "manifest_sha256": manifest["sha256"],
         "exit_code": ran["exit_code"],
         "process_seconds": ran["process_seconds"],
@@ -308,16 +310,23 @@ def matrix(args: argparse.Namespace) -> dict[str, Any]:
         chosen["seeds"] = [int(s) for s in args.seeds.split(",")]
     if not chosen["workers"] or not chosen["policies"]:
         raise SystemExit("give --stage, or --workers and --policies")
+    per_worker = args.requests_per_worker
+    if per_worker < 1:
+        raise SystemExit(f"{per_worker} requests per worker")
     for workers in chosen["workers"]:
         if not 1 <= workers <= common.MAX_WORKERS:
             raise SystemExit(f"{workers} workers; the pools are sized for at most {common.MAX_WORKERS}")
+        if workers * per_worker > common.REQUEST_FIXTURES:
+            raise SystemExit(
+                f"{workers} workers x {per_worker} requests; the fixtures hold {common.REQUEST_FIXTURES}"
+            )
     for policy in chosen["policies"]:
         common.parse_policy(policy)
     methods = args.methods.split(",")
     for method in methods:
         if method not in METHODS:
             raise SystemExit(f"unknown method {method}")
-    return {"stage": args.stage, "methods": methods, **chosen}
+    return {"stage": args.stage, "methods": methods, **chosen, "requests_per_worker": per_worker}
 
 
 def kept_runs(output: Path) -> list[dict[str, Any]]:
@@ -345,6 +354,13 @@ def run(args: argparse.Namespace) -> None:
     output: Path = args.output
     if (output / "runs.jsonl").exists() and not args.resume:
         raise SystemExit(f"{output} holds runs; give --resume or another --output")
+    config_path = output / "config.json"
+    config = json.loads(config_path.read_text()) if config_path.exists() else {}
+    earlier = config.get("requests_per_worker", chosen["requests_per_worker"])
+    if args.resume and earlier != chosen["requests_per_worker"]:
+        raise SystemExit(
+            f"{output} was run with {earlier} requests per worker, not {chosen['requests_per_worker']}"
+        )
     for sub in ("manifests", "runs", "logs"):
         (output / sub).mkdir(parents=True, exist_ok=True)
 
@@ -366,11 +382,8 @@ def run(args: argparse.Namespace) -> None:
         for seed in chosen["seeds"]
         for key in keys
     }
-    config_path = output / "config.json"
-    config = json.loads(config_path.read_text()) if config_path.exists() else {}
     config.update({
         **chosen,
-        "requests_per_worker": 4,
         "deadline_seconds": args.deadline,
         "orders": {**config.get("orders", {}), **orders},
         "server": server,
@@ -399,7 +412,7 @@ def run(args: argparse.Namespace) -> None:
         for seed in chosen["seeds"]:
             for workers, policy, d in keys:
                 key = config_key(workers, policy, d)
-                manifest = common.make_manifest(workers, policy, seed)
+                manifest = common.make_manifest(workers, policy, seed, chosen["requests_per_worker"])
                 manifest_path = output / "manifests" / f"{key}-s{seed}.json"
                 manifest_path.write_text(json.dumps(manifest, indent=2))
                 for method in orders[f"{key}-s{seed}"]:
@@ -634,6 +647,8 @@ def main() -> None:
     run_parser.add_argument("--policies", help="comma-separated, e.g. hotspot:0,hotspot:1")
     run_parser.add_argument("--reasoning-seconds", help="comma-separated d values")
     run_parser.add_argument("--seeds", help="comma-separated")
+    run_parser.add_argument("--requests-per-worker", type=int, default=4,
+                            help="requests each worker runs in sequence (default 4)")
     run_parser.add_argument("--methods", default=",".join(METHODS))
     run_parser.add_argument("--deadline", type=float, default=common.DEADLINE_SECONDS)
     run_parser.add_argument(

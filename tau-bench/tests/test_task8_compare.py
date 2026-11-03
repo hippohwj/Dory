@@ -2,8 +2,10 @@
 task8_compare's runner on a small matrix (2 workers x 4 requests, private
 and h = 1, d = 0.05 s, every method, one seed), run through its command
 line: every run valid, with its own run ID, workflow IDs and manifest;
-the output files consistent with each other; --resume runs nothing again;
-and on private inventory no serialization failure saw changed data.
+the output files consistent with each other; --resume runs nothing again,
+and refuses another --requests-per-worker; and on private inventory no
+serialization failure saw changed data. The matrix's limits (workers,
+requests per worker, the fixtures) are checked without running anything.
 
 Needs the database connect_db() uses (TAU2_POSTGRES_*), dory-dbos and
 dory-core on PYTHONPATH; uses its own database, TASK8_DATABASE
@@ -15,6 +17,7 @@ dory-core on PYTHONPATH; uses its own database, TASK8_DATABASE
 
 from __future__ import annotations
 
+import argparse
 import csv
 import gzip
 import json
@@ -81,6 +84,8 @@ def test_every_run_is_valid_and_its_own(output):
         assert all(p["waits"] == 0 and p["peak_checked_out"] <= p["size"] for p in r["pools"])
         manifest = json.loads((output / "manifests" / f"{r['config']}-s0.json").read_text())
         assert r["manifest_sha256"] == manifest["sha256"]
+        assert r["requests_per_worker"] == manifest["requests_per_worker"] == 4
+        assert len(manifest["requests"]) == 2 * 4
         result = json.loads(gzip.decompress((output / "runs" / f"{r['method']}-{r['run_id']}.json.gz").read_bytes()))
         assert result["run_id"] == r["run_id"]
         assert result["reasoning_seconds"] == 0.05
@@ -89,6 +94,7 @@ def test_every_run_is_valid_and_its_own(output):
     for log in (output / "logs").iterdir():
         assert str(TAU_BENCH.parent) not in log.read_text(), log.name
     assert "(" not in config["server"]["server_version"]
+    assert config["requests_per_worker"] == 4
     # The methods ran in the seeded order, the same one config.json records.
     for key in ("w2-priv-d0.05", "w2-h1-d0.05"):
         assert config["orders"][f"{key}-s0"] == compare.method_order(list(compare.METHODS), key, 0)
@@ -141,3 +147,34 @@ def test_resume_runs_nothing_again(output):
     assert done.returncode == 0, done.stdout + done.stderr
     assert (output / "runs.jsonl").read_text() == before
     assert len(lines(output / "requests.jsonl")) == 64
+
+
+def test_resume_refuses_another_request_count(output):
+    before = (output / "runs.jsonl").read_text()
+    refused = runner(output, "--resume", "--requests-per-worker", "3")
+    assert refused.returncode != 0
+    assert "was run with 4 requests per worker, not 3" in refused.stderr
+    assert (output / "runs.jsonl").read_text() == before
+
+
+def matrix_args(**overrides) -> argparse.Namespace:
+    args = {"stage": None, "workers": "48", "policies": "hotspot:0.9", "reasoning_seconds": "5",
+            "seeds": "0", "methods": ",".join(compare.METHODS), "requests_per_worker": 3}
+    return argparse.Namespace(**{**args, **overrides})
+
+
+def test_matrix_limits():
+    chosen = compare.matrix(matrix_args())
+    assert chosen["workers"] == [t8.MAX_WORKERS] == [48]
+    assert chosen["requests_per_worker"] == 3 and chosen["reasoning_seconds"] == [5.0]
+    manifest = t8.make_manifest(48, "hotspot:0.9", 0, chosen["requests_per_worker"])
+    assert len(manifest["requests"]) == 144
+    assert {r["task_number"] for r in manifest["requests"]} == {0, 1, 2}
+    assert compare.matrix(matrix_args(requests_per_worker=4, workers="40"))["requests_per_worker"] == 4
+    for bad, words in [
+        (matrix_args(workers="49"), "pools are sized for at most 48"),
+        (matrix_args(requests_per_worker=4), "48 workers x 4 requests; the fixtures hold 160"),
+        (matrix_args(requests_per_worker=0), "0 requests per worker"),
+    ]:
+        with pytest.raises(SystemExit, match=words):
+            compare.matrix(bad)
