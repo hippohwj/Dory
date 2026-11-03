@@ -67,6 +67,7 @@ def run_method(
     manifest: dict,
     tmp_path: Path,
     reasoning_seconds: float,
+    calls: int = 4,
 ) -> tuple[dict, dict[str, str]]:
     """One run of the manifest in a process of its own: its output and the business tables' hashes after it."""
 
@@ -79,6 +80,7 @@ def run_method(
         **os.environ,
         "TASK8_DATABASE": t8.TASK8_DATABASE,
         "TASK8_REASONING_SECONDS": str(reasoning_seconds),
+        "TASK8_REASONING_CALLS": str(calls),
     }
     done = subprocess.run(
         [sys.executable, "-m", module, "--manifest", str(manifest_path),
@@ -169,5 +171,37 @@ def test_capacity(tmp_path):
             if method in PROTECTED:
                 # The decision was made on the inventory left after the booking.
                 assert (r["detail"], r["search_seats"]) == (at_confirm, 1), (method, r)
+        if method in PROTECTED:
+            assert result["consistency_check"] == [], method
+
+
+def test_three_call_variant(tmp_path):
+    """TASK8_REASONING_CALLS=3, each method in its own process: on private
+    inventory every method ends with the business tables of a four-call run
+    and makes no final_response call; with 3 seats on group 0 each method
+    books once and declines three, each declined request still replying."""
+
+    manifest = t8.make_manifest(4, "private", seed=0, requests_per_worker=2)
+    four, expected = run_method("plain", manifest, tmp_path, 0.05)
+    assert "reasoning_calls" not in four
+    for method in METHODS:
+        result, tables = run_method(method, manifest, tmp_path, 0.05, calls=3)
+        assert result["reasoning_calls"] == 3, method
+        assert outcomes(result) == {"booked": 8}, (method, result["records"])
+        assert tables == expected, (method, {t for t in tables if tables[t] != expected.get(t)})
+        for r in result["records"]:
+            assert r["reasoning"]["final_response"] == 0, method
+            assert r["reply"].startswith("Your one-way economy reservation"), method
+
+    capacity = t8.make_manifest(4, "hotspot:1", seed=0, requests_per_worker=1, seats=3)
+    for method in METHODS:
+        result, _ = run_method(method, capacity, tmp_path, 0.2, calls=3)
+        records = result["records"]
+        assert outcomes(result) == {"booked": 1, "rejected": 3}, (method, records)
+        assert result["business_check"] == [], (method, result["business_check"])
+        for r in records:
+            assert r["reasoning"]["final_response"] == 0, method
+            if r["outcome"] == "rejected":
+                assert r["reply"].startswith("Sorry, I could not book this trip"), (method, r["reply"])
         if method in PROTECTED:
             assert result["consistency_check"] == [], method

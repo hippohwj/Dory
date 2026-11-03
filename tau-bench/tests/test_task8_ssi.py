@@ -165,6 +165,42 @@ def test_a_booking_after_the_search_reruns_the_whole_attempt(ssi):
     ) == []
 
 
+def test_three_calls_a_booking_after_the_search_reruns_the_attempt(ssi, monkeypatch):
+    """The three-call variant: the attempt that fails at the booking ran the
+    same three calls as in task 8; the one that commits ends right after
+    its booking, with no final_response call."""
+
+    monkeypatch.setattr(t8, "REASONING_CALLS", 3)
+    manifest = t8.make_manifest(1, "hotspot:1", seed=0)
+    extra = t8.make_manifest(40, "hotspot:1", seed=0)["requests"][39]
+    done = []
+
+    def after_search(request_id):
+        if request_id == "request_0001" and not done:
+            done.append(book_directly(extra))
+
+    t8.INJECTIONS["after_search"] = after_search
+    outcome = ssi.run(manifest, run_id())
+    records = by_request(outcome)
+    first = records["request_0001"]
+
+    assert done
+    assert outcome["reasoning_calls"] == 3
+    assert first["outcome"] == "booked"
+    assert first["tool_attempts"] == {"attempt": 2, **{tool: 2 for tool in t8.TOOLS}}
+    assert first["reasoning"] == {
+        "pick_history": 2, "search_params": 2, "confirm_booking": 2, "final_response": 0,
+    }
+    assert first["search_seats"] == 398
+    assert all(r["reasoning"]["final_response"] == 0 for r in records.values())
+    assert t8.consistency_check(t8.TASK8_DATABASE, outcome["records"]) == []
+    assert t8.business_check(
+        t8.TASK8_DATABASE,
+        {"requests": manifest["requests"] + [extra]},
+        outcome["records"] + [{"request_id": extra["request_id"], "outcome": "booked"}],
+    ) == []
+
+
 def test_a_contended_run_stays_consistent(ssi, monkeypatch):
     monkeypatch.setattr(t8, "REASONING_SECONDS", 0.05)
     manifest = t8.make_manifest(4, "hotspot:1", seed=0)

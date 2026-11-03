@@ -785,6 +785,26 @@ def test_request_37_is_booked(fresh, no_delay):
 
 
 @needs_database
+def test_three_call_variant_ends_after_the_booking(fresh, no_delay, monkeypatch):
+    """REASONING_CALLS 3: no final_response call; the same booking and the
+    same reply, written from the history."""
+
+    from collections import Counter
+
+    four = run_request(fresh, manifest_request(37))
+    reset_engine(fresh)
+    monkeypatch.setattr(t8, "_executions", Counter())
+    monkeypatch.setattr(t8, "REASONING_CALLS", 3)
+    three = run_request(fresh, manifest_request(37))
+
+    assert three["outcome"] == "booked" and three["booking"] == four["booking"]
+    assert three["reply"] == four["reply"]
+    assert t8.reasoning_executions("request_0037") == {
+        "pick_history": 1, "search_params": 1, "confirm_booking": 1, "final_response": 0,
+    }
+
+
+@needs_database
 def test_post_search_calls_see_exact_seat_counts(fresh, no_delay):
     seen = {}
 

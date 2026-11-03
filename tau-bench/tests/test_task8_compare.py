@@ -178,3 +178,105 @@ def test_matrix_limits():
     ]:
         with pytest.raises(SystemExit, match=words):
             compare.matrix(bad)
+
+
+# The three-call variant through the runner: 2 workers x 4 requests at h = 1.
+THREE = ["--workers", "2", "--policies", "hotspot:1", "--reasoning-seconds", "0.05", "--seeds", "0", "--calls", "3"]
+
+
+def three_call_runner(output: Path, *extra: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "premise_bench.task8_compare", "run", *THREE,
+         "--output", str(output), *extra],
+        cwd=TAU_BENCH,
+        env={**os.environ, "TASK8_DATABASE": t8.TASK8_DATABASE},
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+
+
+@pytest.fixture(scope="module")
+def three_calls(tmp_path_factory, output):
+    out = tmp_path_factory.mktemp("compare") / "three"
+    done = three_call_runner(out)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return out
+
+
+def test_three_call_runs_are_valid_and_marked(three_calls, output):
+    runs = lines(three_calls / "runs.jsonl")
+    config = json.loads((three_calls / "config.json").read_text())
+
+    assert config["reasoning_calls"] == 3
+    assert [r["config"] for r in runs] == ["w2-h1-d0.05-c3"] * 4
+    assert config["orders"]["w2-h1-d0.05-c3-s0"] == [r["method"] for r in runs]
+    # The same requests as the four-call run at h = 1.
+    manifest = json.loads((three_calls / "manifests" / "w2-h1-d0.05-c3-s0.json").read_text())
+    four = json.loads((output / "manifests" / "w2-h1-d0.05-s0.json").read_text())
+    assert manifest["sha256"] == four["sha256"]
+    for r in runs:
+        assert r["valid"], (r["method"], r["problems"])
+        assert r["reasoning_calls"] == 3
+        result = json.loads(gzip.decompress((three_calls / "runs" / f"{r['method']}-{r['run_id']}.json.gz").read_bytes()))
+        assert result["reasoning_calls"] == 3
+    requests = lines(three_calls / "requests.jsonl")
+    assert len(requests) == 4 * 8
+    assert all(r["reasoning_calls"] == 3 and r["reasoning"]["final_response"] == 0 for r in requests)
+    calls = lines(three_calls / "model_calls.jsonl")
+    assert len(calls) == sum(sum(r["reasoning"].values()) for r in requests)
+    assert all(c["stage"] != "final_response" for c in calls)
+
+    summary = (three_calls / "summary.md").read_text()
+    assert "| method | C | policy | d | calls | valid / runs |" in summary
+    assert "| plain | 2 | hotspot:1 | 0.05 | 3 | 1 / 1 |" in summary
+    with open(three_calls / "sweep.csv") as file:
+        reader = csv.DictReader(file)
+        assert reader.fieldnames[:5] == ["method", "workers", "policy", "reasoning_seconds", "reasoning_calls"]
+        assert {row["reasoning_calls"] for row in reader} == {"3"}
+
+
+def test_four_call_runs_record_nothing_new(output):
+    """The default records no call count: config, runs, requests and summaries as before the variant."""
+
+    assert "reasoning_calls" not in json.loads((output / "config.json").read_text())
+    assert not any("reasoning_calls" in r for r in lines(output / "runs.jsonl"))
+    assert not any("reasoning_calls" in r for r in lines(output / "requests.jsonl"))
+    assert "| method | C | policy | d | valid / runs |" in (output / "summary.md").read_text()
+    with open(output / "sweep.csv") as file:
+        assert "reasoning_calls" not in csv.DictReader(file).fieldnames
+
+
+def test_resume_refuses_another_call_count(three_calls, output):
+    before = (three_calls / "runs.jsonl").read_text()
+    refused = runner(three_calls, "--resume")  # four calls on a three-call output
+    assert refused.returncode != 0
+    assert "was run with 3 reasoning calls per request, not 4" in refused.stderr
+    assert (three_calls / "runs.jsonl").read_text() == before
+
+    before = (output / "runs.jsonl").read_text()
+    refused = runner(output, "--resume", "--calls", "3")
+    assert refused.returncode != 0
+    assert "was run with 4 reasoning calls per request, not 3" in refused.stderr
+    assert (output / "runs.jsonl").read_text() == before
+
+
+def test_summarize_keeps_three_and_four_calls_apart(three_calls, output, tmp_path):
+    runs = lines(output / "runs.jsonl") + lines(three_calls / "runs.jsonl")
+    summary = compare.write_summary(runs, compare.read_requests([output, three_calls]), tmp_path)
+
+    assert "| plain | 2 | hotspot:1 | 0.05 | 4 | 1 / 1 |" in summary
+    assert "| plain | 2 | hotspot:1 | 0.05 | 3 | 1 / 1 |" in summary
+    with open(tmp_path / "sweep.csv") as file:
+        rows = list(csv.DictReader(file))
+    assert len(rows) == 8 + 4
+    assert sorted(r["reasoning_calls"] for r in rows if r["policy"] == "hotspot:1") == ["3"] * 4 + ["4"] * 4
+
+
+def test_matrix_and_keys_for_three_calls():
+    assert "reasoning_calls" not in compare.matrix(matrix_args())
+    assert compare.matrix(matrix_args(calls=3))["reasoning_calls"] == 3
+    with pytest.raises(SystemExit, match="5 reasoning calls per request"):
+        compare.matrix(matrix_args(calls=5))
+    assert compare.config_key(20, "hotspot:0.75", 5.0) == "w20-h0.75-d5"
+    assert compare.config_key(20, "hotspot:0.75", 5.0, 3) == "w20-h0.75-d5-c3"

@@ -17,9 +17,15 @@ on a fresh DBOS system database, and checks the result. From tau-bench/:
         python -m premise_bench.task8_compare run --stage pilot \\
         --output results/task8-pilot
 
+--calls 3 runs the three-call variant (TASK8_REASONING_CALLS=3: no
+final_response call); its configuration keys end in -c3 and its config,
+runs and requests record reasoning_calls. The default, 4, records nothing
+new.
+
 --resume keeps the runs already complete in --output and runs the rest;
-it refuses a --requests-per-worker other than the one --output was run with.
-summarize re-aggregates the runs of one or more output directories.
+it refuses a --requests-per-worker or --calls other than the one --output
+was run with. summarize re-aggregates the runs of one or more output
+directories; a calls column appears when a three-call run is among them.
 
 An output directory holds:
 
@@ -118,12 +124,16 @@ POOL_WAIT_SHARE = 0.01  # valid: pool waits under 1% of the requests' latency
 # Configurations and run IDs
 # ============================================================
 
-def config_key(workers: int, policy: str, d: float) -> str:
-    """w10-h0.9-d1: workers, policy (priv, h<h>, z<theta>) and d."""
+def config_key(workers: int, policy: str, d: float, calls: int = 4) -> str:
+    """
+    w10-h0.9-d1: workers, policy (priv, h<h>, z<theta>) and d; the
+    three-call variant adds -c3 (w10-h0.9-d1-c3).
+    """
 
     kind, value = common.parse_policy(policy)
     slug = "priv" if kind == "private" else f"{kind[0]}{value:g}"
-    return f"w{workers}-{slug}-d{d:g}"
+    key = f"w{workers}-{slug}-d{d:g}"
+    return key if calls == 4 else f"{key}-c{calls}"
 
 
 def new_run_id(key: str, seed: int) -> str:
@@ -151,6 +161,7 @@ def run_method(
     output: Path,
     timeout: float,
     deadline: float,
+    calls: int = 4,
 ) -> dict[str, Any]:
     """One method on one manifest in a process of its own: its output, or why there is none."""
 
@@ -158,7 +169,7 @@ def run_method(
     name = f"{method}-{run_id}"
     out = output / "runs" / f"{name}.json"
     log = output / "logs" / f"{name}.log"
-    env = {**os.environ, "TASK8_REASONING_SECONDS": f"{d:g}"}
+    env = {**os.environ, "TASK8_REASONING_SECONDS": f"{d:g}", "TASK8_REASONING_CALLS": str(calls)}
     began = time.monotonic()
     with open(log, "w") as log_file:
         try:
@@ -209,16 +220,19 @@ def run_line(
     seed: int,
     manifest: dict[str, Any],
     ran: dict[str, Any],
+    calls: int = 4,
 ) -> dict[str, Any]:
     """runs.jsonl's line for a run: what it did, its checks, and whether it is valid."""
 
     line: dict[str, Any] = {
         "method": method,
         "run_id": run_id,
-        "config": config_key(workers, policy, d),
+        "config": config_key(workers, policy, d, calls),
         "workers": workers,
         "policy": policy,
         "reasoning_seconds": d,
+        # Only the three-call variant records its call count.
+        **({"reasoning_calls": calls} if calls != 4 else {}),
         "seed": seed,
         "requests_per_worker": manifest["requests_per_worker"],
         "manifest_sha256": manifest["sha256"],
@@ -252,6 +266,10 @@ def run_line(
         problems.append(f"pool waits {pool_wait:.2f} s of {latency:.2f} s latency")
     if result.get("manifest_sha256") != manifest["sha256"]:
         problems.append("the run's manifest differs")
+    if result.get("reasoning_calls", 4) != calls:
+        problems.append(f"the run made {result.get('reasoning_calls', 4)} reasoning calls per request, not {calls}")
+    if calls == 3 and any(r["reasoning"].get("final_response") for r in records):
+        problems.append("a three-call run called final_response")
     return {
         **line,
         "complete": len(records) == len(manifest["requests"]),
@@ -269,7 +287,11 @@ def run_line(
 
 
 def request_lines(run: dict[str, Any], result: dict[str, Any]) -> list[dict[str, Any]]:
-    keys = {k: run[k] for k in ("method", "run_id", "config", "workers", "policy", "reasoning_seconds", "seed")}
+    keys = {
+        k: run[k]
+        for k in ("method", "run_id", "config", "workers", "policy", "reasoning_seconds", "reasoning_calls", "seed")
+        if k in run
+    }
     wrong = named_requests(result["business_check"])
     lines = []
     for record in result["records"]:
@@ -326,7 +348,14 @@ def matrix(args: argparse.Namespace) -> dict[str, Any]:
     for method in methods:
         if method not in METHODS:
             raise SystemExit(f"unknown method {method}")
-    return {"stage": args.stage, "methods": methods, **chosen, "requests_per_worker": per_worker}
+    calls = getattr(args, "calls", 4)
+    if calls not in common.CALL_COUNTS:
+        raise SystemExit(f"{calls} reasoning calls per request; task 8 makes 3 or 4")
+    return {
+        "stage": args.stage, "methods": methods, **chosen, "requests_per_worker": per_worker,
+        # Only the three-call variant records its call count.
+        **({"reasoning_calls": calls} if calls != 4 else {}),
+    }
 
 
 def kept_runs(output: Path) -> list[dict[str, Any]]:
@@ -361,6 +390,10 @@ def run(args: argparse.Namespace) -> None:
         raise SystemExit(
             f"{output} was run with {earlier} requests per worker, not {chosen['requests_per_worker']}"
         )
+    calls = chosen.get("reasoning_calls", 4)
+    earlier_calls = config.get("reasoning_calls", 4) if config else calls
+    if args.resume and earlier_calls != calls:
+        raise SystemExit(f"{output} was run with {earlier_calls} reasoning calls per request, not {calls}")
     for sub in ("manifests", "runs", "logs"):
         (output / sub).mkdir(parents=True, exist_ok=True)
 
@@ -378,7 +411,7 @@ def run(args: argparse.Namespace) -> None:
         for d in chosen["reasoning_seconds"]
     ]
     orders = {
-        f"{config_key(*key)}-s{seed}": method_order(chosen["methods"], config_key(*key), seed)
+        f"{config_key(*key, calls)}-s{seed}": method_order(chosen["methods"], config_key(*key, calls), seed)
         for seed in chosen["seeds"]
         for key in keys
     }
@@ -411,7 +444,7 @@ def run(args: argparse.Namespace) -> None:
         timeout = 4 * args.deadline + 600
         for seed in chosen["seeds"]:
             for workers, policy, d in keys:
-                key = config_key(workers, policy, d)
+                key = config_key(workers, policy, d, calls)
                 manifest = common.make_manifest(workers, policy, seed, chosen["requests_per_worker"])
                 manifest_path = output / "manifests" / f"{key}-s{seed}.json"
                 manifest_path.write_text(json.dumps(manifest, indent=2))
@@ -420,8 +453,8 @@ def run(args: argparse.Namespace) -> None:
                         continue
                     run_id = new_run_id(key, seed)
                     print(f"{method} {key} seed {seed} ({run_id})", flush=True)
-                    ran = run_method(method, manifest_path, run_id, d, output, timeout, args.deadline)
-                    line = run_line(method, run_id, workers, policy, d, seed, manifest, ran)
+                    ran = run_method(method, manifest_path, run_id, d, output, timeout, args.deadline, calls)
+                    line = run_line(method, run_id, workers, policy, d, seed, manifest, ran, calls)
                     files["runs.jsonl"].write(json.dumps(line) + "\n")
                     if ran["result"] is not None:
                         for l in request_lines(line, ran["result"]):
@@ -508,6 +541,8 @@ def metrics(
         "workers": first["workers"],
         "policy": first["policy"],
         "reasoning_seconds": first["reasoning_seconds"],
+        # Only the three-call variant records its call count.
+        **({"reasoning_calls": first["reasoning_calls"]} if "reasoning_calls" in first else {}),
         "runs": len(runs),
         "valid_runs": sum(1 for r in runs if r["valid"]),
         "requests": len(requests),
@@ -559,17 +594,29 @@ def write_summary(
     groups: dict[tuple, list[dict[str, Any]]] = {}
     for run in runs:
         groups.setdefault(
-            (run["workers"], run["policy"], run["reasoning_seconds"], run["method"]), []
+            (run["workers"], run["policy"], run["reasoning_seconds"], run.get("reasoning_calls", 4), run["method"]), []
         ).append(run)
     order = {m: i for i, m in enumerate(METHODS)}
     rows = []
-    for key in sorted(groups, key=lambda k: (k[0], k[1], k[2], order.get(k[3], 99))):
+    for key in sorted(groups, key=lambda k: (k[0], k[1], k[2], k[3], order.get(k[4], 99))):
         ids = {r["run_id"] for r in groups[key]}
         rows.append(metrics(groups[key], [r for r in requests if r["run_id"] in ids]))
     if not rows:
         return "no runs"
 
+    # The calls column appears only when a three-call run is summarized.
+    calls_shown = any("reasoning_calls" in row for row in rows)
+    if calls_shown:
+        for row in rows:
+            row.setdefault("reasoning_calls", 4)
+    columns = list(COLUMNS)
+    if calls_shown:
+        columns.insert(columns.index(("reasoning_seconds", "d")) + 1, ("reasoning_calls", "calls"))
+
     fields = list(dict.fromkeys(k for row in rows for k in row))
+    if calls_shown:
+        fields.remove("reasoning_calls")
+        fields.insert(fields.index("reasoning_seconds") + 1, "reasoning_calls")
     with open(output / "sweep.csv", "w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=fields)
         writer.writeheader()
@@ -582,20 +629,22 @@ def write_summary(
         return "" if value is None else str(value)
 
     lines = [
-        "| " + " | ".join(title for _, title in COLUMNS) + " |",
-        "|" + "---|" * len(COLUMNS),
-        *("| " + " | ".join(cell(row, key) for key, _ in COLUMNS) + " |" for row in rows),
+        "| " + " | ".join(title for _, title in columns) + " |",
+        "|" + "---|" * len(columns),
+        *("| " + " | ".join(cell(row, key) for key, _ in columns) + " |" for row in rows),
         "",
     ]
     dory_rows = [r for r in rows if "dory_validates_per_request" in r]
     if dory_rows:
+        calls_title = " calls |" if calls_shown else ""
         lines += [
-            "| method | C | policy | d | validates / req | conflicts / req | unchanged | "
+            f"| method | C | policy | d |{calls_title} validates / req | conflicts / req | unchanged | "
             "deviations / req | repairs / req | reused / req | max step executions |",
-            "|---|---|---|---|---|---|---|---|---|---|---|",
+            "|---|---|---|---|" + ("---|" if calls_shown else "") + "---|---|---|---|---|---|---|",
             *(
                 f"| {r['method']} | {r['workers']} | {r['policy']} | {r['reasoning_seconds']} "
-                f"| {r['dory_validates_per_request']} | {r['dory_conflicts_per_request']} "
+                + (f"| {r['reasoning_calls']} " if calls_shown else "")
+                + f"| {r['dory_validates_per_request']} | {r['dory_conflicts_per_request']} "
                 f"| {r['dory_conflicts_unchanged_per_request']} | {r['dory_deviations_per_request']} "
                 f"| {r['dory_repairs_per_request']} | {r['dory_reasoning_reused_per_request']} "
                 f"| {r['dory_max_step_executions']} |"
@@ -649,6 +698,9 @@ def main() -> None:
     run_parser.add_argument("--seeds", help="comma-separated")
     run_parser.add_argument("--requests-per-worker", type=int, default=4,
                             help="requests each worker runs in sequence (default 4)")
+    run_parser.add_argument("--calls", type=int, choices=common.CALL_COUNTS, default=4,
+                            help="reasoning calls per request: 4 (task 8, the default) or 3 "
+                                 "(the three-call variant, without final_response)")
     run_parser.add_argument("--methods", default=",".join(METHODS))
     run_parser.add_argument("--deadline", type=float, default=common.DEADLINE_SECONDS)
     run_parser.add_argument(

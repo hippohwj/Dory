@@ -111,6 +111,25 @@ def test_one_worker_books_every_request(plain):
     assert t8.consistency_check(t8.TASK8_DATABASE, records) == []
 
 
+def test_three_calls_one_worker_books_every_request(plain, monkeypatch):
+    """The three-call variant: three reasoning calls, no final_response, a reply all the same."""
+
+    monkeypatch.setattr(t8, "REASONING_CALLS", 3)
+    manifest = t8.make_manifest(1, "private", seed=0)
+    outcome = plain.run(manifest, run_id())
+    records = outcome["records"]
+
+    assert outcome["reasoning_calls"] == 3
+    assert [r["outcome"] for r in records] == ["booked"] * 4
+    assert set(outcome["workflows"].values()) == {"SUCCESS"}
+    for r in records:
+        assert r["reasoning"] == {**once_each(), "final_response": 0}
+        assert r["reply"].startswith("Your one-way economy reservation")
+        assert r["latency"] >= 3 * D
+    assert t8.business_check(t8.TASK8_DATABASE, manifest, records) == []
+    assert t8.consistency_check(t8.TASK8_DATABASE, records) == []
+
+
 def test_two_runs_each_execute(plain):
     """A fresh system database and run-scoped workflow IDs: the second run
     of the same manifest runs every request again, nothing is replayed."""

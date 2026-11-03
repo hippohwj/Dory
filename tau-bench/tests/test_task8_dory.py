@@ -188,6 +188,45 @@ def test_a_booking_after_the_search(dory, variant):
 
 
 @pytest.mark.parametrize("variant", VARIANTS)
+def test_three_calls_a_booking_after_the_search(dory, monkeypatch, variant):
+    """The three-call variant: the same booking after the search, and
+    repair calls only confirm_booking again (dory) or reuses it
+    (dory-facts); there is no final_response call to redo."""
+
+    monkeypatch.setattr(t8, "REASONING_CALLS", 3)
+    manifest = t8.make_manifest(1, "hotspot:1", seed=0, requests_per_worker=1)
+    extra = t8.make_manifest(40, "hotspot:1", seed=0)["requests"][39]
+    done = []
+
+    def after_search(request_id):
+        if not done:
+            done.append(book_directly(extra))
+
+    t8.INJECTIONS["after_search"] = after_search
+    outcome = dory.run(manifest, run_id(), variant=variant)
+    record = outcome["records"][0]
+
+    assert done
+    assert outcome["reasoning_calls"] == 3
+    assert record["outcome"] == "booked"
+    assert record["search_seats"] == 398
+    assert record["reply"].startswith("Your one-way economy reservation")
+    assert record["dory"]["deviations"] >= 1 and record["dory"]["repairs"] >= 1
+    again = 2 if variant == "dory" else 1
+    assert record["reasoning"] == {
+        "pick_history": 1, "search_params": 1, "confirm_booking": again, "final_response": 0,
+    }
+    if variant == "dory-facts":
+        assert record["dory"]["reasoning_reused"] == 1
+    assert t8.consistency_check(t8.TASK8_DATABASE, outcome["records"]) == []
+    assert t8.business_check(
+        t8.TASK8_DATABASE,
+        {"requests": manifest["requests"] + [extra]},
+        outcome["records"] + [{"request_id": extra["request_id"], "outcome": "booked"}],
+    ) == []
+
+
+@pytest.mark.parametrize("variant", VARIANTS)
 def test_a_contended_run_stays_consistent(dory, monkeypatch, variant):
     monkeypatch.setattr(t8, "REASONING_SECONDS", 0.05)
     manifest = t8.make_manifest(4, "hotspot:1", seed=0)

@@ -35,7 +35,9 @@ So far this module holds:
   tool calls, four reasoning calls), and the simulated reasoning: each
   call sleeps REASONING_SECONDS (TASK8_REASONING_SECONDS), then answers
   from its inputs alone, the accumulated history; facts_view is
-  dory-facts' projection of the search.
+  dory-facts' projection of the search. REASONING_CALLS
+  (TASK8_REASONING_CALLS, 4 by default) set to 3 gives the three-call
+  variant, without the final_response call.
 - The checks: business_check (the bookings are valid) and
   consistency_check (each booking was made on the inventory its search
   saw).
@@ -1223,6 +1225,15 @@ REASONING_SECONDS = float(os.environ.get("TASK8_REASONING_SECONDS", "1"))
 
 STAGES = ("pick_history", "search_params", "confirm_booking", "final_response")
 
+# How many reasoning calls a request makes: 4, task 8 as designed, or 3, the
+# three-call variant (TASK8_REASONING_CALLS=3), which has no final_response
+# call: the request ends after the booking and its reply is written by code
+# from the history, the text final_response would give.
+REASONING_CALLS = int(os.environ.get("TASK8_REASONING_CALLS", "4"))
+CALL_COUNTS = (3, 4)
+if REASONING_CALLS not in CALL_COUNTS:
+    raise ValueError(f"TASK8_REASONING_CALLS={REASONING_CALLS}; task 8 makes 3 or 4 reasoning calls")
+
 _current_request: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "task8_request", default=None
 )
@@ -1591,6 +1602,8 @@ def task8_body(
     One task 8 request, the same for every method: db(name, **args) runs
     one database tool, reason(stage, history) one reasoning call, and view
     decides what a reasoning call sees (only dory-facts passes another).
+    With REASONING_CALLS 3 there is no final_response call: the reply is
+    the text it would give, written here from the history.
 
     Returns the outcome (booked, rejected or agent_error), the booking,
     the reply and search_seats, the target's economy seats the search saw
@@ -1661,7 +1674,10 @@ def task8_body(
         else:
             history.append(["booking", booking])
             result.update(outcome="booked", booking=booking)
-    result["reply"] = ask("final_response")["text"]
+    if REASONING_CALLS == 3:
+        result["reply"] = scripted_answer("final_response", view(history))["text"]
+    else:
+        result["reply"] = ask("final_response")["text"]
     return result
 
 
@@ -2424,6 +2440,8 @@ def run_on_dbos(
         "run_id": run_id,
         "manifest_sha256": manifest.get("sha256"),
         "reasoning_seconds": REASONING_SECONDS,
+        # Only the three-call variant records its call count.
+        **({"reasoning_calls": REASONING_CALLS} if REASONING_CALLS != 4 else {}),
         "deadline_seconds": deadline,
         "server": server_settings(),
         "versions": versions(),
