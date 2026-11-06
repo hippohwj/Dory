@@ -137,11 +137,12 @@ sqlite_db.close()
 
 
 
+# import os
 # from openai import OpenAI
 
 # client = OpenAI(
-#     api_key="7hI7CFUJDCXauVW5eAjVu7Ix1P8Uc8d8PPqvlFC5hv58qeVsp9Q3JQQJ99CEAC4f1cMXJ3w3AAABACOGI0w6",
-#     base_url="https://aodmodel.openai.azure.com/openai/v1/"
+#     api_key=os.environ["OPENAI_API_KEY"],
+#     base_url=os.environ["OPENAI_BASE_URL"],
 # )
 
 # response = client.chat.completions.create(
