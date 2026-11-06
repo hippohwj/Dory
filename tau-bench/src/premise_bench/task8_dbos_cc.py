@@ -10,7 +10,7 @@ attempt is reused.
 
 Deadline: each attempt and each tool call start with enforce_deadline()
 (DeadlineExceeded once the request's deadline has passed, else
-statement_timeout set to the time left), and the reasoning sleeps stop at
+statement_timeout set to the time left), and the reasoning calls stop at
 the deadline, so neither DBOS's rerun loop nor a statement blocked on a
 lock runs past it. A cancelled statement (57014) and DeadlineExceeded are
 not serialization failures, so DBOS does not rerun them; the transaction
@@ -60,7 +60,7 @@ def attempt(req: dict[str, Any]) -> dict[str, Any]:
         common.enforce_deadline(session)
         return common.TOOLS[name](session, **args)
 
-    return common.task8_body(req, db=db, reason=common.simulated_reasoning)
+    return common.task8_body(req, db=db, reason=common.reasoning_call)
 
 
 @DBOS.workflow()

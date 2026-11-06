@@ -107,7 +107,7 @@ def run_without_dbos(manifest: dict) -> None:
     try:
         for req in manifest["requests"]:
             with t8.request_context(req["request_id"]):
-                assert t8.task8_body(req, db, t8.simulated_reasoning)["outcome"] == "booked"
+                assert t8.task8_body(req, db, t8.reasoning_call)["outcome"] == "booked"
     finally:
         engine.dispose()
 
@@ -127,6 +127,26 @@ def test_one_worker_ends_as_without_dbos(ssi):
         assert r["tool_attempts"] == {"attempt": 1, **{tool: 1 for tool in t8.TOOLS}}
         # Once in this run (the run without DBOS counted its own).
         assert r["reasoning"] == {stage: 2 for stage in t8.STAGES}
+    assert t8.business_check(t8.TASK8_DATABASE, manifest, records) == []
+    assert t8.consistency_check(t8.TASK8_DATABASE, records) == []
+
+
+def test_fake_model_in_the_long_transaction(ssi, monkeypatch):
+    """The fake model's calls inside the one transaction: the same bookings, one attempt each."""
+
+    pytest.importorskip("openai")
+    monkeypatch.setattr(t8, "LLM", t8.LLMSettings(backend="fake", model=t8.FAKE_MODEL))
+    manifest = t8.make_manifest(1, "private", seed=0)
+    outcome = ssi.run(manifest, run_id())
+    records = outcome["records"]
+
+    assert outcome["llm"] == t8.llm_record() and outcome["llm"]["backend"] == "fake"
+    assert [r["outcome"] for r in records] == ["booked"] * 4
+    assert set(outcome["workflows"].values()) == {"SUCCESS"}
+    for r in records:
+        assert r["tool_attempts"] == {"attempt": 1, **{tool: 1 for tool in t8.TOOLS}}
+        assert r["reasoning"] == {stage: 1 for stage in t8.STAGES}
+        assert r["model_usage"]["calls"] == 4 and r["model_usage"]["completion_tokens"] > 0
     assert t8.business_check(t8.TASK8_DATABASE, manifest, records) == []
     assert t8.consistency_check(t8.TASK8_DATABASE, records) == []
 

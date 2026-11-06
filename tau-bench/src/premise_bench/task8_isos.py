@@ -88,7 +88,7 @@ TOOLS = {
 def reason(stage: str, history: list[list[Any]]) -> dict[str, Any]:
     """A checkpointed DBOS step that runs between transactions and holds no locks."""
 
-    return common.simulated_reasoning(stage, history)
+    return common.reasoning_call(stage, history)
 
 
 @DBOS.workflow()

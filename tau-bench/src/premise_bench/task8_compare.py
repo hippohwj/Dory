@@ -22,10 +22,25 @@ final_response call); its configuration keys end in -c3 and its config,
 runs and requests record reasoning_calls. The default, 4, records nothing
 new.
 
+--llm picks the model behind the reasoning calls (task8_common's
+TASK8_LLM): scripted (the default, every result so far), fake (the
+prompts over the OpenAI API to dory.FakeLLMServer, which answers the
+scripted answers) or real (any OpenAI-compatible model: --llm-model,
+--llm-base-url, the key in TASK8_LLM_API_KEY or OPENAI_API_KEY, the other
+TASK8_LLM_* settings from the environment). d is then the least time a
+call takes: fake takes d, real the model's time or d if that is longer
+(--reasoning-seconds defaults to 0 with real). Configuration keys of fake
+and real end in -fake and -real; their config, runs and requests record
+the model (task8_common.llm_record: no base URL, no key), a run is valid
+only when it ran with that model, and model_calls.jsonl adds each call's
+model time, tokens, retries and error. Scripted records nothing new.
+
 --resume keeps the runs already complete in --output and runs the rest;
-it refuses a --requests-per-worker or --calls other than the one --output
-was run with. summarize re-aggregates the runs of one or more output
-directories; a calls column appears when a three-call run is among them.
+it refuses a --requests-per-worker, --calls or model other than the one
+--output was run with. summarize re-aggregates the runs of one or more
+output directories; a calls column appears when a three-call run is among
+them, and llm, agent error, token and model time columns when a run with
+a model is.
 
 An output directory holds:
 
@@ -124,16 +139,19 @@ POOL_WAIT_SHARE = 0.01  # valid: pool waits under 1% of the requests' latency
 # Configurations and run IDs
 # ============================================================
 
-def config_key(workers: int, policy: str, d: float, calls: int = 4) -> str:
+def config_key(workers: int, policy: str, d: float, calls: int = 4, llm: str = "scripted") -> str:
     """
     w10-h0.9-d1: workers, policy (priv, h<h>, z<theta>) and d; the
-    three-call variant adds -c3 (w10-h0.9-d1-c3).
+    three-call variant adds -c3 (w10-h0.9-d1-c3), a fake or real model
+    -fake or -real (w10-h0.9-d0-real).
     """
 
     kind, value = common.parse_policy(policy)
     slug = "priv" if kind == "private" else f"{kind[0]}{value:g}"
     key = f"w{workers}-{slug}-d{d:g}"
-    return key if calls == 4 else f"{key}-c{calls}"
+    if calls != 4:
+        key = f"{key}-c{calls}"
+    return key if llm == "scripted" else f"{key}-{llm}"
 
 
 def new_run_id(key: str, seed: int) -> str:
@@ -162,14 +180,24 @@ def run_method(
     timeout: float,
     deadline: float,
     calls: int = 4,
+    llm_env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """One method on one manifest in a process of its own: its output, or why there is none."""
+    """
+    One method on one manifest in a process of its own: its output, or why
+    there is none. llm_env (llm_environment) holds the TASK8_LLM_*
+    variables it runs with.
+    """
 
     module, extra = METHODS[method]
     name = f"{method}-{run_id}"
     out = output / "runs" / f"{name}.json"
     log = output / "logs" / f"{name}.log"
-    env = {**os.environ, "TASK8_REASONING_SECONDS": f"{d:g}", "TASK8_REASONING_CALLS": str(calls)}
+    env = {
+        **{k: v for k, v in os.environ.items() if not k.startswith("TASK8_LLM")},
+        **(llm_env or {}),
+        "TASK8_REASONING_SECONDS": f"{d:g}",
+        "TASK8_REASONING_CALLS": str(calls),
+    }
     began = time.monotonic()
     with open(log, "w") as log_file:
         try:
@@ -221,18 +249,25 @@ def run_line(
     manifest: dict[str, Any],
     ran: dict[str, Any],
     calls: int = 4,
+    llm: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """runs.jsonl's line for a run: what it did, its checks, and whether it is valid."""
+    """
+    runs.jsonl's line for a run: what it did, its checks, and whether it
+    is valid. llm is the model's llm_record (None: scripted).
+    """
 
+    backend = llm["backend"] if llm else "scripted"
     line: dict[str, Any] = {
         "method": method,
         "run_id": run_id,
-        "config": config_key(workers, policy, d, calls),
+        "config": config_key(workers, policy, d, calls, backend),
         "workers": workers,
         "policy": policy,
         "reasoning_seconds": d,
         # Only the three-call variant records its call count.
         **({"reasoning_calls": calls} if calls != 4 else {}),
+        # Only a model other than the scripted one is recorded.
+        **({"llm": backend, "llm_model": llm["model"]} if llm else {}),
         "seed": seed,
         "requests_per_worker": manifest["requests_per_worker"],
         "manifest_sha256": manifest["sha256"],
@@ -270,6 +305,9 @@ def run_line(
         problems.append(f"the run made {result.get('reasoning_calls', 4)} reasoning calls per request, not {calls}")
     if calls == 3 and any(r["reasoning"].get("final_response") for r in records):
         problems.append("a three-call run called final_response")
+    if result.get("llm") != llm:
+        ran_with = (result.get("llm") or {}).get("backend", "scripted")
+        problems.append(f"the run's model ({ran_with}) is not the one asked for ({backend})")
     return {
         **line,
         "complete": len(records) == len(manifest["requests"]),
@@ -289,7 +327,10 @@ def run_line(
 def request_lines(run: dict[str, Any], result: dict[str, Any]) -> list[dict[str, Any]]:
     keys = {
         k: run[k]
-        for k in ("method", "run_id", "config", "workers", "policy", "reasoning_seconds", "reasoning_calls", "seed")
+        for k in (
+            "method", "run_id", "config", "workers", "policy", "reasoning_seconds", "reasoning_calls",
+            "llm", "llm_model", "seed",
+        )
         if k in run
     }
     wrong = named_requests(result["business_check"])
@@ -302,11 +343,17 @@ def request_lines(run: dict[str, Any], result: dict[str, Any]) -> list[dict[str,
     return lines
 
 
+MODEL_CALL_FIELDS = ("model_seconds", "prompt_tokens", "completion_tokens", "retries", "error")
+
+
 def model_call_lines(run: dict[str, Any], result: dict[str, Any]) -> list[dict[str, Any]]:
+    """One line per reasoning execution; a model's calls add MODEL_CALL_FIELDS."""
+
     keys = {k: run[k] for k in ("method", "run_id", "config", "seed")}
     return [
         {**keys, "request_id": record["request_id"], "stage": e["stage"],
-         "start": e["start"], "seconds": e["seconds"]}
+         "start": e["start"], "seconds": e["seconds"],
+         **{k: e[k] for k in MODEL_CALL_FIELDS if k in e}}
         for record in result["records"]
         for e in record["trace"]
         if e["kind"] == "reason"
@@ -317,11 +364,35 @@ def model_call_lines(run: dict[str, Any], result: dict[str, Any]) -> list[dict[s
 # The matrix
 # ============================================================
 
+def llm_environment(args: argparse.Namespace) -> dict[str, str]:
+    """
+    The TASK8_LLM_* variables the method processes get: this process's,
+    with --llm, --llm-model and --llm-base-url over them. Not recorded
+    (the base URL and the key stay out of the output).
+    """
+
+    env = {k: v for k, v in os.environ.items() if k.startswith("TASK8_LLM")}
+    llm = getattr(args, "llm", None)
+    if llm:
+        env["TASK8_LLM"] = llm
+    if getattr(args, "llm_model", None):
+        env["TASK8_LLM_MODEL"] = args.llm_model
+    if getattr(args, "llm_base_url", None):
+        env["TASK8_LLM_BASE_URL"] = args.llm_base_url
+    return env
+
+
 def matrix(args: argparse.Namespace) -> dict[str, Any]:
+    try:
+        llm = common.llm_settings(llm_environment(args))
+    except ValueError as e:
+        raise SystemExit(str(e))
     if args.stage:
         chosen = {k: list(v) for k, v in STAGES[args.stage].items()}
     else:
-        chosen = {"workers": [], "policies": [], "reasoning_seconds": [1.0], "seeds": [0]}
+        # A real model takes its own time; d adds nothing unless given.
+        d = 0.0 if llm.backend == "real" else 1.0
+        chosen = {"workers": [], "policies": [], "reasoning_seconds": [d], "seeds": [0]}
     if args.workers:
         chosen["workers"] = [int(w) for w in args.workers.split(",")]
     if args.policies:
@@ -355,6 +426,8 @@ def matrix(args: argparse.Namespace) -> dict[str, Any]:
         "stage": args.stage, "methods": methods, **chosen, "requests_per_worker": per_worker,
         # Only the three-call variant records its call count.
         **({"reasoning_calls": calls} if calls != 4 else {}),
+        # Only a model other than the scripted one is recorded.
+        **({"llm": common.llm_record(llm)} if llm.backend != "scripted" else {}),
     }
 
 
@@ -394,6 +467,14 @@ def run(args: argparse.Namespace) -> None:
     earlier_calls = config.get("reasoning_calls", 4) if config else calls
     if args.resume and earlier_calls != calls:
         raise SystemExit(f"{output} was run with {earlier_calls} reasoning calls per request, not {calls}")
+    llm = chosen.get("llm")
+    backend = llm["backend"] if llm else "scripted"
+    earlier_llm = config.get("llm") if config else llm
+    if args.resume and earlier_llm != llm:
+        def named(record: dict[str, Any] | None) -> str:
+            return "the scripted model" if not record else f"{record['backend']} model {record['model']}"
+        raise SystemExit(f"{output} was run with {named(earlier_llm)}, not {named(llm)}")
+    llm_env = llm_environment(args)
     for sub in ("manifests", "runs", "logs"):
         (output / sub).mkdir(parents=True, exist_ok=True)
 
@@ -411,7 +492,9 @@ def run(args: argparse.Namespace) -> None:
         for d in chosen["reasoning_seconds"]
     ]
     orders = {
-        f"{config_key(*key, calls)}-s{seed}": method_order(chosen["methods"], config_key(*key, calls), seed)
+        f"{config_key(*key, calls, backend)}-s{seed}": method_order(
+            chosen["methods"], config_key(*key, calls, backend), seed
+        )
         for seed in chosen["seeds"]
         for key in keys
     }
@@ -444,7 +527,7 @@ def run(args: argparse.Namespace) -> None:
         timeout = 4 * args.deadline + 600
         for seed in chosen["seeds"]:
             for workers, policy, d in keys:
-                key = config_key(workers, policy, d, calls)
+                key = config_key(workers, policy, d, calls, backend)
                 manifest = common.make_manifest(workers, policy, seed, chosen["requests_per_worker"])
                 manifest_path = output / "manifests" / f"{key}-s{seed}.json"
                 manifest_path.write_text(json.dumps(manifest, indent=2))
@@ -453,8 +536,10 @@ def run(args: argparse.Namespace) -> None:
                         continue
                     run_id = new_run_id(key, seed)
                     print(f"{method} {key} seed {seed} ({run_id})", flush=True)
-                    ran = run_method(method, manifest_path, run_id, d, output, timeout, args.deadline, calls)
-                    line = run_line(method, run_id, workers, policy, d, seed, manifest, ran, calls)
+                    ran = run_method(
+                        method, manifest_path, run_id, d, output, timeout, args.deadline, calls, llm_env
+                    )
+                    line = run_line(method, run_id, workers, policy, d, seed, manifest, ran, calls, llm)
                     files["runs.jsonl"].write(json.dumps(line) + "\n")
                     if ran["result"] is not None:
                         for l in request_lines(line, ran["result"]):
@@ -543,6 +628,8 @@ def metrics(
         "reasoning_seconds": first["reasoning_seconds"],
         # Only the three-call variant records its call count.
         **({"reasoning_calls": first["reasoning_calls"]} if "reasoning_calls" in first else {}),
+        # Only a model other than the scripted one is recorded.
+        **({"llm": first["llm"], "llm_model": first["llm_model"]} if "llm" in first else {}),
         "runs": len(runs),
         "valid_runs": sum(1 for r in runs if r["valid"]),
         "requests": len(requests),
@@ -573,7 +660,25 @@ def metrics(
         for name in ("validates", "conflicts", "conflicts_unchanged", "deviations", "repairs", "reasoning_reused"):
             row[f"dory_{name}_per_request"] = rounded(mean([x.get(name, 0) for x in dory]))
         row["dory_max_step_executions"] = max((x.get("step_executions") or 0) for x in dory)
+    usage = [r["model_usage"] for r in requests if r.get("model_usage")]
+    if usage:
+        calls = sum(u["calls"] for u in usage)
+        row["prompt_tokens_per_request"] = rounded(mean([u["prompt_tokens"] for u in usage]), 1)
+        row["completion_tokens_per_request"] = rounded(mean([u["completion_tokens"] for u in usage]), 1)
+        row["tokens_per_request"] = rounded(mean([u["prompt_tokens"] + u["completion_tokens"] for u in usage]), 1)
+        row["model_seconds_per_call"] = rounded(
+            sum(u["model_seconds"] for u in usage) / calls if calls else None, 3
+        )
+        row["model_retries"] = sum(u["retries"] for u in usage)
+        row["model_errors"] = sum(u["errors"] for u in usage)
     return row
+
+
+def llm_label(row: dict[str, Any]) -> str:
+    """The summary's llm column: scripted, fake, or a real model's name."""
+
+    llm = row.get("llm", "scripted")
+    return row["llm_model"] if llm == "real" else llm
 
 
 COLUMNS = [
@@ -594,11 +699,12 @@ def write_summary(
     groups: dict[tuple, list[dict[str, Any]]] = {}
     for run in runs:
         groups.setdefault(
-            (run["workers"], run["policy"], run["reasoning_seconds"], run.get("reasoning_calls", 4), run["method"]), []
+            (run["workers"], run["policy"], run["reasoning_seconds"], run.get("reasoning_calls", 4),
+             llm_label(run), run["method"]), []
         ).append(run)
     order = {m: i for i, m in enumerate(METHODS)}
     rows = []
-    for key in sorted(groups, key=lambda k: (k[0], k[1], k[2], k[3], order.get(k[4], 99))):
+    for key in sorted(groups, key=lambda k: (k[0], k[1], k[2], k[3], k[4], order.get(k[5], 99))):
         ids = {r["run_id"] for r in groups[key]}
         rows.append(metrics(groups[key], [r for r in requests if r["run_id"] in ids]))
     if not rows:
@@ -609,16 +715,34 @@ def write_summary(
     if calls_shown:
         for row in rows:
             row.setdefault("reasoning_calls", 4)
+    # The llm columns appear only when a run with a model is summarized.
+    llm_shown = any("llm" in row for row in rows)
+    if llm_shown:
+        for row in rows:
+            row.setdefault("llm", "scripted")
+            row.setdefault("llm_model", None)
+            row["llm_label"] = llm_label(row)
     columns = list(COLUMNS)
     if calls_shown:
         columns.insert(columns.index(("reasoning_seconds", "d")) + 1, ("reasoning_calls", "calls"))
+    if llm_shown:
+        at = columns.index(("reasoning_seconds", "d")) + 1 + calls_shown
+        columns.insert(at, ("llm_label", "llm"))
+        at = columns.index(("valid_runs", "valid / runs")) + 1
+        columns[at:at] = [("agent_error", "agent errors")]
+        at = columns.index(("reasoning_per_request", "reasoning / req")) + 1
+        columns[at:at] = [("tokens_per_request", "tokens / req"), ("model_seconds_per_call", "model s / call")]
 
-    fields = list(dict.fromkeys(k for row in rows for k in row))
+    fields = list(dict.fromkeys(k for row in rows for k in row if k != "llm_label"))
     if calls_shown:
         fields.remove("reasoning_calls")
         fields.insert(fields.index("reasoning_seconds") + 1, "reasoning_calls")
+    if llm_shown:
+        for name in ("llm_model", "llm"):
+            fields.remove(name)
+            fields.insert(fields.index("reasoning_seconds") + 1 + calls_shown, name)
     with open(output / "sweep.csv", "w", newline="") as file:
-        writer = csv.DictWriter(file, fieldnames=fields)
+        writer = csv.DictWriter(file, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
 
@@ -637,13 +761,16 @@ def write_summary(
     dory_rows = [r for r in rows if "dory_validates_per_request" in r]
     if dory_rows:
         calls_title = " calls |" if calls_shown else ""
+        llm_title = " llm |" if llm_shown else ""
         lines += [
-            f"| method | C | policy | d |{calls_title} validates / req | conflicts / req | unchanged | "
+            f"| method | C | policy | d |{calls_title}{llm_title} validates / req | conflicts / req | unchanged | "
             "deviations / req | repairs / req | reused / req | max step executions |",
-            "|---|---|---|---|" + ("---|" if calls_shown else "") + "---|---|---|---|---|---|---|",
+            "|---|---|---|---|" + ("---|" if calls_shown else "") + ("---|" if llm_shown else "")
+            + "---|---|---|---|---|---|---|",
             *(
                 f"| {r['method']} | {r['workers']} | {r['policy']} | {r['reasoning_seconds']} "
                 + (f"| {r['reasoning_calls']} " if calls_shown else "")
+                + (f"| {r['llm_label']} " if llm_shown else "")
                 + f"| {r['dory_validates_per_request']} | {r['dory_conflicts_per_request']} "
                 f"| {r['dory_conflicts_unchanged_per_request']} | {r['dory_deviations_per_request']} "
                 f"| {r['dory_repairs_per_request']} | {r['dory_reasoning_reused_per_request']} "
@@ -671,6 +798,16 @@ def write_summary(
         "the inventory their booking changed. Dory's unchanged: validate "
         "conflicts after which the next validate found no deviation.",
     ]
+    if llm_shown:
+        lines += [
+            "",
+            "llm: the model behind the reasoning calls (scripted: no model; fake: "
+            "dory.FakeLLMServer answering the scripted answers; else a real model's "
+            "name). agent errors: requests ended because a reasoning call's answer "
+            "disagreed with the scripted one. tokens / req: prompt and completion "
+            "tokens of the request's model calls. model s / call: the model's time "
+            "per call, retries included; d is the least time of a call.",
+        ]
     summary = "\n".join(lines) + "\n"
     (output / "summary.md").write_text(summary)
     return summary
@@ -701,6 +838,11 @@ def main() -> None:
     run_parser.add_argument("--calls", type=int, choices=common.CALL_COUNTS, default=4,
                             help="reasoning calls per request: 4 (task 8, the default) or 3 "
                                  "(the three-call variant, without final_response)")
+    run_parser.add_argument("--llm", choices=common.LLM_BACKENDS,
+                            help="the model behind the reasoning calls: scripted (the default, or "
+                                 "TASK8_LLM), fake (dory.FakeLLMServer) or real")
+    run_parser.add_argument("--llm-model", help="the model's name (TASK8_LLM_MODEL)")
+    run_parser.add_argument("--llm-base-url", help="a real model's API base URL (TASK8_LLM_BASE_URL)")
     run_parser.add_argument("--methods", default=",".join(METHODS))
     run_parser.add_argument("--deadline", type=float, default=common.DEADLINE_SECONDS)
     run_parser.add_argument(

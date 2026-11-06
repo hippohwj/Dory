@@ -130,6 +130,29 @@ def test_three_calls_one_worker_books_every_request(plain, monkeypatch):
     assert t8.consistency_check(t8.TASK8_DATABASE, records) == []
 
 
+def test_fake_model_books_every_request(plain, monkeypatch):
+    """The fake model (dory.FakeLLMServer through the openai client): the
+    same bookings, each call at least d, the model and its usage recorded."""
+
+    pytest.importorskip("openai")
+    monkeypatch.setattr(t8, "LLM", t8.LLMSettings(backend="fake", model=t8.FAKE_MODEL))
+    manifest = t8.make_manifest(1, "private", seed=0)
+    outcome = plain.run(manifest, run_id())
+    records = outcome["records"]
+
+    assert outcome["llm"] == t8.llm_record() and outcome["llm"]["backend"] == "fake"
+    assert [r["outcome"] for r in records] == ["booked"] * 4
+    assert set(outcome["workflows"].values()) == {"SUCCESS"}
+    for r in records:
+        assert r["reasoning"] == once_each()
+        assert r["reply"].startswith("Your one-way economy reservation")
+        assert r["model_usage"]["calls"] == 4 and r["model_usage"]["prompt_tokens"] > 0
+        assert r["model_usage"]["retries"] == r["model_usage"]["errors"] == 0
+        assert r["latency"] >= 4 * D
+    assert t8.business_check(t8.TASK8_DATABASE, manifest, records) == []
+    assert t8.consistency_check(t8.TASK8_DATABASE, records) == []
+
+
 def test_two_runs_each_execute(plain):
     """A fresh system database and run-scoped workflow IDs: the second run
     of the same manifest runs every request again, nothing is replayed."""

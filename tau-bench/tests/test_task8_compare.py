@@ -280,3 +280,119 @@ def test_matrix_and_keys_for_three_calls():
         compare.matrix(matrix_args(calls=5))
     assert compare.config_key(20, "hotspot:0.75", 5.0) == "w20-h0.75-d5"
     assert compare.config_key(20, "hotspot:0.75", 5.0, 3) == "w20-h0.75-d5-c3"
+
+
+# The fake model through the runner: 2 workers x 4 requests at h = 1.
+FAKE = ["--workers", "2", "--policies", "hotspot:1", "--reasoning-seconds", "0.05", "--seeds", "0", "--llm", "fake"]
+
+
+@pytest.fixture(scope="module")
+def fake_model(tmp_path_factory, output):
+    pytest.importorskip("openai")
+    out = tmp_path_factory.mktemp("compare") / "fake"
+    done = subprocess.run(
+        [sys.executable, "-m", "premise_bench.task8_compare", "run", *FAKE, "--output", str(out)],
+        cwd=TAU_BENCH,
+        env={**os.environ, "TASK8_DATABASE": t8.TASK8_DATABASE},
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    return out
+
+
+def test_fake_model_runs_are_valid_and_marked(fake_model, output):
+    runs = lines(fake_model / "runs.jsonl")
+    config = json.loads((fake_model / "config.json").read_text())
+
+    assert config["llm"] == t8.llm_record(t8.LLMSettings(backend="fake", model=t8.FAKE_MODEL))
+    assert [r["config"] for r in runs] == ["w2-h1-d0.05-fake"] * 4
+    assert config["orders"]["w2-h1-d0.05-fake-s0"] == [r["method"] for r in runs]
+    manifest = json.loads((fake_model / "manifests" / "w2-h1-d0.05-fake-s0.json").read_text())
+    scripted = json.loads((output / "manifests" / "w2-h1-d0.05-s0.json").read_text())
+    assert manifest["sha256"] == scripted["sha256"]
+    for r in runs:
+        assert r["valid"], (r["method"], r["problems"])
+        assert (r["llm"], r["llm_model"]) == ("fake", t8.FAKE_MODEL)
+        result = json.loads(gzip.decompress((fake_model / "runs" / f"{r['method']}-{r['run_id']}.json.gz").read_bytes()))
+        assert result["llm"] == config["llm"]
+    requests = lines(fake_model / "requests.jsonl")
+    assert len(requests) == 4 * 8
+    assert all(r["llm"] == "fake" and r["outcome"] == "booked" for r in requests)
+    assert all(r["model_usage"]["calls"] == sum(r["reasoning"].values()) for r in requests)
+    calls = lines(fake_model / "model_calls.jsonl")
+    assert len(calls) == sum(sum(r["reasoning"].values()) for r in requests)
+    assert all(c["prompt_tokens"] > 0 and c["seconds"] >= 0.05 and c["retries"] == 0 for c in calls)
+
+    summary = (fake_model / "summary.md").read_text()
+    assert "| method | C | policy | d | llm | valid / runs | agent errors |" in summary
+    assert "| plain | 2 | hotspot:1 | 0.05 | fake | 1 / 1 | 0 |" in summary
+    assert "| method | C | policy | d | llm | validates / req |" in summary
+    with open(fake_model / "sweep.csv") as file:
+        reader = csv.DictReader(file)
+        assert reader.fieldnames[:6] == ["method", "workers", "policy", "reasoning_seconds", "llm", "llm_model"]
+        assert "tokens_per_request" in reader.fieldnames and "llm_label" not in reader.fieldnames
+        assert {row["llm"] for row in reader} == {"fake"}
+
+
+def test_scripted_runs_record_no_model(output):
+    """The default records no model: config, runs, requests and model calls as before."""
+
+    assert "llm" not in json.loads((output / "config.json").read_text())
+    assert not any("llm" in r for r in lines(output / "runs.jsonl"))
+    assert not any("llm" in r or "model_usage" in r for r in lines(output / "requests.jsonl"))
+    assert not any(set(c) & set(compare.MODEL_CALL_FIELDS) for c in lines(output / "model_calls.jsonl"))
+    with open(output / "sweep.csv") as file:
+        assert "llm" not in csv.DictReader(file).fieldnames
+
+
+def test_resume_refuses_another_model(fake_model, output):
+    before = (fake_model / "runs.jsonl").read_text()
+    refused = runner(fake_model, "--resume")  # scripted on a fake-model output
+    assert refused.returncode != 0
+    assert f"was run with fake model {t8.FAKE_MODEL}, not the scripted model" in refused.stderr
+    assert (fake_model / "runs.jsonl").read_text() == before
+
+    before = (output / "runs.jsonl").read_text()
+    refused = runner(output, "--resume", "--llm", "fake")
+    assert refused.returncode != 0
+    assert f"was run with the scripted model, not fake model {t8.FAKE_MODEL}" in refused.stderr
+    assert (output / "runs.jsonl").read_text() == before
+
+
+def test_summarize_keeps_models_apart(fake_model, output, tmp_path):
+    runs = lines(output / "runs.jsonl") + lines(fake_model / "runs.jsonl")
+    summary = compare.write_summary(runs, compare.read_requests([output, fake_model]), tmp_path)
+
+    assert "| plain | 2 | hotspot:1 | 0.05 | scripted | 1 / 1 | 0 |" in summary
+    assert "| plain | 2 | hotspot:1 | 0.05 | fake | 1 / 1 | 0 |" in summary
+    with open(tmp_path / "sweep.csv") as file:
+        rows = list(csv.DictReader(file))
+    assert sorted(r["llm"] for r in rows if r["policy"] == "hotspot:1") == ["fake"] * 4 + ["scripted"] * 4
+
+
+def test_matrix_and_keys_for_models(monkeypatch):
+    for name in [k for k in os.environ if k.startswith("TASK8_LLM")] + ["OPENAI_API_KEY"]:
+        monkeypatch.delenv(name, raising=False)
+
+    assert "llm" not in compare.matrix(matrix_args())
+    assert compare.matrix(matrix_args(llm="fake"))["llm"]["model"] == t8.FAKE_MODEL
+    with pytest.raises(SystemExit, match="needs TASK8_LLM_MODEL"):
+        compare.matrix(matrix_args(llm="real"))
+    monkeypatch.setenv("TASK8_LLM_API_KEY", "key-a")
+    real = compare.matrix(matrix_args(llm="real", llm_model="model-a", llm_base_url="http://model:8000/v1"))
+    assert real["llm"]["backend"] == "real" and real["llm"]["model"] == "model-a"
+    assert "key-a" not in json.dumps(real) and "model:8000" not in json.dumps(real)
+    assert real["reasoning_seconds"] == [5.0]  # given
+    # A real model without --reasoning-seconds: d = 0 (scripted and fake: 1).
+    assert compare.matrix(matrix_args(llm="real", llm_model="m", reasoning_seconds=None))["reasoning_seconds"] == [0.0]
+    assert compare.matrix(matrix_args(llm="fake", reasoning_seconds=None))["reasoning_seconds"] == [1.0]
+    # The environment's TASK8_LLM when --llm is not given; the key reaches the method processes.
+    monkeypatch.setenv("TASK8_LLM", "fake")
+    assert compare.matrix(matrix_args())["llm"]["backend"] == "fake"
+    env = compare.llm_environment(matrix_args(llm="real", llm_model="m", llm_base_url="http://model:8000/v1"))
+    assert env == {"TASK8_LLM": "real", "TASK8_LLM_MODEL": "m", "TASK8_LLM_BASE_URL": "http://model:8000/v1",
+                   "TASK8_LLM_API_KEY": "key-a"}
+    assert compare.config_key(20, "hotspot:0.75", 5.0, 4, "fake") == "w20-h0.75-d5-fake"
+    assert compare.config_key(20, "hotspot:0.75", 0.0, 3, "real") == "w20-h0.75-d0-c3-real"

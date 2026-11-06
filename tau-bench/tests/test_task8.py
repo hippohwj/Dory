@@ -14,9 +14,12 @@ database once per process, so run this file on its own:
 from __future__ import annotations
 
 import contextlib
+import dataclasses
+import json
 import os
 import threading
 import time
+import types
 
 os.environ.setdefault("TASK8_DATABASE", "tau2_task8_test")
 
@@ -654,7 +657,7 @@ def direct_db(engine, after=None):
     return db
 
 
-def run_request(engine, req, reason=t8.simulated_reasoning, view=t8.full_view, after=None):
+def run_request(engine, req, reason=t8.reasoning_call, view=t8.full_view, after=None):
     with t8.request_context(req["request_id"]):
         return t8.task8_body(req, direct_db(engine, after), reason, view)
 
@@ -770,6 +773,303 @@ def test_sleep_within_deadline():
     t8.sleep_within_deadline(0.01)  # no deadline
 
 
+# ============================================================
+# The model behind the reasoning calls (no database)
+# ============================================================
+
+def history_for(seen: dict, *keys: str) -> list[list]:
+    return [[key, seen[key]] for key in ("request", "user", *keys)]
+
+
+def booking_for(seen: dict) -> dict:
+    """What book_reservation would return for seen's proposal."""
+
+    args = t8.decide(seen)["args"]
+    return {
+        "reservation_id": "booking_0001",
+        "flights": [{**args["flights"][0], "origin": t8.ORIGIN, "destination": t8.DESTINATION, "price": 174}],
+        "passengers": args["passengers"],
+        "payment_history": args["payment_methods"],
+    }
+
+
+def canned_db(seen: dict) -> tuple:
+    """task8_body's db without a database: the tools answer from seen; the calls are kept."""
+
+    calls = []
+
+    def db(name, **args):
+        calls.append(name)
+        return {
+            "get_user_details": lambda: seen["user"],
+            "get_reservation_details": lambda: seen["past"],
+            "search_direct_flight": lambda: seen["search"],
+            "book_reservation": lambda: booking_for(seen),
+        }[name]()
+
+    return db, calls
+
+
+@pytest.fixture
+def fake_llm(monkeypatch):
+    """The fake backend: dory.FakeLLMServer behind the openai client, d = 0.05 s."""
+
+    from collections import Counter
+
+    pytest.importorskip("openai")
+    pytest.importorskip("dory")
+    monkeypatch.setattr(t8, "LLM", t8.LLMSettings(backend="fake", model=t8.FAKE_MODEL))
+    monkeypatch.setattr(t8, "REASONING_SECONDS", 0.05)
+    monkeypatch.setattr(t8, "_executions", Counter())
+
+
+@pytest.fixture
+def model_server(monkeypatch):
+    """
+    A model server for the real backend: dory.FakeLLMServer answering what
+    answer(request) gives (the scripted answer unless a test sets another),
+    reached directly (no proxy), d = 0.
+    """
+
+    from collections import Counter
+
+    pytest.importorskip("openai")
+    dory = pytest.importorskip("dory")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setattr(t8, "REASONING_SECONDS", 0.0)
+    monkeypatch.setattr(t8, "_executions", Counter())
+    answers = {"answer": t8.fake_model_answer}
+    servers = []
+
+    def use(latency: float = 0.0, **settings):
+        """A server with this latency, and the real backend's settings pointing at it."""
+
+        server = dory.FakeLLMServer(
+            lambda request: answers["answer"](request), latency_seconds=(latency, latency)
+        ).start()
+        servers.append(server)
+        values = {"backend": "real", "model": "model-a", "base_url": server.base_url, "api_key": "key-a", **settings}
+        monkeypatch.setattr(t8, "LLM", t8.LLMSettings(**values))
+        return server
+
+    yield types.SimpleNamespace(use=use, answers=answers)
+    for server in servers:
+        server.stop()
+
+
+def test_llm_settings_from_the_environment():
+    assert t8.llm_settings({}) == t8.LLMSettings()
+    assert t8.llm_settings({}).backend == "scripted" and t8.LLM.backend in t8.LLM_BACKENDS
+    fake = t8.llm_settings({"TASK8_LLM": "fake"})
+    assert (fake.backend, fake.model, fake.base_url, fake.api_key) == ("fake", t8.FAKE_MODEL, None, None)
+    real = t8.llm_settings({
+        "TASK8_LLM": "real", "TASK8_LLM_MODEL": "model-a", "TASK8_LLM_BASE_URL": "http://model:8000/v1",
+        "OPENAI_API_KEY": "key-a", "TASK8_LLM_TEMPERATURE": "none", "TASK8_LLM_JSON_MODE": "0",
+        "TASK8_LLM_EXTRA_BODY": '{"max_tokens": 300}', "TASK8_LLM_TIMEOUT": "30", "TASK8_LLM_MAX_RETRIES": "1",
+    })
+    assert real == t8.LLMSettings(
+        backend="real", model="model-a", base_url="http://model:8000/v1", api_key="key-a",
+        temperature=None, json_mode=False, extra_body='{"max_tokens": 300}', timeout=30.0, max_retries=1,
+    )
+    assert t8.llm_settings({"TASK8_LLM": "real", "TASK8_LLM_MODEL": "m", "TASK8_LLM_API_KEY": "own",
+                            "OPENAI_API_KEY": "other"}).api_key == "own"
+    for bad, message in [
+        ({"TASK8_LLM": "gpt"}, "expected one of scripted, fake, real"),
+        ({"TASK8_LLM": "real"}, "needs TASK8_LLM_MODEL"),
+        ({"TASK8_LLM_EXTRA_BODY": "[1]"}, "must be a JSON object"),
+        ({"TASK8_LLM_JSON_MODE": "maybe"}, "expected 1 or 0"),
+        ({"TASK8_LLM_TIMEOUT": "0"}, "must be positive"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            t8.llm_settings(bad)
+
+
+def test_a_run_records_the_model_without_its_url_or_key():
+    real = t8.LLMSettings(backend="real", model="model-a", base_url="http://model:8000/v1", api_key="key-a")
+    record = t8.llm_record(real)
+
+    assert record == {
+        "backend": "real", "model": "model-a", "temperature": 0.0, "json_mode": True, "extra_body": {},
+        "timeout": 120.0, "max_retries": 3, "prompt_sha256": t8.PROMPT_SHA256,
+    }
+    assert "key-a" not in repr(real) and "model:8000" not in str(record)
+    assert t8.llm_record(t8.LLMSettings()) == {"backend": "scripted"}
+    # Dory's contract version of the reasoning step follows the model.
+    assert t8.reasoning_version(t8.LLMSettings()) == "task8-scripted"
+    other = t8.reasoning_version(dataclasses.replace(real, model="model-b"))
+    assert t8.reasoning_version(real).startswith("task8-real-") and t8.reasoning_version(real) != other
+    assert t8.reasoning_version(dataclasses.replace(real, base_url="http://elsewhere/v1")) == t8.reasoning_version(real)
+
+
+def test_model_answers_take_the_scripted_shape():
+    parse = t8.parse_answer
+    params = {"origin": "ORD", "destination": "PHL", "date": "2024-08-04", "flight_number": "HAT271"}
+
+    assert parse("search_params", json.dumps(params)) == params
+    assert parse("search_params", "```json\n" + json.dumps({**params, "note": "x"}) + "\n```") == params
+    assert parse("search_params", "<think>{maybe}</think>\n" + json.dumps(params)) == params
+    assert parse("search_params", "Here it is: " + json.dumps(params) + " Done.") == params
+    assert parse("search_params", '{"origin": "ORD"}') == {**dict.fromkeys(params), "origin": "ORD"}
+    assert parse("pick_history", "history_0001") == {"unparsed": "history_0001"}
+    assert parse("confirm_booking", '{"action": "none", "reason": "full", "x": 1}') == {"action": "none", "reason": "full"}
+    assert parse("confirm_booking", '{"action": "book", "args": {"a": 1}, "why": "ok"}') == {"action": "book", "args": {"a": 1}}
+    assert parse("final_response", '{"text": "Booked."}') == {"text": "Booked."}
+    assert parse("final_response", " Booked, no JSON. ") == {"text": "Booked, no JSON."}
+
+
+def test_a_decision_not_to_book_may_use_other_words():
+    full = t8.decide(seen_for(seats=1))
+    good = t8.decide(seen_for())
+
+    assert t8.agrees("confirm_booking", {"action": "none", "reason": "the flight is full"}, full)
+    assert not t8.agrees("confirm_booking", good, full)
+    assert not t8.agrees("confirm_booking", {"action": "none", "reason": "no"}, good)
+    assert t8.agrees("confirm_booking", good, good)
+    amount_off = {"action": "book", "args": {**good["args"], "payment_methods": [{"payment_id": "certificate_0001", "amount": 340}]}}
+    assert not t8.agrees("confirm_booking", amount_off, good)
+    # A number written as a float is the same number.
+    as_float = {"action": "book", "args": {**good["args"], "payment_methods": [{"payment_id": "certificate_0001", "amount": 348.0}]}}
+    assert t8.agrees("confirm_booking", as_float, good)
+    assert not t8.agrees("pick_history", {"reservation_id": None}, {"reservation_id": "history_0001"})
+
+
+def test_the_fake_model_answers_the_scripted_answers(fake_llm):
+    """Every stage, in both views, through the openai client and the fake
+    server: the scripted answer, at least d, with the call's usage traced."""
+
+    seen = {**seen_for(), "proposal": t8.decide(seen_for()), "booking": booking_for(seen_for())}
+    seen["pick"] = {"reservation_id": "history_0001"}
+    histories = {
+        "pick_history": history_for(seen),
+        "search_params": history_for(seen, "pick", "past"),
+        "confirm_booking": history_for(seen, "pick", "past", "params", "search"),
+        "final_response": history_for(seen, "pick", "past", "params", "search", "proposal", "booking"),
+    }
+    with t8.request_context("request_0001"):
+        for stage, history in histories.items():
+            for view in (t8.full_view, t8.facts_view):
+                started = time.monotonic()
+                assert t8.reasoning_call(stage, view(history)) == t8.scripted_answer(stage, view(history))
+                assert time.monotonic() - started >= 0.05
+    events = t8.request_trace("request_0001")
+
+    assert t8.reasoning_executions("request_0001") == {stage: 2 for stage in t8.STAGES}
+    assert [e["stage"] for e in events] == [stage for stage in t8.STAGES for _ in range(2)]
+    for e in events:
+        assert e["seconds"] >= 0.05 and e["model_seconds"] < e["seconds"]
+        assert e["prompt_tokens"] > 0 and e["completion_tokens"] > 0 and e["retries"] == 0
+        assert "error" not in e
+    usage = t8.model_usage(events)
+    assert usage["calls"] == 8 and usage["retries"] == usage["errors"] == 0
+    request = t8._fake_servers[0].requests[-1]
+    assert request.model == t8.FAKE_MODEL
+    assert json.loads(request.last("user"))["stage"] == "final_response"
+
+
+def test_a_request_through_the_fake_model(fake_llm):
+    """task8_body on canned tools: booked as with the scripted answers, the same reply."""
+
+    seen = seen_for()
+    req = manifest_request(1)
+    db, calls = canned_db(seen)
+    with t8.request_context(req["request_id"]):
+        result = t8.task8_body(req, db, t8.reasoning_call)
+    scripted = t8.LLMSettings()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(t8, "LLM", scripted)
+        patch.setattr(t8, "REASONING_SECONDS", 0.0)
+        with t8.request_context("again"):
+            expected = t8.task8_body(req, canned_db(seen)[0], t8.reasoning_call)
+
+    assert calls == list(t8.TOOLS)
+    assert result["outcome"] == "booked"
+    assert result == expected
+
+
+def test_the_real_backend_sends_the_prompts_and_settings(model_server):
+    server = model_server.use(temperature=0.2, extra_body=json.dumps({"max_tokens": 300}))
+    seen = {**seen_for(), "pick": {"reservation_id": "history_0001"}}
+    history = history_for(seen, "pick", "past", "params", "search")
+    with t8.request_context("request_0001"):
+        answer = t8.reasoning_call("confirm_booking", history)
+    sent = server.requests[-1]
+
+    assert answer == t8.decide(seen)
+    assert sent.model == "model-a"
+    assert sent.body["temperature"] == 0.2 and sent.body["max_tokens"] == 300
+    assert sent.body["response_format"] == {"type": "json_object"}
+    assert [m["role"] for m in sent.messages] == ["system", "user"]
+    assert sent.messages[0]["content"] == f"{t8.SYSTEM_PROMPT}\n\n{t8.STAGE_PROMPTS['confirm_booking']}"
+    assert json.loads(sent.last("user")) == {"stage": "confirm_booking", "history": history}
+
+    server = model_server.use(temperature=None, json_mode=False)
+    with t8.request_context("request_0001"):
+        t8.reasoning_call("pick_history", history[:2])
+    sent = server.requests[-1]
+    assert "temperature" not in sent.body and "response_format" not in sent.body
+
+
+def test_the_real_backend_retries_rate_limits_and_server_errors(model_server):
+    history = [["request", "x"], ["user", {"reservations": ["history_0001"]}]]
+
+    server = model_server.use(max_retries=1)
+    server.fail_next(1, 429)
+    with t8.request_context("request_0001"):
+        assert t8.reasoning_call("pick_history", history) == {"reservation_id": "history_0001"}
+    event = t8.request_trace("request_0001")[-1]
+    assert event["retries"] == 1 and "error" not in event
+
+    import openai
+
+    server = model_server.use(max_retries=0)
+    server.fail_next(1, 503)
+    with t8.request_context("request_0002"), pytest.raises(openai.InternalServerError):
+        t8.reasoning_call("pick_history", history)
+    event = t8.request_trace("request_0002")[-1]
+    assert event["error"] == "InternalServerError" and event["retries"] == 0
+    assert t8.model_usage([event])["errors"] == 1
+
+
+def test_a_model_call_stops_at_the_deadline(model_server):
+    model_server.use(latency=3.0)
+    history = [["request", "x"], ["user", {"reservations": ["history_0001"]}]]
+    started = time.monotonic()
+    with t8.request_context("request_0001"), t8.request_deadline(0.3):
+        with pytest.raises(t8.DeadlineExceeded):
+            t8.reasoning_call("pick_history", history)
+    assert time.monotonic() - started < 2.0
+    assert t8.deadline_detail(t8.DeadlineExceeded("request deadline reached while reasoning"))
+
+
+def test_a_wrong_model_answer_ends_the_request_before_the_booking(model_server):
+    """A model that picks another date for the search: agent_error, nothing booked."""
+
+    def wrong_date(request):
+        asked = json.loads(request.last("user"))
+        answer = t8.scripted_answer(asked["stage"], asked["history"])
+        if asked["stage"] == "search_params":
+            answer = {**answer, "date": t8.group_date(9)}
+        return json.dumps(answer)
+
+    model_server.use()
+    model_server.answers["answer"] = wrong_date
+    req = manifest_request(1)
+    db, calls = canned_db(seen_for())
+    with t8.request_context(req["request_id"]):
+        result = t8.task8_body(req, db, t8.reasoning_call)
+
+    assert result["outcome"] == "agent_error"
+    assert result["detail"].startswith("search_params answered {")
+    assert "book_reservation" not in calls
+
+    # Not JSON at all: agent_error too, naming what it said.
+    model_server.answers["answer"] = lambda request: "I would pick the first one."
+    with t8.request_context("request_0002"):
+        result = t8.task8_body(manifest_request(2), canned_db(seen_for())[0], t8.reasoning_call)
+    assert result["outcome"] == "agent_error"
+    assert "I would pick the first one." in result["detail"]
+
+
 @needs_database
 def test_request_37_is_booked(fresh, no_delay):
     req = manifest_request(37)
@@ -810,7 +1110,7 @@ def test_post_search_calls_see_exact_seat_counts(fresh, no_delay):
 
     def recording(stage, history):
         seen[stage] = history
-        return t8.simulated_reasoning(stage, history)
+        return t8.reasoning_call(stage, history)
 
     run_request(fresh, manifest_request(3), recording)
 
@@ -844,7 +1144,7 @@ def test_reasoning_inputs_carry_no_clock(fresh, no_delay):
 
         def recording(stage, history):
             seen.append(json.dumps([stage, history], sort_keys=True))
-            return t8.simulated_reasoning(stage, history)
+            return t8.reasoning_call(stage, history)
 
         run_request(fresh, manifest_request(5), recording)
         return seen
@@ -858,7 +1158,7 @@ def test_reasoning_inputs_carry_no_clock(fresh, no_delay):
 @needs_database
 def test_wrong_reasoning_is_an_agent_error(fresh, no_delay):
     def wrong(stage, history):
-        answer = t8.simulated_reasoning(stage, history)
+        answer = t8.reasoning_call(stage, history)
         if stage == "search_params":
             answer = {**answer, "date": t8.group_date(9)}
         return answer

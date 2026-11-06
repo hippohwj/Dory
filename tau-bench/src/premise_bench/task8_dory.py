@@ -4,7 +4,8 @@ same dory-dbos package as plain and long-ssi, with Dory configured. The
 workflow is @DBOS.workflow(dory=True): the tools are db steps
 (@ds.transaction(), on Dory's session; Dory runs them in transactions that
 are rolled back, replays them in validate and commits the run there), the
-reasoning calls compute steps (@DBOS.step(dory=True)); Dory owns
+reasoning calls compute steps (@DBOS.step(dory=...), versioned by the
+model behind them, task8_common.reasoning_version); Dory owns
 speculation, validation and repair, and the business functions never
 commit. dory and dory-facts differ only in the view task8_body passes to the
 reasoning calls: the whole history, or facts_view's projection of the
@@ -118,11 +119,15 @@ def db(name: str, **args: Any) -> Any:
         raise
 
 
-@DBOS.step(dory=True)
+@DBOS.step(dory={"version": common.reasoning_version()})
 def reason(stage: str, history: list[list[Any]]) -> dict[str, Any]:
-    """Dory records its input and output; repair reuses the output while the input is unchanged."""
+    """
+    Dory records its input and output; repair reuses the output while the
+    input is unchanged. Its version names the model and the prompts
+    (TASK8_LLM_*), which its code does not show.
+    """
 
-    return common.simulated_reasoning(stage, history)
+    return common.reasoning_call(stage, history)
 
 
 # ============================================================

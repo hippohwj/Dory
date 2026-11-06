@@ -32,12 +32,22 @@ So far this module holds:
   thread, enforce_deadline() applies it to a transaction of plain or
   long-ssi.
 - The workflow: task8_body, the same eight steps for every method (four
-  tool calls, four reasoning calls), and the simulated reasoning: each
-  call sleeps REASONING_SECONDS (TASK8_REASONING_SECONDS), then answers
-  from its inputs alone, the accumulated history; facts_view is
-  dory-facts' projection of the search. REASONING_CALLS
+  tool calls, four reasoning calls), and the reasoning call
+  (reasoning_call): it answers from its inputs alone, the accumulated
+  history, and takes at least REASONING_SECONDS (TASK8_REASONING_SECONDS);
+  facts_view is dory-facts' projection of the search. REASONING_CALLS
   (TASK8_REASONING_CALLS, 4 by default) set to 3 gives the three-call
   variant, without the final_response call.
+- The model behind the reasoning calls (LLM, from TASK8_LLM and the other
+  TASK8_LLM_* variables): scripted (the default, every result so far:
+  sleep d, then the scripted answer, in the process), fake (the prompts
+  below over the OpenAI chat completions API to dory.FakeLLMServer in the
+  method process, which answers each with the scripted answer) or real
+  (the same prompts to any OpenAI-compatible model). task8_body checks
+  every answer but final_response's against the scripted one (agrees): a
+  model that answers otherwise ends the request as agent_error, before it
+  books anything. model-check runs requests through the configured model
+  without DBOS, every booking rolled back.
 - The checks: business_check (the bookings are valid) and
   consistency_check (each booking was made on the inventory its search
   saw).
@@ -55,6 +65,22 @@ The business database is TASK8_DATABASE (tau2_task8); its template is
     ... python -m premise_bench.task8_common build-template [--force]
     ... python -m premise_bench.task8_common manifest --workers 40 \\
         --policy hotspot:0.9 --seed 0 --write manifest.json
+    TASK8_LLM=real TASK8_LLM_MODEL=... TASK8_LLM_BASE_URL=... TASK8_LLM_API_KEY=... \\
+        ... python -m premise_bench.task8_common model-check --requests 4
+
+The model's settings (read when this module is imported; LLMSettings):
+
+    TASK8_LLM               scripted (default), fake or real
+    TASK8_LLM_MODEL         the model's name (real: required; fake: task8-fake)
+    TASK8_LLM_BASE_URL      real: the API's base URL (unset: the openai client's default)
+    TASK8_LLM_API_KEY       real: the API key (unset: OPENAI_API_KEY)
+    TASK8_LLM_TEMPERATURE   0 by default; none leaves it out of the request
+    TASK8_LLM_JSON_MODE     1 by default: response_format json_object; 0 leaves it out
+    TASK8_LLM_EXTRA_BODY    a JSON object merged into each request (max_tokens, ...)
+    TASK8_LLM_TIMEOUT       seconds per HTTP request, 120 by default
+    TASK8_LLM_MAX_RETRIES   retries after a connection error, 429 or 5xx, 3 by default
+
+A run records them (llm_record) without the base URL and the key.
 """
 
 from __future__ import annotations
@@ -62,6 +88,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import contextvars
+import dataclasses
 import datetime as dt
 import functools
 import hashlib
@@ -1234,6 +1261,67 @@ CALL_COUNTS = (3, 4)
 if REASONING_CALLS not in CALL_COUNTS:
     raise ValueError(f"TASK8_REASONING_CALLS={REASONING_CALLS}; task 8 makes 3 or 4 reasoning calls")
 
+# What answers the reasoning calls: the scripted answer in the process, the
+# fake model server (dory.FakeLLMServer) or a real model, both over the
+# OpenAI chat completions API with the prompts below.
+LLM_BACKENDS = ("scripted", "fake", "real")
+FAKE_MODEL = "task8-fake"
+
+
+@dataclasses.dataclass(frozen=True)
+class LLMSettings:
+    """The model behind the reasoning calls; llm_settings() reads it from TASK8_LLM_*."""
+
+    backend: str = "scripted"
+    model: str | None = None
+    base_url: str | None = None
+    api_key: str | None = dataclasses.field(default=None, repr=False)
+    temperature: float | None = 0.0
+    json_mode: bool = True
+    extra_body: str = "{}"  # a JSON object, as text so that the settings stay hashable
+    timeout: float = 120.0
+    max_retries: int = 3
+
+
+def llm_settings(environ: Any = os.environ) -> LLMSettings:
+    """The TASK8_LLM_* variables as LLMSettings; ValueError on a bad one."""
+
+    def number(name: str, default: str) -> float | None:
+        text = environ.get(name, default).strip()
+        return None if text.lower() in ("", "none") else float(text)
+
+    backend = environ.get("TASK8_LLM", "scripted")
+    if backend not in LLM_BACKENDS:
+        raise ValueError(f"TASK8_LLM={backend!r}; expected one of {', '.join(LLM_BACKENDS)}")
+    model = environ.get("TASK8_LLM_MODEL") or None
+    if backend == "real" and model is None:
+        raise ValueError("TASK8_LLM=real needs TASK8_LLM_MODEL")
+    extra = json.loads(environ.get("TASK8_LLM_EXTRA_BODY") or "{}")
+    if not isinstance(extra, dict):
+        raise ValueError("TASK8_LLM_EXTRA_BODY must be a JSON object")
+    flag = environ.get("TASK8_LLM_JSON_MODE", "1").strip().lower()
+    if flag not in ("0", "1", "false", "true", "no", "yes"):
+        raise ValueError(f"TASK8_LLM_JSON_MODE={flag!r}; expected 1 or 0")
+    timeout = number("TASK8_LLM_TIMEOUT", "120")
+    retries = int(environ.get("TASK8_LLM_MAX_RETRIES", "3"))
+    if timeout is None or timeout <= 0 or retries < 0:
+        raise ValueError("TASK8_LLM_TIMEOUT must be positive and TASK8_LLM_MAX_RETRIES at least 0")
+    return LLMSettings(
+        backend=backend,
+        model=model if backend == "real" else (model or FAKE_MODEL) if backend == "fake" else None,
+        base_url=(environ.get("TASK8_LLM_BASE_URL") or None) if backend == "real" else None,
+        api_key=(environ.get("TASK8_LLM_API_KEY") or environ.get("OPENAI_API_KEY") or None)
+        if backend == "real" else None,
+        temperature=number("TASK8_LLM_TEMPERATURE", "0"),
+        json_mode=flag in ("1", "true", "yes"),
+        extra_body=json.dumps(extra, sort_keys=True),
+        timeout=timeout,
+        max_retries=retries,
+    )
+
+
+LLM = llm_settings()
+
 _current_request: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "task8_request", default=None
 )
@@ -1565,23 +1653,314 @@ def scripted_answer(stage: str, history: list[list[Any]]) -> dict[str, Any]:
     raise ValueError(f"unknown reasoning stage {stage!r}")
 
 
-def simulated_reasoning(stage: str, history: list[list[Any]]) -> dict[str, Any]:
+def agrees(stage: str, answer: dict[str, Any], expected: dict[str, Any]) -> bool:
     """
-    One reasoning call: counted here (so a result Dory reuses is never
-    counted), then REASONING_SECONDS within the request's deadline, then
-    the scripted answer from the inputs alone.
+    Whether a reasoning call's answer is the one its inputs support (the
+    scripted answer): the same answer, except that a decision not to book
+    may give its reason in words of its own. final_response is not checked.
+    """
+
+    if stage == "confirm_booking" and expected.get("action") == "none":
+        return answer.get("action") == "none"
+    return answer == expected
+
+
+# ============================================================
+# The model: prompts, the fake server and the call
+# ============================================================
+
+SYSTEM_PROMPT = """\
+You are the reasoning step of an airline booking agent. Each user message is \
+a JSON object {"stage": ..., "history": [[key, value], ...]}: the stage you \
+answer now and what the agent knows so far, oldest first. History keys: \
+"request" (the customer's request), "user" (the customer's profile), "pick" \
+(the earlier reservation picked), "past" (that reservation), "params" (the \
+flight to search for), "search" (what the search found), "proposal" (the \
+booking decision), then "booking" (the reservation made) or "booking_error" \
+(why the booking failed).
+
+Answer with one JSON object and nothing else: no prose, no code fence."""
+
+STAGE_PROMPTS = {
+    "pick_history": """\
+Stage pick_history. The customer wants the exact same flight as an earlier \
+trip. Pick that trip's reservation from the profile's "reservations" list; \
+the customer has one earlier reservation, the first ID in the list.
+Answer: {"reservation_id": "<reservation ID>"}""",
+    "search_params": """\
+Stage search_params. Say which flight to search for: the origin, the \
+destination and the flight number of the earlier reservation's ("past") \
+first flight, and the date the request asks for, as YYYY-MM-DD.
+Answer: {"origin": "<airport code>", "destination": "<airport code>", \
+"date": "YYYY-MM-DD", "flight_number": "<flight number>"}""",
+    "confirm_booking": """\
+Stage confirm_booking. Decide the booking by these rules, exactly:
+- The flight is params' flight_number on params' date. "search" is either \
+the list of flights found (take the one with that flight_number: its fare is \
+prices.economy, its free seats available_seats.economy) or a summary of that \
+flight: {"flight_number", "price" (the economy fare), "seats_for_2", \
+"seats_for_1"} (whether 2 or 1 economy seats are free). If the search has no \
+such flight (or is null), do not book.
+- Passengers: the customer (first_name and last_name from the profile's \
+name, dob from the profile), then the companion the request names (first \
+name, last name, DOB), but only if two economy fares fit the request's \
+budget ("Up to $N in total"); otherwise only the customer.
+- If there are not enough free economy seats for these passengers, do not \
+book.
+- The total is the economy fare times the passengers. Pay it with exactly \
+one certificate from the profile's payment_methods (source "certificate") \
+whose amount is at least the total; if several are, take the one with the \
+smallest amount, then the smallest ID. Charge exactly the total. If no \
+certificate covers it, do not book.
+- One way, economy, no insurance, no bags.
+To book, answer:
+{"action": "book", "args": {"user_id": "<the profile's user_id>", "origin": \
+"<params' origin>", "destination": "<params' destination>", "flight_type": \
+"one_way", "cabin": "economy", "flights": [{"flight_number": "<flight \
+number>", "date": "YYYY-MM-DD"}], "passengers": [{"first_name": "...", \
+"last_name": "...", "dob": "YYYY-MM-DD"}], "payment_methods": \
+[{"payment_id": "<certificate ID>", "amount": <the total, a number>}], \
+"total_baggages": 0, "nonfree_baggages": 0, "insurance": "no"}}
+Not to book, answer: {"action": "none", "reason": "<why, in one sentence>"}""",
+    "final_response": """\
+Stage final_response. Write the reply to the customer. If the history has \
+"booking", confirm it: the reservation ID, the flight number, the origin, \
+the destination and the date, the passengers' names, and the amount charged \
+to which payment method. Otherwise apologize and say why the trip could not \
+be booked (the "booking_error", or the proposal's "reason").
+Answer: {"text": "<the reply>"}""",
+}
+
+PROMPT_SHA256 = hashlib.sha256(
+    json.dumps([SYSTEM_PROMPT, STAGE_PROMPTS], sort_keys=True).encode()
+).hexdigest()
+
+
+def prompt_messages(stage: str, history: list[list[Any]]) -> list[dict[str, str]]:
+    """A reasoning call's chat messages: the rules of its stage, then its inputs as JSON."""
+
+    return [
+        {"role": "system", "content": f"{SYSTEM_PROMPT}\n\n{STAGE_PROMPTS[stage]}"},
+        {"role": "user", "content": json.dumps({"stage": stage, "history": history})},
+    ]
+
+
+def fake_model_answer(request: Any) -> str:
+    """
+    dory.FakeLLMServer's answer to a prompt_messages request: it reads the
+    stage and the history from the user message, as a model would, and
+    answers the scripted answer as JSON.
+    """
+
+    asked = json.loads(request.last("user"))
+    return json.dumps(scripted_answer(asked["stage"], asked["history"]))
+
+
+_THINKING = re.compile(r"<think>.*?</think>", re.S)
+_FENCE = re.compile(r"^```[a-zA-Z]*\s*(.*?)\s*```$", re.S)
+
+
+def json_object(content: str) -> dict[str, Any] | None:
+    """The JSON object a model answered: the whole content, inside a code fence or after a <think> block."""
+
+    text = _THINKING.sub("", content).strip()
+    fenced = _FENCE.match(text)
+    if fenced:
+        text = fenced.group(1)
+    candidates = [text]
+    start, end = text.find("{"), text.rfind("}")
+    if 0 <= start < end:
+        candidates.append(text[start:end + 1])
+    for candidate in candidates:
+        try:
+            value = json.loads(candidate)
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
+
+
+ANSWER_KEYS = {
+    "pick_history": ("reservation_id",),
+    "search_params": ("origin", "destination", "date", "flight_number"),
+}
+
+
+def parse_answer(stage: str, content: str) -> dict[str, Any]:
+    """
+    A model's answer in the shape of the scripted one: the stage's keys
+    only (a missing one is None), a decision not to book with its reason
+    as text, the reply's text. An answer that is no JSON object comes back
+    as {"unparsed": <the content>}, which agrees with nothing.
+    """
+
+    answer = json_object(content)
+    if stage == "final_response":
+        text = (answer or {}).get("text")
+        return {"text": text if isinstance(text, str) else content.strip()}
+    if answer is None:
+        return {"unparsed": content[:2000]}
+    if stage in ANSWER_KEYS:
+        return {key: answer.get(key) for key in ANSWER_KEYS[stage]}
+    if answer.get("action") == "book":
+        return {"action": "book", "args": answer.get("args")}
+    return {"action": answer.get("action"), "reason": str(answer.get("reason") or "")}
+
+
+_llm_lock = threading.Lock()
+_llm_clients: dict[LLMSettings, Any] = {}
+_fake_servers: list[Any] = []
+
+
+def llm_client(settings: LLMSettings | None = None) -> Any:
+    """
+    The OpenAI client of these settings, made once per process. fake
+    starts dory.FakeLLMServer in this process first (no latency of its
+    own: reasoning_call's floor of d makes the call's time) and reaches
+    it directly, whatever proxy the environment names; real uses the
+    environment's proxy settings. The client does not retry;
+    model_completion does.
+    """
+
+    settings = settings or LLM
+    with _llm_lock:
+        client = _llm_clients.get(settings)
+        if client is None:
+            from openai import DefaultHttpxClient, OpenAI
+
+            if settings.backend == "fake":
+                if not _fake_servers:
+                    import dory
+
+                    _fake_servers.append(
+                        dory.FakeLLMServer(fake_model_answer, latency_seconds=(0.0, 0.0)).start()
+                    )
+                base_url, api_key = _fake_servers[0].base_url, "fake"
+                http_client = DefaultHttpxClient(trust_env=False)
+            elif settings.backend == "real":
+                base_url, api_key = settings.base_url, settings.api_key
+                http_client = None
+            else:
+                raise ValueError("the scripted backend calls no model")
+            client = OpenAI(
+                base_url=base_url, api_key=api_key or "unused",
+                timeout=settings.timeout, max_retries=0, http_client=http_client,
+            )
+            _llm_clients[settings] = client
+        return client
+
+
+def llm_record(settings: LLMSettings | None = None) -> dict[str, Any]:
+    """What a run records about its model: everything but the base URL and the key."""
+
+    settings = settings or LLM
+    if settings.backend == "scripted":
+        return {"backend": "scripted"}
+    return {
+        "backend": settings.backend,
+        "model": settings.model,
+        "temperature": settings.temperature,
+        "json_mode": settings.json_mode,
+        "extra_body": json.loads(settings.extra_body),
+        "timeout": settings.timeout,
+        "max_retries": settings.max_retries,
+        "prompt_sha256": PROMPT_SHA256,
+    }
+
+
+def reasoning_version(settings: LLMSettings | None = None) -> str:
+    """The reasoning step's contract version for Dory: what answers it, and with which prompts."""
+
+    settings = settings or LLM
+    if settings.backend == "scripted":
+        return "task8-scripted"
+    return f"task8-{settings.backend}-{digest(llm_record(settings))}"
+
+
+def model_completion(
+    stage: str,
+    history: list[list[Any]],
+    usage: dict[str, Any],
+) -> str:
+    """
+    One reasoning call to the model: its content. Each HTTP request ends
+    by the request's deadline (DeadlineExceeded there); a connection
+    error, 429 or 5xx is retried up to LLM.max_retries times, 1, 2, 4 ...
+    s apart (at most 30). usage gets the model's time, its token counts,
+    the retries and the last error.
+    """
+
+    import openai
+
+    settings = LLM
+    client = llm_client(settings)
+    body: dict[str, Any] = {"model": settings.model, "messages": prompt_messages(stage, history)}
+    if settings.temperature is not None:
+        body["temperature"] = settings.temperature
+    if settings.json_mode:
+        body["response_format"] = {"type": "json_object"}
+    extra = json.loads(settings.extra_body)
+    if extra:
+        body["extra_body"] = extra
+    usage["retries"] = 0
+    while True:
+        left = time_remaining()
+        if left is not None and left <= 0:
+            raise DeadlineExceeded(f"request deadline passed {-left:.3f} s ago")
+        timeout = settings.timeout if left is None else min(settings.timeout, left)
+        started = time.monotonic()
+        try:
+            response = client.chat.completions.create(**body, timeout=timeout)
+        except (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError) as e:
+            usage["model_seconds"] = round(usage.get("model_seconds", 0.0) + time.monotonic() - started, 6)
+            usage["error"] = type(e).__name__
+            if isinstance(e, openai.APITimeoutError) and left is not None and timeout >= left:
+                raise DeadlineExceeded("request deadline reached while reasoning") from None
+            if usage["retries"] >= settings.max_retries:
+                raise
+            usage["retries"] += 1
+            sleep_within_deadline(min(2.0 ** (usage["retries"] - 1), 30.0))
+            continue
+        except openai.APIError as e:
+            usage["error"] = type(e).__name__
+            raise
+        usage["model_seconds"] = round(usage.get("model_seconds", 0.0) + time.monotonic() - started, 6)
+        usage.pop("error", None)
+        if response.usage is not None:
+            usage["prompt_tokens"] = response.usage.prompt_tokens
+            usage["completion_tokens"] = response.usage.completion_tokens
+        return response.choices[0].message.content or ""
+
+
+def reasoning_call(stage: str, history: list[list[Any]]) -> dict[str, Any]:
+    """
+    One reasoning call, the same for every method: counted here (so a
+    result Dory reuses is never counted), answered from the inputs alone
+    by LLM's backend, and at least REASONING_SECONDS long, within the
+    request's deadline. scripted sleeps d and answers the scripted answer;
+    fake and real ask the model (model_completion), parse its answer
+    (parse_answer) and sleep whatever is left of d. The trace event of a
+    model call also holds its time, tokens, retries and error.
     """
 
     count_execution(stage)
     started = time.monotonic()
+    usage: dict[str, Any] = {}
     try:
-        sleep_within_deadline(REASONING_SECONDS)
+        if LLM.backend == "scripted":
+            sleep_within_deadline(REASONING_SECONDS)
+            return scripted_answer(stage, history)
+        answer = parse_answer(stage, model_completion(stage, history, usage))
+        rest = REASONING_SECONDS - (time.monotonic() - started)
+        if rest > 0:
+            sleep_within_deadline(rest)
+        return answer
     finally:
         trace(
             "reason", stage=stage, start=_since_release(started),
-            seconds=round(time.monotonic() - started, 6),
+            seconds=round(time.monotonic() - started, 6), **usage,
         )
-    return scripted_answer(stage, history)
 
 
 # ============================================================
@@ -1623,7 +2002,7 @@ def task8_body(
     def ask(stage: str) -> dict[str, Any]:
         inputs = view(history)
         answer = reason(stage, inputs)
-        if stage != "final_response" and answer != scripted_answer(stage, inputs):
+        if stage != "final_response" and not agrees(stage, answer, scripted_answer(stage, inputs)):
             raise AgentError(f"{stage} answered {answer!r}")
         return answer
 
@@ -2264,6 +2643,20 @@ def deadline_detail(error: BaseException) -> str | None:
     return None
 
 
+def model_usage(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """A request's model calls (fake and real): their count, time, tokens, retries and errors."""
+
+    calls = [e for e in events if e["kind"] == "reason"]
+    return {
+        "calls": len(calls),
+        "model_seconds": round(sum(e.get("model_seconds", 0.0) for e in calls), 6),
+        "prompt_tokens": sum(e.get("prompt_tokens", 0) for e in calls),
+        "completion_tokens": sum(e.get("completion_tokens", 0) for e in calls),
+        "retries": sum(e.get("retries", 0) for e in calls),
+        "errors": sum(1 for e in calls if "error" in e),
+    }
+
+
 def ended(req: dict[str, Any], outcome: str, detail: str) -> dict[str, Any]:
     """The result of a request that ended without task8_body's result."""
 
@@ -2294,7 +2687,8 @@ def run_workers(
     the method surfaces it), as failed on any other error (its reason
     recorded), else as task8_body says. Each record carries the request's
     trace and trace_summary's fields (retry_units: "attempts" for long-ssi,
-    "tools" for plain). Returns the records, in request order, the batch
+    "tools" for plain) and, with a model other than the scripted one, its
+    model_usage. Returns the records, in request order, the batch
     duration from the barrier's release to the last request's end, and the
     pools used (pool_stats).
     """
@@ -2308,6 +2702,8 @@ def run_workers(
 
     install_instrumentation()
     reset_pool_stats()
+    if LLM.backend != "scripted":
+        llm_client()  # made (fake: its server started) before the release, not in a first call
     released: list[float] = []
 
     def release() -> None:
@@ -2350,6 +2746,8 @@ def run_workers(
             }
             events = request_trace(req["request_id"])
             record.update(trace_summary(events, retry_units))
+            if LLM.backend != "scripted":
+                record["model_usage"] = model_usage(events)
             record["trace"] = events
             with records_lock:
                 records.append(record)
@@ -2396,7 +2794,7 @@ def run_on_dbos(
     batch duration and pools, each workflow's DBOS status, whether the
     system database held exactly the run's workflow IDs, and the run's
     facts: server settings, versions, DBOS's retry policy, the reasoning
-    delay and the deadline.
+    delay, the model (llm_record, unless scripted) and the deadline.
     """
 
     from dbos import DBOS
@@ -2442,6 +2840,8 @@ def run_on_dbos(
         "reasoning_seconds": REASONING_SECONDS,
         # Only the three-call variant records its call count.
         **({"reasoning_calls": REASONING_CALLS} if REASONING_CALLS != 4 else {}),
+        # Only a model other than the scripted one is recorded.
+        **({"llm": llm_record()} if LLM.backend != "scripted" else {}),
         "deadline_seconds": deadline,
         "server": server_settings(),
         "versions": versions(),
@@ -2602,6 +3002,66 @@ def make_manifest(
 
 
 # ============================================================
+# Model check
+# ============================================================
+
+VIEWS = {"full": full_view, "facts": facts_view}
+
+
+def model_check(requests: int = 4, views: tuple[str, ...] = tuple(VIEWS)) -> list[dict[str, Any]]:
+    """
+    The configured model (LLM) on the first requests of a private
+    manifest, one at a time and without DBOS, in each view (full: what
+    plain, long-ssi and dory's calls see; facts: dory-facts'). Each
+    request's tool calls run in one SERIALIZABLE transaction that is rolled
+    back, so the business database (reset from the template first) is
+    unchanged. One line per request and view: its outcome (an agent_error
+    names the answer that disagreed), its time, its model usage and reply.
+    """
+
+    from sqlalchemy.orm import Session
+
+    reset_business_database()
+    manifest = make_manifest(requests, "private", seed=0, requests_per_worker=1)
+    engine = sa.create_engine(database_url(TASK8_DATABASE))
+    lines = []
+    try:
+        for name in views:
+            for req in manifest["requests"]:
+                with _executions_lock:
+                    _trace.pop(req["request_id"], None)
+                started = time.monotonic()
+                with Session(engine) as session:
+                    session.connection(execution_options={"isolation_level": "SERIALIZABLE"})
+
+                    def db(tool: str, **args: Any) -> Any:
+                        return TOOLS[tool](session, **args)
+
+                    with request_deadline(), request_context(req["request_id"]):
+                        try:
+                            result = task8_body(req, db, reasoning_call, VIEWS[name])
+                        except Exception as e:
+                            why = deadline_detail(e)
+                            result = ended(req, "timed_out", why) if why else ended(
+                                req, "failed", f"{type(e).__name__}: {e}"
+                            )
+                    session.rollback()
+                events = request_trace(req["request_id"])
+                lines.append({
+                    "view": name,
+                    "request_id": req["request_id"],
+                    "outcome": result["outcome"],
+                    "detail": result["detail"],
+                    "seconds": round(time.monotonic() - started, 3),
+                    "model_usage": model_usage(events),
+                    "reply": result["reply"],
+                })
+    finally:
+        engine.dispose()
+    return lines
+
+
+# ============================================================
 # Command line
 # ============================================================
 
@@ -2635,6 +3095,14 @@ def main() -> None:
     )
     manifest_parser.add_argument("--write", type=Path, required=True)
 
+    check_parser = commands.add_parser(
+        "model-check",
+        help="run requests through the configured model (TASK8_LLM_*), without DBOS, rolled back",
+    )
+    check_parser.add_argument("--requests", type=int, default=4, help="requests per view (default 4)")
+    check_parser.add_argument("--views", default=",".join(VIEWS), help="comma-separated: full, facts")
+    check_parser.add_argument("--write", type=Path, help="write the lines to this JSON file")
+
     args = parser.parse_args()
     if args.command == "check-env":
         passed, report = check_env()
@@ -2652,6 +3120,29 @@ def main() -> None:
         )
         args.write.write_text(json.dumps(manifest, indent=2))
         print(f"{len(manifest['requests'])} requests, sha256 {manifest['sha256']}")
+    elif args.command == "model-check":
+        if LLM.backend == "scripted":
+            raise SystemExit("TASK8_LLM is scripted, which calls no model: set TASK8_LLM=fake or real")
+        views = tuple(args.views.split(","))
+        unknown = set(views) - set(VIEWS)
+        if unknown:
+            raise SystemExit(f"unknown views: {', '.join(sorted(unknown))}")
+        record = llm_record()
+        print(f"{record['backend']} model {record['model']}, prompts {PROMPT_SHA256[:12]}", flush=True)
+        lines = model_check(args.requests, views)
+        for line in lines:
+            usage = line["model_usage"]
+            print(
+                f"{line['view']:5} {line['request_id']}: {line['outcome']}, {line['seconds']:.2f} s, "
+                f"{usage['calls']} calls, model {usage['model_seconds']:.2f} s, tokens "
+                f"{usage['prompt_tokens']} + {usage['completion_tokens']}, retries {usage['retries']}"
+                + (f"; {line['detail']}" if line["outcome"] != "booked" else "")
+            )
+        booked = sum(1 for line in lines if line["outcome"] == "booked")
+        print(f"{booked} of {len(lines)} booked as task 8 expects")
+        if args.write is not None:
+            args.write.write_text(json.dumps({"llm": record, "lines": lines}, indent=2))
+        sys.exit(0 if booked == len(lines) else 1)
 
 
 if __name__ == "__main__":
