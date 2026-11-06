@@ -205,6 +205,10 @@ class FakeLLMServer:
 def _handler(server: FakeLLMServer) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        # The headers and the body go out in two writes; with Nagle's
+        # algorithm the body waits for the client's delayed ACK of the
+        # headers, about 40 ms on a kept-alive connection.
+        disable_nagle_algorithm = True
 
         def do_POST(self) -> None:
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
