@@ -432,7 +432,6 @@ uv sync
 uv add dbos pyodbc
 ```
 
-```
 
 ### Configure PostgreSQL
 
@@ -526,3 +525,214 @@ The experiment reports:
 - Background interference statistics.
 
 The database is reset to the airline fixture before each experiment run.
+
+## Running Task 8
+
+Task 8 runs many customers' requests at once. Each customer asks the
+agent to book the same flight as an earlier trip (ORD→PHL on HAT271) on
+a new date, for two passengers if both fit the $500 budget. A request
+makes four database tool calls (`get_user_details`,
+`get_reservation_details`, `search_direct_flight`, `book_reservation`)
+and four reasoning calls (`pick_history`, `search_params`,
+`confirm_booking`, `final_response`). The same requests run under four
+methods:
+
+| method | module | how a request runs |
+|---|---|---|
+| `plain` | `premise_bench.task8_isos` | DBOS; each tool call is a SERIALIZABLE transaction of its own |
+| `long-ssi` | `premise_bench.task8_dbos_cc` | DBOS; the whole request is one SERIALIZABLE transaction, run again after a serialization failure |
+| `dory` | `premise_bench.task8_dory --variant dory` | Dory on DBOS (`../dory-dbos`) |
+| `dory-facts` | `premise_bench.task8_dory --variant dory-facts` | Dory on DBOS; the reasoning calls after the search see only the facts it decides on (the price, whether the seats suffice) |
+
+`src/premise_bench/task8_common.py` holds what the methods share
+(fixtures, manifests, tools, the model, the checks), and
+`src/premise_bench/task8_compare.py` runs them side by side. Their module
+docstrings describe every option.
+
+### Prerequisites
+
+Those of Task 7, and:
+
+- PostgreSQL 16 or later.
+- A role that can create databases: Task 8 creates its business
+  database, its fixture template and a fresh DBOS system database for
+  every run.
+- At least 116 usable connections (`max_connections` minus
+  `superuser_reserved_connections`): two pools of 53 for up to 48
+  workers, plus 10.
+- This repository's DBOS and Dory in place of the `dbos` package from
+  PyPI. From `tau-bench/`, after `uv sync` (which removes them again):
+
+```bash
+uv pip install -e ../dory-core -e ../dory-dbos
+```
+
+### Configure
+
+The server is the one the `TAU2_POSTGRES_*` variables name, as for
+Task 7. Task 8 picks its own databases, so `TAU2_POSTGRES_DATABASE` and
+`DBOS_SYSTEM_DATABASE_URL` are not used:
+
+```bash
+export TAU2_DB_BACKEND=postgres
+export TAU2_POSTGRES_ODBC_DRIVER='PostgreSQL Unicode'
+export TAU2_POSTGRES_HOST=127.0.0.1
+export TAU2_POSTGRES_PORT=5432
+export TAU2_POSTGRES_USER='<postgres-user>'
+export TAU2_POSTGRES_PASSWORD='<postgres-password>'
+export TAU2_POSTGRES_MAINTENANCE_DATABASE=postgres
+
+export TASK8_DATABASE=tau2_task8   # the default; its template is tau2_task8_template
+export PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core
+```
+
+### Check the Environment and Build the Fixtures
+
+```bash
+uv run python -m premise_bench.task8_common check-env
+uv run python -m premise_bench.task8_common build-template
+```
+
+`check-env` prints each check (dory-dbos's `dbos`, the ODBC driver, the
+server's version, the role, the connections) and fails if one fails.
+`build-template` loads db.json, adds Task 8's flight dates, customers and
+physical design, and keeps the result as the template that every run
+copies. It keeps a template of the current fixture version; `--force`
+rebuilds it.
+
+### Run a Comparison
+
+Run one of the predefined matrices (`pilot`, `primary`, `zipf`,
+`concurrency`, `sensitivity`):
+
+```bash
+uv run python -m premise_bench.task8_compare run --stage pilot \
+  --output results/task8-pilot
+```
+
+or a matrix of your own:
+
+```bash
+uv run python -m premise_bench.task8_compare run \
+  --workers 10,40 --policies private,hotspot:0.9 \
+  --reasoning-seconds 1 --seeds 0,1 \
+  --output results/task8-example
+```
+
+- `--workers`: concurrent workers (at most 48), each running
+  `--requests-per-worker` requests (4 by default) in sequence; at most 160
+  requests in all.
+- `--policies`: which date each request books on. `private`: a date of
+  its own; `hotspot:h`: one hot date with probability h, otherwise one of
+  64 shared dates; `zipf:theta`: the 64 shared dates by a Zipf law.
+- `--reasoning-seconds`: d, the time one reasoning call takes.
+- `--seeds`: one manifest per seed and configuration, which every method
+  runs.
+- `--methods`: a subset of `plain,long-ssi,dory,dory-facts`.
+- `--calls 3`: three reasoning calls per request, without
+  `final_response`.
+- `--resume`: keep the runs already complete in `--output` and run the
+  rest.
+
+Each method runs in a process of its own, on a business database reset
+from the template. `summarize DIR... --output OUT` aggregates the runs of
+one or more output directories again.
+
+### Choose the Model
+
+`--llm` picks what answers the reasoning calls:
+
+| `--llm` | what answers | what it needs |
+|---|---|---|
+| `scripted` (default) | the scripted answer, after d seconds, in the process; every result so far | nothing |
+| `fake` | `dory.FakeLLMServer` in the method's process, over the OpenAI chat completions API with Task 8's prompts; it answers the scripted answers | the `openai` package (litellm brings it) |
+| `real` | any OpenAI-compatible model, with the same prompts | `--llm-model`, `--llm-base-url` (unless the API is api.openai.com), the key in `TASK8_LLM_API_KEY` or `OPENAI_API_KEY` |
+
+Every answer except `final_response`'s must agree with the scripted one
+(a decision not to book may give its reason in its own words); otherwise
+the request ends as `agent_error` before it books anything. With `fake`
+and `real`, d is the least time a call takes; with `real`,
+`--reasoning-seconds` defaults to 0.
+
+Keep the API key in the environment only, never in code or in a
+committed file. A run records the model's name and settings, but not the
+base URL or the key.
+
+```bash
+export TASK8_LLM_API_KEY='<api-key>'
+uv run python -m premise_bench.task8_compare run --llm real \
+  --llm-model gpt-4o-mini \
+  --llm-base-url 'https://<resource>.openai.azure.com/openai/v1/' \
+  --workers 2 --requests-per-worker 1 --policies private --seeds 0 \
+  --output results/task8-real-example
+```
+
+For Azure OpenAI the base URL is the resource's `/openai/v1/` endpoint
+and the model is the deployment's name. The other settings come from the
+environment:
+
+| variable | default | meaning |
+|---|---|---|
+| `TASK8_LLM_TEMPERATURE` | `0` | `none` leaves it out of the request, for models that take only their default |
+| `TASK8_LLM_JSON_MODE` | `1` | `response_format` json_object; `0` leaves it out |
+| `TASK8_LLM_EXTRA_BODY` | `{}` | a JSON object merged into each request (`max_tokens`, ...) |
+| `TASK8_LLM_TIMEOUT` | `120` | seconds per HTTP request |
+| `TASK8_LLM_MAX_RETRIES` | `3` | retries after a connection error, 429 or 5xx, within the request's deadline |
+
+A real model's calls cost money. A request makes 4 calls (3 with
+`--calls 3`), and more when long-ssi runs it again or Dory repairs it, so
+a run makes at least 4 × workers × requests per worker calls for each
+method, seed and configuration (8 per method, 32 for the four methods,
+in the example above), plus retries.
+
+Before a sweep, check the model on a few requests, without DBOS and with
+every booking rolled back:
+
+```bash
+TASK8_LLM=real TASK8_LLM_MODEL=gpt-4o-mini \
+  TASK8_LLM_BASE_URL='https://<resource>.openai.azure.com/openai/v1/' \
+  uv run python -m premise_bench.task8_common model-check --requests 2 --views full
+```
+
+It makes at most 4 calls per request and view, plus retries
+(`TASK8_LLM_MAX_RETRIES=0` for none; `--views full,facts` and 4 requests
+by default: up to 32 calls), prints one line per request (its
+outcome, time, calls, tokens and retries) and fails unless every request
+booked as Task 8 expects. `TASK8_LLM=fake` runs the same check without a
+real model.
+
+### Experiment Output
+
+An output directory holds:
+
+- `config.json`: the matrix, each seed's method order, the server's
+  settings, the versions and DBOS's retry policy;
+- `manifests/`, `runs/` (each method process's records with their
+  traces, gzipped) and `logs/`;
+- `runs.jsonl`: one line per run (outcome counts, the checks, pools, and
+  whether the run is valid);
+- `requests.jsonl`: one line per request (attempts, errors, reasoning
+  executions, tool times, Dory's counts);
+- `model_calls.jsonl`: one line per reasoning call (with a model: its
+  time, tokens, retries and error);
+- `summary.md` and `sweep.csv`: per method and configuration, over the
+  seeds.
+
+A run is valid when every request has a record, none failed or timed
+out, the business check passes (each booking is valid and the seats add
+up), the protected methods (`long-ssi`, `dory`, `dory-facts`) pass the
+consistency check (each booking was made on the seats its search saw),
+and pool waits stay under 1% of the requests' latency.
+
+### Tests
+
+The Task 8 tests use a database of their own, `tau2_task8_test`; those
+that need PostgreSQL skip without `TAU2_POSTGRES_HOST`. Run each file in
+a process of its own:
+
+```bash
+for t in tests/test_task8.py tests/test_task8_plain.py tests/test_task8_ssi.py \
+         tests/test_task8_dory.py tests/test_task8_compare.py tests/test_task8_cross.py; do
+  uv run python -m pytest -q "$t"
+done
+```
