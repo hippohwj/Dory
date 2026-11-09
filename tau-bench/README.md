@@ -731,21 +731,23 @@ uv run python -m premise_bench.task8_compare run --stage b_oltp-private \
 
 | stage | fixed | swept |
 |---|---|---|
-| `b_oltp-smoke` | 8 workers, private, ratio 1, think 3.4 s | one point |
-| `b_oltp-private` | private, think 3.4 s | workers 1, 4, 8, 16; ratio 0 and 1 |
-| `b_oltp-hotspot` | hotspot:0.9, think 144 s | workers 1, 4, 8, 16; ratio 0 and 1 |
-| `b_oltp-skew` | 16 workers, think 144 s | hotspot:0, 0.25, 0.5, 0.75, 0.9; ratio 0 and 1 |
+| `b_oltp-smoke` | 8 workers, private, ratio 1, think 15 s | one point |
+| `b_oltp-private` | private, think 15 s | workers 1, 4, 8, 16; ratio 0 and 1 |
+| `b_oltp-hotspot` | hotspot:0.9, think 15 s | workers 1, 4, 8, 16; ratio 0 and 1 |
+| `b_oltp-skew` | 16 workers, think 15 s | hotspot:0, 0.25, 0.5, 0.75, 0.9; ratio 0 and 1 |
 
 The b_oltp stages run 3 requests per worker, d = 5 s and a 5400 s
 deadline, as the v5 results did (`--requests-per-worker` and `--deadline`
-override them). The think times make the hottest row's λd about 0.5 at 16
-workers (λ: b_oltp's writes per second on a request's row; d: one
-reasoning call's time). A matrix of your own works the same way:
+override them). The think time is 15 s, TPC-C Payment's keying time (3 s)
+and mean think time (12 s) as one exponential wait. The hottest row's λd
+(λ: b_oltp's writes per second on a request's row; d: one reasoning
+call's time) is then about 0.11 on private at every worker count and
+grows with the workers on hotspot:0.9, to about 4.8 at 16. A matrix of your own works the same way:
 
 ```bash
 uv run python -m premise_bench.task8_compare run \
   --workers 8 --policies private --reasoning-seconds 5 --requests-per-worker 3 \
-  --deadline 5400 --b-oltp-ratio 0,1 --b-oltp-think 3.4 \
+  --deadline 5400 --b-oltp-ratio 0,1 --b-oltp-think 15 \
   --output results/task8-b-oltp-example
 ```
 

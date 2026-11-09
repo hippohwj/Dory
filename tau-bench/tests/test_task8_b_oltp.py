@@ -465,9 +465,9 @@ def test_the_b_oltp_stages_and_options():
     assert private["workers"] == [1, 4, 8, 16] and private["policies"] == ["private"]
     assert private["reasoning_seconds"] == [5.0] and private["seeds"] == [0]
     assert private["requests_per_worker"] == 3
-    assert private["b_oltp"] == {"ratios": [0.0, 1.0], "think": 3.4, "mix": tb.DEFAULT_MIX}
+    assert private["b_oltp"] == {"ratios": [0.0, 1.0], "think": 15.0, "mix": tb.DEFAULT_MIX}
     skew = compare.matrix(matrix_args(stage="b_oltp-skew", workers=None, policies=None, reasoning_seconds=None, seeds=None))
-    assert skew["workers"] == [16] and skew["b_oltp"]["think"] == 144.0
+    assert skew["workers"] == [16] and skew["b_oltp"]["think"] == 15.0
     assert skew["policies"] == ["hotspot:0", "hotspot:0.25", "hotspot:0.5", "hotspot:0.75", "hotspot:0.9"]
     hotspot = compare.STAGES["b_oltp-hotspot"]
     assert hotspot["workers"] == [1, 4, 8, 16] and hotspot["policies"] == ["hotspot:0.9"]

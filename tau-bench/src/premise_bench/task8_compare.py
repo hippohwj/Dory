@@ -40,7 +40,7 @@ the workers: R x workers threads, each waiting T seconds on average between
 transactions, the default mix (seat_hold 34 / price_change 33 / ops_retime
 33). Each ratio is a configuration of its own; 0 is the run without
 b_oltp, the baseline. Keys of a ratio above 0 end in -r<R>-k<T>
-(w16-priv-d5-r1-k3.4); their config, runs and requests record b_oltp's
+(w16-priv-d5-r1-k15); their config, runs and requests record b_oltp's
 settings (b_oltp), each run line b_oltp's summary (b_oltp_summary), and a
 timed-out request does not make such a run invalid (b_oltp_check must
 pass). A ratio of 0 records nothing new. The b_oltp stages (b_oltp-smoke,
@@ -116,10 +116,10 @@ PROTECTED = ("long-ssi", "dory", "dory-facts")
 # stage is run. Each sweeps SWEPT; the b_oltp stages also sweep b_oltp's
 # ratio (0: the baseline) at a think time of their own, and fix the
 # requests per worker, d and deadline of the v5 results (d = 5 s). think
-# makes the hottest row's lambda d about 0.5 at 16 workers: private
-# d / (3 think) at every C; hotspot:0.9 5 x 0.9 x C / think. (At about 1,
-# long-ssi needed some 20 attempts a request, and its runs went by their
-# slowest request.)
+# is 15 s in every b_oltp stage, TPC-C Payment's keying time (3 s) and
+# mean think time (12 s) as one exponential wait; the hottest row's
+# lambda d is then private d / (3 think) = 0.11 at every C, hotspot:0.9
+# 5 x 0.9 x C / think = 0.3 at 1 worker and 4.8 at 16.
 SWEPT = ("workers", "policies", "reasoning_seconds", "seeds")
 B_OLTP_V5 = {"reasoning_seconds": [5.0], "seeds": [0], "requests_per_worker": 3, "deadline": 5400.0}
 STAGES: dict[str, dict[str, Any]] = {
@@ -155,21 +155,21 @@ STAGES: dict[str, dict[str, Any]] = {
     },
     "b_oltp-smoke": {
         "workers": [8], "policies": ["private"], **B_OLTP_V5,
-        "b_oltp_ratios": [1.0], "b_oltp_think": 3.4,
+        "b_oltp_ratios": [1.0], "b_oltp_think": 15.0,
     },
     "b_oltp-private": {
         "workers": [1, 4, 8, 16], "policies": ["private"], **B_OLTP_V5,
-        "b_oltp_ratios": [0.0, 1.0], "b_oltp_think": 3.4,
+        "b_oltp_ratios": [0.0, 1.0], "b_oltp_think": 15.0,
     },
     "b_oltp-hotspot": {
         "workers": [1, 4, 8, 16], "policies": ["hotspot:0.9"], **B_OLTP_V5,
-        "b_oltp_ratios": [0.0, 1.0], "b_oltp_think": 144.0,
+        "b_oltp_ratios": [0.0, 1.0], "b_oltp_think": 15.0,
     },
     "b_oltp-skew": {
         "workers": [16],
         "policies": ["hotspot:0", "hotspot:0.25", "hotspot:0.5", "hotspot:0.75", "hotspot:0.9"],
         **B_OLTP_V5,
-        "b_oltp_ratios": [0.0, 1.0], "b_oltp_think": 144.0,
+        "b_oltp_ratios": [0.0, 1.0], "b_oltp_think": 15.0,
     },
 }
 
@@ -192,7 +192,7 @@ def config_key(
     """
     w10-h0.9-d1: workers, policy (priv, h<h>, z<theta>) and d; the
     three-call variant adds -c3 (w10-h0.9-d1-c3), b_oltp at a ratio above 0
-    -r<ratio>-k<think> (w16-priv-d5-r1-k3.4), a fake or real model -fake or
+    -r<ratio>-k<think> (w16-priv-d5-r1-k15), a fake or real model -fake or
     -real (w10-h0.9-d0-real).
     """
 
