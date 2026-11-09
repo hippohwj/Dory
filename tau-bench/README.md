@@ -731,21 +731,21 @@ uv run python -m premise_bench.task8_compare run --stage b_oltp-private \
 
 | stage | fixed | swept |
 |---|---|---|
-| `b_oltp-smoke` | 8 workers, private, ratio 1, think 1.7 s | one point |
-| `b_oltp-private` | private, think 1.7 s | workers 1, 4, 8, 16; ratio 0 and 1 |
-| `b_oltp-hotspot` | hotspot:0.9, think 72 s | workers 1, 4, 8, 16; ratio 0 and 1 |
-| `b_oltp-skew` | 16 workers, think 72 s | hotspot:0, 0.25, 0.5, 0.75, 0.9; ratio 0 and 1 |
+| `b_oltp-smoke` | 8 workers, private, ratio 1, think 3.4 s | one point |
+| `b_oltp-private` | private, think 3.4 s | workers 1, 4, 8, 16; ratio 0 and 1 |
+| `b_oltp-hotspot` | hotspot:0.9, think 144 s | workers 1, 4, 8, 16; ratio 0 and 1 |
+| `b_oltp-skew` | 16 workers, think 144 s | hotspot:0, 0.25, 0.5, 0.75, 0.9; ratio 0 and 1 |
 
 The b_oltp stages run 3 requests per worker, d = 5 s and a 5400 s
 deadline, as the v5 results did (`--requests-per-worker` and `--deadline`
-override them). The think times make the hottest row's λd about 1 at 16
+override them). The think times make the hottest row's λd about 0.5 at 16
 workers (λ: b_oltp's writes per second on a request's row; d: one
 reasoning call's time). A matrix of your own works the same way:
 
 ```bash
 uv run python -m premise_bench.task8_compare run \
   --workers 8 --policies private --reasoning-seconds 5 --requests-per-worker 3 \
-  --deadline 5400 --b-oltp-ratio 0,1 --b-oltp-think 1.7 \
+  --deadline 5400 --b-oltp-ratio 0,1 --b-oltp-think 3.4 \
   --output results/task8-b-oltp-example
 ```
 
