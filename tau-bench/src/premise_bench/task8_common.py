@@ -1971,6 +1971,12 @@ class AgentError(Exception):
     """A reasoning call answered something its inputs do not support."""
 
 
+# True while a run with b_oltp runs (run_workers): task8_body then also
+# records the price its search saw (search_price), for consistency_check.
+# Without b_oltp the records are as they always were.
+RECORD_SEARCH_PRICE = False
+
+
 def task8_body(
     req: dict[str, Any],
     db: Callable[..., Any],
@@ -1986,7 +1992,9 @@ def task8_body(
 
     Returns the outcome (booked, rejected or agent_error), the booking,
     the reply and search_seats, the target's economy seats the search saw
-    (consistency_check compares them with the booking's audit row).
+    (consistency_check compares them with the booking's audit row); in a
+    run with b_oltp (RECORD_SEARCH_PRICE) also search_price, the target's
+    economy price the search saw.
     """
 
     history: list[list[Any]] = [["request", req["request_text"]]]
@@ -1996,6 +2004,7 @@ def task8_body(
         "booking": None,
         "reply": None,
         "search_seats": None,
+        **({"search_price": None} if RECORD_SEARCH_PRICE else {}),
         "detail": None,
     }
 
@@ -2031,6 +2040,15 @@ def task8_body(
             ),
             None,
         )
+        if RECORD_SEARCH_PRICE:
+            result["search_price"] = next(
+                (
+                    flight["prices"]["economy"]
+                    for flight in found
+                    if flight["flight_number"] == params["flight_number"]
+                ),
+                None,
+            )
         proposal = ask("confirm_booking")
         history.append(["proposal", proposal])
     except AgentError as e:
@@ -2081,6 +2099,7 @@ def business_check(
     database: str,
     manifest: dict[str, Any],
     results: list[dict[str, Any]],
+    held: dict[str, int] | None = None,
 ) -> list[str]:
     """
     Whether the bookings are valid; each problem found, as a sentence. For
@@ -2091,8 +2110,10 @@ def business_check(
       certificate, the certificate consumed and an audit row;
     - not booked: no reservation, no audit row, the certificate intact.
 
-    For every group: final seats = initial_seats(manifest) - passengers booked.
-    The past reservations must be as the template has them.
+    For every group: final seats = initial_seats(manifest) - passengers
+    booked - the seats b_oltp's seat_hold holds there at the end (held, by
+    date; none without b_oltp). The past reservations must be as the
+    template has them.
     """
 
     problems: list[str] = []
@@ -2190,10 +2211,11 @@ def business_check(
 
     start = initial_seats(manifest)
     for date, left in seats.items():
-        if left != start - booked_seats[date]:
+        holding = (held or {}).get(date, 0)
+        if left != start - booked_seats[date] - holding:
             problems.append(
                 f"{TARGET_FLIGHT} on {date}: {left} seats left, expected "
-                f"{start} - {booked_seats[date]}"
+                f"{start} - {booked_seats[date]}" + (f" - {holding} held" if holding else "")
             )
     return problems
 
@@ -2203,25 +2225,42 @@ def consistency_check(database: str, results: list[dict[str, Any]]) -> list[dict
     The booked requests whose search saw different inventory from the one
     their booking changed: search_seats != the audit's seats_before. It must
     find none for long-ssi, dory and dory-facts; plain may have some.
+
+    With b_oltp the records carry search_price, and a booking whose price
+    (the audit's charge / passengers: task 8 buys no insurance and no bags)
+    differs from it is inconsistent too; each entry then shows both prices.
     """
 
+    prices = any("search_price" in r for r in results)
     engine = sa.create_engine(database_url(database))
     try:
         with engine.connect() as conn:
             before = dict(conn.execute(
                 sa.text("SELECT request_id, seats_before FROM booking_audit")
             ).all())
+            booked_price = {
+                request_id: charge // passengers if charge % passengers == 0 else charge / passengers
+                for request_id, charge, passengers in conn.execute(
+                    sa.text("SELECT request_id, charge, passengers FROM booking_audit")
+                ).all()
+            } if prices else {}
     finally:
         engine.dispose()
-    return [
-        {
-            "request_id": r["request_id"],
-            "search_seats": r["search_seats"],
-            "seats_before": before.get(r["request_id"]),
-        }
-        for r in results
-        if r["outcome"] == "booked" and r["search_seats"] != before.get(r["request_id"])
-    ]
+    found = []
+    for r in results:
+        if r["outcome"] != "booked":
+            continue
+        seats_differ = r["search_seats"] != before.get(r["request_id"])
+        price_differs = prices and r.get("search_price") != booked_price.get(r["request_id"])
+        if seats_differ or price_differs:
+            found.append({
+                "request_id": r["request_id"],
+                "search_seats": r["search_seats"],
+                "seats_before": before.get(r["request_id"]),
+                **({"search_price": r.get("search_price"),
+                    "booking_price": booked_price.get(r["request_id"])} if prices else {}),
+            })
+    return found
 
 
 # ============================================================
