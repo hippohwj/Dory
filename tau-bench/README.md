@@ -603,7 +603,7 @@ rebuilds it.
 ### Run a Comparison
 
 Run one of the predefined matrices (`pilot`, `primary`, `zipf`,
-`concurrency`, `sensitivity`):
+`concurrency`, `sensitivity`; the b_oltp stages are below):
 
 ```bash
 uv run python -m premise_bench.task8_compare run --stage pilot \
@@ -620,7 +620,7 @@ uv run python -m premise_bench.task8_compare run \
 ```
 
 - `--workers`: concurrent workers (at most 48), each running
-  `--requests-per-worker` requests (4 by default) in sequence; at most 160
+  `--requests-per-worker` requests (4 by default, or the stage's) in sequence; at most 160
   requests in all.
 - `--policies`: which date each request books on. `private`: a date of
   its own; `hotspot:h`: one hot date with probability h, otherwise one of
@@ -701,6 +701,66 @@ outcome, time, calls, tokens and retries) and fails unless every request
 booked as Task 8 expects. `TASK8_LLM=fake` runs the same check without a
 real model.
 
+### Run with Concurrent OLTP (b_oltp)
+
+`--b-oltp-ratio` and `--b-oltp-think` run short airline transactions
+beside the agents, on the same database
+(`src/premise_bench/task8_b_oltp.py`, on the framework
+`src/premise_bench/b_oltp.py`): ratio × workers threads, closed loop like
+TPC-C's terminals, each waiting an exponential think time (its mean is
+the think time, in seconds) before every transaction. A transaction runs
+on the HAT271 row of a request drawn from the manifest, so b_oltp follows
+the policy's skew:
+
+| kind | share | what it changes on that row |
+|---|---|---|
+| `seat_hold` | 34% | holds or releases 2 economy seats (each row holds 0 to 20) |
+| `price_change` | 33% | moves the economy price one step on 0.9, 1.0, 1.1, 1.2, 1.35 × $174 |
+| `ops_retime` | 33% | sets the two estimated times, which the agents do not read |
+
+Every transaction is SERIALIZABLE; a row has one b_oltp transaction at a
+time (a lock per row in the method's process), and a serialization
+failure is retried up to 3 times. Each ratio is a configuration of its
+own; ratio 0 is the run without b_oltp, with the keys, records and
+validity rule of the existing experiment.
+
+```bash
+uv run python -m premise_bench.task8_compare run --stage b_oltp-private \
+  --output results/task8-b-oltp-private
+```
+
+| stage | fixed | swept |
+|---|---|---|
+| `b_oltp-smoke` | 8 workers, private, ratio 1, think 1.7 s | one point |
+| `b_oltp-private` | private, think 1.7 s | workers 1, 4, 8, 16; ratio 0 and 1 |
+| `b_oltp-hotspot` | hotspot:0.9, think 72 s | workers 1, 4, 8, 16; ratio 0 and 1 |
+| `b_oltp-skew` | 16 workers, think 72 s | hotspot:0, 0.25, 0.5, 0.75, 0.9; ratio 0 and 1 |
+
+The b_oltp stages run 3 requests per worker, d = 5 s and a 5400 s
+deadline, as the v5 results did (`--requests-per-worker` and `--deadline`
+override them). The think times make the hottest row's λd about 1 at 16
+workers (λ: b_oltp's writes per second on a request's row; d: one
+reasoning call's time). A matrix of your own works the same way:
+
+```bash
+uv run python -m premise_bench.task8_compare run \
+  --workers 8 --policies private --reasoning-seconds 5 --requests-per-worker 3 \
+  --deadline 5400 --b-oltp-ratio 0,1 --b-oltp-think 1.7 \
+  --output results/task8-b-oltp-example
+```
+
+The server needs the threads' connections on top of the 116. A run with
+b_oltp also writes `runs/<method>-<run ID>.b_oltp_events.jsonl.gz` (one
+line per transaction); its config, run and request lines record the
+settings (`b_oltp`), each run line b_oltp's summary (`b_oltp_summary`:
+throughput, latency, lock waits, failures, the hottest row's λd) and
+`b_oltp_check` (the seats each row holds add up, every price is on its
+ladder, nothing else in `flight_dates` changed), and the records carry
+`search_price` for the consistency check. A timed-out request does not
+make a run with b_oltp invalid; a b_oltp problem does. The summary adds
+r, think and timed-out columns and a b_oltp table (stale fares, b_oltp
+tpm, latency, lock waits, the hottest row's λd).
+
 ### Experiment Output
 
 An output directory holds:
@@ -732,7 +792,8 @@ a process of its own:
 
 ```bash
 for t in tests/test_task8.py tests/test_task8_plain.py tests/test_task8_ssi.py \
-         tests/test_task8_dory.py tests/test_task8_compare.py tests/test_task8_cross.py; do
+         tests/test_task8_dory.py tests/test_task8_compare.py tests/test_task8_cross.py \
+         tests/test_task8_b_oltp.py; do
   uv run python -m pytest -q "$t"
 done
 ```

@@ -2,8 +2,11 @@
 Task 8's b_oltp (premise_bench.b_oltp, premise_bench.task8_b_oltp): the
 three transactions' SQL, seat_hold's limits and price_change's ladder;
 the framework (the same transactions per thread under the same seed, the
-stop, one b_oltp transaction per row at a time, retries after 40001); and
-the checks with b_oltp.
+stop, one b_oltp transaction per row at a time, retries after 40001); the
+checks with b_oltp; task8_compare's b_oltp stages, options and keys;
+without b_oltp, the output's fields as before and the committed summaries
+reproduced; a small task8_compare run with b_oltp, and --resume; and each
+kind's effect on each method (design 5.5), injected after the search.
 
 The settings and pure functions need nothing; the rest needs the server
 connect_db() uses (TAU2_POSTGRES_*) and uses its own database,
@@ -441,3 +444,388 @@ def test_checks_pass_after_b_oltp_runs_and_find_tampering(fresh):
     assert f"{t8.TARGET_FLIGHT} on {date}: status 'delayed', the template has 'available'" in problems
     result["rows"][date]["held"] += 2
     assert any("committed" in p and date in p for p in tb.check(t8.TASK8_DATABASE, manifest, result))
+
+
+# ============================================================
+# The runner's matrix and keys
+# ============================================================
+
+def matrix_args(**overrides):
+    import argparse
+
+    args = {"stage": None, "workers": "16", "policies": "private", "reasoning_seconds": "5", "seeds": "0",
+            "methods": "plain,long-ssi,dory,dory-facts", "requests_per_worker": None}
+    return argparse.Namespace(**{**args, **overrides})
+
+
+def test_the_b_oltp_stages_and_options():
+    from premise_bench import task8_compare as compare
+
+    private = compare.matrix(matrix_args(stage="b_oltp-private", workers=None, policies=None, reasoning_seconds=None, seeds=None))
+    assert private["workers"] == [1, 4, 8, 16] and private["policies"] == ["private"]
+    assert private["reasoning_seconds"] == [5.0] and private["seeds"] == [0]
+    assert private["requests_per_worker"] == 3
+    assert private["b_oltp"] == {"ratios": [0.0, 1.0], "think": 1.7, "mix": tb.DEFAULT_MIX}
+    skew = compare.matrix(matrix_args(stage="b_oltp-skew", workers=None, policies=None, reasoning_seconds=None, seeds=None))
+    assert skew["workers"] == [16] and skew["b_oltp"]["think"] == 72.0
+    assert skew["policies"] == ["hotspot:0", "hotspot:0.25", "hotspot:0.5", "hotspot:0.75", "hotspot:0.9"]
+    hotspot = compare.STAGES["b_oltp-hotspot"]
+    assert hotspot["workers"] == [1, 4, 8, 16] and hotspot["policies"] == ["hotspot:0.9"]
+    assert compare.STAGES["b_oltp-smoke"]["workers"] == [8] and compare.STAGES["b_oltp-smoke"]["b_oltp_ratios"] == [1.0]
+    for name in ("b_oltp-smoke", "b_oltp-private", "b_oltp-hotspot", "b_oltp-skew"):
+        assert compare.deadline_of(matrix_args(stage=name, deadline=None)) == 5400.0
+    assert compare.deadline_of(matrix_args(stage="b_oltp-skew", deadline=60.0)) == 60.0
+    # An explicit request count wins over the stage's.
+    assert compare.matrix(matrix_args(stage="b_oltp-skew", requests_per_worker=2))["requests_per_worker"] == 2
+
+    # The existing stages are as they were: no request count, deadline or b_oltp of their own.
+    pilot = compare.matrix(matrix_args(stage="pilot", workers=None, policies=None, reasoning_seconds=None, seeds=None))
+    assert set(pilot) == {"stage", "methods", "workers", "policies", "reasoning_seconds", "seeds", "requests_per_worker"}
+    assert pilot["requests_per_worker"] == 4 and pilot["workers"] == [10]
+    assert compare.deadline_of(matrix_args(stage="pilot", deadline=None)) == t8.DEADLINE_SECONDS
+    assert "b_oltp" not in compare.matrix(matrix_args())
+
+    given = compare.matrix(matrix_args(b_oltp_ratio="0,1", b_oltp_think=72.0))
+    assert given["b_oltp"] == {"ratios": [0.0, 1.0], "think": 72.0, "mix": tb.DEFAULT_MIX}
+    # Only ratio 0: the matrix without b_oltp.
+    assert "b_oltp" not in compare.matrix(matrix_args(b_oltp_ratio="0", b_oltp_think=72.0))
+    for bad, words in [
+        (matrix_args(b_oltp_think=72.0), "--b-oltp-think needs --b-oltp-ratio"),
+        (matrix_args(b_oltp_ratio="1"), "positive mean think time"),
+        (matrix_args(b_oltp_ratio="1", b_oltp_think=0.0), "positive mean think time"),
+        (matrix_args(b_oltp_ratio="-1", b_oltp_think=1.0), "b_oltp ratio -1: 0 or more"),
+        (matrix_args(b_oltp_ratio="0.5", b_oltp_think=1.0, workers="3"), "0.5 x 3 workers is not a whole number"),
+        (matrix_args(b_oltp_ratio="one", b_oltp_think=1.0), "comma-separated numbers"),
+    ]:
+        with pytest.raises(SystemExit, match=words):
+            compare.matrix(bad)
+
+    assert compare.config_key(16, "private", 5.0, b_oltp_ratio=1.0, b_oltp_think=1.7) == "w16-priv-d5-r1-k1.7"
+    assert compare.config_key(16, "hotspot:0.9", 5.0, b_oltp_ratio=0.0, b_oltp_think=72.0) == "w16-h0.9-d5"
+    assert compare.config_key(16, "hotspot:0.9", 5.0, 3, "fake", b_oltp_ratio=1.0, b_oltp_think=72.0) == (
+        "w16-h0.9-d5-c3-r1-k72-fake"
+    )
+    assert compare.b_oltp_spec(given["b_oltp"], 1.0, 16) == {"threads": 16, "think": 72.0, "mix": tb.DEFAULT_MIX}
+    assert compare.b_oltp_spec(given["b_oltp"], 0.0, 16) is None
+
+
+# ============================================================
+# Without b_oltp nothing changes
+# ============================================================
+
+TAU_BENCH = __import__("pathlib").Path(__file__).resolve().parents[1]
+
+# Result sets whose summaries the current runner reproduces byte for byte
+# (task8-primary's was written by an earlier summary).
+SUMMARIZED = sorted(
+    p.parent for p in (TAU_BENCH / "results").glob("task8-*/runs.jsonl") if p.parent.name != "task8-primary"
+)
+
+
+@pytest.mark.parametrize("directory", SUMMARIZED, ids=[p.name for p in SUMMARIZED])
+def test_summarize_reproduces_the_committed_summaries(directory, tmp_path):
+    from premise_bench import task8_compare as compare
+
+    runs = [__import__("json").loads(t) for t in (directory / "runs.jsonl").read_text().splitlines()]
+    compare.write_summary(runs, compare.read_requests([directory]), tmp_path)
+    assert (tmp_path / "summary.md").read_text() == (directory / "summary.md").read_text()
+    assert (tmp_path / "sweep.csv").read_text() == (directory / "sweep.csv").read_text()
+
+
+# The fields task8_compare wrote before b_oltp (2 workers, private, d 0.05,
+# every method, the scripted model), per file and per method.
+BEFORE_B_OLTP = {
+    "config": {"deadline_seconds", "methods", "orders", "policies", "pool_size", "reasoning_seconds",
+               "requests_per_worker", "seeds", "server", "stage", "versions", "workers"},
+    "runs": {"batch_seconds", "business_check", "complete", "config", "exit_code", "inconsistent", "launch",
+             "manifest_sha256", "method", "outcomes", "policy", "pool_wait_seconds", "pools", "problems",
+             "process_seconds", "reasoning_seconds", "requests_per_worker", "run_id", "seed", "system_database",
+             "valid", "workers"},
+    "model_calls": {"config", "method", "request_id", "run_id", "seconds", "seed", "stage", "start"},
+}
+_REQUEST = {"booking", "business_correct", "config", "db_errors", "detail", "end", "latency", "method", "outcome",
+            "policy", "pool_waits", "reasoning", "reasoning_seconds", "reply", "request_id", "run_id",
+            "search_seats", "seed", "start", "target_group", "task_number", "tool_attempts", "tool_seconds",
+            "worker_id", "workers", "workflow_status"}
+BEFORE_B_OLTP_REQUESTS = {
+    "plain": _REQUEST | {"serialization_failures", "tool_retries"},
+    "long-ssi": _REQUEST | {"attempts", "serialization_failures"},
+    "dory": _REQUEST | {"dory"},
+    "dory-facts": _REQUEST | {"dory"},
+}
+_RESULT = {"batch_seconds", "business_check", "consistency_check", "dbos_retry", "deadline_seconds",
+           "manifest_sha256", "method", "pools", "reasoning_seconds", "records", "run_id", "server",
+           "system_database", "versions", "workflows"}
+BEFORE_B_OLTP_RESULTS = {"plain": _RESULT, "long-ssi": _RESULT, "dory": _RESULT | {"launch"},
+                         "dory-facts": _RESULT | {"launch"}}
+BEFORE_B_OLTP_CSV = [
+    "method", "workers", "policy", "reasoning_seconds", "runs", "valid_runs", "requests", "booked", "rejected",
+    "agent_error", "failed", "timed_out", "batch_s", "batch_s_min", "batch_s_max", "correct_per_s",
+    "latency_median_s", "latency_p95_s", "latency_mean_s", "reasoning_per_request",
+    "db_step_executions_per_request", "inconsistent", "consistent_share", "serialization_failures",
+    "unchanged_failures", "pool_waits", "booking_seconds_mean", "attempt_retries_per_request",
+    "dory_validates_per_request", "dory_conflicts_per_request", "dory_conflicts_unchanged_per_request",
+    "dory_deviations_per_request", "dory_repairs_per_request", "dory_reasoning_reused_per_request",
+    "dory_max_step_executions",
+]
+
+
+def compare_run(output, *options: str, timeout: float = 1200):
+    import subprocess
+    import sys
+
+    return subprocess.run(
+        [sys.executable, "-m", "premise_bench.task8_compare", "run", *options, "--output", str(output)],
+        cwd=TAU_BENCH,
+        env={**os.environ, "TASK8_DATABASE": t8.TASK8_DATABASE},
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def jsonl(path) -> list[dict]:
+    import json
+
+    return [json.loads(t) for t in path.read_text().splitlines()]
+
+
+@pytest.fixture(scope="module")
+def without_b_oltp(database, tmp_path_factory):
+    pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
+    out = tmp_path_factory.mktemp("b_oltp") / "without"
+    done = compare_run(out, "--workers", "2", "--requests-per-worker", "1", "--policies", "private",
+                       "--reasoning-seconds", "0.05", "--seeds", "0")
+    assert done.returncode == 0, done.stdout + done.stderr
+    return out
+
+
+@needs_database
+def test_without_b_oltp_the_output_has_the_fields_it_had(without_b_oltp):
+    import csv
+    import gzip
+    import json
+
+    out = without_b_oltp
+    assert set(json.loads((out / "config.json").read_text())) == BEFORE_B_OLTP["config"]
+    runs = jsonl(out / "runs.jsonl")
+    assert len(runs) == 4 and all(r["valid"] for r in runs), [r["problems"] for r in runs]
+    assert all(set(r) == BEFORE_B_OLTP["runs"] for r in runs)
+    for method in BEFORE_B_OLTP_REQUESTS:
+        lines = [r for r in jsonl(out / "requests.jsonl") if r["method"] == method]
+        assert lines and all(set(r) == BEFORE_B_OLTP_REQUESTS[method] for r in lines), method
+    assert all(set(c) == BEFORE_B_OLTP["model_calls"] for c in jsonl(out / "model_calls.jsonl"))
+    for r in runs:
+        result = json.loads(gzip.decompress((out / "runs" / f"{r['method']}-{r['run_id']}.json.gz").read_bytes()))
+        assert set(result) == BEFORE_B_OLTP_RESULTS[r["method"]], r["method"]
+        assert all("search_price" not in record for record in result["records"])
+    assert not list((out / "runs").glob("*.b_oltp_events.jsonl.gz"))
+    assert [r["config"] for r in runs] == ["w2-priv-d0.05"] * 4
+    with open(out / "sweep.csv") as file:
+        assert next(csv.reader(file)) == BEFORE_B_OLTP_CSV
+    assert (out / "summary.md").read_text().startswith(
+        "| method | C | policy | d | valid / runs | batch s | correct / s |"
+    )
+    assert "b_oltp" not in (out / "summary.md").read_text()
+
+
+# ============================================================
+# A run with b_oltp, through the runner
+# ============================================================
+
+@pytest.fixture(scope="module")
+def with_b_oltp(database, tmp_path_factory):
+    pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
+    out = tmp_path_factory.mktemp("b_oltp") / "with"
+    done = compare_run(out, "--workers", "2", "--requests-per-worker", "2", "--policies", "hotspot:1",
+                       "--reasoning-seconds", "0.2", "--seeds", "0", "--deadline", "300",
+                       "--b-oltp-ratio", "0,1", "--b-oltp-think", "1")
+    assert done.returncode == 0, done.stdout + done.stderr
+    return out
+
+
+@needs_database
+def test_b_oltp_runs_are_valid_marked_and_checked(with_b_oltp):
+    import gzip
+    import json
+
+    out = with_b_oltp
+    config = json.loads((out / "config.json").read_text())
+    assert config["b_oltp"] == {"ratios": [0.0, 1.0], "think": 1.0, "mix": tb.DEFAULT_MIX}
+    assert config["deadline_seconds"] == 300.0
+    assert set(config["orders"]) == {"w2-h1-d0.2-s0", "w2-h1-d0.2-r1-k1-s0"}
+    runs = jsonl(out / "runs.jsonl")
+    assert len(runs) == 8
+    for r in runs:
+        assert r["valid"], (r["method"], r["config"], r["problems"])
+    with_threads = [r for r in runs if "b_oltp" in r]
+    baseline = [r for r in runs if "b_oltp" not in r]
+    assert {r["config"] for r in with_threads} == {"w2-h1-d0.2-r1-k1"}
+    assert {r["config"] for r in baseline} == {"w2-h1-d0.2"} and len(baseline) == 4
+    assert all(set(r) == BEFORE_B_OLTP["runs"] for r in baseline)
+
+    for r in with_threads:
+        assert r["b_oltp"] == {"ratio": 1.0, "threads": 2, "think": 1.0, "mix": tb.DEFAULT_MIX}
+        assert r["b_oltp_check"] == [] and r["b_oltp_summary"]["transactions"] > 0
+        assert r["b_oltp_summary"]["hottest"]["group"] == 0
+        name = f"{r['method']}-{r['run_id']}"
+        result = json.loads(gzip.decompress((out / "runs" / f"{name}.json.gz").read_bytes()))
+        assert result["b_oltp"]["spec"] == {"threads": 2, "think": 1.0, "mix": tb.DEFAULT_MIX}
+        assert result["b_oltp_check"] == [] and "events" not in result["b_oltp"]
+        assert all("search_price" in record for record in result["records"])
+        with gzip.open(out / "runs" / f"{name}.b_oltp_events.jsonl.gz", "rt") as file:
+            events = [json.loads(t) for t in file]
+        assert len(events) == result["b_oltp"]["transactions"]
+        assert {e["thread"] for e in events} <= {0, 1}
+        if r["method"] != "plain":
+            assert r["inconsistent"] == 0, r["method"]
+
+    requests = jsonl(out / "requests.jsonl")
+    assert all(("search_price" in q) == ("b_oltp" in q) for q in requests)
+    summary = (out / "summary.md").read_text()
+    assert "| method | C | policy | d | r | think | valid / runs | timed out |" in summary
+    assert "| plain | 2 | hotspot:1 | 0.2 | 0.0 |  |" in summary
+    assert "| plain | 2 | hotspot:1 | 0.2 | 1.0 | 1.0 |" in summary
+    assert "| method | C | policy | d | r | think | timed out | stale fare | b_oltp tpm |" in summary
+
+
+@needs_database
+def test_resume_keeps_b_oltp_runs_apart_and_refuses_other_settings(with_b_oltp):
+    out = with_b_oltp
+    before = (out / "runs.jsonl").read_text()
+    again = compare_run(out, "--workers", "2", "--requests-per-worker", "2", "--policies", "hotspot:1",
+                        "--reasoning-seconds", "0.2", "--seeds", "0", "--deadline", "300",
+                        "--b-oltp-ratio", "0,1", "--b-oltp-think", "1", "--resume")
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert (out / "runs.jsonl").read_text() == before  # nothing ran again
+
+    for options, words in [
+        (["--b-oltp-ratio", "0,1", "--b-oltp-think", "2"], "think 1 s"),
+        ([], "not no b_oltp"),
+    ]:
+        refused = compare_run(out, "--workers", "2", "--requests-per-worker", "2", "--policies", "hotspot:1",
+                              "--reasoning-seconds", "0.2", "--seeds", "0", *options, "--resume")
+        assert refused.returncode != 0 and words in refused.stderr, refused.stderr
+    assert (out / "runs.jsonl").read_text() == before
+
+
+# ============================================================
+# Each kind's effect on each method (design 5.5), deterministically:
+# one b_oltp transaction committed right after the request's search
+# ============================================================
+
+PROBE = r'''
+import importlib, json, sys, uuid
+from premise_bench import b_oltp, task8_b_oltp as tb, task8_common as t8
+
+method, kind, params = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+module, variant = {
+    "plain": ("premise_bench.task8_isos", None),
+    "long-ssi": ("premise_bench.task8_dbos_cc", None),
+    "dory": ("premise_bench.task8_dory", "dory"),
+    "dory-facts": ("premise_bench.task8_dory", "dory-facts"),
+}[method]
+t8.reset_business_database()
+run_module = importlib.import_module(module)
+manifest = t8.make_manifest(1, "hotspot:1", seed=0, requests_per_worker=1)
+date = manifest["requests"][0]["date"]
+workload = tb.Task8Workload(manifest)
+engine = tb.engine(1)
+with engine.connect() as conn:
+    workload.prepare(conn)
+engine.dispose()  # the run resets the database first
+done = []
+
+def after_search(request_id):
+    if done:
+        return
+    with engine.connect() as conn:
+        outcome, retries, codes = b_oltp.transaction(conn, lambda c: workload.execute(c, kind, date, params))
+    workload.committed(kind, date, outcome)
+    done.append(outcome.outcome)
+
+t8.INJECTIONS["after_search"] = after_search
+t8.RECORD_SEARCH_PRICE = True
+run_id = "probe-" + uuid.uuid4().hex[:8]
+result = run_module.run(manifest, run_id, variant=variant) if variant else run_module.run(manifest, run_id)
+result["injected"] = done
+result["business_check"] = t8.business_check(t8.TASK8_DATABASE, manifest, result["records"], held=dict(workload.held))
+result["consistency_check"] = t8.consistency_check(t8.TASK8_DATABASE, result["records"])
+print("RESULT " + json.dumps(result, default=str))
+'''
+
+KIND_PARAMS = {
+    "seat_hold": {"direction": "hold"},
+    "price_change": {"direction": "up"},
+    "ops_retime": {"delay_minutes": 30},
+}
+
+
+def probe(method: str, kind: str) -> dict:
+    import json
+    import subprocess
+    import sys
+
+    done = subprocess.run(
+        [sys.executable, "-c", PROBE, method, kind, json.dumps(KIND_PARAMS[kind])],
+        cwd=TAU_BENCH,
+        env={**os.environ, "TASK8_DATABASE": t8.TASK8_DATABASE, "TASK8_REASONING_SECONDS": "0.05"},
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+    line = next(t for t in done.stdout.splitlines() if t.startswith("RESULT "))
+    return json.loads(line[len("RESULT "):])
+
+
+@needs_database
+@pytest.mark.parametrize("kind", list(KIND_PARAMS))
+@pytest.mark.parametrize("method", ["plain", "long-ssi", "dory", "dory-facts"])
+def test_each_kind_affects_each_method_as_designed(database, method, kind):
+    """5.5's table: plain sees stale seats (seat_hold) or pays a stale fare
+    (price_change); long-ssi reruns its attempt for all three, ops_retime a
+    false conflict; dory repairs after seat_hold and price_change; dory-facts
+    reuses its calls after seat_hold, whose facts stay, and repairs after
+    price_change; ops_retime changes nothing dory's search returns."""
+
+    pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
+    result = probe(method, kind)
+    assert result["injected"] == ["committed"]
+    record = result["records"][0]
+    request_id = record["request_id"]
+    assert result["business_check"] == []
+    redone = {
+        "confirm_booking": record["reasoning"]["confirm_booking"],
+        "final_response": record["reasoning"]["final_response"],
+    }
+    once = {"confirm_booking": 1, "final_response": 1}
+    twice = {"confirm_booking": 2, "final_response": 2}
+
+    if method == "plain":
+        assert record["serialization_failures"]["total"] == 0
+        if kind == "price_change":
+            assert record["outcome"] == "rejected" and record["detail"].startswith("payment amount does not add up")
+            assert result["consistency_check"] == []
+        else:
+            assert record["outcome"] == "booked"
+            stale = [{"request_id": request_id, "search_seats": 400, "seats_before": 398,
+                      "search_price": 174, "booking_price": 174}]
+            assert result["consistency_check"] == (stale if kind == "seat_hold" else [])
+        return
+
+    assert record["outcome"] == "booked" and result["consistency_check"] == []
+    assert record["search_price"] == (191 if kind == "price_change" else 174)
+    assert record["search_seats"] == (398 if kind == "seat_hold" else 400)
+    if method == "long-ssi":
+        assert record["tool_attempts"]["attempt"] == 2
+        assert record["serialization_failures"]["total"] == 1
+        return
+    dory = record["dory"]
+    if kind == "ops_retime":
+        assert (dory["validates"], dory["repairs"], dory["deviations"]) == (1, 0, 0)
+        assert redone == once
+    elif method == "dory" or kind == "price_change":
+        assert dory["repairs"] >= 1 and redone == twice
+    else:  # dory-facts after seat_hold: the facts (price, seats for 2 and for 1) did not change
+        assert dory["repairs"] >= 1 and redone == once and dory["reasoning_reused"] == 2

@@ -85,8 +85,9 @@ def run(
     manifest: dict[str, Any],
     run_id: str,
     deadline: float = common.DEADLINE_SECONDS,
+    b_oltp: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """One run of the manifest in this process (task8_common.run_on_dbos)."""
+    """One run of the manifest in this process (task8_common.run_on_dbos), with b_oltp beside it when given."""
 
     return common.run_on_dbos(
         METHOD,
@@ -97,6 +98,7 @@ def run(
         workflow_id=lambda req: workflow_id(run_id, req),
         deadline=deadline,
         retry_units="attempts",
+        b_oltp=b_oltp,
     )
 
 

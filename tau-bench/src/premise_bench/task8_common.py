@@ -56,6 +56,11 @@ So far this module holds:
   requests in sequence, the request deadline, one record per request).
   INJECTIONS is a test seam: a hook for after_search or booking_snapshot
   runs there, and nothing does in a measured run.
+- b_oltp (task8_b_oltp on the b_oltp framework): a method's --b-oltp
+  SPEC runs short OLTP transactions on the agents' HAT271 rows beside the
+  workers (run_workers' b_oltp); the records then carry search_price,
+  business_check counts the seats seat_hold holds, and the output adds
+  b_oltp's summary and b_oltp_check. Without it nothing of b_oltp runs.
 
 The business database is TASK8_DATABASE (tau2_task8); its template is
 <TASK8_DATABASE>_template. From tau-bench/:
@@ -91,6 +96,7 @@ import contextvars
 import dataclasses
 import datetime as dt
 import functools
+import gzip
 import hashlib
 import importlib
 import importlib.metadata
@@ -2714,6 +2720,7 @@ def run_workers(
     execute: Callable[[dict[str, Any]], dict[str, Any]],
     deadline: float = DEADLINE_SECONDS,
     retry_units: str | None = None,
+    b_oltp: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     The worker harness every method uses: one thread per worker, released
@@ -2730,8 +2737,16 @@ def run_workers(
     model_usage. Returns the records, in request order, the batch
     duration from the barrier's release to the last request's end, and the
     pools used (pool_stats).
+
+    b_oltp (threads, think, mix; task8_b_oltp) runs b_oltp's threads beside
+    the workers: connected and loaded before the barrier, released with
+    it, stopped when the last request ends (a running transaction
+    completes); the records then carry search_price, and the result
+    b_oltp's summary with its events (b_oltp, events). Without it nothing
+    of b_oltp runs or is recorded.
     """
 
+    global RECORD_SEARCH_PRICE
     from concurrent.futures import ThreadPoolExecutor
 
     workers = manifest["workers"]
@@ -2743,11 +2758,19 @@ def run_workers(
     reset_pool_stats()
     if LLM.backend != "scripted":
         llm_client()  # made (fake: its server started) before the release, not in a first call
+    oltp = None
+    if b_oltp is not None:
+        from premise_bench import task8_b_oltp
+
+        oltp = task8_b_oltp.prepare(manifest, b_oltp)
+        RECORD_SEARCH_PRICE = True
     released: list[float] = []
 
     def release() -> None:
         released.append(time.monotonic())
         _release[0] = released[0]
+        if oltp is not None:
+            oltp.start(at=released[0])
 
     barrier = threading.Barrier(workers, action=release)
     records: list[dict[str, Any]] = []
@@ -2791,17 +2814,30 @@ def run_workers(
             with records_lock:
                 records.append(record)
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for future in [pool.submit(worker, w) for w in range(workers)]:
-            future.result()
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for future in [pool.submit(worker, w) for w in range(workers)]:
+                future.result()
+    finally:
+        if oltp is not None:
+            RECORD_SEARCH_PRICE = False
+            try:
+                oltp.stop()
+            finally:
+                oltp.engine.dispose()
 
     order = {req["request_id"]: i for i, req in enumerate(manifest["requests"])}
     records.sort(key=lambda r: order[r["request_id"]])
-    return {
+    outcome = {
         "records": records,
         "batch_seconds": max((r["end"] for r in records), default=0.0),
         "pools": pool_stats(),
     }
+    if oltp is not None:
+        from premise_bench import task8_b_oltp
+
+        outcome["b_oltp"] = {**task8_b_oltp.summary(oltp, REASONING_SECONDS), "events": oltp.events}
+    return outcome
 
 
 def run_on_dbos(
@@ -2816,13 +2852,15 @@ def run_on_dbos(
     on_launch: Callable[[], dict[str, Any] | None] | None = None,
     record_extra: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     retry_units: str | None = None,
+    b_oltp: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     One run of a method on DBOS in this process: reset the business
     database (prepare_business_database: the template, and the manifest's
     starting seats if it has any), migrate the datasource's tables on it, launch DBOS on a fresh
     system database (dbos_config adds Dory's settings for the Dory methods),
-    run the manifest in run_workers, then destroy DBOS and drop the system
+    run the manifest in run_workers (with b_oltp beside it when given),
+    then destroy DBOS and drop the system
     database. The business database is left as the run ended, for
     business_check and consistency_check.
 
@@ -2853,7 +2891,7 @@ def run_on_dbos(
         DBOS.launch()
         try:
             launched = on_launch() if on_launch is not None else None
-            outcome = run_workers(manifest, execute, deadline, retry_units)
+            outcome = run_workers(manifest, execute, deadline, retry_units, b_oltp=b_oltp)
             if launched:
                 outcome["launch"] = launched
             outcome["workflows"] = {}
@@ -2899,6 +2937,13 @@ def method_cli(
     A method module's command line: run a manifest, write the records and
     both checks. With variants (task8_dory: dory, dory-facts), --variant
     picks one and is passed to run as variant=.
+
+    --b-oltp SPEC (a JSON object: threads, think, mix) runs b_oltp beside
+    the workers (run(..., b_oltp=SPEC)): the output then holds b_oltp's
+    summary (b_oltp) and b_oltp_check, business_check counts the seats
+    seat_hold holds, and each transaction is a line of
+    <out's name>.b_oltp_events.jsonl.gz beside the output. Without it the
+    output is as it always was.
     """
 
     parser = argparse.ArgumentParser(description=description)
@@ -2906,18 +2951,33 @@ def method_cli(
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--deadline", type=float, default=DEADLINE_SECONDS)
+    parser.add_argument("--b-oltp", type=json.loads, metavar="SPEC",
+                        help='b_oltp beside the workers, e.g. {"threads": 8, "think": 1.7, "mix": {...}}')
     if variants:
         parser.add_argument("--variant", choices=variants, default=variants[0])
     args = parser.parse_args()
 
     manifest = json.loads(args.manifest.read_text())
+    extra = {"b_oltp": args.b_oltp} if args.b_oltp is not None else {}
     if variants:
         method = args.variant
-        result = run(manifest, args.run_id, args.deadline, variant=args.variant)
+        result = run(manifest, args.run_id, args.deadline, variant=args.variant, **extra)
     else:
-        result = run(manifest, args.run_id, args.deadline)
-    result["business_check"] = business_check(TASK8_DATABASE, manifest, result["records"])
+        result = run(manifest, args.run_id, args.deadline, **extra)
+    oltp = result.get("b_oltp")
+    held = None
+    if oltp is not None:
+        from premise_bench import task8_b_oltp
+
+        events = oltp.pop("events")
+        with gzip.open(args.out.with_name(f"{args.out.stem}.b_oltp_events.jsonl.gz"), "wt") as file:
+            for event in events:
+                file.write(json.dumps(event) + "\n")
+        held = task8_b_oltp.held(oltp)
+    result["business_check"] = business_check(TASK8_DATABASE, manifest, result["records"], held=held)
     result["consistency_check"] = consistency_check(TASK8_DATABASE, result["records"])
+    if oltp is not None:
+        result["b_oltp_check"] = task8_b_oltp.check(TASK8_DATABASE, manifest, oltp)
     args.out.write_text(json.dumps(result, indent=2, default=str))
     outcomes = Counter(r["outcome"] for r in result["records"])
     print(
@@ -2925,6 +2985,12 @@ def method_cli(
         f"({', '.join(f'{o} {n}' for o, n in sorted(outcomes.items()))}), "
         f"batch {result['batch_seconds']:.2f} s, business problems "
         f"{len(result['business_check'])}, inconsistent {len(result['consistency_check'])}"
+        + (
+            f"; b_oltp {oltp['transactions']} transactions ({oltp['tpm']:.0f} tpm, "
+            f"{oltp['failed']} failed, {oltp['skipped']} skipped), hottest row's lambda d "
+            f"{(oltp.get('hottest') or {}).get('lambda_d')}, b_oltp problems {len(result['b_oltp_check'])}"
+            if oltp is not None else ""
+        )
     )
 
 

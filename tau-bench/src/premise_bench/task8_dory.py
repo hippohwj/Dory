@@ -260,8 +260,9 @@ def run(
     run_id: str,
     deadline: float = common.DEADLINE_SECONDS,
     variant: str = "dory",
+    b_oltp: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """One run of the manifest in this process (task8_common.run_on_dbos)."""
+    """One run of the manifest in this process (task8_common.run_on_dbos), with b_oltp beside it when given."""
 
     events: list[OrderedDoryEvents] = []
     budgets: list[dict[str, dict[str, Any]]] = []
@@ -295,6 +296,7 @@ def run(
         dbos_config={"dory": dory_settings(deadline)},
         on_launch=on_launch,
         record_extra=record_extra,
+        b_oltp=b_oltp,
     )
 
 

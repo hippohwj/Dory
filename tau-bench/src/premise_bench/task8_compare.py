@@ -35,12 +35,26 @@ the model (task8_common.llm_record: no base URL, no key), a run is valid
 only when it ran with that model, and model_calls.jsonl adds each call's
 model time, tokens, retries and error. Scripted records nothing new.
 
+--b-oltp-ratio R[,R...] and --b-oltp-think T run b_oltp (task8_b_oltp) beside
+the workers: R x workers threads, each waiting T seconds on average between
+transactions, the default mix (seat_hold 34 / price_change 33 / ops_retime
+33). Each ratio is a configuration of its own; 0 is the run without
+b_oltp, the baseline. Keys of a ratio above 0 end in -r<R>-k<T>
+(w16-priv-d5-r1-k1.7); their config, runs and requests record b_oltp's
+settings (b_oltp), each run line b_oltp's summary (b_oltp_summary), and a
+timed-out request does not make such a run invalid (b_oltp_check must
+pass). A ratio of 0 records nothing new. The b_oltp stages (b_oltp-smoke,
+b_oltp-private, b_oltp-hotspot, b_oltp-skew) carry their own requests per
+worker (3), d (5 s) and deadline (5400 s), as the v5 results ran; given
+on the command line, --requests-per-worker and --deadline override them.
+
 --resume keeps the runs already complete in --output and runs the rest;
-it refuses a --requests-per-worker, --calls or model other than the one
---output was run with. summarize re-aggregates the runs of one or more
+it refuses a --requests-per-worker, --calls, model or b_oltp setting other
+than the one --output was run with. summarize re-aggregates the runs of one or more
 output directories; a calls column appears when a three-call run is among
-them, and llm, agent error, token and model time columns when a run with
-a model is.
+them, llm, agent error, token and model time columns when a run with
+a model is, and r, think, timed-out and a b_oltp table when a run with
+b_oltp is.
 
 An output directory holds:
 
@@ -85,6 +99,7 @@ from pathlib import Path
 from typing import Any
 
 from premise_bench import task8_common as common
+from premise_bench.task8_b_oltp import DEFAULT_MIX as B_OLTP_MIX
 
 TAU_BENCH = Path(__file__).resolve().parents[2]
 
@@ -98,8 +113,14 @@ METHODS: dict[str, tuple[str, list[str]]] = {
 PROTECTED = ("long-ssi", "dory", "dory-facts")
 
 # The design's stages. The sensitivity cases are the defaults until the
-# stage is run.
-STAGES: dict[str, dict[str, list[Any]]] = {
+# stage is run. Each sweeps SWEPT; the b_oltp stages also sweep b_oltp's
+# ratio (0: the baseline) at a think time of their own, and fix the
+# requests per worker, d and deadline of the v5 results (d = 5 s). think
+# makes the hottest row's lambda d about 1 at 16 workers: private
+# d / (3 think) at every C; hotspot:0.9 5 x 0.9 x C / think.
+SWEPT = ("workers", "policies", "reasoning_seconds", "seeds")
+B_OLTP_V5 = {"reasoning_seconds": [5.0], "seeds": [0], "requests_per_worker": 3, "deadline": 5400.0}
+STAGES: dict[str, dict[str, Any]] = {
     "pilot": {
         "workers": [10],
         "policies": ["hotspot:0", "hotspot:1"],
@@ -130,6 +151,24 @@ STAGES: dict[str, dict[str, list[Any]]] = {
         "reasoning_seconds": [0.0, 1.0, 5.0],
         "seeds": [0, 1, 2, 3, 4],
     },
+    "b_oltp-smoke": {
+        "workers": [8], "policies": ["private"], **B_OLTP_V5,
+        "b_oltp_ratios": [1.0], "b_oltp_think": 1.7,
+    },
+    "b_oltp-private": {
+        "workers": [1, 4, 8, 16], "policies": ["private"], **B_OLTP_V5,
+        "b_oltp_ratios": [0.0, 1.0], "b_oltp_think": 1.7,
+    },
+    "b_oltp-hotspot": {
+        "workers": [1, 4, 8, 16], "policies": ["hotspot:0.9"], **B_OLTP_V5,
+        "b_oltp_ratios": [0.0, 1.0], "b_oltp_think": 72.0,
+    },
+    "b_oltp-skew": {
+        "workers": [16],
+        "policies": ["hotspot:0", "hotspot:0.25", "hotspot:0.5", "hotspot:0.75", "hotspot:0.9"],
+        **B_OLTP_V5,
+        "b_oltp_ratios": [0.0, 1.0], "b_oltp_think": 72.0,
+    },
 }
 
 POOL_WAIT_SHARE = 0.01  # valid: pool waits under 1% of the requests' latency
@@ -139,11 +178,20 @@ POOL_WAIT_SHARE = 0.01  # valid: pool waits under 1% of the requests' latency
 # Configurations and run IDs
 # ============================================================
 
-def config_key(workers: int, policy: str, d: float, calls: int = 4, llm: str = "scripted") -> str:
+def config_key(
+    workers: int,
+    policy: str,
+    d: float,
+    calls: int = 4,
+    llm: str = "scripted",
+    b_oltp_ratio: float = 0.0,
+    b_oltp_think: float | None = None,
+) -> str:
     """
     w10-h0.9-d1: workers, policy (priv, h<h>, z<theta>) and d; the
-    three-call variant adds -c3 (w10-h0.9-d1-c3), a fake or real model
-    -fake or -real (w10-h0.9-d0-real).
+    three-call variant adds -c3 (w10-h0.9-d1-c3), b_oltp at a ratio above 0
+    -r<ratio>-k<think> (w16-priv-d5-r1-k1.7), a fake or real model -fake or
+    -real (w10-h0.9-d0-real).
     """
 
     kind, value = common.parse_policy(policy)
@@ -151,6 +199,8 @@ def config_key(workers: int, policy: str, d: float, calls: int = 4, llm: str = "
     key = f"w{workers}-{slug}-d{d:g}"
     if calls != 4:
         key = f"{key}-c{calls}"
+    if b_oltp_ratio:
+        key = f"{key}-r{b_oltp_ratio:g}-k{b_oltp_think:g}"
     return key if llm == "scripted" else f"{key}-{llm}"
 
 
@@ -181,14 +231,18 @@ def run_method(
     deadline: float,
     calls: int = 4,
     llm_env: dict[str, str] | None = None,
+    b_oltp: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     One method on one manifest in a process of its own: its output, or why
     there is none. llm_env (llm_environment) holds the TASK8_LLM_*
-    variables it runs with.
+    variables it runs with; b_oltp (threads, think, mix) runs b_oltp beside
+    it, its events written beside the output in runs/.
     """
 
     module, extra = METHODS[method]
+    if b_oltp is not None:
+        extra = [*extra, "--b-oltp", json.dumps(b_oltp)]
     name = f"{method}-{run_id}"
     out = output / "runs" / f"{name}.json"
     log = output / "logs" / f"{name}.log"
@@ -250,17 +304,25 @@ def run_line(
     ran: dict[str, Any],
     calls: int = 4,
     llm: dict[str, Any] | None = None,
+    b_oltp: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     runs.jsonl's line for a run: what it did, its checks, and whether it
-    is valid. llm is the model's llm_record (None: scripted).
+    is valid. llm is the model's llm_record (None: scripted); b_oltp the
+    run's b_oltp settings (ratio, threads, think, mix; None: without
+    b_oltp), with which a timed-out request does not make the run invalid
+    but a b_oltp_check problem does.
     """
 
     backend = llm["backend"] if llm else "scripted"
     line: dict[str, Any] = {
         "method": method,
         "run_id": run_id,
-        "config": config_key(workers, policy, d, calls, backend),
+        "config": config_key(
+            workers, policy, d, calls, backend,
+            b_oltp_ratio=b_oltp["ratio"] if b_oltp else 0.0,
+            b_oltp_think=b_oltp["think"] if b_oltp else None,
+        ),
         "workers": workers,
         "policy": policy,
         "reasoning_seconds": d,
@@ -268,6 +330,8 @@ def run_line(
         **({"reasoning_calls": calls} if calls != 4 else {}),
         # Only a model other than the scripted one is recorded.
         **({"llm": backend, "llm_model": llm["model"]} if llm else {}),
+        # Only a run with b_oltp records its settings.
+        **({"b_oltp": b_oltp} if b_oltp else {}),
         "seed": seed,
         "requests_per_worker": manifest["requests_per_worker"],
         "manifest_sha256": manifest["sha256"],
@@ -290,9 +354,20 @@ def run_line(
         problems.append(f"system database: {system}")
     if None in result["workflows"].values():
         problems.append("a workflow without a DBOS status")
-    for outcome in ("failed", "timed_out"):
+    # With b_oltp a timed-out request is a result to report, not a broken run.
+    for outcome in ("failed",) if b_oltp else ("failed", "timed_out"):
         if outcomes[outcome]:
             problems.append(f"{outcomes[outcome]} {outcome}")
+    oltp = result.get("b_oltp")
+    if b_oltp:
+        if oltp is None:
+            problems.append("the run had no b_oltp")
+        elif oltp["spec"] != {k: b_oltp[k] for k in ("threads", "think", "mix")}:
+            problems.append(f"the run's b_oltp ({oltp['spec']}) is not the one asked for")
+        if result.get("b_oltp_check"):
+            problems.append(f"{len(result['b_oltp_check'])} b_oltp problems")
+    elif oltp is not None:
+        problems.append("the run had b_oltp, which was not asked for")
     if result["business_check"]:
         problems.append(f"{len(result['business_check'])} business problems")
     if method in PROTECTED and result["consistency_check"]:
@@ -319,9 +394,23 @@ def run_line(
         "pools": result["pools"],
         "pool_wait_seconds": round(pool_wait, 6),
         "launch": result.get("launch"),
+        **({"b_oltp_summary": b_oltp_line(oltp), "b_oltp_check": result.get("b_oltp_check")}
+           if b_oltp and oltp is not None else {}),
         "valid": not problems,
         "problems": problems,
     }
+
+
+B_OLTP_LINE_FIELDS = (
+    "seconds", "transactions", "committed", "skipped", "failed", "skipped_share", "tpm", "tpm_by_kind",
+    "mix_measured", "latency_ms", "lock_wait_ms", "retries", "retried_transactions", "sqlstates", "hottest",
+)
+
+
+def b_oltp_line(summary: dict[str, Any]) -> dict[str, Any]:
+    """A run line's b_oltp_summary: b_oltp's summary without its rows (the run's output keeps those)."""
+
+    return {k: summary.get(k) for k in B_OLTP_LINE_FIELDS}
 
 
 def request_lines(run: dict[str, Any], result: dict[str, Any]) -> list[dict[str, Any]]:
@@ -329,7 +418,7 @@ def request_lines(run: dict[str, Any], result: dict[str, Any]) -> list[dict[str,
         k: run[k]
         for k in (
             "method", "run_id", "config", "workers", "policy", "reasoning_seconds", "reasoning_calls",
-            "llm", "llm_model", "seed",
+            "llm", "llm_model", "b_oltp", "seed",
         )
         if k in run
     }
@@ -387,8 +476,9 @@ def matrix(args: argparse.Namespace) -> dict[str, Any]:
         llm = common.llm_settings(llm_environment(args))
     except ValueError as e:
         raise SystemExit(str(e))
+    stage = STAGES[args.stage] if args.stage else {}
     if args.stage:
-        chosen = {k: list(v) for k, v in STAGES[args.stage].items()}
+        chosen = {k: list(stage[k]) for k in SWEPT}
     else:
         # A real model takes its own time; d adds nothing unless given.
         d = 0.0 if llm.backend == "real" else 1.0
@@ -404,6 +494,8 @@ def matrix(args: argparse.Namespace) -> dict[str, Any]:
     if not chosen["workers"] or not chosen["policies"]:
         raise SystemExit("give --stage, or --workers and --policies")
     per_worker = args.requests_per_worker
+    if per_worker is None:
+        per_worker = stage.get("requests_per_worker", 4)
     if per_worker < 1:
         raise SystemExit(f"{per_worker} requests per worker")
     for workers in chosen["workers"]:
@@ -422,13 +514,68 @@ def matrix(args: argparse.Namespace) -> dict[str, Any]:
     calls = getattr(args, "calls", 4)
     if calls not in common.CALL_COUNTS:
         raise SystemExit(f"{calls} reasoning calls per request; task 8 makes 3 or 4")
+    b_oltp = b_oltp_matrix(args, stage, chosen["workers"])
     return {
         "stage": args.stage, "methods": methods, **chosen, "requests_per_worker": per_worker,
         # Only the three-call variant records its call count.
         **({"reasoning_calls": calls} if calls != 4 else {}),
         # Only a model other than the scripted one is recorded.
         **({"llm": common.llm_record(llm)} if llm.backend != "scripted" else {}),
+        # Only a matrix with b_oltp records its settings.
+        **({"b_oltp": b_oltp} if b_oltp else {}),
     }
+
+
+def b_oltp_matrix(args: argparse.Namespace, stage: dict[str, Any], workers: list[int]) -> dict[str, Any] | None:
+    """
+    b_oltp's ratios (threads / workers; 0 the baseline), think time and mix
+    from --b-oltp-ratio and --b-oltp-think, else from the stage; None when
+    no ratio is above 0, so that such a matrix is the one without b_oltp.
+    """
+
+    given = getattr(args, "b_oltp_ratio", None)
+    think = getattr(args, "b_oltp_think", None)
+    if given:
+        try:
+            ratios = [float(r) for r in given.split(",")]
+        except ValueError:
+            raise SystemExit(f"--b-oltp-ratio {given!r}: comma-separated numbers")
+    else:
+        ratios = stage.get("b_oltp_ratios")
+    if ratios is None:
+        if think is not None:
+            raise SystemExit("--b-oltp-think needs --b-oltp-ratio")
+        return None
+    if think is None:
+        think = stage.get("b_oltp_think")
+    for ratio in ratios:
+        if ratio < 0:
+            raise SystemExit(f"b_oltp ratio {ratio:g}: 0 or more")
+    if not any(ratios):
+        return None
+    if think is None or think <= 0:
+        raise SystemExit("--b-oltp-think: a positive mean think time in seconds goes with a ratio above 0")
+    for ratio in ratios:
+        for count in workers:
+            threads = ratio * count
+            if abs(threads - round(threads)) > 1e-9:
+                raise SystemExit(f"b_oltp ratio {ratio:g} x {count} workers is not a whole number of threads")
+    return {"ratios": ratios, "think": float(think), "mix": dict(B_OLTP_MIX)}
+
+
+def b_oltp_spec(b_oltp: dict[str, Any] | None, ratio: float, workers: int) -> dict[str, Any] | None:
+    """The method process's --b-oltp: threads, think and mix of one configuration (None at ratio 0)."""
+
+    if not b_oltp or not ratio:
+        return None
+    return {"threads": round(ratio * workers), "think": b_oltp["think"], "mix": b_oltp["mix"]}
+
+
+def b_oltp_named(b_oltp: dict[str, Any] | None) -> str:
+    if not b_oltp:
+        return "no b_oltp"
+    ratios = ",".join(f"{r:g}" for r in b_oltp["ratios"])
+    return f"b_oltp ratios {ratios}, think {b_oltp['think']:g} s, mix {b_oltp['mix']}"
 
 
 def kept_runs(output: Path) -> list[dict[str, Any]]:
@@ -449,6 +596,14 @@ def kept_runs(output: Path) -> list[dict[str, Any]]:
 def load_result(output: Path, line: dict[str, Any]) -> dict[str, Any]:
     with gzip.open(output / "runs" / f"{line['method']}-{line['run_id']}.json.gz", "rt") as packed:
         return json.load(packed)
+
+
+def deadline_of(args: argparse.Namespace) -> float:
+    """--deadline, else the stage's (the b_oltp stages: 5400 s), else DEADLINE_SECONDS."""
+
+    if args.deadline is not None:
+        return args.deadline
+    return (STAGES[args.stage] if args.stage else {}).get("deadline", common.DEADLINE_SECONDS)
 
 
 def run(args: argparse.Namespace) -> None:
@@ -474,6 +629,13 @@ def run(args: argparse.Namespace) -> None:
         def named(record: dict[str, Any] | None) -> str:
             return "the scripted model" if not record else f"{record['backend']} model {record['model']}"
         raise SystemExit(f"{output} was run with {named(earlier_llm)}, not {named(llm)}")
+    b_oltp = chosen.get("b_oltp")
+    earlier_b_oltp = config.get("b_oltp") if config else b_oltp
+    if args.resume and earlier_b_oltp != b_oltp:
+        raise SystemExit(f"{output} was run with {b_oltp_named(earlier_b_oltp)}, not {b_oltp_named(b_oltp)}")
+    ratios = b_oltp["ratios"] if b_oltp else [0.0]
+    think = b_oltp["think"] if b_oltp else None
+    deadline = deadline_of(args)
     llm_env = llm_environment(args)
     for sub in ("manifests", "runs", "logs"):
         (output / sub).mkdir(parents=True, exist_ok=True)
@@ -481,26 +643,32 @@ def run(args: argparse.Namespace) -> None:
     built = common.build_template()
     print(f"{common.TASK8_TEMPLATE}: {'built' if built else 'kept'}", flush=True)
     server = common.server_settings()
-    needed = common.required_connections(max(chosen["workers"]))
+    # b_oltp's threads each hold a connection of their own.
+    needed = common.required_connections(max(chosen["workers"])) + max(
+        round(ratio * workers) for ratio in ratios for workers in chosen["workers"]
+    )
     if int(server["max_connections"]) < needed:
         raise SystemExit(f"max_connections {server['max_connections']} < {needed}")
 
     keys = [
-        (workers, policy, d)
+        (workers, policy, d, ratio)
         for workers in chosen["workers"]
         for policy in chosen["policies"]
         for d in chosen["reasoning_seconds"]
+        for ratio in ratios
     ]
+
+    def key_of(workers: int, policy: str, d: float, ratio: float) -> str:
+        return config_key(workers, policy, d, calls, backend, b_oltp_ratio=ratio, b_oltp_think=think)
+
     orders = {
-        f"{config_key(*key, calls, backend)}-s{seed}": method_order(
-            chosen["methods"], config_key(*key, calls, backend), seed
-        )
+        f"{key_of(*key)}-s{seed}": method_order(chosen["methods"], key_of(*key), seed)
         for seed in chosen["seeds"]
         for key in keys
     }
     config.update({
         **chosen,
-        "deadline_seconds": args.deadline,
+        "deadline_seconds": deadline,
         "orders": {**config.get("orders", {}), **orders},
         "server": server,
         "versions": common.versions(),
@@ -509,7 +677,10 @@ def run(args: argparse.Namespace) -> None:
     config_path.write_text(json.dumps(config, indent=2))
 
     kept = kept_runs(output) if args.resume else []
-    done = {(l["method"], l["workers"], l["policy"], l["reasoning_seconds"], l["seed"]) for l in kept}
+    done = {
+        (l["method"], l["workers"], l["policy"], l["reasoning_seconds"], l["seed"], (l.get("b_oltp") or {}).get("ratio", 0.0))
+        for l in kept
+    }
     # Start the three files again from the kept runs.
     files = {name: open(output / name, "w") for name in ("runs.jsonl", "requests.jsonl", "model_calls.jsonl")}
     try:
@@ -524,22 +695,26 @@ def run(args: argparse.Namespace) -> None:
             f.flush()
 
         lines = list(kept)
-        timeout = 4 * args.deadline + 600
+        timeout = 4 * deadline + 600
         for seed in chosen["seeds"]:
-            for workers, policy, d in keys:
-                key = config_key(workers, policy, d, calls, backend)
+            for workers, policy, d, ratio in keys:
+                key = key_of(workers, policy, d, ratio)
+                spec = b_oltp_spec(b_oltp, ratio, workers)
                 manifest = common.make_manifest(workers, policy, seed, chosen["requests_per_worker"])
                 manifest_path = output / "manifests" / f"{key}-s{seed}.json"
                 manifest_path.write_text(json.dumps(manifest, indent=2))
                 for method in orders[f"{key}-s{seed}"]:
-                    if (method, workers, policy, d, seed) in done:
+                    if (method, workers, policy, d, seed, ratio) in done:
                         continue
                     run_id = new_run_id(key, seed)
                     print(f"{method} {key} seed {seed} ({run_id})", flush=True)
                     ran = run_method(
-                        method, manifest_path, run_id, d, output, timeout, args.deadline, calls, llm_env
+                        method, manifest_path, run_id, d, output, timeout, deadline, calls, llm_env, spec
                     )
-                    line = run_line(method, run_id, workers, policy, d, seed, manifest, ran, calls, llm)
+                    line = run_line(
+                        method, run_id, workers, policy, d, seed, manifest, ran, calls, llm,
+                        {"ratio": ratio, **spec} if spec else None,
+                    )
                     files["runs.jsonl"].write(json.dumps(line) + "\n")
                     if ran["result"] is not None:
                         for l in request_lines(line, ran["result"]):
@@ -561,9 +736,15 @@ def run_report(line: dict[str, Any]) -> str:
         return f"exit {line['exit_code']}: {'; '.join(line['problems'])}"
     outcomes = ", ".join(f"{o} {n}" for o, n in line["outcomes"].items())
     state = "valid" if line["valid"] else "INVALID: " + "; ".join(line["problems"])
+    oltp = line.get("b_oltp_summary")
+    b_oltp = (
+        f", b_oltp {oltp['tpm']:.0f} tpm ({oltp['failed']} failed, {oltp['skipped']} skipped, "
+        f"hottest row's lambda d {(oltp.get('hottest') or {}).get('lambda_d')})"
+        if oltp else ""
+    )
     return (
         f"batch {line['batch_seconds']:.1f} s, {outcomes}, inconsistent "
-        f"{line['inconsistent']}, pool waits {line['pool_wait_seconds']:.3f} s; {state}"
+        f"{line['inconsistent']}, pool waits {line['pool_wait_seconds']:.3f} s{b_oltp}; {state}"
     )
 
 
@@ -660,6 +841,24 @@ def metrics(
         for name in ("validates", "conflicts", "conflicts_unchanged", "deviations", "repairs", "reasoning_reused"):
             row[f"dory_{name}_per_request"] = rounded(mean([x.get(name, 0) for x in dory]))
         row["dory_max_step_executions"] = max((x.get("step_executions") or 0) for x in dory)
+    if "b_oltp" in first:
+        summaries = [r["b_oltp_summary"] for r in runs if r.get("b_oltp_summary")]
+        row["b_oltp_ratio"] = first["b_oltp"]["ratio"]
+        row["b_oltp_think"] = first["b_oltp"]["think"]
+        row["timed_out_share"] = rounded(outcomes["timed_out"] / len(requests) if requests else None, 3)
+        row["stale_fare"] = sum(
+            1 for r in requests
+            if r["outcome"] == "rejected" and str(r.get("detail") or "").startswith(STALE_FARE)
+        )
+        row["b_oltp_tpm"] = rounded(mean([x["tpm"] for x in summaries]), 1)
+        row["b_oltp_p90_ms"] = rounded(mean([x["latency_ms"]["p90"] for x in summaries if x["latency_ms"]["p90"] is not None]), 1)
+        row["b_oltp_lock_wait_ms"] = rounded(mean([x["lock_wait_ms"]["mean"] for x in summaries if x["lock_wait_ms"]["mean"] is not None]), 1)
+        row["b_oltp_failed"] = sum(x["failed"] for x in summaries)
+        row["b_oltp_skipped"] = sum(x["skipped"] for x in summaries)
+        row["hot_lambda_d"] = rounded(mean([x["hottest"]["lambda_d"] for x in summaries if x.get("hottest")]), 3)
+        row["hot_lambda_d_changing"] = rounded(
+            mean([x["hottest"]["lambda_d_changing"] for x in summaries if x.get("hottest")]), 3
+        )
     usage = [r["model_usage"] for r in requests if r.get("model_usage")]
     if usage:
         calls = sum(u["calls"] for u in usage)
@@ -681,6 +880,9 @@ def llm_label(row: dict[str, Any]) -> str:
     return row["llm_model"] if llm == "real" else llm
 
 
+# plain's booking rejects a payment made at a price the search saw but the row no longer has.
+STALE_FARE = "payment amount does not add up"
+
 COLUMNS = [
     ("method", "method"), ("workers", "C"), ("policy", "policy"), ("reasoning_seconds", "d"),
     ("valid_runs", "valid / runs"), ("batch_s", "batch s"), ("correct_per_s", "correct / s"),
@@ -698,13 +900,14 @@ def write_summary(
 ) -> str:
     groups: dict[tuple, list[dict[str, Any]]] = {}
     for run in runs:
+        b_oltp = run.get("b_oltp") or {}
         groups.setdefault(
             (run["workers"], run["policy"], run["reasoning_seconds"], run.get("reasoning_calls", 4),
-             llm_label(run), run["method"]), []
+             llm_label(run), b_oltp.get("ratio", 0.0), b_oltp.get("think") or 0.0, run["method"]), []
         ).append(run)
     order = {m: i for i, m in enumerate(METHODS)}
     rows = []
-    for key in sorted(groups, key=lambda k: (k[0], k[1], k[2], k[3], k[4], order.get(k[5], 99))):
+    for key in sorted(groups, key=lambda k: (*k[:-1], order.get(k[-1], 99))):
         ids = {r["run_id"] for r in groups[key]}
         rows.append(metrics(groups[key], [r for r in requests if r["run_id"] in ids]))
     if not rows:
@@ -722,6 +925,14 @@ def write_summary(
             row.setdefault("llm", "scripted")
             row.setdefault("llm_model", None)
             row["llm_label"] = llm_label(row)
+    # The r, think and timed-out columns and the b_oltp table appear only
+    # when a run with b_oltp is summarized; the baseline's r is 0.
+    b_oltp_shown = any("b_oltp_ratio" in row for row in rows)
+    if b_oltp_shown:
+        for row in rows:
+            row.setdefault("b_oltp_ratio", 0.0)
+            row.setdefault("b_oltp_think", None)
+            row.setdefault("timed_out_share", rounded(row["timed_out"] / row["requests"] if row["requests"] else None, 3))
     columns = list(COLUMNS)
     if calls_shown:
         columns.insert(columns.index(("reasoning_seconds", "d")) + 1, ("reasoning_calls", "calls"))
@@ -732,6 +943,11 @@ def write_summary(
         columns[at:at] = [("agent_error", "agent errors")]
         at = columns.index(("reasoning_per_request", "reasoning / req")) + 1
         columns[at:at] = [("tokens_per_request", "tokens / req"), ("model_seconds_per_call", "model s / call")]
+    if b_oltp_shown:
+        at = columns.index(("reasoning_seconds", "d")) + 1 + calls_shown + llm_shown
+        columns[at:at] = [("b_oltp_ratio", "r"), ("b_oltp_think", "think")]
+        at = columns.index(("valid_runs", "valid / runs")) + 1
+        columns[at:at] = [("timed_out", "timed out")]
 
     fields = list(dict.fromkeys(k for row in rows for k in row if k != "llm_label"))
     if calls_shown:
@@ -741,6 +957,10 @@ def write_summary(
         for name in ("llm_model", "llm"):
             fields.remove(name)
             fields.insert(fields.index("reasoning_seconds") + 1 + calls_shown, name)
+    if b_oltp_shown:
+        for name in ("b_oltp_think", "b_oltp_ratio"):
+            fields.remove(name)
+            fields.insert(fields.index("reasoning_seconds") + 1 + calls_shown + 2 * llm_shown, name)
     with open(output / "sweep.csv", "w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
@@ -779,6 +999,27 @@ def write_summary(
             ),
             "",
         ]
+    oltp_rows = [r for r in rows if r.get("b_oltp_ratio")]
+    if oltp_rows:
+        calls_title = " calls |" if calls_shown else ""
+        llm_title = " llm |" if llm_shown else ""
+        lines += [
+            f"| method | C | policy | d |{calls_title}{llm_title} r | think | timed out | stale fare | "
+            "b_oltp tpm | b_oltp p90 ms | lock wait ms | failed | skipped | hot λd | hot λd (seat, price) |",
+            "|---|---|---|---|" + ("---|" if calls_shown else "") + ("---|" if llm_shown else "")
+            + "---|---|---|---|---|---|---|---|---|---|---|",
+            *(
+                f"| {r['method']} | {r['workers']} | {r['policy']} | {r['reasoning_seconds']} "
+                + (f"| {r['reasoning_calls']} " if calls_shown else "")
+                + (f"| {r['llm_label']} " if llm_shown else "")
+                + f"| {r['b_oltp_ratio']} | {r['b_oltp_think']} | {r['timed_out']} | {r['stale_fare']} "
+                f"| {cell(r, 'b_oltp_tpm')} | {cell(r, 'b_oltp_p90_ms')} | {cell(r, 'b_oltp_lock_wait_ms')} "
+                f"| {r['b_oltp_failed']} | {r['b_oltp_skipped']} | {cell(r, 'hot_lambda_d')} "
+                f"| {cell(r, 'hot_lambda_d_changing')} |"
+                for r in oltp_rows
+            ),
+            "",
+        ]
     invalid = [r for r in runs if not r["valid"]]
     if invalid:
         lines += ["Invalid runs:", ""]
@@ -808,6 +1049,20 @@ def write_summary(
             "tokens of the request's model calls. model s / call: the model's time "
             "per call, retries included; d is the least time of a call.",
         ]
+    if b_oltp_shown:
+        lines += [
+            "",
+            "r: b_oltp threads per worker (0: the run without b_oltp, the baseline); think: "
+            "their mean think time, s. timed out: requests that reached their deadline, which "
+            "does not make a run with b_oltp invalid. stale fare: requests plain's booking "
+            "rejected because the price changed after its search (payment amount does not add "
+            "up). b_oltp tpm: b_oltp transactions done per minute; p90 ms: their latency, lock "
+            "waits and retries included; lock wait ms: the mean wait for their row in this "
+            "process; failed: still failing after their retries; skipped: holds that found no "
+            "two seats. hot λd: b_oltp's committed writes per second on the hottest row times d; "
+            "(seat, price): seat_hold and price_change only, the writes that change what the "
+            "agents read.",
+        ]
     summary = "\n".join(lines) + "\n"
     (output / "summary.md").write_text(summary)
     return summary
@@ -833,8 +1088,8 @@ def main() -> None:
     run_parser.add_argument("--policies", help="comma-separated, e.g. hotspot:0,hotspot:1")
     run_parser.add_argument("--reasoning-seconds", help="comma-separated d values")
     run_parser.add_argument("--seeds", help="comma-separated")
-    run_parser.add_argument("--requests-per-worker", type=int, default=4,
-                            help="requests each worker runs in sequence (default 4)")
+    run_parser.add_argument("--requests-per-worker", type=int,
+                            help="requests each worker runs in sequence (default 4, or the stage's)")
     run_parser.add_argument("--calls", type=int, choices=common.CALL_COUNTS, default=4,
                             help="reasoning calls per request: 4 (task 8, the default) or 3 "
                                  "(the three-call variant, without final_response)")
@@ -844,7 +1099,12 @@ def main() -> None:
     run_parser.add_argument("--llm-model", help="the model's name (TASK8_LLM_MODEL)")
     run_parser.add_argument("--llm-base-url", help="a real model's API base URL (TASK8_LLM_BASE_URL)")
     run_parser.add_argument("--methods", default=",".join(METHODS))
-    run_parser.add_argument("--deadline", type=float, default=common.DEADLINE_SECONDS)
+    run_parser.add_argument("--deadline", type=float,
+                            help=f"each request's deadline in seconds (default {common.DEADLINE_SECONDS:g}, or the stage's)")
+    run_parser.add_argument("--b-oltp-ratio", metavar="R[,R...]",
+                            help="b_oltp threads per worker, comma-separated (0: the run without b_oltp)")
+    run_parser.add_argument("--b-oltp-think", type=float, metavar="SECONDS",
+                            help="b_oltp's mean think time between a thread's transactions")
     run_parser.add_argument(
         "--output",
         type=Path,
