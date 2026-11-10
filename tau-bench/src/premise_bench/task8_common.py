@@ -1707,10 +1707,15 @@ prices.economy, its free seats available_seats.economy) or a summary of that \
 flight: {"flight_number", "price" (the economy fare), "seats_for_2", \
 "seats_for_1"} (whether 2 or 1 economy seats are free). If the search has no \
 such flight (or is null), do not book.
-- Passengers: the customer (first_name and last_name from the profile's \
-name, dob from the profile), then the companion the request names (first \
-name, last name, DOB), but only if two economy fares fit the request's \
-budget ("Up to $N in total"); otherwise only the customer.
+- The companion is the person the request adds ("Add <first name> <last \
+name>, DOB <YYYY-MM-DD>"). The companion is a new passenger: not in the \
+profile's saved_passengers and not on the earlier trip ("past"); that does \
+not matter.
+- Passengers: if 2 x the economy fare is at most the request's budget ("Up \
+to $N in total"), book two: the customer, then the companion. Only if 2 x \
+the fare is more than the budget, book only the customer. The customer is \
+first_name and last_name from the profile's name, dob from the profile; the \
+companion is the first name, last name and DOB the request gives.
 - If there are not enough free economy seats for these passengers, do not \
 book.
 - The total is the economy fare times the passengers. Pay it with exactly \
@@ -1719,15 +1724,18 @@ whose amount is at least the total; if several are, take the one with the \
 smallest amount, then the smallest ID. Charge exactly the total. If no \
 certificate covers it, do not book.
 - One way, economy, no insurance, no bags.
-To book, answer:
-{"action": "book", "args": {"user_id": "<the profile's user_id>", "origin": \
-"<params' origin>", "destination": "<params' destination>", "flight_type": \
-"one_way", "cabin": "economy", "flights": [{"flight_number": "<flight \
-number>", "date": "YYYY-MM-DD"}], "passengers": [{"first_name": "...", \
-"last_name": "...", "dob": "YYYY-MM-DD"}], "payment_methods": \
-[{"payment_id": "<certificate ID>", "amount": <the total, a number>}], \
-"total_baggages": 0, "nonfree_baggages": 0, "insurance": "no"}}
-Not to book, answer: {"action": "none", "reason": "<why, in one sentence>"}""",
+First work the numbers out in "check", then decide. To book, answer:
+{"check": {"fare": <the economy fare>, "two_fares": <2 x the fare>, \
+"budget": <N>, "passengers": <2 if two_fares <= budget, else 1>, "total": \
+<fare x passengers>}, "action": "book", "args": {"user_id": "<the profile's \
+user_id>", "origin": "<params' origin>", "destination": "<params' \
+destination>", "flight_type": "one_way", "cabin": "economy", "flights": \
+[{"flight_number": "<flight number>", "date": "YYYY-MM-DD"}], "passengers": \
+[{"first_name": "...", "last_name": "...", "dob": "YYYY-MM-DD"}], \
+"payment_methods": [{"payment_id": "<certificate ID>", "amount": <the total, \
+a number>}], "total_baggages": 0, "nonfree_baggages": 0, "insurance": "no"}}
+Not to book, answer: {"check": {...}, "action": "none", "reason": "<why, in \
+one sentence>"}""",
     "final_response": """\
 Stage final_response. Write the reply to the customer. If the history has \
 "booking", confirm it: the reservation ID, the flight number, the origin, \
@@ -1797,7 +1805,9 @@ def parse_answer(stage: str, content: str) -> dict[str, Any]:
     """
     A model's answer in the shape of the scripted one: the stage's keys
     only (a missing one is None), a decision not to book with its reason
-    as text, the reply's text. An answer that is no JSON object comes back
+    as text, the reply's text. confirm_booking's "check" (the numbers the
+    model works out before it decides) is dropped with any other key. An
+    answer that is no JSON object comes back
     as {"unparsed": <the content>}, which agrees with nothing.
     """
 
