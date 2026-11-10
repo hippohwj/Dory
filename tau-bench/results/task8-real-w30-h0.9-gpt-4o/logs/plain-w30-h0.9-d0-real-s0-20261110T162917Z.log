@@ -1,0 +1,126 @@
+2026-11-10 16:29:18.304 | WARNING  | tau2.utils.utils:<module>:15 - No .env file found
+2026-11-10 16:29:18.304 | INFO     | tau2.utils.utils:<module>:28 - Using data directory from source: tau-bench/external/tau2-bench/data
+2026-11-10 16:29:19.669 | INFO     | tau2.utils.llm_utils:<module>:102 - LiteLLM: Cache is disabled
+2026-11-10 16:29:19.727 | DEBUG    | tau2.registry:<module>:281 - Registering default components...
+2026-11-10 16:29:19.729 | DEBUG    | tau2.registry:<module>:292 - Voice dependencies not installed, skipping voice user registration
+2026-11-10 16:29:19.729 | DEBUG    | tau2.registry:<module>:350 - Default components registered successfully. Registry info: {
+  "domains": [
+    "mock",
+    "airline",
+    "retail",
+    "telecom",
+    "telecom-workflow",
+    "banking_knowledge"
+  ],
+  "agents": [
+    "llm_agent",
+    "llm_agent_gt",
+    "llm_agent_solo",
+    "discrete_time_audio_native_agent"
+  ],
+  "users": [
+    "user_simulator",
+    "dummy_user"
+  ],
+  "task_sets": [
+    "mock",
+    "airline",
+    "retail",
+    "telecom_full",
+    "telecom_small",
+    "telecom",
+    "telecom-workflow",
+    "banking_knowledge"
+  ]
+}
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql versionget user here tool mysql version
+get user here tool mysql version
+
+get user here tool mysql versionget user here tool mysql version
+
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+get user here tool mysql version
+plain w30-h0.9-d0-real-s0-20261110T162917Z: 90 requests (booked 90), batch 27.99 s, business problems 0, inconsistent 80

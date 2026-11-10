@@ -20,12 +20,17 @@ The data are the committed results in tau-bench/results/:
     F3 task8-d5-v5-skew           its traces: where long-ssi's and dory's (Dory-Full-History's) time goes
     F4 task8-v5-reasoning-w30-h0.9 (+ the skew sweep's h = 0.9 run as d = 5 s)
     F5 task8-v5-3call-skew-w20    the three-call variant, 20 workers
+    F6 task8-real-w30-h0.9-<model> real model latency: plain, 30 workers, h = 0.9,
+                                  no added d (GPT-4o-mini and GPT-4o), against the
+                                  simulated d range of F4
 
 From tau-bench/ (needs numpy and matplotlib):
 
-    python plots/task8/plot_task8_paper.py
+    python plots/task8/plot_task8_paper.py [F1 ... F6]
 
-writes plots/task8/figures/<name>.pdf and .png.
+writes plots/task8/figures/<name>.pdf and .png, for the figures named (all
+by default); F6 also writes figures/task8-real-latency.csv and prints it as
+a markdown table.
 """
 
 from __future__ import annotations
@@ -258,64 +263,207 @@ def latency_breakdown_figure(directory: str, configs: list[str], ticks: list[str
 
 
 # ============================================================
+# F6: a real model's call latency against the simulated d
+# ============================================================
+
+REAL = {"gpt-4o-mini": "task8-real-w30-h0.9-gpt-4o-mini", "gpt-4o": "task8-real-w30-h0.9-gpt-4o"}
+MODEL_LABEL = {"gpt-4o-mini": "GPT-4o-mini", "gpt-4o": "GPT-4o"}
+MODEL_COLOR = {"gpt-4o-mini": C["SKYS"], "gpt-4o": C["RED"]}
+MODEL_HATCH = {"gpt-4o-mini": "", "gpt-4o": "////"}
+STAGES = ["pick_history", "search_params", "confirm_booking", "final_response"]
+STAGE_LABEL = {"pick_history": "Pick\nHistory", "search_params": "Search\nParams",
+               "confirm_booking": "Confirm\nBooking", "final_response": "Final\nResponse"}
+SIMULATED = [0.25, 0.5, 1, 2, 4, 5, 8]  # F4's values of d
+
+
+def jsonl(path: Path) -> list[dict]:
+    with open(path) as f:
+        return [json.loads(line) for line in f]
+
+
+def real_calls(model: str) -> list[dict]:
+    """The model's reasoning calls; seconds is a call as the agent waits for it (retries included)."""
+
+    return jsonl(RESULTS / REAL[model] / "model_calls.jsonl")
+
+
+def seconds_axis(axis, values) -> None:
+    axis.set_major_locator(matplotlib.ticker.FixedLocator(values))
+    axis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g}"))
+    axis.set_minor_locator(matplotlib.ticker.NullLocator())
+
+
+def real_latency_cdf(name: str) -> None:
+    fig, ax = plt.subplots(figsize=(10, 8))
+    ax.axvspan(SIMULATED[0], SIMULATED[-1], color="lightgrey", alpha=0.5, zorder=0, linewidth=0)
+    ax.axvline(D, color="black", linestyle="--", linewidth=2, zorder=1)
+    ax.text(SIMULATED[0] * 1.08, 0.97, "Simulated d", fontsize=ticksize - 3, ha="left", va="top",
+            color="dimgrey")
+    ax.text(D * 0.93, 0.5, "d = 5 s", fontsize=ticksize - 3, ha="right", va="center", rotation=90,
+            color="black")
+    for m in REAL:
+        s = np.sort([c["seconds"] for c in real_calls(m)])
+        y = np.arange(1, len(s) + 1) / len(s)
+        ax.step(np.r_[s[0], s], np.r_[0, y], where="post", color=MODEL_COLOR[m], linewidth=line_width,
+                label=MODEL_LABEL[m], zorder=2)
+    ax.set_xscale("log")
+    ax.set_xlim(0.15, 12)
+    seconds_axis(ax.xaxis, [0.25, 0.5, 1, 2, 4, 8])
+    ax.set_ylim(0, 1.02)
+    finish(ax, "LLM Call Latency (s)", "Fraction of Calls")
+    legend_above(ax)
+    save(fig, name)
+
+
+def real_latency_stage(name: str) -> None:
+    fig, ax = plt.subplots(figsize=(10, 8))
+    width = 0.34
+    indices = np.arange(len(STAGES))
+    for i, m in enumerate(REAL):
+        by_stage = [[c["seconds"] for c in real_calls(m) if c["stage"] == s] for s in STAGES]
+        boxes = ax.boxplot(by_stage, positions=indices + (i - 0.5) * width * 1.15, widths=width,
+                           whis=(5, 95), showfliers=False, patch_artist=True,
+                           medianprops=dict(color="black", linewidth=3),
+                           boxprops=dict(edgecolor="black", linewidth=lw),
+                           whiskerprops=dict(color="black", linewidth=2), capprops=dict(color="black", linewidth=2))
+        for box in boxes["boxes"]:
+            box.set_facecolor(MODEL_COLOR[m])
+            box.set_hatch(MODEL_HATCH[m])
+    for d in SIMULATED:
+        if d != D:
+            ax.axhline(d, color="grey", linestyle=":", linewidth=1.5, zorder=0)
+    ax.axhline(D, color="black", linestyle="--", linewidth=2, zorder=0)
+    ax.set_yscale("log")
+    ax.set_ylim(0.2, 10)
+    seconds_axis(ax.yaxis, [0.25, 0.5, 1, 2, 4, 8])
+    ax.text(len(STAGES) - 0.45, D * 1.06, "d = 5 s", fontsize=ticksize - 3, ha="right", va="bottom")
+    ax.set_xticks(indices)
+    ax.set_xticklabels([STAGE_LABEL[s] for s in STAGES])
+    ax.set_xlim(-0.6, len(STAGES) - 0.4)
+    finish(ax, "LLM Call", "LLM Call Latency (s)")
+    patches = [mpatches.Patch(facecolor=MODEL_COLOR[m], edgecolor="black", hatch=MODEL_HATCH[m],
+                              label=MODEL_LABEL[m]) for m in REAL]
+    legend_above(ax, handles=patches)
+    save(fig, name)
+
+
+def real_latency_table(name: str) -> None:
+    """One row per model: what the doc's table shows; figures/<name>.csv and a markdown table."""
+
+    rows = []
+    for m, directory in REAL.items():
+        calls = real_calls(m)
+        (run,) = jsonl(RESULTS / directory / "runs.jsonl")
+        requests = jsonl(RESULTS / directory / "requests.jsonl")
+        s = np.array([c["seconds"] for c in calls])
+        http = np.array([c["model_seconds"] for c in calls])
+        per_task: dict[str, float] = {}
+        for c in calls:
+            per_task[c["request_id"]] = per_task.get(c["request_id"], 0.0) + c["seconds"]
+        p = np.percentile(s, [5, 50, 95, 99])
+        rows.append({
+            "model": MODEL_LABEL[m],
+            "served": " ".join(sorted({c.get("served_model", "?") for c in calls})),
+            "tasks": len(requests),
+            "calls": len(calls),
+            "agent_errors": sum(r["outcome"] == "agent_error" for r in requests),
+            "retries": sum(c.get("retries", 0) for c in calls),
+            "p5_s": round(p[0], 2), "p50_s": round(p[1], 2), "p95_s": round(p[2], 2),
+            "p99_s": round(p[3], 2), "max_s": round(float(s.max()), 2),
+            "http_p50_s": round(float(np.percentile(http, 50)), 2),
+            "http_p95_s": round(float(np.percentile(http, 95)), 2),
+            "prompt_tokens": round(float(np.mean([c["prompt_tokens"] for c in calls])), 0),
+            "completion_tokens": round(float(np.mean([c["completion_tokens"] for c in calls])), 1),
+            "task_p50_s": round(float(np.percentile(list(per_task.values()), 50)), 2),
+            "batch_s": round(float(run["batch_seconds"]), 1),
+            "started_utc": run["run_id"].rsplit("-", 1)[-1],
+        })
+    with open(OUT / f"{name}.csv", "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    print("| " + " | ".join(rows[0]) + " |")
+    print("|" + "---|" * len(rows[0]))
+    for r in rows:
+        print("| " + " | ".join(str(v) for v in r.values()) + " |")
+    print(f"wrote figures/{name}.csv")
+
+
+# ============================================================
 # The figures
 # ============================================================
 
-def main() -> None:
+FIGURES = ["F1", "F2", "F3", "F4", "F5", "F6"]
+
+
+def main(wanted: set[str]) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
+    if "F6" in wanted:
+        real_latency_cdf("task8-real-latency-cdf")
+        real_latency_stage("task8-real-latency-stage")
+        real_latency_table("task8-real-latency")
 
     # F1: concurrency sweep at h = 0.9.
-    conc = sweep("task8-d5-v5-concurrency")
-    workers = [1, 8, 16, 32, 48]
-    wx = lambda r: int(r["workers"])  # noqa: E731
-    bar_figure(conc, workers, wx, throughput, "task8-concurrency-throughput", "Number of Workers",
-               "Throughput (Tasks/min)", logy=True, ylim=(1, 200))
-    bar_figure(conc, workers, wx, latency, "task8-concurrency-latency", "Number of Workers",
-               "Avg Latency (s)")
-    bar_figure(conc, workers, wx, calls, "task8-concurrency-llm-calls", "Number of Workers",
-               "LLM Calls per Task")
-    latency_breakdown_figure("task8-d5-v5-concurrency", [f"w{w}-h0.9" for w in workers],
-                             [str(w) for w in workers], "Number of Workers",
-                             "task8-concurrency-latency-breakdown")
+    if "F1" in wanted:
+        conc = sweep("task8-d5-v5-concurrency")
+        workers = [1, 8, 16, 32, 48]
+        wx = lambda r: int(r["workers"])  # noqa: E731
+        bar_figure(conc, workers, wx, throughput, "task8-concurrency-throughput", "Number of Workers",
+                   "Throughput (Tasks/min)", logy=True, ylim=(1, 200))
+        bar_figure(conc, workers, wx, latency, "task8-concurrency-latency", "Number of Workers",
+                   "Avg Latency (s)")
+        bar_figure(conc, workers, wx, calls, "task8-concurrency-llm-calls", "Number of Workers",
+                   "LLM Calls per Task")
+        latency_breakdown_figure("task8-d5-v5-concurrency", [f"w{w}-h0.9" for w in workers],
+                                 [str(w) for w in workers], "Number of Workers",
+                                 "task8-concurrency-latency-breakdown")
 
     # F2: skew sweep at 30 workers.
-    skew = sweep("task8-d5-v5-skew")
-    hs = [0, 0.25, 0.5, 0.75, 0.9, 1]
-    line_figure(skew, h_of, throughput, "task8-skew-throughput", "Hotspot Share (h)",
-                "Throughput (Tasks/min)", xticks=hs, logy=True)
-    line_figure(skew, h_of, latency, "task8-skew-latency", "Hotspot Share (h)",
-                "Avg Latency (s)", xticks=hs)
-    line_figure(skew, h_of, calls, "task8-skew-llm-calls", "Hotspot Share (h)",
-                "LLM Calls per Task", xticks=hs)
+    if "F2" in wanted:
+        skew = sweep("task8-d5-v5-skew")
+        hs = [0, 0.25, 0.5, 0.75, 0.9, 1]
+        line_figure(skew, h_of, throughput, "task8-skew-throughput", "Hotspot Share (h)",
+                    "Throughput (Tasks/min)", xticks=hs, logy=True)
+        line_figure(skew, h_of, latency, "task8-skew-latency", "Hotspot Share (h)",
+                    "Avg Latency (s)", xticks=hs)
+        line_figure(skew, h_of, calls, "task8-skew-llm-calls", "Hotspot Share (h)",
+                    "LLM Calls per Task", xticks=hs)
 
     # F3: where long-ssi's and dory's time goes in the skew sweep.
-    skew_hs = ["0", "0.25", "0.5", "0.75", "0.9", "1"]
-    latency_breakdown_figure("task8-d5-v5-skew", [f"w30-h{h}" for h in skew_hs], skew_hs,
-                             "Hotspot Share (h)", "task8-skew-latency-breakdown")
+    if "F3" in wanted:
+        skew_hs = ["0", "0.25", "0.5", "0.75", "0.9", "1"]
+        latency_breakdown_figure("task8-d5-v5-skew", [f"w30-h{h}" for h in skew_hs], skew_hs,
+                                 "Hotspot Share (h)", "task8-skew-latency-breakdown")
 
     # F4: reasoning-time sweep at 30 workers and h = 0.9, with the skew sweep's
     # h = 0.9 run as d = 5 s (same requests: 79 of 90 to the hot date).
-    dsweep = sweep("task8-v5-reasoning-w30-h0.9") + [r for r in skew if r["policy"] == "hotspot:0.9"]
-    ds = [0.25, 0.5, 1, 2, 4, 5, 8]
-    dx = lambda r: float(r["reasoning_seconds"])  # noqa: E731
-    line_figure(dsweep, dx, throughput, "task8-dsweep-throughput", "LLM Call Latency d (s)",
-                "Throughput (Tasks/min)", xticks=ds, logx=True, logy=True)
-    hot = 79
-    line_figure(dsweep, dx, lambda r: float(r["batch_s"]) / hot / float(r["reasoning_seconds"]),
-                "task8-dsweep-per-hot", "LLM Call Latency d (s)", "Time per Hot Booking (× d)",
-                xticks=ds, logx=True, ylim=(0, 8),
-                refs=[(4, "4d: a whole attempt"), (2, "2d: the calls after the search")])
+    if "F4" in wanted:
+        skew = sweep("task8-d5-v5-skew")
+        dsweep = sweep("task8-v5-reasoning-w30-h0.9") + [r for r in skew if r["policy"] == "hotspot:0.9"]
+        ds = [0.25, 0.5, 1, 2, 4, 5, 8]
+        dx = lambda r: float(r["reasoning_seconds"])  # noqa: E731
+        line_figure(dsweep, dx, throughput, "task8-dsweep-throughput", "LLM Call Latency d (s)",
+                    "Throughput (Tasks/min)", xticks=ds, logx=True, logy=True)
+        hot = 79
+        line_figure(dsweep, dx, lambda r: float(r["batch_s"]) / hot / float(r["reasoning_seconds"]),
+                    "task8-dsweep-per-hot", "LLM Call Latency d (s)", "Time per Hot Booking (× d)",
+                    xticks=ds, logx=True, ylim=(0, 8),
+                    refs=[(4, "4d: a whole attempt"), (2, "2d: the calls after the search")])
 
     # F5: the three-call variant at 20 workers.
-    three = sweep("task8-v5-3call-skew-w20")
-    groups = [0, 0.5, 0.75]
-    bar_figure(three, groups, h_of, throughput, "task8-3call-throughput", "Hotspot Share (h)",
-               "Throughput (Tasks/min)", logy=True, ylim=(1, 100))
-    bar_figure(three, groups, h_of, latency, "task8-3call-latency", "Hotspot Share (h)",
-               "Avg Latency (s)")
-    bar_figure(three, groups, h_of, calls, "task8-3call-llm-calls", "Hotspot Share (h)",
-               "LLM Calls per Task")
+    if "F5" in wanted:
+        three = sweep("task8-v5-3call-skew-w20")
+        groups = [0, 0.5, 0.75]
+        bar_figure(three, groups, h_of, throughput, "task8-3call-throughput", "Hotspot Share (h)",
+                   "Throughput (Tasks/min)", logy=True, ylim=(1, 100))
+        bar_figure(three, groups, h_of, latency, "task8-3call-latency", "Hotspot Share (h)",
+                   "Avg Latency (s)")
+        bar_figure(three, groups, h_of, calls, "task8-3call-llm-calls", "Hotspot Share (h)",
+                   "LLM Calls per Task")
 
 
 if __name__ == "__main__":
-    main()
+    unknown = set(sys.argv[1:]) - set(FIGURES)
+    if unknown:
+        raise SystemExit(f"unknown figures {sorted(unknown)}; expected some of {FIGURES}")
+    main(set(sys.argv[1:]) or set(FIGURES))
