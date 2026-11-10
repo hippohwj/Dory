@@ -1904,7 +1904,9 @@ def model_completion(
     by the request's deadline (DeadlineExceeded there); a connection
     error, 429 or 5xx is retried up to LLM.max_retries times, 1, 2, 4 ...
     s apart (at most 30). usage gets the model's time, its token counts,
-    the retries and the last error.
+    the retries, the last error and the model the API says served the
+    answer (served_model: a version such as gpt-4o-2024-11-20, where the
+    deployment's name may not say it).
     """
 
     import openai
@@ -1943,6 +1945,8 @@ def model_completion(
             raise
         usage["model_seconds"] = round(usage.get("model_seconds", 0.0) + time.monotonic() - started, 6)
         usage.pop("error", None)
+        if response.model:
+            usage["served_model"] = response.model
         if response.usage is not None:
             usage["prompt_tokens"] = response.usage.prompt_tokens
             usage["completion_tokens"] = response.usage.completion_tokens

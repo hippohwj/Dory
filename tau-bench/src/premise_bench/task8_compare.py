@@ -33,7 +33,8 @@ call takes: fake takes d, real the model's time or d if that is longer
 and real end in -fake and -real; their config, runs and requests record
 the model (task8_common.llm_record: no base URL, no key), a run is valid
 only when it ran with that model, and model_calls.jsonl adds each call's
-model time, tokens, retries and error. Scripted records nothing new.
+model time, tokens, retries, error and the model version that served it.
+Scripted records nothing new.
 
 --b-oltp-ratio R[,R...] and --b-oltp-think T run b_oltp (task8_b_oltp) beside
 the workers: R x workers threads, each waiting T seconds on average between
@@ -434,7 +435,7 @@ def request_lines(run: dict[str, Any], result: dict[str, Any]) -> list[dict[str,
     return lines
 
 
-MODEL_CALL_FIELDS = ("model_seconds", "prompt_tokens", "completion_tokens", "retries", "error")
+MODEL_CALL_FIELDS = ("model_seconds", "prompt_tokens", "completion_tokens", "retries", "error", "served_model")
 
 
 def model_call_lines(run: dict[str, Any], result: dict[str, Any]) -> list[dict[str, Any]]:

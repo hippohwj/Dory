@@ -958,6 +958,7 @@ def test_the_fake_model_answers_the_scripted_answers(fake_llm):
     for e in events:
         assert e["seconds"] >= 0.05 and e["model_seconds"] < e["seconds"]
         assert e["prompt_tokens"] > 0 and e["completion_tokens"] > 0 and e["retries"] == 0
+        assert e["served_model"] == t8.FAKE_MODEL
         assert "error" not in e
     usage = t8.model_usage(events)
     assert usage["calls"] == 8 and usage["retries"] == usage["errors"] == 0

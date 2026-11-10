@@ -324,6 +324,7 @@ def test_fake_model_runs_are_valid_and_marked(fake_model, output):
     calls = lines(fake_model / "model_calls.jsonl")
     assert len(calls) == sum(sum(r["reasoning"].values()) for r in requests)
     assert all(c["prompt_tokens"] > 0 and c["seconds"] >= 0.05 and c["retries"] == 0 for c in calls)
+    assert {c["served_model"] for c in calls} == {t8.FAKE_MODEL}
 
     summary = (fake_model / "summary.md").read_text()
     assert "| method | C | policy | d | llm | valid / runs | agent errors |" in summary

@@ -776,7 +776,8 @@ An output directory holds:
 - `requests.jsonl`: one line per request (attempts, errors, reasoning
   executions, tool times, Dory's counts);
 - `model_calls.jsonl`: one line per reasoning call (with a model: its
-  time, tokens, retries and error);
+  time, tokens, retries, error and the model version that served it,
+  such as `gpt-4o-2024-11-20`);
 - `summary.md` and `sweep.csv`: per method and configuration, over the
   seeds.
 
