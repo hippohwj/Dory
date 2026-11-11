@@ -110,7 +110,7 @@ def read_latest_pending_order_step(
     return execute_read(query)
 
 
-@function_tool
+@function_tool(failure_error_function=None)
 def get_latest_pending_order(
     ctx: RunContextWrapper[TPCCContext],
 ) -> dict:
@@ -192,7 +192,7 @@ def read_order_lines_step(
     return execute_read(query)
 
 
-@function_tool
+@function_tool(failure_error_function=None)
 def get_order_lines(
     ctx: RunContextWrapper[TPCCContext],
     order_id: int,
@@ -243,7 +243,7 @@ def read_item_details_step(
     return execute_read(query)
 
 
-@function_tool
+@function_tool(failure_error_function=None)
 def get_item_details(
     ctx: RunContextWrapper[TPCCContext],
     item_id: int,
@@ -321,7 +321,7 @@ def find_alternative_warehouses_step(
     return execute_read(query)
 
 
-@function_tool
+@function_tool(failure_error_function=None)
 def find_alternative_warehouses(
     ctx: RunContextWrapper[TPCCContext],
     item_id: int,
@@ -412,7 +412,7 @@ def place_new_order_step(
         conn.close()
 
 
-@function_tool
+@function_tool(failure_error_function=None)
 def place_new_order(
     ctx: RunContextWrapper[TPCCContext],
     items: list[OrderItem],
@@ -543,7 +543,7 @@ def read_latest_order_step(
     return execute_read(query)
 
 
-@function_tool
+@function_tool(failure_error_function=None)
 def get_latest_order(
     ctx: RunContextWrapper[TPCCContext],
 ) -> dict:

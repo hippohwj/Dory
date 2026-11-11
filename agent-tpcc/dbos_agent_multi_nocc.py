@@ -23,8 +23,12 @@ import numpy as np
 
 rng = np.random.default_rng(42)
 S = 1.2
-K = 5
+K = 5 
+
 CONCURRENCY = 3
+
+
+
 customer_ids = np.arange(1, 3001)
 weights = customer_ids ** (-S)
 weights = weights / weights.sum()
@@ -35,6 +39,7 @@ weights = weights / weights.sum()
 # ============================================================
 
 AGENT_TIMEOUT = 180.0
+
 MAX_TURNS = 20
 
 WAREHOUSE_ID = 1
@@ -353,7 +358,8 @@ async def main():
         worker(int(customer_id))
         for customer_id in customer_ids_array
     ]
-
+    len_tasks = len(tasks)
+    
     results = await asyncio.gather(*tasks)
 
     print("\n=== SUMMARY ===")

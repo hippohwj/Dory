@@ -108,7 +108,7 @@ def read_latest_pending_order_step(
     return execute_read(query, conn)
 
 
-@function_tool
+@function_tool(failure_error_function=None)
 def get_latest_pending_order(
     ctx: RunContextWrapper[TPCCContext],
 ) -> dict:
@@ -192,7 +192,7 @@ def read_order_lines_step(
     return execute_read(query, conn)
 
 
-@function_tool
+@function_tool(failure_error_function=None)
 def get_order_lines(
     ctx: RunContextWrapper[TPCCContext],
     order_id: int,
@@ -245,7 +245,7 @@ def read_item_details_step(
     return execute_read(query, conn)
 
 
-@function_tool
+@function_tool(failure_error_function=None)
 def get_item_details(
     ctx: RunContextWrapper[TPCCContext],
     item_id: int,
@@ -324,7 +324,7 @@ def find_alternative_warehouses_step(
     return execute_read(query, conn)
 
 
-@function_tool
+@function_tool(failure_error_function=None)
 def find_alternative_warehouses(
     ctx: RunContextWrapper[TPCCContext],
     item_id: int,
@@ -414,7 +414,7 @@ def place_new_order_step(
 
 
 
-@function_tool
+@function_tool(failure_error_function=None)
 def place_new_order(
     ctx: RunContextWrapper[TPCCContext],
     items: list[OrderItem],
@@ -444,16 +444,6 @@ def place_new_order(
                 "reason": "Each quantity must be between 1 and 10.",
             }
 
-        # Keep the original experiment's alternative-warehouse rule.
-        if any(
-            x.supply_warehouse_id == state.warehouse_id
-            for x in items
-        ):
-            return {
-                "status": "REJECTED",
-                "reason": "Use alternative supply warehouses.",
-            }
-
         result = place_new_order_step(
             state.conn,
             warehouse_id=state.warehouse_id,
@@ -474,11 +464,6 @@ def place_new_order(
 
         return result
     except BaseException as exc:
-        print(
-            "[place_new_order_step ERROR] "
-            f"{type(exc).__name__}: {exc!r}",
-            flush=True,
-        )
         raise
 
 
@@ -555,7 +540,7 @@ def read_latest_order_step(
     return execute_read(query, conn)
 
 
-@function_tool
+@function_tool(failure_error_function=None)
 def get_latest_order(
     ctx: RunContextWrapper[TPCCContext],
 ) -> dict:
