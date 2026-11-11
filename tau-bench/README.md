@@ -736,9 +736,11 @@ uv run python -m premise_bench.task8_compare run --stage b_oltp-private \
 | `b_oltp-hotspot` | hotspot:0.9, think 15 s | workers 1, 4, 8, 16; ratio 0 and 1 |
 | `b_oltp-skew` | 16 workers, think 15 s | hotspot:0, 0.25, 0.5, 0.75, 0.9; ratio 0 and 1 |
 
-The b_oltp stages run 3 requests per worker, d = 5 s and a 5400 s
-deadline, as the v5 results did (`--requests-per-worker` and `--deadline`
-override them). The think time is 15 s, TPC-C Payment's keying time (3 s)
+The b_oltp stages run 3 requests per worker and d = 5 s, as the v5
+results did, and a 600 s deadline: a request that keeps failing ends as
+timed out instead of holding its worker (the v5 results and
+`results/task8-b_oltp-k15-*` ran with 5400 s; `--requests-per-worker` and
+`--deadline` override them). The think time is 15 s, TPC-C Payment's keying time (3 s)
 and mean think time (12 s) as one exponential wait. The hottest row's λd
 (λ: b_oltp's writes per second on a request's row; d: one reasoning
 call's time) is then about 0.11 on private at every worker count and
@@ -747,7 +749,7 @@ grows with the workers on hotspot:0.9, to about 4.8 at 16. A matrix of your own 
 ```bash
 uv run python -m premise_bench.task8_compare run \
   --workers 8 --policies private --reasoning-seconds 5 --requests-per-worker 3 \
-  --deadline 5400 --b-oltp-ratio 0,1 --b-oltp-think 15 \
+  --deadline 600 --b-oltp-ratio 0,1 --b-oltp-think 15 \
   --output results/task8-b-oltp-example
 ```
 
@@ -760,8 +762,10 @@ throughput, latency, lock waits, failures, the hottest row's λd) and
 ladder, nothing else in `flight_dates` changed), and the records carry
 `search_price` for the consistency check. A timed-out request does not
 make a run with b_oltp invalid; a b_oltp problem does. The summary adds
-r, think and timed-out columns and a b_oltp table (stale fares, b_oltp
-tpm, latency, lock waits, the hottest row's λd).
+r, think, the requests, how many booked and did not (rejected, agent
+errors, failed, timed out), the booked share (booked ÷ requests) and
+timed-out columns and a b_oltp table (stale fares, b_oltp tpm, latency,
+lock waits, the hottest row's λd).
 
 ### Experiment Output
 
@@ -774,7 +778,8 @@ An output directory holds:
 - `runs.jsonl`: one line per run (outcome counts, the checks, pools, and
   whether the run is valid);
 - `requests.jsonl`: one line per request (attempts, errors, reasoning
-  executions, tool times, Dory's counts);
+  executions, tool times, Dory's counts); `summarize` rebuilds it from
+  `runs.jsonl` and `runs/` where it is left out;
 - `model_calls.jsonl`: one line per reasoning call (with a model: its
   time, tokens, retries, error and the model version that served it,
   such as `gpt-4o-2024-11-20`);
