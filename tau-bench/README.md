@@ -737,9 +737,10 @@ uv run python -m premise_bench.task8_compare run --stage b_oltp-private \
 | `b_oltp-skew` | 16 workers, think 15 s | hotspot:0, 0.25, 0.5, 0.75, 0.9; ratio 0 and 1 |
 
 The b_oltp stages run 3 requests per worker and d = 5 s, as the v5
-results did, and a 600 s deadline: a request that keeps failing ends as
+results did, and a 300 s deadline: a request that keeps failing ends as
 timed out instead of holding its worker (the v5 results and
-`results/task8-b_oltp-k15-*` ran with 5400 s; `--requests-per-worker` and
+`results/task8-b_oltp-k15-*` ran with 5400 s, `results/task8-b_oltp-dl-run.sh 600`
+with 600 s; `--requests-per-worker` and
 `--deadline` override them). The think time is 15 s, TPC-C Payment's keying time (3 s)
 and mean think time (12 s) as one exponential wait. The hottest row's λd
 (λ: b_oltp's writes per second on a request's row; d: one reasoning
@@ -749,7 +750,7 @@ grows with the workers on hotspot:0.9, to about 4.8 at 16. A matrix of your own 
 ```bash
 uv run python -m premise_bench.task8_compare run \
   --workers 8 --policies private --reasoning-seconds 5 --requests-per-worker 3 \
-  --deadline 600 --b-oltp-ratio 0,1 --b-oltp-think 15 \
+  --deadline 300 --b-oltp-ratio 0,1 --b-oltp-think 15 \
   --output results/task8-b-oltp-example
 ```
 

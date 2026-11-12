@@ -46,9 +46,10 @@ settings (b_oltp), each run line b_oltp's summary (b_oltp_summary), and a
 timed-out request does not make such a run invalid (b_oltp_check must
 pass). A ratio of 0 records nothing new. The b_oltp stages (b_oltp-smoke,
 b_oltp-private, b_oltp-hotspot, b_oltp-skew) carry their own requests per
-worker (3) and d (5 s), as the v5 results ran, and a deadline of 600 s,
+worker (3) and d (5 s), as the v5 results ran, and a deadline of 300 s,
 so that a request that keeps failing ends as timed out instead of holding
-its worker (the v5 results and task8-b_oltp-k15-* ran with 5400 s); given
+its worker (5400 s for the v5 results and task8-b_oltp-k15-*, 600 s on
+2026-11-11); given
 on the command line, --requests-per-worker and --deadline override them.
 
 --resume keeps the runs already complete in --output and runs the rest;
@@ -118,14 +119,15 @@ PROTECTED = ("long-ssi", "dory", "dory-facts")
 # The design's stages. The sensitivity cases are the defaults until the
 # stage is run. Each sweeps SWEPT; the b_oltp stages also sweep b_oltp's
 # ratio (0: the baseline) at a think time of their own, and fix the
-# requests per worker and d of the v5 results (d = 5 s) and a 600 s
-# deadline (5400 s until task8-b_oltp-k15-* had run). think
+# requests per worker and d of the v5 results (d = 5 s) and a 300 s
+# deadline (5400 s until task8-b_oltp-k15-* had run, then 600 s on
+# 2026-11-11, which still let the slowest points take 3 x 600 s). think
 # is 15 s in every b_oltp stage, TPC-C Payment's keying time (3 s) and
 # mean think time (12 s) as one exponential wait; the hottest row's
 # lambda d is then private d / (3 think) = 0.11 at every C, hotspot:0.9
 # 5 x 0.9 x C / think = 0.3 at 1 worker and 4.8 at 16.
 SWEPT = ("workers", "policies", "reasoning_seconds", "seeds")
-B_OLTP_FIXED = {"reasoning_seconds": [5.0], "seeds": [0], "requests_per_worker": 3, "deadline": 600.0}
+B_OLTP_FIXED = {"reasoning_seconds": [5.0], "seeds": [0], "requests_per_worker": 3, "deadline": 300.0}
 STAGES: dict[str, dict[str, Any]] = {
     "pilot": {
         "workers": [10],
@@ -605,7 +607,7 @@ def load_result(output: Path, line: dict[str, Any]) -> dict[str, Any]:
 
 
 def deadline_of(args: argparse.Namespace) -> float:
-    """--deadline, else the stage's (the b_oltp stages: 600 s), else DEADLINE_SECONDS."""
+    """--deadline, else the stage's (the b_oltp stages: 300 s), else DEADLINE_SECONDS."""
 
     if args.deadline is not None:
         return args.deadline

@@ -10,8 +10,8 @@
 # B dory, C long-ssi. long-ssi was skipped at cases 11 and 12 (it would have
 # been capped by the 5400 s deadline, about 4.5 h each).
 #
-# These cases ran with a 5400 s deadline, the b_oltp stages' until they
-# took 600 s, so every step gives --deadline 5400.
+# These cases ran with a 5400 s deadline, the b_oltp stages' until
+# 2026-11-11, so every step gives --deadline 5400.
 #
 # usage: results/task8-b_oltp-k15-run.sh [OUT_ROOT]   (default: results)
 PY=${PY:-uv run python}

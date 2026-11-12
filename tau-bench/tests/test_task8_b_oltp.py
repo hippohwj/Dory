@@ -473,7 +473,7 @@ def test_the_b_oltp_stages_and_options():
     assert hotspot["workers"] == [1, 4, 8, 16] and hotspot["policies"] == ["hotspot:0.9"]
     assert compare.STAGES["b_oltp-smoke"]["workers"] == [8] and compare.STAGES["b_oltp-smoke"]["b_oltp_ratios"] == [1.0]
     for name in ("b_oltp-smoke", "b_oltp-private", "b_oltp-hotspot", "b_oltp-skew"):
-        assert compare.deadline_of(matrix_args(stage=name, deadline=None)) == 600.0
+        assert compare.deadline_of(matrix_args(stage=name, deadline=None)) == 300.0
     assert compare.deadline_of(matrix_args(stage="b_oltp-skew", deadline=60.0)) == 60.0
     # An explicit request count wins over the stage's.
     assert compare.matrix(matrix_args(stage="b_oltp-skew", requests_per_worker=2))["requests_per_worker"] == 2
