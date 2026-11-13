@@ -1,0 +1,109 @@
+{
+  "concurrency": 20,
+  "workflows_per_thread": 3,
+  "skewness": 0.0,
+  "logical_workflow_count": 60,
+  "completed_count": 60,
+  "success_count": 60,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "wall_seconds": 77.30101375002414,
+  "latency_seconds": {
+    "mean": 15.359755582649571,
+    "p50": 12.565086687449366,
+    "p95": 28.28647571244509,
+    "p99": 40.6367575165978,
+    "max": 51.55786254117265
+  },
+  "throughput": 0.7761864571922417
+}{
+  "concurrency": 20,
+  "workflows_per_thread": 3,
+  "skewness": 0.5,
+  "logical_workflow_count": 60,
+  "completed_count": 60,
+  "success_count": 60,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "wall_seconds": 54.36738850013353,
+  "latency_seconds": {
+    "mean": 13.659596750031536,
+    "p50": 12.556308416533284,
+    "p95": 21.868207337264902,
+    "p99": 26.785118706619805,
+    "max": 31.39517058408819
+  },
+  "throughput": 1.103602759949609
+}{
+  "concurrency": 20,
+  "workflows_per_thread": 3,
+  "skewness": 1.0,
+  "logical_workflow_count": 60,
+  "completed_count": 60,
+  "success_count": 60,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "wall_seconds": 71.12296308297664,
+  "latency_seconds": {
+    "mean": 14.867850831938751,
+    "p50": 12.170611895504408,
+    "p95": 32.7492181626847,
+    "p99": 40.62580048481696,
+    "max": 49.053349249996245
+  },
+  "throughput": 0.8436093970100785
+}{
+  "concurrency": 20,
+  "workflows_per_thread": 3,
+  "skewness": 1.2,
+  "logical_workflow_count": 60,
+  "completed_count": 60,
+  "success_count": 60,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "wall_seconds": 76.81547137489542,
+  "latency_seconds": {
+    "mean": 16.32107602644634,
+    "p50": 13.541855249437504,
+    "p95": 25.651408087543658,
+    "p99": 45.12523377760077,
+    "max": 51.480512832989916
+  },
+  "throughput": 0.7810926487344189
+}{
+  "concurrency": 20,
+  "workflows_per_thread": 3,
+  "skewness": 1.5,
+  "logical_workflow_count": 60,
+  "completed_count": 60,
+  "success_count": 60,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "wall_seconds": 135.39251774991862,
+  "latency_seconds": {
+    "mean": 22.129179582601257,
+    "p50": 13.144686936982907,
+    "p95": 72.43239925460657,
+    "p99": 94.9949013513349,
+    "max": 110.44977000006475
+  },
+  "throughput": 0.4431559512825151
+}{
+  "concurrency": 20,
+  "workflows_per_thread": 3,
+  "skewness": 2.0,
+  "logical_workflow_count": 60,
+  "completed_count": 60,
+  "success_count": 60,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "wall_seconds": 290.81731970910914,
+  "latency_seconds": {
+    "mean": 48.19932774301075,
+    "p50": 14.049715562490746,
+    "p95": 190.40067247126714,
+    "p99": 229.35977723853176,
+    "max": 266.72347650001757
+  },
+  "throughput": 0.2063150848787657
+}

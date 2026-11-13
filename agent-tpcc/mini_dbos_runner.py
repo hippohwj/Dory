@@ -25,6 +25,8 @@ from agents.tool import FunctionTool
 from agents.tool_context import ToolContext
 from dbos import DBOS
 from openai import AsyncOpenAI
+import time
+
 
 
 # The client is process configuration, not step input. MiniDoryRunner.run()
@@ -112,6 +114,7 @@ class MiniDBOSRunner:
         context: Any,
         hooks: Any | None = None,
         max_turns: int = 20,
+        metrics: dict[str, int] | None = None,
     ) -> MiniDoryRunResult:
         """Run a dynamic function-calling loop inside a Dory workflow.
 
@@ -120,8 +123,11 @@ class MiniDBOSRunner:
         ``FunctionTool`` tools. Handoffs, streaming, approvals, guardrails and
         hosted tools remain the responsibility of the full Agents SDK runner.
         """
+        if metrics is None:
+            metrics = {}
 
-
+        metrics.setdefault("llm_calls", 0)
+        metrics.setdefault("place_new_order_calls", 0)
 
         if not isinstance(agent.instructions, str):
             raise TypeError("MiniDoryRunner requires string agent instructions")
@@ -156,7 +162,7 @@ class MiniDBOSRunner:
                 schemas,
             )
             tool_calls = reply["tool_calls"]
-
+            metrics["llm_calls"] += 1
             if not tool_calls:
                 return MiniDoryRunResult(
                     final_output=str(reply["content"]),
@@ -177,7 +183,8 @@ class MiniDBOSRunner:
                 name = function["name"]
                 arguments = function["arguments"]
                 tool = tools_by_name.get(name)
-
+                if name == "place_new_order":
+                    metrics["place_new_order_calls"] += 1
                 if tool is None:
                     result: Any = {"error": f"unknown tool: {name}"}
                 else:

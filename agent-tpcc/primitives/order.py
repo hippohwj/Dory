@@ -8,6 +8,24 @@ from typing import Any
 from connect import connect_db
 
 
+class NewOrderSQLError(RuntimeError):
+    def __init__(self, operation, params):
+        self.failed_operation = operation
+        self.failed_params = params
+
+        super().__init__(
+            f"NewOrder failed at {operation}, params={params}"
+        )
+
+
+def traced_execute(cur, sql, params, operation):
+    try:
+        return cur.execute(sql, params)
+
+    except Exception as exc:
+        raise NewOrderSQLError(operation, params) from exc
+
+
 def new_order(
     conn: Any,
     warehouse_id: int,
@@ -65,16 +83,19 @@ def new_order(
         # --------------------------------------------------
         # 1. Read warehouse tax
         # --------------------------------------------------
-        cur.execute(
+        traced_execute(
+            cur,
             """
             SELECT w_tax
             FROM warehouse
             WHERE w_id = %s
             """,
             (warehouse_id,),
+            "warehouse_read",
         )
 
         warehouse = cur.fetchone()
+
         if warehouse is None:
             raise ValueError(
                 f"Warehouse {warehouse_id} not found"
@@ -85,7 +106,8 @@ def new_order(
         # --------------------------------------------------
         # 2. Read district and lock for order ID allocation
         # --------------------------------------------------
-        cur.execute(
+        traced_execute(
+            cur,
             """
             SELECT d_tax, d_next_o_id
             FROM district
@@ -94,9 +116,11 @@ def new_order(
             FOR UPDATE
             """,
             (warehouse_id, district_id),
+            "district_lock",
         )
 
         district = cur.fetchone()
+
         if district is None:
             raise ValueError(
                 f"District {district_id} not found"
@@ -108,7 +132,8 @@ def new_order(
         # --------------------------------------------------
         # 3. Read customer
         # --------------------------------------------------
-        cur.execute(
+        traced_execute(
+            cur,
             """
             SELECT c_discount, c_last, c_credit
             FROM customer
@@ -117,9 +142,11 @@ def new_order(
               AND c_id = %s
             """,
             (warehouse_id, district_id, customer_id),
+            "customer_read",
         )
 
         customer = cur.fetchone()
+
         if customer is None:
             raise ValueError(
                 f"Customer {customer_id} not found"
@@ -132,7 +159,8 @@ def new_order(
         # --------------------------------------------------
         # 4. Increment district next order ID
         # --------------------------------------------------
-        cur.execute(
+        traced_execute(
+            cur,
             """
             UPDATE district
             SET d_next_o_id = d_next_o_id + 1
@@ -140,6 +168,7 @@ def new_order(
               AND d_id = %s
             """,
             (warehouse_id, district_id),
+            "district_update",
         )
 
         # --------------------------------------------------
@@ -154,7 +183,8 @@ def new_order(
 
         entry_date = datetime.now()
 
-        cur.execute(
+        traced_execute(
+            cur,
             """
             INSERT INTO orders (
                 o_id,
@@ -180,12 +210,14 @@ def new_order(
                 len(items),
                 all_local,
             ),
+            "orders_insert",
         )
 
         # --------------------------------------------------
         # 6. Insert NEW_ORDER record
         # --------------------------------------------------
-        cur.execute(
+        traced_execute(
+            cur,
             """
             INSERT INTO new_order (
                 no_o_id,
@@ -199,6 +231,7 @@ def new_order(
                 district_id,
                 warehouse_id,
             ),
+            "new_order_insert",
         )
 
         subtotal = Decimal("0")
@@ -214,7 +247,8 @@ def new_order(
         ) in enumerate(items, start=1):
 
             # 7.1 Read item information
-            cur.execute(
+            traced_execute(
+                cur,
                 """
                 SELECT
                     i_price,
@@ -224,12 +258,12 @@ def new_order(
                 WHERE i_id = %s
                 """,
                 (item_id,),
+                "item_read",
             )
 
             item = cur.fetchone()
 
             if item is None:
-                # TPC-C invalid-item rollback case.
                 raise ValueError(
                     f"Invalid item ID: {item_id}"
                 )
@@ -241,7 +275,8 @@ def new_order(
             item_data = item["i_data"] or ""
 
             # 7.2 Read and lock stock row
-            cur.execute(
+            traced_execute(
+                cur,
                 """
                 SELECT
                     s_quantity,
@@ -262,6 +297,7 @@ def new_order(
                 FOR UPDATE
                 """,
                 (supply_w_id, item_id),
+                "stock_lock",
             )
 
             stock = cur.fetchone()
@@ -276,7 +312,7 @@ def new_order(
             stock_qty = int(stock["s_quantity"])
             stock_data = stock["s_data"] or ""
 
-            # District-specific distribution information.
+            # District-specific distribution information
             dist_key = f"s_dist_{district_id:02d}"
             dist_info = stock[dist_key]
 
@@ -293,7 +329,8 @@ def new_order(
             )
 
             # 7.4 Update stock counters
-            cur.execute(
+            traced_execute(
+                cur,
                 """
                 UPDATE stock
                 SET
@@ -311,6 +348,7 @@ def new_order(
                     supply_w_id,
                     item_id,
                 ),
+                "stock_update",
             )
 
             # 7.5 Calculate line amount
@@ -327,7 +365,8 @@ def new_order(
             )
 
             # 7.6 Insert order line
-            cur.execute(
+            traced_execute(
+                cur,
                 """
                 INSERT INTO order_line (
                     ol_o_id,
@@ -357,6 +396,7 @@ def new_order(
                     line_amount,
                     dist_info,
                 ),
+                "order_line_insert",
             )
 
             order_lines.append(
@@ -383,9 +423,8 @@ def new_order(
         )
 
         # --------------------------------------------------
-        # 9. finish the entire transaction
+        # 9. Return order information
         # --------------------------------------------------
-
         return {
             "order_id": order_id,
             "warehouse_id": warehouse_id,
@@ -407,6 +446,3 @@ def new_order(
     finally:
         if cur is not None:
             cur.close()
-
-
-
