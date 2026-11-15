@@ -28,6 +28,7 @@ from dory._errors import DoryError, Reason
 from dory._status import PostgresWorkflowStatusManager
 from dory._types import Outcome, WorkflowStatus
 
+from conftest import system_database
 from test_workflow_status import init, make
 
 
@@ -198,7 +199,7 @@ def start_on_postgres(database_url: str, tmp_path: Path, **settings: object) -> 
     DBOS(
         config={
             "name": "dory-resolving-test",
-            "system_database_url": f"sqlite:///{tmp_path / 'system.sqlite'}",
+            **system_database(tmp_path),  # type: ignore[typeddict-item]
             "dory": {"database_url": database_url, "tenant_id": tenant, **settings},  # type: ignore[typeddict-item]
         }
     )
