@@ -31,6 +31,7 @@ from collections.abc import Iterable
 from typing import Any, Callable, Optional
 
 from ._attempt import Attempt, current_attempt
+from . import _mssql as mssql
 from ._binding import DatabaseBinding, business_engine
 from ._codec import Canonicalizer, Projector, TaggedJsonCodec
 from ._config import DoryConfig, DorySettings
@@ -68,6 +69,10 @@ class DoryRuntime:
         if engine.dialect.name == "postgresql":
             # dory_meta.workflow_status on the business database (Appendix B).
             self._status = PostgresWorkflowStatusManager(engine, config, self._canon.digest, codec)
+        elif engine.dialect.name == mssql.NAME:
+            self._status = mssql.SqlServerWorkflowStatusManager(
+                engine, config, self._canon.digest, codec
+            )
         else:
             # FAKE: for trying the examples on SQLite; nothing survives the process.
             self._status = InMemoryWorkflowStatusManager(config, self._canon.digest)

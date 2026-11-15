@@ -47,6 +47,7 @@ The host also decides the two identities: the workflow ID, the same in every exe
 | `_memo.py` | the memo: every step call's input, output and parents by step_id, in memory |
 | `_origins.py` | which step each value of a run came from, by the object's identity |
 | `_binding.py` | the business database: V, the transactions outside V, the controlled session, the commit guard |
+| `_mssql.py` | SQL Server as the business database (a `mssql+pyodbc` URL; `pip install dory-core[mssql]` and Microsoft's ODBC driver): its errors, lost transactions, Change Tracking for progress, the status table in T-SQL |
 | `_status.py` | `dory_meta.workflow_status`: execution IDs, budgets, the outcome |
 | `_codec.py`, `_langchain.py` | the canonical encoding of inputs and results, and the projection rules (LangChain objects among them) |
 | `_contract.py` | a compute step's contract version: declared, or a digest of its code |
