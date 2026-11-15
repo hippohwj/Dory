@@ -768,6 +768,41 @@ errors, failed, timed out), the booked share (booked ÷ requests) and
 timed-out columns and a b_oltp table (stale fares, b_oltp tpm, latency,
 lock waits, the hottest row's λd).
 
+### Run on SQL Server
+
+Task 8 also runs with SQL Server in place of PostgreSQL, for the business
+database and for DBOS's system database: `long-ssi`, `dory` and
+`dory-facts` (`plain` and b_oltp have not been run there). It needs SQL
+Server 2022 or later, Microsoft's ODBC Driver 18 with `pyodbc`, and a
+login that may create, back up, restore and drop databases.
+
+```bash
+export TASK8_DATABASE_URL='mssql+pyodbc://<user>:<password>@<host>:<port>/master?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=yes'
+export PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core
+```
+
+With `TASK8_DATABASE_URL` set, every command above works as it does on
+PostgreSQL (`check-env`, `build-template`, the method modules,
+`task8_compare`); unset, Task 8 is on PostgreSQL. The `TAU2_POSTGRES_*`
+variables are not used then. `src/premise_bench/task8_mssql.py` holds what
+differs:
+
+- db.json's tables are created in T-SQL and loaded straight from db.json.
+  The template is a backup of the built database, restored before each
+  run; a copy stays as the template database for the checks.
+- The runs of the Dory methods turn on Change Tracking, which Dory reads
+  to tell whether others committed; `long-ssi` runs without it.
+- The request deadline is the driver's query timeout, in whole seconds.
+- SQL Server's errors are reported under the codes Task 8 already counts:
+  a deadlock victim (1205) as 40P01, a lock timeout (1222) as 55P03.
+- A run records the server's version and the business database's options.
+
+SQL Server's SERIALIZABLE is lock-based, so conflicts between requests are
+deadlocks and lock waits, also in Dory's transactions outside V. The
+physical design there has only the index the tools need; the isolation
+level to run with and the design that goes with it are not settled, and
+numbers under contention should wait for both.
+
 ### Experiment Output
 
 An output directory holds:
@@ -806,3 +841,6 @@ for t in tests/test_task8.py tests/test_task8_plain.py tests/test_task8_ssi.py \
   uv run python -m pytest -q "$t"
 done
 ```
+
+`tests/test_task8_mssql.py` is the SQL Server counterpart: it runs with
+`TASK8_DATABASE_URL` set to a SQL Server URL, and is skipped without.

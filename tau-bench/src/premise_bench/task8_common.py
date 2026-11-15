@@ -123,6 +123,19 @@ import sqlalchemy as sa
 TASK8_DATABASE = os.environ.get("TASK8_DATABASE", "tau2_task8")
 TASK8_TEMPLATE = f"{TASK8_DATABASE}_template"
 
+# The database server. Unset: PostgreSQL, the server connect_db() uses
+# (TAU2_POSTGRES_*), as ever. A SQL Server URL (mssql+pyodbc://...) runs
+# task 8 on that SQL Server instead: the databases have the same names
+# there, and task8_mssql.py holds what differs, which the functions below
+# branch to on MSSQL.
+SERVER_URL = os.environ.get("TASK8_DATABASE_URL") or None
+MSSQL = SERVER_URL is not None and SERVER_URL.startswith("mssql")
+if SERVER_URL is not None and not MSSQL:
+    raise RuntimeError(
+        "TASK8_DATABASE_URL names a server that is not a SQL Server; "
+        "PostgreSQL is configured through TAU2_POSTGRES_*"
+    )
+
 # connect_db() and the colleague's loader read their database from this
 # variable when premise_bench.odbc_db_connect is first imported, which
 # this module does only inside functions.
@@ -342,17 +355,42 @@ def odbc_config() -> dict[str, Any]:
 
 
 def database_url(database: str) -> str:
-    """A database on the server connect_db() uses, through psycopg."""
+    """A database on the server connect_db() uses, through psycopg; on SQL Server, on that server."""
 
+    if MSSQL:
+        from premise_bench import task8_mssql
+
+        return task8_mssql.database_url(database)
     from premise_bench.task7_dory_common import server_url
 
     return server_url(database)
 
 
 def admin_engine() -> sa.Engine:
+    if MSSQL:
+        from premise_bench import task8_mssql
+
+        return task8_mssql.admin_engine()
     return sa.create_engine(
         database_url(odbc_config()["maintenance_database"]),
         isolation_level="AUTOCOMMIT",
+    )
+
+
+_ANY = re.compile(r"= ANY\(:(\w+)\)")
+
+
+def list_sql(sql: str) -> sa.TextClause:
+    """
+    sa.text(sql) for a statement that compares with a list parameter,
+    `column = ANY(:name)`. SQL Server has no arrays: there the same
+    statement with `column IN (...)`.
+    """
+
+    if not MSSQL:
+        return sa.text(sql)
+    return sa.text(_ANY.sub(r"IN :\1", sql)).bindparams(
+        *(sa.bindparam(name, expanding=True) for name in _ANY.findall(sql))
     )
 
 
@@ -366,6 +404,10 @@ def check_env() -> tuple[bool, dict[str, Any]]:
     the server could be reached.
     """
 
+    if MSSQL:
+        from premise_bench import task8_mssql
+
+        return task8_mssql.check_env(MAX_WORKERS, required_connections())
     checks: list[dict[str, Any]] = []
     settings: dict[str, Any] = {}
 
@@ -545,7 +587,12 @@ def add_task8_fixtures(conn: sa.Connection, db: Any) -> None:
     conn.execute(sa.text(
         "CREATE INDEX flight_dates_date_flight ON flight_dates (date, flight_number)"
     ))
-    conn.execute(sa.text(BOOKING_AUDIT_DDL))
+    booking_audit, physical_design = BOOKING_AUDIT_DDL, PHYSICAL_DESIGN
+    if MSSQL:
+        from premise_bench import task8_mssql
+
+        booking_audit, physical_design = task8_mssql.BOOKING_AUDIT_DDL, task8_mssql.PHYSICAL_DESIGN
+    conn.execute(sa.text(booking_audit))
     conn.execute(sa.text("CREATE TABLE task8_fixture (version INTEGER NOT NULL)"))
     conn.execute(
         sa.text("INSERT INTO task8_fixture VALUES (:version)"),
@@ -689,7 +736,7 @@ def add_task8_fixtures(conn: sa.Connection, db: Any) -> None:
         )
     """), payments)
 
-    for statement in PHYSICAL_DESIGN:
+    for statement in physical_design:
         conn.execute(sa.text(statement))
 
 
@@ -703,6 +750,10 @@ def database_exists(conn: sa.Connection, name: str) -> bool:
 def template_version() -> int | None:
     """The fixture version of the kept template, or None without one."""
 
+    if MSSQL:
+        from premise_bench import task8_mssql
+
+        return task8_mssql.template_version(TASK8_TEMPLATE)
     admin = admin_engine()
     try:
         with admin.connect() as conn:
@@ -729,6 +780,13 @@ def build_template(force: bool = False) -> bool:
     it. True when it was built.
     """
 
+    if MSSQL:
+        from premise_bench import task8_mssql
+
+        # There the template is a backup of the built database (task8_mssql.py).
+        return task8_mssql.build_template(
+            TASK8_DATABASE, TASK8_TEMPLATE, FIXTURE_VERSION, add_task8_fixtures, force
+        )
     from premise_bench.task7_dory_common import prepare_airline_database, source_db
 
     if not force and template_version() == FIXTURE_VERSION:
@@ -775,6 +833,11 @@ def build_template(force: bool = False) -> bool:
 def reset_business_database() -> None:
     """TASK8_DATABASE as the template has it. Run it before DBOS or Dory connects."""
 
+    if MSSQL:
+        from premise_bench import task8_mssql
+
+        task8_mssql.reset_business_database(TASK8_DATABASE, TASK8_TEMPLATE, FIXTURE_VERSION)
+        return
     from premise_bench.task7_dory_common import reset_from_template
 
     if template_version() != FIXTURE_VERSION:
@@ -803,7 +866,7 @@ def prepare_business_database(manifest: dict[str, Any]) -> None:
     try:
         with engine.begin() as conn:
             conn.execute(
-                sa.text(
+                list_sql(
                     "UPDATE flight_dates SET available_economy = :seats "
                     "WHERE flight_number = :flight AND date = ANY(:dates)"
                 ),
@@ -820,6 +883,10 @@ def prepare_business_database(manifest: dict[str, Any]) -> None:
 def table_hashes(database: str) -> dict[str, str]:
     """An md5 of each public table's rows, in a fixed order."""
 
+    if MSSQL:
+        from premise_bench import task8_mssql
+
+        return task8_mssql.table_hashes(database)
     engine = sa.create_engine(database_url(database))
     try:
         with engine.connect() as conn:
@@ -841,6 +908,10 @@ def table_hashes(database: str) -> dict[str, str]:
 def schemas(database: str) -> list[str]:
     """The non-system schemas of a database."""
 
+    if MSSQL:
+        from premise_bench import task8_mssql
+
+        return task8_mssql.schemas(database)
     engine = sa.create_engine(database_url(database))
     try:
         with engine.connect() as conn:
@@ -896,6 +967,15 @@ def enforce_deadline(session: Any) -> None:
     """
 
     left = time_remaining()
+    if MSSQL:
+        from premise_bench import task8_mssql
+
+        if left is not None and left <= 0:
+            raise DeadlineExceeded(f"request deadline passed {-left:.3f} s ago")
+        # The driver's query timeout, which stays on the pooled connection:
+        # set for every transaction, also to none.
+        task8_mssql.set_statement_timeout(session, left)
+        return
     if left is None:
         return
     if left <= 0:
@@ -1058,7 +1138,14 @@ def book_reservation(
         raise BookingRejected(f"payment amount does not add up: total {total}, paid {paid}")
 
     seats_after = session.execute(
+        # SQL Server returns the new value with OUTPUT, before WHERE.
         sa.text(f"""
+            UPDATE flight_dates
+            SET available_{cabin} = available_{cabin} - :count
+            OUTPUT inserted.available_{cabin}
+            WHERE flight_number = :flight_number AND date = :date
+              AND available_{cabin} >= :count
+        """) if MSSQL else sa.text(f"""
             UPDATE flight_dates
             SET available_{cabin} = available_{cabin} - :count
             WHERE flight_number = :flight_number AND date = :date
@@ -2108,7 +2195,7 @@ def _history_rows(conn: sa.Connection, ids: list[str]) -> list[tuple]:
         rows += [
             (table, *row)
             for row in conn.execute(
-                sa.text(f"SELECT * FROM {table} WHERE reservation_id = ANY(:ids) ORDER BY 1, 2"),
+                list_sql(f"SELECT * FROM {table} WHERE reservation_id = ANY(:ids) ORDER BY 1, 2"),
                 {"ids": ids},
             )
         ]
@@ -2151,37 +2238,37 @@ def business_check(
             flights = {
                 row["reservation_id"]: dict(row)
                 for row in conn.execute(
-                    sa.text("SELECT * FROM reservation_flights WHERE reservation_id = ANY(:ids)"),
+                    list_sql("SELECT * FROM reservation_flights WHERE reservation_id = ANY(:ids)"),
                     {"ids": booking_ids},
                 ).mappings()
             }
             passengers = Counter(conn.scalars(
-                sa.text("SELECT reservation_id FROM reservation_passengers WHERE reservation_id = ANY(:ids)"),
+                list_sql("SELECT reservation_id FROM reservation_passengers WHERE reservation_id = ANY(:ids)"),
                 {"ids": booking_ids},
             ))
             payments = {
                 row["reservation_id"]: (row["payment_id"], row["amount"])
                 for row in conn.execute(
-                    sa.text("SELECT * FROM reservation_payments WHERE reservation_id = ANY(:ids)"),
+                    list_sql("SELECT * FROM reservation_payments WHERE reservation_id = ANY(:ids)"),
                     {"ids": booking_ids},
                 ).mappings()
             }
             payment_count = Counter(conn.scalars(
-                sa.text("SELECT reservation_id FROM reservation_payments WHERE reservation_id = ANY(:ids)"),
+                list_sql("SELECT reservation_id FROM reservation_payments WHERE reservation_id = ANY(:ids)"),
                 {"ids": booking_ids},
             ))
             reservations = set(conn.scalars(
-                sa.text("SELECT reservation_id FROM reservations WHERE reservation_id = ANY(:ids)"),
+                list_sql("SELECT reservation_id FROM reservations WHERE reservation_id = ANY(:ids)"),
                 {"ids": booking_ids},
             ))
             certificates = set(conn.scalars(
-                sa.text("SELECT payment_method_id FROM user_payment_methods WHERE payment_method_id = ANY(:ids)"),
+                list_sql("SELECT payment_method_id FROM user_payment_methods WHERE payment_method_id = ANY(:ids)"),
                 {"ids": [r["certificate_id"] for r in requests]},
             ))
             seats = {
                 row["date"]: row["available_economy"]
                 for row in conn.execute(
-                    sa.text(
+                    list_sql(
                         "SELECT date, available_economy FROM flight_dates "
                         "WHERE flight_number = :flight AND date = ANY(:dates)"
                     ),
@@ -2335,8 +2422,13 @@ def install_instrumentation() -> None:
             stats = _pool_stats.get(id(self))
             if stats is None:
                 info = getattr(getattr(entry, "dbapi_connection", None), "info", None)
+                name = getattr(info, "dbname", None)
+                if MSSQL:
+                    from premise_bench import task8_mssql
+
+                    name = task8_mssql.database_of(getattr(entry, "dbapi_connection", None))
                 stats = _pool_stats[id(self)] = {
-                    "database": _role(getattr(info, "dbname", None)),
+                    "database": _role(name),
                     "size": self.size(),
                     "peak_checked_out": 0,
                     "waits": 0,
@@ -2353,9 +2445,15 @@ def install_instrumentation() -> None:
     def on_error(context: Any) -> None:
         error = context.original_exception
         code = getattr(error, "sqlstate", None)
+        detail = getattr(getattr(error, "diag", None), "message_detail", None)
+        if MSSQL and type(error).__module__.partition(".")[0] == "pyodbc":
+            from premise_bench import task8_mssql
+
+            # By SQL Server's error number (a deadlock victim is 40P01); the
+            # detail is the server's message, which carries the number.
+            code, detail = task8_mssql.sqlstate(error), task8_mssql.error_detail(error)
         if code is None:
             return
-        diag = getattr(error, "diag", None)
         statement = context.statement
         trace(
             "db_error",
@@ -2364,7 +2462,7 @@ def install_instrumentation() -> None:
             tool=_current_tool.get(),
             database=_role(context.engine.url.database if context.engine is not None else None),
             statement=None if statement is None else " ".join(statement.split())[:80],
-            detail=getattr(diag, "message_detail", None),
+            detail=detail,
         )
 
     QueuePool._do_get = watched_do_get
@@ -2545,8 +2643,12 @@ SERVER_SETTINGS = (
 
 
 def server_settings() -> dict[str, Any]:
-    """The PostgreSQL version number and the settings a run depends on."""
+    """The PostgreSQL version number and the settings a run depends on; on SQL Server, its own."""
 
+    if MSSQL:
+        from premise_bench import task8_mssql
+
+        return task8_mssql.server_settings(TASK8_DATABASE)
     admin = admin_engine()
     try:
         with admin.connect() as conn:
@@ -2572,7 +2674,7 @@ def versions() -> dict[str, str | None]:
     """
 
     found: dict[str, str | None] = {}
-    for name in ("dbos", "dory", "sqlalchemy", "psycopg"):
+    for name in ("dbos", "dory", "sqlalchemy", "psycopg", *(("pyodbc",) if MSSQL else ())):
         try:
             found[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
@@ -2646,6 +2748,10 @@ def create_system_database(method: str, run_id: str) -> str:
     """A fresh, empty DBOS system database for one run; its URL."""
 
     name = system_database_name(method, run_id)
+    if MSSQL:
+        from premise_bench import task8_mssql
+
+        return task8_mssql.create_system_database(name)
     admin = admin_engine()
     try:
         with admin.connect() as conn:
@@ -2658,6 +2764,11 @@ def create_system_database(method: str, run_id: str) -> str:
 
 def drop_system_database(url: str) -> None:
     name = sa.make_url(url).database
+    if MSSQL:
+        from premise_bench import task8_mssql
+
+        task8_mssql.drop_system_database(str(name))
+        return
     admin = admin_engine()
     try:
         with admin.connect() as conn:
@@ -2667,7 +2778,12 @@ def drop_system_database(url: str) -> None:
 
 
 def sqlstate(error: BaseException) -> str | None:
-    return getattr(getattr(error, "orig", None), "sqlstate", None)
+    orig = getattr(error, "orig", None)
+    if MSSQL and orig is not None and type(orig).__module__.partition(".")[0] == "pyodbc":
+        from premise_bench import task8_mssql
+
+        return task8_mssql.sqlstate(orig)  # by SQL Server's error number
+    return getattr(orig, "sqlstate", None)
 
 
 def deadline_detail(error: BaseException) -> str | None:
@@ -2891,6 +3007,12 @@ def run_on_dbos(
     from dbos import DBOS
 
     prepare_business_database(manifest)
+    if MSSQL and "dory" in (dbos_config or {}):
+        from premise_bench import task8_mssql
+
+        # Dory's progress rule reads Change Tracking on SQL Server; the
+        # other methods run without it and its cost.
+        task8_mssql.enable_change_tracking(TASK8_DATABASE)
     datasource.engine.dispose()
     datasource.run_migrations()
     system_url = create_system_database(method, run_id)

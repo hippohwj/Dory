@@ -217,7 +217,7 @@ class _SessionCursor:
     """
     The part of a DB-API cursor AirlineTools uses, on the db
     step's connection. The SQL and its %s parameters go to the
-    driver unchanged.
+    driver unchanged (as ? to a driver that marks them so).
     """
 
     def __init__(self, connection: Any) -> None:
@@ -225,6 +225,9 @@ class _SessionCursor:
         self._rows: list[dict[str, Any]] = []
 
     def execute(self, query: str, params: Any = ()) -> None:
+        if self._connection.dialect.paramstyle == "qmark":
+            # pyodbc (SQL Server) marks parameters with ?, not %s.
+            query = query.replace("%s", "?")
         result = self._connection.exec_driver_sql(
             query,
             tuple(params),
