@@ -803,11 +803,26 @@ differs:
   there, and one that waits may be part of a deadlock the server takes
   seconds to notice.
 
-SQL Server's SERIALIZABLE is lock-based, so conflicts between requests are
-deadlocks and lock waits, also in Dory's transactions outside V. The
-physical design there has only the index the tools need; the isolation
-level to run with and the design that goes with it are not settled, and
-numbers under contention should wait for both.
+SQL Server's SERIALIZABLE is lock-based (two-phase locking), so conflicts
+between requests are deadlocks and lock waits, also in Dory's transactions
+outside V. The runs there use it as it is. The physical design has only the
+index the tools need, and nothing keeps the key-range locks of unrelated
+requests apart, so `long-ssi` meets false conflicts even at hotspot:0: a
+booking first looks its ID up in the empty `booking_audit`, which locks the
+gap every other booking inserts into.
+
+`results/task8-mssql-2pl-d5` holds those runs: `long-ssi`, `dory` and
+`dory-facts` at d = 5 s with 3 requests per worker, in the concurrency
+sweep (hotspot:0.9, 1-48 workers), the skew sweep (30 workers,
+hotspot:0-1) and two more points at 16 workers.
+`results/task8-mssql-2pl-d5-run.sh` runs them, and
+`plots/task8/plot_task8_paper.py M1 M2` draws the average latency of the
+two sweeps, with `long-ssi` as Long-2PL. Up to 16 workers the batch times
+are within 20% of PostgreSQL's (`results/task8-d5-v5-concurrency`). From 32
+workers on, lock waits make every method slower than on PostgreSQL, in the
+same order: at 48 workers `long-ssi` takes 4050 s (2620 s on PostgreSQL),
+`dory` 1788 s (1306 s) and `dory-facts` 441 s (97 s), `dory-facts` still
+with 4 reasoning calls per request.
 
 ### Experiment Output
 

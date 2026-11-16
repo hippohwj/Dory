@@ -23,10 +23,17 @@ The data are the committed results in tau-bench/results/:
     F6 task8-real-w30-h0.9-<model> real model latency: plain, 30 workers, h = 0.9,
                                   no added d (GPT-4o-mini and GPT-4o), against the
                                   simulated d range of F4
+    M1 task8-mssql-2pl-d5         on SQL Server (lock-based SERIALIZABLE): average latency,
+                                  h = 0.9, d = 5 s, 1-48 workers
+    M2 task8-mssql-2pl-d5         on SQL Server: average latency, 30 workers, d = 5 s, h = 0-1
+
+M1 and M2 are drawn only when named: long-ssi (there a long transaction under
+two-phase locking, so its legend entry is Long-2PL), dory and dory-facts; plain
+was not run there.
 
 From tau-bench/ (needs numpy and matplotlib):
 
-    python plots/task8/plot_task8_paper.py [F1 ... F6]
+    python plots/task8/plot_task8_paper.py [F1 ... F6] [M1] [M2]
 
 writes plots/task8/figures/<name>.pdf and .png, for the figures named (all
 by default); F6 also writes figures/task8-real-latency.csv and prints it as
@@ -141,12 +148,12 @@ def save(fig, name: str) -> None:
 
 
 def line_figure(rows, x, y, name, xlabel, ylabel, xticks=None, xticklabels=None, logy=False,
-                logx=False, methods=METHODS, ylim=None, refs=()):
+                logx=False, methods=METHODS, ylim=None, refs=(), legend_columns=2, labels=LABEL):
     fig, ax = plt.subplots(figsize=(10, 8))
     for m in methods:
         xs, ys = series(rows, m, x, y)
         ax.plot(xs, ys, color=COLOR[m], marker=MARKER[m], markersize=ms, linewidth=line_width,
-                markeredgecolor="black", markeredgewidth=0.8, label=LABEL[m])
+                markeredgecolor="black", markeredgewidth=0.8, label=labels[m])
     if logx:
         ax.set_xscale("log", base=2)
     if logy:
@@ -165,18 +172,19 @@ def line_figure(rows, x, y, name, xlabel, ylabel, xticks=None, xticklabels=None,
         ax.axhline(value, color="grey", linestyle="--", linewidth=2, zorder=0)
         ax.text(xticks[-1], value - 0.12, text, fontsize=ticksize - 3, ha="right", va="top", color="dimgrey")
     finish(ax, xlabel, ylabel)
-    legend_above(ax)
+    legend_above(ax, ncol=legend_columns)
     save(fig, name)
 
 
-def bar_figure(rows, groups, group_of, y, name, xlabel, ylabel, logy=False, ylim=None):
+def bar_figure(rows, groups, group_of, y, name, xlabel, ylabel, logy=False, ylim=None, methods=METHODS,
+               legend_columns=2, labels=LABEL):
     fig, ax = plt.subplots(figsize=(10, 8))
-    width = 0.2
+    width = 0.8 / len(methods)
     indices = np.arange(len(groups))
-    for i, m in enumerate(METHODS):
+    for i, m in enumerate(methods):
         by_group = {group_of(r): y(r) for r in rows if r["method"] == m}
-        ax.bar(indices + (i - 1.5) * width, [by_group[g] for g in groups], width,
-               edgecolor="black", linewidth=lw, color=COLOR[m], label=LABEL[m])
+        ax.bar(indices + (i - (len(methods) - 1) / 2) * width, [by_group[g] for g in groups], width,
+               edgecolor="black", linewidth=lw, color=COLOR[m], label=labels[m])
     ax.set_xticks(indices)
     ax.set_xticklabels([f"{g:g}" for g in groups])
     if logy:
@@ -186,7 +194,7 @@ def bar_figure(rows, groups, group_of, y, name, xlabel, ylabel, logy=False, ylim
     if logy:
         log_ticks(ax)
     finish(ax, xlabel, ylabel)
-    legend_above(ax)
+    legend_above(ax, ncol=legend_columns)
     save(fig, name)
 
 
@@ -396,8 +404,39 @@ def real_latency_table(name: str) -> None:
 FIGURES = ["F1", "F2", "F3", "F4", "F5", "F6"]
 
 
+# ============================================================
+# M1, M2: the SQL Server runs
+# ============================================================
+
+# Drawn only when named. Both sweeps are in one result directory.
+MSSQL_FIGURES = ["M1", "M2"]
+MSSQL_RESULTS = "task8-mssql-2pl-d5"
+MSSQL_METHODS = ["long-ssi", "dory", "dory-facts"]
+MSSQL_LABEL = {**LABEL, "long-ssi": "Long-2PL"}  # the long transaction runs under two-phase locking there
+MSSQL_WORKERS = [1, 8, 16, 32, 48]  # at h = 0.9
+MSSQL_SKEW_WORKERS, MSSQL_HS = 30, [0, 0.25, 0.5, 0.75, 0.9, 1]
+
+
+def mssql_figures(wanted: set[str]) -> None:
+    """Average latency on SQL Server: M1 by workers at h = 0.9, M2 by h at 30 workers."""
+
+    rows = [r for r in sweep(MSSQL_RESULTS) if r["method"] in MSSQL_METHODS]
+    wx = lambda r: int(r["workers"])  # noqa: E731
+    style = dict(methods=MSSQL_METHODS, legend_columns=3, labels=MSSQL_LABEL)
+    if "M1" in wanted:
+        conc = [r for r in rows if h_of(r) == 0.9 and wx(r) in MSSQL_WORKERS]
+        bar_figure(conc, MSSQL_WORKERS, wx, latency, "task8-mssql-concurrency-latency", "Number of Workers",
+                   "Avg Latency (s)", **style)
+    if "M2" in wanted:
+        skew = [r for r in rows if wx(r) == MSSQL_SKEW_WORKERS]
+        line_figure(skew, h_of, latency, "task8-mssql-skew-latency", "Skewness (h)", "Avg Latency (s)",
+                    xticks=MSSQL_HS, **style)
+
+
 def main(wanted: set[str]) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
+    if wanted & set(MSSQL_FIGURES):
+        mssql_figures(wanted)
     if "F6" in wanted:
         real_latency_cdf("task8-real-latency-cdf")
         real_latency_stage("task8-real-latency-stage")
@@ -463,7 +502,7 @@ def main(wanted: set[str]) -> None:
 
 
 if __name__ == "__main__":
-    unknown = set(sys.argv[1:]) - set(FIGURES)
+    unknown = set(sys.argv[1:]) - set(FIGURES) - set(MSSQL_FIGURES)
     if unknown:
         raise SystemExit(f"unknown figures {sorted(unknown)}; expected some of {FIGURES}")
     main(set(sys.argv[1:]) or set(FIGURES))
