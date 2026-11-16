@@ -1,0 +1,21 @@
+{
+  "concurrency": 1,
+  "workflows_per_thread": 3,
+  "max_retries": 3,
+  "logical_workflow_count": 3,
+  "success_count": 3,
+  "failure_count": 0,
+  "total_retries": 0,
+  "latency_seconds": {
+    "mean": 10.405680527367318,
+    "p50": 9.814741250127554,
+    "p95": 12.844428386818617,
+    "p99": 13.113733910080045,
+    "max": 13.181060290895402
+  },
+  "throughput": 0.09609307113631407,
+  "total_llm_calls": 15,
+  "total_place_new_order_calls": 3,
+  "workflows_attempted_order": 3,
+  "skewness": 1.2
+}
