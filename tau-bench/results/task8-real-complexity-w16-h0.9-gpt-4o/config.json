@@ -1,0 +1,60 @@
+{
+  "stage": "complexity",
+  "methods": [
+    "dory"
+  ],
+  "workers": [
+    16
+  ],
+  "policies": [
+    "hotspot:0.9"
+  ],
+  "reasoning_seconds": [
+    0.0
+  ],
+  "seeds": [
+    0
+  ],
+  "requests_per_worker": 3,
+  "llm": {
+    "backend": "real",
+    "model": "gpt-4o",
+    "temperature": 0.0,
+    "json_mode": true,
+    "extra_body": {},
+    "timeout": 120.0,
+    "max_retries": 3,
+    "prompt_sha256": "805ca0d165e4759326b4bccea7648dc014e2ec8c32e60b722c8aacdccc553870"
+  },
+  "histories": [
+    7
+  ],
+  "deadline_seconds": 5400.0,
+  "prompt_sha256": {
+    "7": "e68c7fb0e106f568b6d9ec057332f9ea63906f3287dc10e6fc9f8a9cce373830"
+  },
+  "orders": {
+    "w16-h0.9-d0-k7-real-s0": [
+      "dory"
+    ]
+  },
+  "server": {
+    "server_version": "16.9",
+    "deadlock_timeout": "1000ms",
+    "default_transaction_isolation": "read committed",
+    "max_connections": "200",
+    "max_pred_locks_per_page": "2",
+    "max_pred_locks_per_relation": "-2",
+    "max_pred_locks_per_transaction": "64",
+    "shared_buffers": "163848kB",
+    "synchronous_commit": "on"
+  },
+  "versions": {
+    "dbos": "3.3.0a9+dory",
+    "dory": "0.1.0",
+    "sqlalchemy": "2.1.6",
+    "psycopg": "3.3.6",
+    "commit": "2249ecc-dirty"
+  },
+  "pool_size": 53
+}
