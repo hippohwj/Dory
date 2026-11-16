@@ -112,9 +112,6 @@ Mandatory requirements:
 Missing customer purchase history is NOT a reason
 to skip the order.
 
-Use the database-verified fallback items provided
-in the request whenever purchase history is missing.
-
 You MUST invoke place_new_order before finishing.
 
 
