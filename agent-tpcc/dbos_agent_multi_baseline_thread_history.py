@@ -934,7 +934,7 @@ def main() -> None:
         "error": categorized_errors,
     }
 
-    output_file = "baseline_tpcc_postgre_witherror31111.txt"
+    output_file = "baseline_tpcc_postgre_history.txt"
 
     with open(
         output_file,

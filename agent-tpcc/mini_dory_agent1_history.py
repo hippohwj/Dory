@@ -746,7 +746,7 @@ def main() -> list[asyncio.AbstractEventLoop]:
             ),
         }
 
-        output_file = "baseline_tpcc_dory1_withfix2.txt"
+        output_file = "baseline_tpcc_dory_history.txt"
 
         with open(
             output_file,

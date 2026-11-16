@@ -859,7 +859,7 @@ def main() -> None:
         "skewness": S
     }
 
-    output_file = "baseline_tpcc_nocc6111111.txt"
+    output_file = "baseline_tpcc_nocc_history.txt"
 
     with open(
         output_file,
