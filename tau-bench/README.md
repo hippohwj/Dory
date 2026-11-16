@@ -796,6 +796,12 @@ differs:
 - SQL Server's errors are reported under the codes Task 8 already counts:
   a deadlock victim (1205) as 40P01, a lock timeout (1222) as 55P03.
 - A run records the server's version and the business database's options.
+- `long-ssi` keeps its name, but there it is a long transaction under
+  two-phase locking: SQL Server's SERIALIZABLE takes locks.
+- Dory's transactions outside V give up a lock wait after 200 ms
+  (`outside_v_lock_timeout_ms`; 2 s by default): they hold real locks
+  there, and one that waits may be part of a deadlock the server takes
+  seconds to notice.
 
 SQL Server's SERIALIZABLE is lock-based, so conflicts between requests are
 deadlocks and lock waits, also in Dory's transactions outside V. The

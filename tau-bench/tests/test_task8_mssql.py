@@ -176,5 +176,8 @@ def test_a_method_books_every_request(t8: Any, tmp_path: Path, module: str, vari
     assert result["server"]["server"] == "SQL Server"
     # Change Tracking, which Dory's progress rule reads, is on for the Dory methods only.
     assert result["server"]["business_database"]["change_tracking"] is (method != "long-ssi")
+    if method != "long-ssi":
+        # A transaction outside V gives up a lock wait early there (task8_dory.py).
+        assert result["launch"]["dory_limits"]["outside_v_lock_timeout_ms"] == 200
     codes = {e["sqlstate"] for r in result["records"] for e in r["trace"] if e["kind"] == "db_error"}
     assert codes <= {"40P01", "55P03", "57014"}, codes  # SQL Server's errors under the codes task 8 counts
