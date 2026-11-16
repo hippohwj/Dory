@@ -10,6 +10,9 @@
 # B dory, C long-ssi. long-ssi was skipped at cases 11 and 12 (it would have
 # been capped by the 5400 s deadline, about 4.5 h each).
 #
+# These cases ran with a 5400 s deadline, the b_oltp stages' until
+# 2026-11-11, so every step gives --deadline 5400.
+#
 # usage: results/task8-b_oltp-k15-run.sh [OUT_ROOT]   (default: results)
 PY=${PY:-uv run python}
 R=${1:-results}
@@ -23,7 +26,7 @@ step() {  # step LABEL METHODS STAGE ARGS...
   start=$(date +%s)
   echo "case $label start $(date -u +%FT%TZ) b_oltp-$stage $* --methods $methods"
   $PY -m premise_bench.task8_compare run --stage b_oltp-$stage "$@" --methods $methods \
-    --b-oltp-ratio 1 --resume --output $OUT > $R/k15-$label.runner.log 2>&1
+    --b-oltp-ratio 1 --deadline 5400 --resume --output $OUT > $R/k15-$label.runner.log 2>&1
   code=$?
   kill $SAMPLER; wait $SAMPLER 2>/dev/null
   echo "case $label exit=$code seconds=$(( $(date +%s) - start )) $(date -u +%FT%TZ)"

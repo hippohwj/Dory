@@ -1,20 +1,20 @@
-| method | C | policy | d | r | think | valid / runs | timed out | batch s | correct / s | latency p50 s | p95 s | reasoning / req | db steps / req | 40001s | unchanged | consistent | pool waits |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| plain | 1 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 0 | 60.32 | 0.05 | 20.1 | 20.13 | 4 | 4 | 0 | 0 | 0.667 | 0 |
-| long-ssi | 1 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 0 | 90.22 | 0.033 | 35.07 | 35.1 | 6 | 6.67 | 2 | 0 | 1.0 | 0 |
-| dory | 1 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 0 | 70.55 | 0.043 | 20.17 | 29.24 | 4.67 | 17.33 | 0 | 0 | 1.0 | 0 |
-| dory-facts | 1 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 0 | 60.54 | 0.05 | 20.19 | 20.19 | 4 | 17.33 | 0 | 0 | 1.0 | 0 |
-| plain | 4 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 0 | 60.76 | 0.198 | 20.27 | 20.31 | 4 | 4.5 | 6 | 0 | 0.5 | 0 |
-| long-ssi | 4 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 0 | 4132.03 | 0.003 | 420.5 | 3369.9 | 163.75 | 217 | 639 | 109 | 1.0 | 0 |
-| dory | 4 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 0 | 364.28 | 0.033 | 40.54 | 217.97 | 15.5 | 73.17 | 0 | 0 | 1.0 | 0 |
-| dory-facts | 4 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 0 | 80.98 | 0.148 | 20.46 | 35.34 | 4.83 | 29.5 | 0 | 0 | 1.0 | 0 |
-| plain | 8 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 0 | 60.87 | 0.394 | 20.14 | 20.54 | 4 | 4.67 | 16 | 0 | 0.294 | 0 |
-| long-ssi | 8 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 20 | 16200.29 | 0.0 | 20.17 | 4419.81 | 837.08 | 1115.5 | 6682 | 620 | 1.0 | 0 |
-| dory | 8 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 0 | 859.62 | 0.028 | 95.92 | 667.91 | 39.33 | 194.42 | 0 | 0 | 1.0 | 0 |
-| dory-facts | 8 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 0 | 81.57 | 0.294 | 20.38 | 38.34 | 4.46 | 31.5 | 0 | 0 | 1.0 | 0 |
-| plain | 16 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 0 | 61.97 | 0.775 | 20.4 | 21.1 | 4 | 4.21 | 10 | 0 | 0.208 | 0 |
-| dory | 16 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 0 | 2247.33 | 0.021 | 214.92 | 1128.43 | 81.06 | 405.62 | 0 | 0 | 1.0 | 0 |
-| dory-facts | 16 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 0 | 202.62 | 0.237 | 43.22 | 117.23 | 10.88 | 66.6 | 0 | 0 | 1.0 | 0 |
+| method | C | policy | d | r | think | valid / runs | requests | booked | not booked | booked share | timed out | batch s | correct / s | latency p50 s | p95 s | reasoning / req | db steps / req | 40001s | unchanged | consistent | pool waits |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| plain | 1 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 3 | 3 | 0 | 1.0 | 0 | 60.32 | 0.05 | 20.1 | 20.13 | 4 | 4 | 0 | 0 | 0.667 | 0 |
+| long-ssi | 1 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 3 | 3 | 0 | 1.0 | 0 | 90.22 | 0.033 | 35.07 | 35.1 | 6 | 6.67 | 2 | 0 | 1.0 | 0 |
+| dory | 1 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 3 | 3 | 0 | 1.0 | 0 | 70.55 | 0.043 | 20.17 | 29.24 | 4.67 | 17.33 | 0 | 0 | 1.0 | 0 |
+| dory-facts | 1 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 3 | 3 | 0 | 1.0 | 0 | 60.54 | 0.05 | 20.19 | 20.19 | 4 | 17.33 | 0 | 0 | 1.0 | 0 |
+| plain | 4 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 12 | 8 | 4 | 0.667 | 0 | 60.76 | 0.198 | 20.27 | 20.31 | 4 | 4.5 | 6 | 0 | 0.5 | 0 |
+| long-ssi | 4 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 12 | 12 | 0 | 1.0 | 0 | 4132.03 | 0.003 | 420.5 | 3369.9 | 163.75 | 217 | 639 | 109 | 1.0 | 0 |
+| dory | 4 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 12 | 12 | 0 | 1.0 | 0 | 364.28 | 0.033 | 40.54 | 217.97 | 15.5 | 73.17 | 0 | 0 | 1.0 | 0 |
+| dory-facts | 4 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 12 | 12 | 0 | 1.0 | 0 | 80.98 | 0.148 | 20.46 | 35.34 | 4.83 | 29.5 | 0 | 0 | 1.0 | 0 |
+| plain | 8 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 24 | 17 | 7 | 0.708 | 0 | 60.87 | 0.394 | 20.14 | 20.54 | 4 | 4.67 | 16 | 0 | 0.294 | 0 |
+| long-ssi | 8 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 24 | 4 | 20 | 0.167 | 20 | 16200.29 | 0.0 | 20.17 | 4419.81 | 837.08 | 1115.5 | 6682 | 620 | 1.0 | 0 |
+| dory | 8 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 24 | 24 | 0 | 1.0 | 0 | 859.62 | 0.028 | 95.92 | 667.91 | 39.33 | 194.42 | 0 | 0 | 1.0 | 0 |
+| dory-facts | 8 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 24 | 24 | 0 | 1.0 | 0 | 81.57 | 0.294 | 20.38 | 38.34 | 4.46 | 31.5 | 0 | 0 | 1.0 | 0 |
+| plain | 16 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 48 | 24 | 24 | 0.5 | 0 | 61.97 | 0.775 | 20.4 | 21.1 | 4 | 4.21 | 10 | 0 | 0.208 | 0 |
+| dory | 16 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 48 | 48 | 0 | 1.0 | 0 | 2247.33 | 0.021 | 214.92 | 1128.43 | 81.06 | 405.62 | 0 | 0 | 1.0 | 0 |
+| dory-facts | 16 | hotspot:0.9 | 5.0 | 1.0 | 15.0 | 1 / 1 | 48 | 48 | 0 | 1.0 | 0 | 202.62 | 0.237 | 43.22 | 117.23 | 10.88 | 66.6 | 0 | 0 | 1.0 | 0 |
 
 | method | C | policy | d | validates / req | conflicts / req | unchanged | deviations / req | repairs / req | reused / req | max step executions |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -47,4 +47,4 @@
 
 batch s: the barrier's release to the last request's end, mean over the runs. correct / s: booked or rejected requests the business check finds no problem with, per second of the batch. Latency: booked and rejected requests, start to end, retries and waits included. reasoning / req: reasoning executions (a call Dory reused is not one). db steps / req: tool executions (plain: each DBOS rerun; long-ssi: each attempt; Dory: prepare, repair, re-executions inside later db steps and validate's replays). 40001s: serialization failures (plain: tool transactions, long-ssi: whole attempts); unchanged: those whose retry returned the same results. consistent: the share of booked requests whose search saw the inventory their booking changed. Dory's unchanged: validate conflicts after which the next validate found no deviation.
 
-r: b_oltp threads per worker (0: the run without b_oltp, the baseline); think: their mean think time, s. timed out: requests that reached their deadline, which does not make a run with b_oltp invalid. stale fare: requests plain's booking rejected because the price changed after its search (payment amount does not add up). b_oltp tpm: b_oltp transactions done per minute; p90 ms: their latency, lock waits and retries included; lock wait ms: the mean wait for their row in this process; failed: still failing after their retries; skipped: holds that found no two seats. hot λd: b_oltp's committed writes per second on the hottest row times d; (seat, price): seat_hold and price_change only, the writes that change what the agents read.
+r: b_oltp threads per worker (0: the run without b_oltp, the baseline); think: their mean think time, s. requests: the requests of the runs; booked: those that booked; not booked: the others (rejected, agent errors, failed, timed out); booked share: booked ÷ requests. timed out: requests that reached their deadline, which does not make a run with b_oltp invalid. stale fare: requests plain's booking rejected because the price changed after its search (payment amount does not add up). b_oltp tpm: b_oltp transactions done per minute; p90 ms: their latency, lock waits and retries included; lock wait ms: the mean wait for their row in this process; failed: still failing after their retries; skipped: holds that found no two seats. hot λd: b_oltp's committed writes per second on the hottest row times d; (seat, price): seat_hold and price_change only, the writes that change what the agents read.

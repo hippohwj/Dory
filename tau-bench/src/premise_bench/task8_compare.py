@@ -46,7 +46,10 @@ settings (b_oltp), each run line b_oltp's summary (b_oltp_summary), and a
 timed-out request does not make such a run invalid (b_oltp_check must
 pass). A ratio of 0 records nothing new. The b_oltp stages (b_oltp-smoke,
 b_oltp-private, b_oltp-hotspot, b_oltp-skew) carry their own requests per
-worker (3), d (5 s) and deadline (5400 s), as the v5 results ran; given
+worker (3) and d (5 s), as the v5 results ran, and a deadline of 300 s,
+so that a request that keeps failing ends as timed out instead of holding
+its worker (5400 s for the v5 results and task8-b_oltp-k15-*, 600 s on
+2026-11-11); given
 on the command line, --requests-per-worker and --deadline override them.
 
 --resume keeps the runs already complete in --output and runs the rest;
@@ -116,13 +119,15 @@ PROTECTED = ("long-ssi", "dory", "dory-facts")
 # The design's stages. The sensitivity cases are the defaults until the
 # stage is run. Each sweeps SWEPT; the b_oltp stages also sweep b_oltp's
 # ratio (0: the baseline) at a think time of their own, and fix the
-# requests per worker, d and deadline of the v5 results (d = 5 s). think
+# requests per worker and d of the v5 results (d = 5 s) and a 300 s
+# deadline (5400 s until task8-b_oltp-k15-* had run, then 600 s on
+# 2026-11-11, which still let the slowest points take 3 x 600 s). think
 # is 15 s in every b_oltp stage, TPC-C Payment's keying time (3 s) and
 # mean think time (12 s) as one exponential wait; the hottest row's
 # lambda d is then private d / (3 think) = 0.11 at every C, hotspot:0.9
 # 5 x 0.9 x C / think = 0.3 at 1 worker and 4.8 at 16.
 SWEPT = ("workers", "policies", "reasoning_seconds", "seeds")
-B_OLTP_V5 = {"reasoning_seconds": [5.0], "seeds": [0], "requests_per_worker": 3, "deadline": 5400.0}
+B_OLTP_FIXED = {"reasoning_seconds": [5.0], "seeds": [0], "requests_per_worker": 3, "deadline": 300.0}
 STAGES: dict[str, dict[str, Any]] = {
     "pilot": {
         "workers": [10],
@@ -155,21 +160,21 @@ STAGES: dict[str, dict[str, Any]] = {
         "seeds": [0, 1, 2, 3, 4],
     },
     "b_oltp-smoke": {
-        "workers": [8], "policies": ["private"], **B_OLTP_V5,
+        "workers": [8], "policies": ["private"], **B_OLTP_FIXED,
         "b_oltp_ratios": [1.0], "b_oltp_think": 15.0,
     },
     "b_oltp-private": {
-        "workers": [1, 4, 8, 16], "policies": ["private"], **B_OLTP_V5,
+        "workers": [1, 4, 8, 16], "policies": ["private"], **B_OLTP_FIXED,
         "b_oltp_ratios": [0.0, 1.0], "b_oltp_think": 15.0,
     },
     "b_oltp-hotspot": {
-        "workers": [1, 4, 8, 16], "policies": ["hotspot:0.9"], **B_OLTP_V5,
+        "workers": [1, 4, 8, 16], "policies": ["hotspot:0.9"], **B_OLTP_FIXED,
         "b_oltp_ratios": [0.0, 1.0], "b_oltp_think": 15.0,
     },
     "b_oltp-skew": {
         "workers": [16],
         "policies": ["hotspot:0", "hotspot:0.25", "hotspot:0.5", "hotspot:0.75", "hotspot:0.9"],
-        **B_OLTP_V5,
+        **B_OLTP_FIXED,
         "b_oltp_ratios": [0.0, 1.0], "b_oltp_think": 15.0,
     },
 }
@@ -602,7 +607,7 @@ def load_result(output: Path, line: dict[str, Any]) -> dict[str, Any]:
 
 
 def deadline_of(args: argparse.Namespace) -> float:
-    """--deadline, else the stage's (the b_oltp stages: 5400 s), else DEADLINE_SECONDS."""
+    """--deadline, else the stage's (the b_oltp stages: 300 s), else DEADLINE_SECONDS."""
 
     if args.deadline is not None:
         return args.deadline
@@ -756,11 +761,19 @@ def run_report(line: dict[str, Any]) -> str:
 # ============================================================
 
 def read_requests(directories: list[Path]) -> list[dict[str, Any]]:
-    return [
-        json.loads(text)
-        for directory in directories
-        for text in (directory / "requests.jsonl").read_text().splitlines()
-    ]
+    """Each directory's requests.jsonl; where it is left out, the same lines rebuilt from runs.jsonl and runs/."""
+
+    requests = []
+    for directory in directories:
+        path = directory / "requests.jsonl"
+        if path.exists():
+            requests += [json.loads(text) for text in path.read_text().splitlines()]
+            continue
+        for text in (directory / "runs.jsonl").read_text().splitlines():
+            line = json.loads(text)
+            if (directory / "runs" / f"{line['method']}-{line['run_id']}.json.gz").exists():
+                requests += request_lines(line, load_result(directory, line))
+    return requests
 
 
 def quantile(values: list[float], q: float) -> float | None:
@@ -849,6 +862,8 @@ def metrics(
         row["b_oltp_ratio"] = first["b_oltp"]["ratio"]
         row["b_oltp_think"] = first["b_oltp"]["think"]
         row["timed_out_share"] = rounded(outcomes["timed_out"] / len(requests) if requests else None, 3)
+        row["not_booked"] = len(requests) - booked
+        row["booked_share"] = rounded(booked / len(requests) if requests else None, 3)
         row["stale_fare"] = sum(
             1 for r in requests
             if r["outcome"] == "rejected" and str(r.get("detail") or "").startswith(STALE_FARE)
@@ -928,14 +943,16 @@ def write_summary(
             row.setdefault("llm", "scripted")
             row.setdefault("llm_model", None)
             row["llm_label"] = llm_label(row)
-    # The r, think and timed-out columns and the b_oltp table appear only
-    # when a run with b_oltp is summarized; the baseline's r is 0.
+    # The r, think, request-count and timed-out columns and the b_oltp table
+    # appear only when a run with b_oltp is summarized; the baseline's r is 0.
     b_oltp_shown = any("b_oltp_ratio" in row for row in rows)
     if b_oltp_shown:
         for row in rows:
             row.setdefault("b_oltp_ratio", 0.0)
             row.setdefault("b_oltp_think", None)
             row.setdefault("timed_out_share", rounded(row["timed_out"] / row["requests"] if row["requests"] else None, 3))
+            row.setdefault("not_booked", row["requests"] - row["booked"])
+            row.setdefault("booked_share", rounded(row["booked"] / row["requests"] if row["requests"] else None, 3))
     columns = list(COLUMNS)
     if calls_shown:
         columns.insert(columns.index(("reasoning_seconds", "d")) + 1, ("reasoning_calls", "calls"))
@@ -950,7 +967,10 @@ def write_summary(
         at = columns.index(("reasoning_seconds", "d")) + 1 + calls_shown + llm_shown
         columns[at:at] = [("b_oltp_ratio", "r"), ("b_oltp_think", "think")]
         at = columns.index(("valid_runs", "valid / runs")) + 1
-        columns[at:at] = [("timed_out", "timed out")]
+        columns[at:at] = [
+            ("requests", "requests"), ("booked", "booked"), ("not_booked", "not booked"),
+            ("booked_share", "booked share"), ("timed_out", "timed out"),
+        ]
 
     fields = list(dict.fromkeys(k for row in rows for k in row if k != "llm_label"))
     if calls_shown:
@@ -1056,7 +1076,9 @@ def write_summary(
         lines += [
             "",
             "r: b_oltp threads per worker (0: the run without b_oltp, the baseline); think: "
-            "their mean think time, s. timed out: requests that reached their deadline, which "
+            "their mean think time, s. requests: the requests of the runs; booked: those that "
+            "booked; not booked: the others (rejected, agent errors, failed, timed out); booked "
+            "share: booked ÷ requests. timed out: requests that reached their deadline, which "
             "does not make a run with b_oltp invalid. stale fare: requests plain's booking "
             "rejected because the price changed after its search (payment amount does not add "
             "up). b_oltp tpm: b_oltp transactions done per minute; p90 ms: their latency, lock "
