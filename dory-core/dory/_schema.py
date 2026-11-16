@@ -6,6 +6,9 @@ workflow_status  Dory's status of each Dory workflow: the execution ID of the
                  commits in V together with the workflow's writes.
 
 The memo is not persisted (it lives in process memory, §7).
+
+This is the PostgreSQL DDL. The same table in T-SQL, for SQL Server, is in
+_mssql.py.
 """
 
 from __future__ import annotations

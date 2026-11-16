@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlalchemy as sa
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -10,14 +11,22 @@ from sqlalchemy import (
     Integer,
     MetaData,
     PrimaryKeyConstraint,
-    String,
     Table,
-    Text,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 
 from . import SCHEMA_PLACEHOLDER
+
+# On SQL Server a str parameter of a Text or String column goes to the driver
+# as VARCHAR, which loses every character outside the database's code page;
+# these variants send it as NVARCHAR, the type of the columns there
+# (_sys_db_mssql.py). Other databases get Text and String as before.
+Text = sa.Text().with_variant(sa.UnicodeText(), "mssql")
+
+
+def String(length: int) -> sa.types.TypeEngine[str]:
+    return sa.String(length).with_variant(sa.Unicode(length), "mssql")
 
 
 class SystemSchema:
@@ -60,18 +69,18 @@ class SystemSchema:
         Column("workflow_timeout_ms", BigInteger, nullable=True),
         Column("workflow_deadline_epoch_ms", BigInteger, nullable=True),
         Column("started_at_epoch_ms", BigInteger(), nullable=True),
-        Column("deduplication_id", Text(), nullable=True),
-        Column("inputs", Text()),
+        Column("deduplication_id", Text, nullable=True),
+        Column("inputs", Text),
         Column("priority", Integer(), nullable=False),
-        Column("queue_partition_key", Text()),
-        Column("forked_from", Text()),
+        Column("queue_partition_key", Text),
+        Column("forked_from", Text),
         Column("was_forked_from", Boolean, nullable=False, server_default="false"),
         # Token of the execution that currently owns the workflow; NULL when none does.
-        Column("owner_xid", Text()),
+        Column("owner_xid", Text),
         # Token of the insert that created the row. Immutable.
-        Column("creator_xid", Text()),
-        Column("parent_workflow_id", Text()),
-        Column("serialization", Text()),
+        Column("creator_xid", Text),
+        Column("parent_workflow_id", Text),
+        Column("serialization", Text),
         Column("delay_until_epoch_ms", BigInteger, nullable=True),
         Column("rate_limited", Boolean, nullable=False, server_default="false"),
         Column("completed_at", BigInteger, nullable=True),
@@ -111,7 +120,7 @@ class SystemSchema:
         Column("child_workflow_id", Text, nullable=True),
         Column("started_at_epoch_ms", BigInteger, nullable=True),
         Column("completed_at_epoch_ms", BigInteger, nullable=True),
-        Column("serialization", Text()),
+        Column("serialization", Text),
         # Denormalized from the parent so step observability filters without a join.
         Column("application_name", Text, nullable=True),
         # Sweep order only: the payload sweep deletes by absence of a status row, so
@@ -146,7 +155,7 @@ class SystemSchema:
             primary_key=True,
             server_default=text("gen_random_uuid()"),
         ),
-        Column("serialization", Text()),
+        Column("serialization", Text),
         Column("consumed", Boolean, nullable=False, server_default="false"),
         Column("consumed_by_function_id", Integer, nullable=True),
     )
@@ -164,7 +173,7 @@ class SystemSchema:
         ),
         Column("key", Text, nullable=False),
         Column("value", Text, nullable=False),
-        Column("serialization", Text()),
+        Column("serialization", Text),
         PrimaryKeyConstraint("workflow_uuid", "key"),
     )
 
@@ -183,7 +192,7 @@ class SystemSchema:
         Column("key", Text, nullable=False),
         Column("value", Text, nullable=False),
         Column("function_id", Integer, nullable=False),
-        Column("serialization", Text()),
+        Column("serialization", Text),
         PrimaryKeyConstraint("workflow_uuid", "key", "function_id"),
     )
 
@@ -202,7 +211,7 @@ class SystemSchema:
         Column("value", Text, nullable=False),
         Column("offset", Integer, nullable=False),
         Column("function_id", Integer, nullable=False),
-        Column("serialization", Text()),
+        Column("serialization", Text),
         PrimaryKeyConstraint("workflow_uuid", "key", "offset"),
     )
 

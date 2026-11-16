@@ -38,6 +38,7 @@ from dbos._utils import (
     LoopAwareEvent,
     PollingLimiter,
     generate_uuid,
+    retriable_mssql_exception,
     retriable_postgres_exception,
     retriable_sqlite_exception,
 )
@@ -554,7 +555,9 @@ def db_retry(
                 except Exception as e:
 
                     # Determine if this is a retriable exception
-                    postgres_retriable = retriable_postgres_exception(e)
+                    postgres_retriable = retriable_postgres_exception(
+                        e
+                    ) or retriable_mssql_exception(e)
                     # The SQLite heuristic matches rendered error text, which can include program data, so only trust it on an actual SQLite database.
                     sqlite_retriable = getattr(
                         db, "_is_sqlite", True
@@ -584,6 +587,13 @@ def db_retry(
 
     return decorator
 
+
+# SQLAlchemy's SQL Server dialect silently drops FOR UPDATE, so the statements that
+# lock rows also carry these table hints, which only that dialect renders:
+# FOR UPDATE, FOR UPDATE SKIP LOCKED and FOR UPDATE NOWAIT.
+MSSQL_ROW_LOCK = "WITH (UPDLOCK, ROWLOCK)"
+MSSQL_ROW_LOCK_SKIP_LOCKED = "WITH (UPDLOCK, ROWLOCK, READPAST)"
+MSSQL_ROW_LOCK_NOWAIT = "WITH (UPDLOCK, ROWLOCK, NOWAIT)"
 
 # Fallback pool size for defaulting polling concurrency when the engine's is unknown (mirrors configure_db_engine_parameters).
 DEFAULT_SYS_DB_POOL_SIZE = 20
@@ -625,6 +635,25 @@ class SystemDatabase(ABC):
             from ._sys_db_sqlite import SQLiteSystemDatabase
 
             return SQLiteSystemDatabase(
+                system_database_url=system_database_url,
+                engine_kwargs=engine_kwargs,
+                engine=engine,
+                schema=schema,
+                serializer=serializer,
+                executor_id=executor_id,
+                use_listen_notify=use_listen_notify,
+                notification_listener_polling_interval_sec=notification_listener_polling_interval_sec,
+                notification_coalesce_sec=notification_coalesce_sec,
+                polling_concurrency=polling_concurrency,
+                app_name=app_name,
+                retry_connection_errors=retry_connection_errors,
+                observability_query_timeout_sec=observability_query_timeout_sec,
+                idle_transaction_timeout_sec=idle_transaction_timeout_sec,
+            )
+        elif system_database_url.startswith("mssql"):
+            from ._sys_db_mssql import SqlServerSystemDatabase
+
+            return SqlServerSystemDatabase(
                 system_database_url=system_database_url,
                 engine_kwargs=engine_kwargs,
                 engine=engine,
@@ -887,6 +916,15 @@ class SystemDatabase(ABC):
             return sa.true()
         names = [value] if isinstance(value, str) else value
         return sa.or_(col.in_(names), col.is_(None))
+
+    def _sql_true(self) -> Any:
+        """The literal TRUE, as the partial index on rate_limited spells it.
+        SQL Server has no boolean literals (_sys_db_mssql.py)."""
+        return sa.literal_column("TRUE")
+
+    def _sql_random(self) -> Any:
+        """An ORDER BY key that shuffles the rows."""
+        return sa.func.random()
 
     def _in_flight_status_prover(self) -> sa.ColumnElement[bool]:
         """SQLite only: a literal copy of the in-flight partial indexes' predicate for its
@@ -2721,6 +2759,7 @@ class SystemDatabase(ABC):
                 sa.select(ws.c.owner_xid)
                 .where(ws.c.workflow_uuid == workflow_id)
                 .with_for_update(key_share=True)
+                .with_hint(ws, MSSQL_ROW_LOCK, "mssql")
             )
         current = conn.execute(stmt).scalar()
         if current != owner_xid:
@@ -3687,6 +3726,12 @@ class SystemDatabase(ABC):
             from ._sys_db_sqlite import SQLiteSystemDatabase
 
             SQLiteSystemDatabase._reset_system_database(database_url, truncate=truncate)
+        elif database_url.startswith("mssql"):
+            from ._sys_db_mssql import SqlServerSystemDatabase
+
+            SqlServerSystemDatabase._reset_system_database(
+                database_url, truncate=truncate, schema=schema
+            )
         else:
             from ._sys_db_postgres import PostgresSystemDatabase
 
@@ -4233,6 +4278,7 @@ class SystemDatabase(ABC):
             .limit(limit)
             # A row a dequeue or a peer's sweep holds is left for the next sweep.
             .with_for_update(skip_locked=True)
+            .with_hint(ws, MSSQL_ROW_LOCK_SKIP_LOCKED, "mssql")
         )
         with self.engine.begin() as c:
             cancelled_at = self._now_ms_sql()
@@ -4293,7 +4339,7 @@ class SystemDatabase(ABC):
                     sa.select(sa.func.count())
                     .select_from(ws)
                     .where(ws.c.queue_name == queue.name)
-                    .where(ws.c.rate_limited == sa.literal_column("TRUE"))
+                    .where(ws.c.rate_limited == self._sql_true())
                     .where(
                         ws.c.status.notin_(
                             [
@@ -4437,6 +4483,15 @@ class SystemDatabase(ABC):
                 # Without a global budget, use skip_locked to only select rows that can be
                 # locked. With one, use no_wait so all processes see a consistent table.
                 .with_for_update(skip_locked=skip_locks, nowait=(not skip_locks))
+                .with_hint(
+                    SystemSchema.workflow_status,
+                    (
+                        MSSQL_ROW_LOCK_SKIP_LOCKED
+                        if skip_locks
+                        else MSSQL_ROW_LOCK_NOWAIT
+                    ),
+                    "mssql",
+                )
             )
             if queue_partition_key is not None:
                 query = query.where(
@@ -4602,7 +4657,7 @@ class SystemDatabase(ABC):
             sweep_order = (
                 partitions.c.pk.asc()
                 if max_tasks >= self.PARTITIONED_DEQUEUE_SWEEP_CAP
-                else sa.func.random()
+                else self._sql_random()
             )
             chosen = (
                 sa.select(partitions.c.pk)
@@ -4667,6 +4722,7 @@ class SystemDatabase(ABC):
                 .where(ws.c.workflow_uuid.in_(candidate_ids))
                 .where(claim_guard)
                 .with_for_update(skip_locked=True)
+                .with_hint(ws, MSSQL_ROW_LOCK_SKIP_LOCKED, "mssql")
             ).fetchall()
             locked_ids = {row[0] for row in locked_rows}
             claim_ids = [id for id in candidate_ids if id in locked_ids]

@@ -768,6 +768,62 @@ errors, failed, timed out), the booked share (booked ÷ requests) and
 timed-out columns and a b_oltp table (stale fares, b_oltp tpm, latency,
 lock waits, the hottest row's λd).
 
+### Run on SQL Server
+
+Task 8 also runs with SQL Server in place of PostgreSQL, for the business
+database and for DBOS's system database: `long-ssi`, `dory` and
+`dory-facts` (`plain` and b_oltp have not been run there). It needs SQL
+Server 2022 or later, Microsoft's ODBC Driver 18 with `pyodbc`, and a
+login that may create, back up, restore and drop databases.
+
+```bash
+export TASK8_DATABASE_URL='mssql+pyodbc://<user>:<password>@<host>:<port>/master?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=yes'
+export PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core
+```
+
+With `TASK8_DATABASE_URL` set, every command above works as it does on
+PostgreSQL (`check-env`, `build-template`, the method modules,
+`task8_compare`); unset, Task 8 is on PostgreSQL. The `TAU2_POSTGRES_*`
+variables are not used then. `src/premise_bench/task8_mssql.py` holds what
+differs:
+
+- db.json's tables are created in T-SQL and loaded straight from db.json.
+  The template is a backup of the built database, restored before each
+  run; a copy stays as the template database for the checks.
+- The runs of the Dory methods turn on Change Tracking, which Dory reads
+  to tell whether others committed; `long-ssi` runs without it.
+- The request deadline is the driver's query timeout, in whole seconds.
+- SQL Server's errors are reported under the codes Task 8 already counts:
+  a deadlock victim (1205) as 40P01, a lock timeout (1222) as 55P03.
+- A run records the server's version and the business database's options.
+- `long-ssi` keeps its name, but there it is a long transaction under
+  two-phase locking: SQL Server's SERIALIZABLE takes locks.
+- Dory's transactions outside V give up a lock wait after 200 ms
+  (`outside_v_lock_timeout_ms`; 2 s by default): they hold real locks
+  there, and one that waits may be part of a deadlock the server takes
+  seconds to notice.
+
+SQL Server's SERIALIZABLE is lock-based (two-phase locking), so conflicts
+between requests are deadlocks and lock waits, also in Dory's transactions
+outside V. The runs there use it as it is. The physical design has only the
+index the tools need, and nothing keeps the key-range locks of unrelated
+requests apart, so `long-ssi` meets false conflicts even at hotspot:0: a
+booking first looks its ID up in the empty `booking_audit`, which locks the
+gap every other booking inserts into.
+
+`results/task8-mssql-2pl-d5` holds those runs: `long-ssi`, `dory` and
+`dory-facts` at d = 5 s with 3 requests per worker, in the concurrency
+sweep (hotspot:0.9, 1-48 workers), the skew sweep (30 workers,
+hotspot:0-1) and two more points at 16 workers.
+`results/task8-mssql-2pl-d5-run.sh` runs them, and
+`plots/task8/plot_task8_paper.py M1 M2` draws the average latency of the
+two sweeps, with `long-ssi` as Long-2PL. Up to 16 workers the batch times
+are within 20% of PostgreSQL's (`results/task8-d5-v5-concurrency`). From 32
+workers on, lock waits make every method slower than on PostgreSQL, in the
+same order: at 48 workers `long-ssi` takes 4050 s (2620 s on PostgreSQL),
+`dory` 1788 s (1306 s) and `dory-facts` 441 s (97 s), `dory-facts` still
+with 4 reasoning calls per request.
+
 ### Experiment Output
 
 An output directory holds:
@@ -806,3 +862,6 @@ for t in tests/test_task8.py tests/test_task8_plain.py tests/test_task8_ssi.py \
   uv run python -m pytest -q "$t"
 done
 ```
+
+`tests/test_task8_mssql.py` is the SQL Server counterpart: it runs with
+`TASK8_DATABASE_URL` set to a SQL Server URL, and is skipped without.

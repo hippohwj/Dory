@@ -190,6 +190,19 @@ def retriable_postgres_exception(e: Exception) -> bool:
         return False
 
 
+def retriable_mssql_exception(e: Exception) -> bool:
+    """SQL Server chose the transaction as a deadlock victim (error 1205) and
+    rolled it back, so rerun it. pyodbc gives the error number only in its
+    message. A lost connection is covered by retriable_postgres_exception,
+    which asks SQLAlchemy."""
+    if not isinstance(e, DBAPIError) or e.orig is None:
+        return False
+    if type(e.orig).__module__.partition(".")[0] != "pyodbc":
+        return False
+    args = getattr(e.orig, "args", ())
+    return len(args) > 1 and "(1205) (SQL" in str(args[1])
+
+
 def retriable_sqlite_exception(e: Exception) -> bool:
     orig = getattr(e, "orig", None)
     if "database is locked" in str(e if orig is None else orig):

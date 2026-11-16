@@ -59,6 +59,14 @@ ds = SQLAlchemyDatasource.create(
 )
 
 
+# On SQL Server, whose SERIALIZABLE is lock-based, Dory's transactions outside
+# V hold real locks and can deadlock with each other and with a V, and the
+# server's deadlock monitor may take seconds to notice. A transaction outside
+# V costs milliseconds to run again, so it gives up a lock wait after this
+# long (Dory's default is 2 s) and whoever it stood in the way of goes on.
+MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS = 200
+
+
 def dory_settings(deadline: float) -> dict[str, Any]:
     """DBOSConfig["dory"] for a run: the request deadline, limits that never end a request first."""
 
@@ -70,6 +78,7 @@ def dory_settings(deadline: float) -> dict[str, Any]:
         "max_attempts": 1000,
         "max_step_executions": 100_000,
         "progress_stall_seconds": deadline,
+        **({"outside_v_lock_timeout_ms": MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS} if common.MSSQL else {}),
     }
 
 

@@ -24,6 +24,11 @@ back; only Dory deletes the rows, right before it commits V. Once the
 step's SQL has ended the transaction, the binding refuses the step's further
 statements, which the driver would run in a new transaction without the
 guard.
+
+On SQL Server (_mssql.py) there is no such guard, and an error can end the
+whole transaction: the binding compares the transaction's ID at the end of
+every db step and before COMMIT, and never commits another transaction than
+the one it began.
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine, NestedTransaction, Transaction
 from sqlalchemy.orm import Session
 
+from . import _mssql as mssql
 from . import _progress as progress
 from ._codec import Canonicalizer
 from ._config import DoryConfig
@@ -104,8 +110,13 @@ class BusinessTx:
     # client loses the connection (§8.5). None outside V and on SQLite.
     backend: Optional[tuple[int, Any]] = None
     # The PostgreSQL snapshot the transaction reads on, taken when it begins
-    # (_progress.py). None on SQLite.
+    # (_progress.py); on SQL Server the Change Tracking version read then.
+    # None on SQLite, and on SQL Server with Change Tracking off.
     snapshot: Optional[str] = None
+    # SQL Server: the transaction's ID, and whether an error or the step's
+    # SQL has ended that transaction since (_mssql.py).
+    txid: Optional[int] = None
+    lost: bool = False
 
 
 class ControlledSession(Session):
@@ -386,6 +397,7 @@ class DatabaseBinding:
     serializable anyway; V uses BEGIN IMMEDIATE for writer exclusion), no
     SET LOCAL, no deferred-constraint check, no commit guard (a raw COMMIT
     in a db step commits), and "database is locked" stands in for 55P03.
+    On SQL Server see _mssql.py.
     """
 
     def __init__(
@@ -401,6 +413,10 @@ class DatabaseBinding:
         self._status = status
         self._config = config
         self._sqlite = self.engine.dialect.name == "sqlite"
+        self._mssql = self.engine.dialect.name == mssql.NAME
+        if self._mssql:
+            mssql.listen(engine)
+        self._tracking: Optional[bool] = None  # SQL Server: is Change Tracking on
         if not sa.event.contains(engine, "before_cursor_execute", _refuse_after_end):
             sa.event.listen(engine, "before_cursor_execute", _refuse_after_end)
 
@@ -421,10 +437,21 @@ class DatabaseBinding:
         (§4.5)."""
         conn = self.engine.connect()
         backend: Optional[tuple[int, Any]] = None
+        snapshot: Optional[str] = None
+        txid: Optional[int] = None
         try:
             if self._sqlite:
                 trans = conn.begin()
                 conn.exec_driver_sql("BEGIN" if outside_v else "BEGIN IMMEDIATE")
+            elif self._mssql:
+                conn.execution_options(isolation_level="SERIALIZABLE")
+                trans = conn.begin()
+                config = self._config
+                snapshot, txid = mssql.begin(
+                    conn,
+                    lock_timeout_ms=config.outside_v_lock_timeout_ms if outside_v else None,
+                    statement_timeout_ms=config.outside_v_statement_timeout_ms if outside_v else None,
+                )
             else:
                 if not conn.info.get(_GUARD_CREATED):  # once per physical connection
                     conn.exec_driver_sql(_CREATE_GUARD)
@@ -450,12 +477,17 @@ class DatabaseBinding:
             raise
         return BusinessTx(
             "outside-V" if outside_v else "V", conn, trans, backend=backend,
-            snapshot=None if self._sqlite else snapshot,
+            snapshot=snapshot, txid=txid,
         )
 
     @property
     def tracks_progress(self) -> bool:
-        """Whether committed_since can tell (PostgreSQL, not SQLite)."""
+        """Whether committed_since can tell: on PostgreSQL, on SQL Server
+        with Change Tracking on (asked once), not on SQLite."""
+        if self._mssql:
+            if self._tracking is None:
+                self._tracking = mssql.tracking_enabled(self.engine)
+            return self._tracking
         return not self._sqlite
 
     def committed_since(self, snapshot: Optional[str]) -> Optional[bool]:
@@ -464,6 +496,8 @@ class DatabaseBinding:
         None when that cannot be told: on SQLite, or without a snapshot."""
         if self._sqlite or snapshot is None:
             return None
+        if self._mssql:
+            return mssql.committed_since(self.engine, snapshot)
         own = getattr(self._status, "own", None)
         with self.engine.connect() as conn:
             conn.execution_options(isolation_level="READ COMMITTED")
@@ -553,6 +587,8 @@ class DatabaseBinding:
             sqlstate = sqlstate_of(exc)
             if sqlstate is not None and is_retryable_sqlstate(sqlstate):
                 raise RetryableDbError(sqlstate, str(exc)) from exc
+            if tx.lost:  # SQL Server: no savepoint holds this error
+                raise DoryError(Reason.UNSUPPORTED, mssql.LOST, sqlstate=sqlstate) from exc
             return StepResult(error=canonical_error(exc, sqlstate))
         self._end_step(tx, session, release=True)
         return StepResult(output=payload)
@@ -560,10 +596,22 @@ class DatabaseBinding:
     def _end_step(self, tx: BusinessTx, session: ControlledSession, *, release: bool) -> None:
         """Release the step's savepoint, or roll back to it. When that fails
         and the transaction is gone, the step's SQL ended it (raw COMMIT or
-        ROLLBACK): UNSUPPORTED. A lost connection is retryable."""
+        ROLLBACK): UNSUPPORTED. A lost connection is retryable. On SQL
+        Server an error of the step may have ended the transaction too
+        (_mssql.py): tx.lost says so, and _run_step decides what the error
+        means."""
         try:
             if release and _driver_in_transaction(tx.connection) is False:
                 raise DoryError(Reason.UNSUPPORTED, _ENDED)
+            if release and self._mssql and self._lost(tx):
+                raise DoryError(Reason.UNSUPPORTED, mssql.LOST)
+            if not release and self._mssql and self._lost(tx):
+                # The step's error ended the transaction on the server, and the
+                # savepoint with it. Rolling back to the savepoint could only
+                # fail: end SQLAlchemy's transaction instead, which ends its
+                # savepoints without a statement.
+                tx.transaction.rollback()
+                return
             if release:
                 session._dory_release()
             else:
@@ -576,9 +624,21 @@ class DatabaseBinding:
                 if release:
                     raise RetryableDbError(sqlstate or CONNECTION_LOST, str(exc)) from exc
                 return  # the step failed anyway, and its transaction is gone
+            if self._mssql and not release and self._lost(tx):
+                return  # the savepoint went with the transaction
             if _driver_in_transaction(tx.connection) is False or sqlstate in _NO_SAVEPOINT:
                 raise DoryError(Reason.UNSUPPORTED, _ENDED) from exc
             raise
+
+    def _lost(self, tx: BusinessTx) -> bool:
+        """SQL Server: whether the connection has left the transaction that
+        tx began as. A check that fails counts as lost."""
+        if not tx.lost:
+            try:
+                tx.lost = not mssql.same_transaction(tx.connection, tx.txid)
+            except Exception:
+                tx.lost = True
+        return tx.lost
 
     def savepoint(self, tx: BusinessTx, name: str) -> None:
         tx.savepoints[name] = tx.connection.begin_nested()
@@ -653,7 +713,10 @@ class DatabaseBinding:
             for sp in reversed(list(tx.savepoints.values())):
                 if sp.is_active:
                     sp.commit()
-            if not self._sqlite:
+            if self._mssql:
+                if self._lost(tx):  # never commit another transaction than V
+                    raise DoryError(Reason.UNSUPPORTED, mssql.LOST)
+            elif not self._sqlite:
                 tx.connection.exec_driver_sql(_LIFT_GUARD)
             tx.transaction.commit()
         except DoryError:
@@ -685,8 +748,8 @@ class DatabaseBinding:
         mode, so that the next step starts as it would in a transaction of
         its own. The commit guard is lifted for the check and armed again
         after it; that list includes it. SQLite checks deferred constraints
-        only at COMMIT."""
-        if self._sqlite:
+        only at COMMIT, and SQL Server has none."""
+        if self._sqlite or self._mssql:
             return
         conn = tx.connection
         if tx.initially_deferred is None:
@@ -785,14 +848,17 @@ def business_engine(database_url: str, engine_kwargs: Mapping[str, Any]) -> Engi
     """The engine Dory opens on the business database. On PostgreSQL
     engine_kwargs override the pool and connection defaults, and a
     connection parameter in the URL overrides its default too; with a
-    poolclass of their own the pool defaults are left out. SQLite gets
-    engine_kwargs only."""
+    poolclass of their own the pool defaults are left out. SQL Server gets
+    the same pool defaults. SQLite gets engine_kwargs only."""
     url = sa.engine.make_url(database_url)
     kwargs = dict(engine_kwargs)
     if url.get_backend_name() == "postgresql":
         pool = {} if "poolclass" in kwargs else _POOL_DEFAULTS
         connect = {k: v for k, v in _CONNECT_DEFAULTS.items() if k not in url.query}
         kwargs = {**pool, **kwargs, "connect_args": {**connect, **kwargs.get("connect_args", {})}}
+    elif url.get_backend_name() == mssql.NAME:
+        mssql.prepare_driver()
+        kwargs = {**({} if "poolclass" in kwargs else _POOL_DEFAULTS), **kwargs}
     return sa.create_engine(url, **kwargs)
 
 
@@ -801,12 +867,22 @@ def migrate_engine(engine: Engine) -> None:
     retention jobs yet (Appendix B)."""
     if engine.dialect.name == "sqlite":
         return  # SQLite keeps the workflow status in memory and needs no tables
+    if engine.dialect.name == mssql.NAME:
+        mssql.migrate(engine)
+        return
     with engine.begin() as conn:
         conn.exec_driver_sql(DDL)
 
 
 def sqlstate_of(exc: BaseException) -> Optional[str]:
     orig = getattr(exc, "orig", None) or exc  # SQLAlchemy wraps the driver error
+    if mssql.is_driver_error(orig):
+        # SQL Server: by its error number, under the SQLSTATEs used here.
+        code = mssql.sqlstate(orig)
+        if isinstance(exc, sa.exc.DBAPIError) and exc.connection_invalidated:
+            if not (code and is_retryable_sqlstate(code)):
+                return CONNECTION_LOST
+        return code
     code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
     if code:
         return str(code)
@@ -818,8 +894,11 @@ def sqlstate_of(exc: BaseException) -> Optional[str]:
 
 
 def canonical_error(exc: BaseException, sqlstate: Optional[str]) -> CanonicalError:
-    """Only stable PostgreSQL error fields; no pids, timestamps or driver objects (§3.4)."""
+    """Only stable PostgreSQL error fields; no pids, timestamps or driver objects (§3.4).
+    From SQL Server, the server's message with its error number."""
     orig = getattr(exc, "orig", None) or exc
+    if mssql.is_driver_error(orig):
+        return mssql.canonical_error(orig, sqlstate)
     diag = getattr(orig, "diag", None)
     text = str(orig).strip()
     message = getattr(diag, "message_primary", None) or (

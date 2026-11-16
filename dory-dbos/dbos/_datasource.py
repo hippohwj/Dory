@@ -260,6 +260,10 @@ class AsyncSQLAlchemyDatasource(ABC):
                 serializer=serializer,
                 sessionmaker=sessionmaker,
             )
+        elif database_url.startswith("mssql"):
+            raise DBOSException(
+                "AsyncSQLAlchemyDatasource does not support SQL Server; use SQLAlchemyDatasource"
+            )
         else:
             from ._datasource_postgres import PostgresAsyncDatasource
 
@@ -685,6 +689,17 @@ class SQLAlchemyDatasource(ABC):
             from ._datasource_sqlite import SqliteSyncDatasource
 
             instance: SQLAlchemyDatasource = SqliteSyncDatasource(
+                database_url=database_url,
+                engine_kwargs=engine_kwargs,
+                engine=engine,
+                schema=schema,
+                serializer=serializer,
+                sessionmaker=sessionmaker,
+            )
+        elif database_url.startswith("mssql"):
+            from ._datasource_mssql import SqlServerSyncDatasource
+
+            instance = SqlServerSyncDatasource(
                 database_url=database_url,
                 engine_kwargs=engine_kwargs,
                 engine=engine,

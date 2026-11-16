@@ -218,6 +218,11 @@ def migrate_datasource_database(
     database_url: str, schema: Optional[str], application_role: Optional[str]
 ) -> None:
     """Migrate a datasource database, then grant application_role its runtime permissions."""
+    if database_url.startswith("mssql"):
+        from ._datasource_mssql import migrate_mssql_datasource_database
+
+        migrate_mssql_datasource_database(database_url, schema, application_role)
+        return
     is_sqlite = database_url.startswith("sqlite")
     if is_sqlite and application_role:
         raise DBOSException(

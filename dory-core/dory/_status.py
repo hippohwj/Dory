@@ -253,7 +253,23 @@ class PostgresWorkflowStatusManager:
     are not business transactions, and never run while V is open.
     update_outcome_in runs on V's own connection, so the outcome commits
     together with the workflow's writes or not at all (§8.3).
+
+    The manager for SQL Server (_mssql.py) is a subclass: it replaces the
+    SQL that differs, _NOW, _CREATE and the methods metadata_tx,
+    _set_lock_timeout, _lock_row and _not_taken, and nothing else.
     """
+
+    _NOW = "now()"
+    # Create the workflow's row unless it exists.
+    _CREATE = (
+        "INSERT INTO dory_meta.workflow_status (tenant_id, workflow_id, name,"
+        " input_digest, input_bytes, code_version, policy_version,"
+        " execution_id, status, max_attempts, max_step_executions, deadline_at)"
+        " VALUES (:tenant, :workflow, :name, :digest, :input, :code_version,"
+        " :policy_version, :execution, 'PENDING', :max_attempts,"
+        " :max_step_executions, now() + make_interval(secs => :deadline))"
+        " ON CONFLICT (tenant_id, workflow_id) DO NOTHING"
+    )
 
     def __init__(
         self,
@@ -289,13 +305,22 @@ class PostgresWorkflowStatusManager:
         try:
             return self._init_workflow(workflow_id, name, input_bytes, execution_id)
         except sa.exc.DBAPIError as exc:
-            if isinstance(exc, sa.exc.OperationalError) or exc.connection_invalidated:
+            if self._not_taken(exc):
                 raise DoryError(
                     Reason.UNKNOWN_OUTCOME,
                     f"the workflow's row could not be taken: {exc.orig or exc}",
                     workflow_id=workflow_id,
                 ) from exc
             raise
+
+    def _not_taken(self, exc: sa.exc.DBAPIError) -> bool:
+        """Whether the error means the row is held or the database cannot be
+        reached, rather than a mistake in the statement."""
+        return isinstance(exc, sa.exc.OperationalError) or exc.connection_invalidated
+
+    def _set_lock_timeout(self, conn: Connection, milliseconds: int) -> None:
+        """How long this metadata transaction waits for the workflow's row."""
+        conn.exec_driver_sql(f"SET LOCAL lock_timeout = {milliseconds}")
 
     def _init_workflow(
         self, workflow_id: str, name: str, input_bytes: bytes, execution_id: str
@@ -304,17 +329,9 @@ class PostgresWorkflowStatusManager:
         key = self._key(workflow_id)
         wait_ms = max(int(self._config.resolve_timeout_seconds * 1000), 1)
         with self.metadata_tx() as conn:
-            conn.exec_driver_sql(f"SET LOCAL lock_timeout = {wait_ms}")
+            self._set_lock_timeout(conn, wait_ms)
             created = conn.execute(
-                sa.text(
-                    "INSERT INTO dory_meta.workflow_status (tenant_id, workflow_id, name,"
-                    " input_digest, input_bytes, code_version, policy_version,"
-                    " execution_id, status, max_attempts, max_step_executions, deadline_at)"
-                    " VALUES (:tenant, :workflow, :name, :digest, :input, :code_version,"
-                    " :policy_version, :execution, 'PENDING', :max_attempts,"
-                    " :max_step_executions, now() + make_interval(secs => :deadline))"
-                    " ON CONFLICT (tenant_id, workflow_id) DO NOTHING"
-                ),
+                sa.text(self._CREATE),
                 {
                     **key,
                     "name": name,
@@ -390,7 +407,7 @@ class PostgresWorkflowStatusManager:
             sa.text(
                 "UPDATE dory_meta.workflow_status SET status = :status,"
                 " error_reason = :reason, output_codec = :codec, output_bytes = :output,"
-                " completed_at = now()"
+                f" completed_at = {self._NOW}"
                 " WHERE tenant_id = :tenant AND workflow_id = :workflow"
                 " AND execution_id = :execution AND status = 'PENDING'"
             ),
@@ -414,7 +431,7 @@ class PostgresWorkflowStatusManager:
             conn.execute(
                 sa.text(
                     "UPDATE dory_meta.workflow_status SET status = 'ERROR',"
-                    " error_reason = :reason, completed_at = now()"
+                    f" error_reason = :reason, completed_at = {self._NOW}"
                     " WHERE tenant_id = :tenant AND workflow_id = :workflow"
                 ),
                 {**self._key(execution.workflow_id), "reason": reason.value},
@@ -430,7 +447,7 @@ class PostgresWorkflowStatusManager:
                     # The lost V locked the row FOR UPDATE before its COMMIT; while it
                     # is still open on the server, this waits for it to end.
                     left_ms = max(int((deadline - time.monotonic()) * 1000), 1)
-                    conn.exec_driver_sql(f"SET LOCAL lock_timeout = {left_ms}")
+                    self._set_lock_timeout(conn, left_ms)
                     row = self._lock_row(conn, self._key(wid))
                     if row is None:
                         raise DoryError(Reason.LOST_OWNERSHIP, workflow_id=wid)
@@ -468,7 +485,7 @@ class PostgresWorkflowStatusManager:
             conn.execute(
                 sa.text(
                     "UPDATE dory_meta.workflow_status SET status = 'CANCELLED',"
-                    " completed_at = now()"
+                    f" completed_at = {self._NOW}"
                     " WHERE tenant_id = :tenant AND workflow_id = :workflow"
                 ),
                 key,

@@ -20,8 +20,16 @@ snapshot's xip list, or at or past its xmax) and is committed now
 this process, is not progress and is left out; other processes' bookkeeping
 counts.
 
+On SQL Server (_mssql.py) the snapshot is the database's Change Tracking
+version, read when the transaction begins: a larger version later means that
+a transaction that changed a tracked table committed since. dory_meta's
+table is not tracked, so no bookkeeping, of this process or another, counts
+there. It holds for the lock-based isolation levels Dory uses; why is in
+_mssql.py.
+
 SQLite has no snapshots: there Dory counts instead (at most 5 validates per
-attempt, 3 deviations of a step).
+attempt, 3 deviations of a step). So does SQL Server with Change Tracking
+off.
 """
 
 from __future__ import annotations
