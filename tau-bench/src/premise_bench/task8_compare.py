@@ -926,8 +926,12 @@ def write_summary(
     order = {m: i for i, m in enumerate(METHODS)}
     rows = []
     for key in sorted(groups, key=lambda k: (*k[:-1], order.get(k[-1], 99))):
+        # A run ID is unique only within its method: directories whose runs
+        # went at the same time can hold the same ID under two methods.
         ids = {r["run_id"] for r in groups[key]}
-        rows.append(metrics(groups[key], [r for r in requests if r["run_id"] in ids]))
+        rows.append(metrics(
+            groups[key], [r for r in requests if r["run_id"] in ids and r["method"] == key[-1]]
+        ))
     if not rows:
         return "no runs"
 
