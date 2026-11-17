@@ -901,7 +901,17 @@ transaction, its isolation level and what it reads stay as they are.
 time, each in a business database and a result directory of its own
 (`results/task8-mssql-2pl-ulock-d5-<method>`), with their one summary in
 `results/task8-mssql-2pl-ulock-d5`; `plot_task8_paper.py M5 M6` draws the
-figures.
+figures. All runs are valid. `long-ssi` now commits one booking of the hot
+date per about 10 s, which is `dory`'s pace, with 4-6 reasoning calls per
+request: at 32 workers it takes 869 s (2236 s without the update locks)
+against `dory`'s 884 s (1098 s), and `dory-facts` takes 74 s (232 s). At
+hotspot:0 `long-ssi` still takes 177 s with 30 workers (213 s): the
+deadlocks left are on key-range locks (`booking_audit`'s gap, and the range
+a waiting request's read of its reservation holds where a booking inserts).
+Running the methods at the same time does not change the numbers: `long-ssi`
+at 30 workers and hotspot:0, run alone twice afterwards, had a mean latency
+of 39.9 s and 39.7 s, against 40.3 s in the set (its batch time, which ends
+with the slowest request, was 155 s and 164 s against 177 s).
 
 ### Experiment Output
 

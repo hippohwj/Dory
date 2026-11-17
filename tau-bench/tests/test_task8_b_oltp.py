@@ -540,6 +540,32 @@ def test_summarize_reproduces_the_committed_summaries(directory, tmp_path):
     assert (tmp_path / "sweep.csv").read_text() == (directory / "sweep.csv").read_text()
 
 
+def test_summarize_keeps_two_methods_with_one_run_id_apart(tmp_path):
+    """Directories whose runs went at the same time can hold one run ID under
+    two methods (the three of task8-mssql-2pl-ulock-d5 do, at 1 and at 8
+    workers); summarized together, each method's row is its own."""
+
+    import csv
+    import json
+    from collections import Counter
+
+    from premise_bench import task8_compare as compare
+
+    results = TAU_BENCH / "results"
+    directories = sorted(p for p in results.glob("task8-mssql-2pl-ulock-d5-*") if p.is_dir())
+    runs = [json.loads(t) for d in directories for t in (d / "runs.jsonl").read_text().splitlines()]
+    assert max(Counter(r["run_id"] for r in runs).values()) == 2
+    compare.write_summary(runs, compare.read_requests(directories), tmp_path)
+    together = {
+        (r["method"], r["workers"], r["policy"]): r for r in csv.DictReader((tmp_path / "sweep.csv").open())
+    }
+    for directory in directories:
+        for row in csv.DictReader((directory / "sweep.csv").open()):
+            assert {k: together[row["method"], row["workers"], row["policy"]][k] for k in row} == row
+    for name in ("summary.md", "sweep.csv"):
+        assert (tmp_path / name).read_text() == (results / "task8-mssql-2pl-ulock-d5" / name).read_text()
+
+
 # The fields task8_compare wrote before b_oltp (2 workers, private, d 0.05,
 # every method, the scripted model), per file and per method.
 BEFORE_B_OLTP = {
