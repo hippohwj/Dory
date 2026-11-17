@@ -2,6 +2,7 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | plain | 30 | hotspot:0.9 | 0.0 | gpt-4o | 1 / 1 | 0 | 27.99 | 3.215 | 7.12 | 10.29 | 4 | 4795.1 | 1.781 | 4.04 | 4 | 0 | 0.111 | 0 |
 | plain | 30 | hotspot:0.9 | 0.0 | gpt-4o-mini | 1 / 1 | 0 | 22.04 | 4.084 | 6.22 | 7.36 | 4 | 4689.4 | 1.491 | 4.13 | 12 | 0 | 0.122 | 0 |
+| plain | 30 | hotspot:0.9 | 0.0 | gpt-5-mini | 1 / 1 | 0 | 52.15 | 1.726 | 15.46 | 17.8 | 4 | 5703.2 | 3.814 | 4.03 | 3 | 0 | 0.133 | 0 |
 
 batch s: the barrier's release to the last request's end, mean over the runs. correct / s: booked or rejected requests the business check finds no problem with, per second of the batch. Latency: booked and rejected requests, start to end, retries and waits included. reasoning / req: reasoning executions (a call Dory reused is not one). db steps / req: tool executions (plain: each DBOS rerun; long-ssi: each attempt; Dory: prepare, repair, re-executions inside later db steps and validate's replays). 40001s: serialization failures (plain: tool transactions, long-ssi: whole attempts); unchanged: those whose retry returned the same results. consistent: the share of booked requests whose search saw the inventory their booking changed. Dory's unchanged: validate conflicts after which the next validate found no deviation.
 
