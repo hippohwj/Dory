@@ -51,6 +51,19 @@ checked when it commits. What changes with it:
   validations and deviations, with limits the benchmark sets out of the way
   (task8_dory.py).
 
+TASK8_MSSQL_UPDATE_LOCKS=1, with the disk-based tables, has the seat rows
+read under update locks, in a database of its own again (tau2_task8_ulock
+unless TASK8_DATABASE names one). Under lock-based SERIALIZABLE a search
+shares its lock on the seat row with every other search and keeps it to the
+end of the transaction, so of the requests that then want to book, none can
+take the exclusive lock: a deadlock, which the server ends by aborting all
+but one. With the update lock taken at the search, the second request waits
+there until the first has committed, and this conflict aborts none of them
+(the deadlocks that remain are on key-range locks). Only the physical design
+changes: flight_dates is a view on its table, SELECT * FROM
+flight_dates_rows WITH (UPDLOCK); the tools' SQL, the rows, and
+SERIALIZABLE for every transaction stay as they are.
+
     TASK8_DATABASE_URL='mssql+pyodbc://USER:PASSWORD@HOST:PORT/master?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=yes'
 
 The URL's database name is not used: the databases are TASK8_DATABASE, its
@@ -81,6 +94,11 @@ MIN_MAJOR_VERSION = 16  # SQL Server 2022
 # The tables memory-optimized, each behind a view (see the module text).
 MEMORY = os.environ.get("TASK8_MSSQL_TABLES", "disk") == "memory"
 MEMORY_SUFFIX = "_m"
+
+# Disk-based tables with the seat rows read under update locks: flight_dates
+# is a view on this table (see the module text).
+UPDATE_LOCKS = os.environ.get("TASK8_MSSQL_UPDATE_LOCKS", "0") == "1"
+SEAT_ROWS = "flight_dates_rows"
 
 _NATIVE = re.compile(r"\((\d+)\) \(SQL\w+\)")
 # SQL Server's error numbers under the SQLSTATEs task 8 counts and reports.
@@ -417,6 +435,30 @@ def add_memory_filegroup(conn: sa.Connection, database: str) -> None:
     )
 
 
+def lock_seat_reads(conn: sa.Connection) -> None:
+    """
+    TASK8_MSSQL_UPDATE_LOCKS=1: flight_dates becomes a view on its table,
+    flight_dates_rows, that reads under update locks (UPDLOCK). A request
+    that will book takes the lock that lets it change the seat row when its
+    search first reads the row, so the requests after it wait at their search
+    instead of holding a shared lock that none of them can upgrade. The
+    tools' SQL, the rows and the isolation level are as before.
+    """
+
+    conn.exec_driver_sql(f"EXEC sp_rename N'dbo.flight_dates', N'{SEAT_ROWS}'")
+    conn.exec_driver_sql(
+        f"EXEC(N'CREATE VIEW flight_dates AS SELECT * FROM dbo.{SEAT_ROWS} WITH (UPDLOCK)')"
+    )
+
+
+def seat_reads_locked(conn: sa.Connection, database: str) -> bool:
+    return bool(conn.exec_driver_sql(
+        f"SELECT COUNT(*) FROM {quote(database)}.sys.views WHERE name = N'flight_dates'"
+    ).scalar()) and bool(conn.exec_driver_sql(
+        f"SELECT COUNT(*) FROM {quote(database)}.sys.tables WHERE name = N'{SEAT_ROWS}'"
+    ).scalar())
+
+
 def memory_optimized_tables(conn: sa.Connection, database: str) -> int:
     return int(conn.exec_driver_sql(
         f"SELECT COUNT(*) FROM {quote(database)}.sys.tables WHERE is_memory_optimized = 1"
@@ -432,7 +474,8 @@ def template_backup(template: str) -> str:
 def template_version(template: str) -> int | None:
     """
     The fixture version of the kept template database, or None without one,
-    or with one whose tables are not of the kind TASK8_MSSQL_TABLES asks for.
+    or with one whose tables are not of the kind TASK8_MSSQL_TABLES and
+    TASK8_MSSQL_UPDATE_LOCKS ask for.
     """
 
     admin = admin_engine()
@@ -441,6 +484,8 @@ def template_version(template: str) -> int | None:
             if not database_exists(conn, template):
                 return None
             if (memory_optimized_tables(conn, template) > 0) != MEMORY:
+                return None
+            if seat_reads_locked(conn, template) != UPDATE_LOCKS:
                 return None
     finally:
         admin.dispose()
@@ -603,6 +648,8 @@ def build_template(
             with engine.connect() if MEMORY else engine.begin() as conn:
                 load_airline(conn, source_db)
                 add_fixtures(conn, source_db)
+                if UPDATE_LOCKS:
+                    lock_seat_reads(conn)
         finally:
             engine.dispose()
         with admin.connect() as conn:
@@ -747,6 +794,7 @@ def database_options(conn: sa.Connection, database: str) -> dict[str, Any]:
         "collation": row[3],
         "change_tracking": bool(row[4]),
         "memory_optimized_tables": memory_optimized_tables(conn, database),
+        "seat_rows_under_update_locks": seat_reads_locked(conn, database),
     }
 
 

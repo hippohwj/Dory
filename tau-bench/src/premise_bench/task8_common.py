@@ -125,8 +125,14 @@ import sqlalchemy as sa
 # locks (task8_mssql.py). That is a database of its own, so the disk-based one
 # and its template stay as they are.
 MSSQL_MEMORY = os.environ.get("TASK8_MSSQL_TABLES", "disk") == "memory"
+# TASK8_MSSQL_UPDATE_LOCKS=1, on SQL Server's disk-based tables, has the seat
+# rows read under update locks (task8_mssql.py); a database of its own too.
+MSSQL_UPDATE_LOCKS = os.environ.get("TASK8_MSSQL_UPDATE_LOCKS", "0") == "1"
 
-TASK8_DATABASE = os.environ.get("TASK8_DATABASE", "tau2_task8_occ" if MSSQL_MEMORY else "tau2_task8")
+TASK8_DATABASE = os.environ.get(
+    "TASK8_DATABASE",
+    "tau2_task8_occ" if MSSQL_MEMORY else "tau2_task8_ulock" if MSSQL_UPDATE_LOCKS else "tau2_task8",
+)
 TASK8_TEMPLATE = f"{TASK8_DATABASE}_template"
 
 # The database server. Unset: PostgreSQL, the server connect_db() uses
@@ -144,6 +150,12 @@ if SERVER_URL is not None and not MSSQL:
 if os.environ.get("TASK8_MSSQL_TABLES", "disk") not in ("disk", "memory") or (MSSQL_MEMORY and not MSSQL):
     raise RuntimeError(
         "TASK8_MSSQL_TABLES is disk or memory, and memory only with a SQL Server in TASK8_DATABASE_URL"
+    )
+if os.environ.get("TASK8_MSSQL_UPDATE_LOCKS", "0") not in ("0", "1") or (
+    MSSQL_UPDATE_LOCKS and (not MSSQL or MSSQL_MEMORY)
+):
+    raise RuntimeError(
+        "TASK8_MSSQL_UPDATE_LOCKS is 0 or 1, and 1 only with a SQL Server's disk-based tables"
     )
 
 # connect_db() and the colleague's loader read their database from this

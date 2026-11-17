@@ -885,6 +885,24 @@ times as long, and the hot date commits one booking per 0.8-2 s until the
 round is through (34-51 s). With one seed per point, which rounds do so is
 chance as far as these runs show.
 
+`TASK8_MSSQL_UPDATE_LOCKS=1`, with the disk-based tables, has the seat rows
+read under update locks: `flight_dates` becomes a view on its table,
+`flight_dates_rows`, `WITH (UPDLOCK)`, in a database of its own
+(`tau2_task8_ulock` unless `TASK8_DATABASE` names one), so the tools' SQL is
+unchanged. Under lock-based SERIALIZABLE the searches of a date share their
+locks on its seat row and keep them to the end of their transactions, so of
+the requests that then book, none can take the exclusive lock: the hot
+date's conflicts in `results/task8-mssql-2pl-d5` are such deadlocks. With
+the update lock taken at the search, later requests wait there instead; the
+transaction, its isolation level and what it reads stay as they are.
+
+`results/task8-mssql-2pl-ulock-d5-run.sh` runs the set again with it, up to
+32 workers in the concurrency sweep (36 runs): the three methods at the same
+time, each in a business database and a result directory of its own
+(`results/task8-mssql-2pl-ulock-d5-<method>`), with their one summary in
+`results/task8-mssql-2pl-ulock-d5`; `plot_task8_paper.py M5 M6` draws the
+figures.
+
 ### Experiment Output
 
 An output directory holds:

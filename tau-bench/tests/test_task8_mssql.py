@@ -12,7 +12,9 @@ tau2_task8_test (TASK8_DATABASE) and its template on that server, which they
 build the first time (about half a minute).
 
 With TASK8_MSSQL_TABLES=memory the same tests run on memory-optimized
-tables, SQL Server's optimistic protocol, in tau2_task8_test_occ.
+tables, SQL Server's optimistic protocol, in tau2_task8_test_occ; with
+TASK8_MSSQL_UPDATE_LOCKS=1, on disk-based tables whose seat rows are read
+under update locks, in tau2_task8_test_ulock.
 """
 
 from __future__ import annotations
@@ -28,7 +30,11 @@ from typing import Any
 import pytest
 
 MEMORY = os.environ.get("TASK8_MSSQL_TABLES") == "memory"
-os.environ.setdefault("TASK8_DATABASE", "tau2_task8_test_occ" if MEMORY else "tau2_task8_test")
+UPDATE_LOCKS = os.environ.get("TASK8_MSSQL_UPDATE_LOCKS") == "1"
+os.environ.setdefault(
+    "TASK8_DATABASE",
+    "tau2_task8_test_occ" if MEMORY else "tau2_task8_test_ulock" if UPDATE_LOCKS else "tau2_task8_test",
+)
 
 pytestmark = pytest.mark.skipif(
     not (os.environ.get("TASK8_DATABASE_URL") or "").startswith("mssql"),
@@ -92,13 +98,21 @@ def test_the_template_holds_db_json_and_the_fixtures(t8: Any, session: Any) -> N
     assert narrow == []
     assert t8.schemas(t8.TASK8_TEMPLATE) == ["dbo"]
     # With TASK8_MSSQL_TABLES=memory each table is behind a view of its name
-    # that asks for SERIALIZABLE.
+    # that asks for SERIALIZABLE; with TASK8_MSSQL_UPDATE_LOCKS=1 the seat
+    # rows are behind a view that reads under update locks.
     views = session.execute(sa.text(
         "SELECT v.name, m.definition FROM sys.views v JOIN sys.sql_modules m ON m.object_id = v.object_id"
     )).all()
-    assert len(views) == (10 if MEMORY else 0)
-    assert all(f"FROM dbo.{name}_m WITH (SERIALIZABLE)" in definition for name, definition in views)
-    # The run's database is the template, and comes back to it.
+    if UPDATE_LOCKS:
+        assert [name for name, _ in views] == ["flight_dates"]
+        assert "FROM dbo.flight_dates_rows WITH (UPDLOCK)" in views[0][1]
+    else:
+        assert len(views) == (10 if MEMORY else 0)
+        assert all(f"FROM dbo.{name}_m WITH (SERIALIZABLE)" in definition for name, definition in views)
+    # The run's database is the template, and comes back to it. The count
+    # through an update-lock view left this session holding locks on the seat
+    # rows; table_hashes reads them on another connection.
+    session.rollback()
     before = t8.table_hashes(t8.TASK8_DATABASE)
     assert before == t8.table_hashes(t8.TASK8_TEMPLATE)
     session.execute(sa.text("UPDATE flight_dates SET available_economy = 1 WHERE flight_number = :f"), {"f": t8.TARGET_FLIGHT})
@@ -111,6 +125,7 @@ def test_the_template_holds_db_json_and_the_fixtures(t8: Any, session: Any) -> N
     assert options["change_tracking"] is False  # only the Dory methods' runs turn it on
     # Memory-optimized: db.json's nine tables and booking_audit.
     assert options["memory_optimized_tables"] == (10 if MEMORY else 0)
+    assert options["seat_rows_under_update_locks"] is UPDATE_LOCKS
 
 
 def test_the_read_tools_and_a_seat_change(t8: Any, session: Any) -> None:
