@@ -822,7 +822,10 @@ are within 20% of PostgreSQL's (`results/task8-d5-v5-concurrency`). From 32
 workers on, lock waits make every method slower than on PostgreSQL, in the
 same order: at 48 workers `long-ssi` takes 4050 s (2620 s on PostgreSQL),
 `dory` 1788 s (1306 s) and `dory-facts` 441 s (97 s), `dory-facts` still
-with 4 reasoning calls per request.
+with 4 reasoning calls per request. In the skew sweep `dory` takes about as
+long as on PostgreSQL up to hotspot:0.75 and `dory-facts` up to hotspot:0.5;
+at hotspot:1 `long-ssi` takes 2332 s (1850 s), `dory` 1181 s (940 s) and
+`dory-facts` 229 s (78 s). All 39 runs are valid.
 
 ### Experiment Output
 
