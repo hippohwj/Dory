@@ -58,7 +58,9 @@ from ._logger import dbos_logger
 MAX_WORKFLOW_ID = 255
 
 _NATIVE = re.compile(r"\((\d+)\) \(SQL\w+\)")
-_SERIALIZATION = frozenset({1205, 3960})
+# 413xx: a memory-optimized table's optimistic checks, at the statement
+# (41302) or at COMMIT (41305, 41325), and a failed dependency (41301).
+_SERIALIZATION = frozenset({1205, 3960, 41302, 41305, 41325, 41301})
 _DUPLICATE_KEY = frozenset({2627, 2601})
 _QUERY_TIMEOUT = "HYT00"
 _PG_ONLY_CONNECT_ARGS = frozenset(("application_name", "connect_timeout"))
@@ -78,8 +80,9 @@ def native_error(driver_error: Optional[BaseException]) -> Optional[int]:
 
 
 def _is_mssql_serialization_error(error: Exception) -> bool:
-    """A deadlock victim (1205) or a snapshot isolation write conflict (3960):
-    SQL Server rolled the transaction back, so run it again."""
+    """A deadlock victim (1205), a snapshot isolation write conflict (3960)
+    or a memory-optimized table's conflict (413xx): SQL Server rolled the
+    transaction back, so run it again."""
     return isinstance(error, DBAPIError) and native_error(error.orig) in _SERIALIZATION
 
 
