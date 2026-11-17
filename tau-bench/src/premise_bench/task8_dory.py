@@ -66,6 +66,13 @@ ds = SQLAlchemyDatasource.create(
 # long (Dory's default is 2 s) and whoever it stood in the way of goes on.
 MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS = 200
 
+# On SQL Server's memory-optimized tables (TASK8_MSSQL_TABLES=memory) Dory
+# cannot see whether others committed, so it counts validations and a step's
+# deviations instead of asking. Left alone, the counts would end an attempt
+# after five validates, back to prepare and every reasoning call, and fail a
+# step that deviated three times, though here both only mean contention.
+MSSQL_MEMORY_LIMIT = 1_000_000
+
 
 def dory_settings(deadline: float) -> dict[str, Any]:
     """DBOSConfig["dory"] for a run: the request deadline, limits that never end a request first."""
@@ -79,6 +86,10 @@ def dory_settings(deadline: float) -> dict[str, Any]:
         "max_step_executions": 100_000,
         "progress_stall_seconds": deadline,
         **({"outside_v_lock_timeout_ms": MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS} if common.MSSQL else {}),
+        **(
+            {"max_validations": MSSQL_MEMORY_LIMIT, "max_step_deviations": MSSQL_MEMORY_LIMIT}
+            if common.MSSQL_MEMORY else {}
+        ),
     }
 
 

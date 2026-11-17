@@ -10,6 +10,9 @@ without it these are skipped, and with it the PostgreSQL tests of the other
 files are (they need TAU2_POSTGRES_HOST). The tests use the database
 tau2_task8_test (TASK8_DATABASE) and its template on that server, which they
 build the first time (about half a minute).
+
+With TASK8_MSSQL_TABLES=memory the same tests run on memory-optimized
+tables, SQL Server's optimistic protocol, in tau2_task8_test_occ.
 """
 
 from __future__ import annotations
@@ -24,7 +27,8 @@ from typing import Any
 
 import pytest
 
-os.environ.setdefault("TASK8_DATABASE", "tau2_task8_test")
+MEMORY = os.environ.get("TASK8_MSSQL_TABLES") == "memory"
+os.environ.setdefault("TASK8_DATABASE", "tau2_task8_test_occ" if MEMORY else "tau2_task8_test")
 
 pytestmark = pytest.mark.skipif(
     not (os.environ.get("TASK8_DATABASE_URL") or "").startswith("mssql"),
@@ -87,6 +91,13 @@ def test_the_template_holds_db_json_and_the_fixtures(t8: Any, session: Any) -> N
     )).all()
     assert narrow == []
     assert t8.schemas(t8.TASK8_TEMPLATE) == ["dbo"]
+    # With TASK8_MSSQL_TABLES=memory each table is behind a view of its name
+    # that asks for SERIALIZABLE.
+    views = session.execute(sa.text(
+        "SELECT v.name, m.definition FROM sys.views v JOIN sys.sql_modules m ON m.object_id = v.object_id"
+    )).all()
+    assert len(views) == (10 if MEMORY else 0)
+    assert all(f"FROM dbo.{name}_m WITH (SERIALIZABLE)" in definition for name, definition in views)
     # The run's database is the template, and comes back to it.
     before = t8.table_hashes(t8.TASK8_DATABASE)
     assert before == t8.table_hashes(t8.TASK8_TEMPLATE)
@@ -98,6 +109,8 @@ def test_the_template_holds_db_json_and_the_fixtures(t8: Any, session: Any) -> N
     assert t8.table_hashes(t8.TASK8_DATABASE) == before
     options = task8_mssql.server_settings(t8.TASK8_DATABASE)["business_database"]
     assert options["change_tracking"] is False  # only the Dory methods' runs turn it on
+    # Memory-optimized: db.json's nine tables and booking_audit.
+    assert options["memory_optimized_tables"] == (10 if MEMORY else 0)
 
 
 def test_the_read_tools_and_a_seat_change(t8: Any, session: Any) -> None:
@@ -174,10 +187,17 @@ def test_a_method_books_every_request(t8: Any, tmp_path: Path, module: str, vari
     assert set(result["workflows"].values()) == {"SUCCESS"}
     assert result["system_database"]["found"] == result["system_database"]["expected"] == 4
     assert result["server"]["server"] == "SQL Server"
-    # Change Tracking, which Dory's progress rule reads, is on for the Dory methods only.
-    assert result["server"]["business_database"]["change_tracking"] is (method != "long-ssi")
+    # Change Tracking, which Dory's progress rule reads, is on for the Dory
+    # methods only, and not with memory-optimized tables, which it does not see.
+    tracked = result["server"]["business_database"]["change_tracking"]
+    assert tracked is (method != "long-ssi" and not MEMORY)
     if method != "long-ssi":
+        limits = result["launch"]["dory_limits"]
         # A transaction outside V gives up a lock wait early there (task8_dory.py).
-        assert result["launch"]["dory_limits"]["outside_v_lock_timeout_ms"] == 200
+        assert limits["outside_v_lock_timeout_ms"] == 200
+        # Without Change Tracking Dory counts; the counts are set out of the way.
+        assert limits["max_validations"] == (1_000_000 if MEMORY else None)
     codes = {e["sqlstate"] for r in result["records"] for e in r["trace"] if e["kind"] == "db_error"}
-    assert codes <= {"40P01", "55P03", "57014"}, codes  # SQL Server's errors under the codes task 8 counts
+    # SQL Server's errors under the codes task 8 counts: deadlocks and lock
+    # timeouts under locks, the engine's checks (40001) on memory-optimized tables.
+    assert codes <= ({"40001", "57014"} if MEMORY else {"40P01", "55P03", "57014"}), codes

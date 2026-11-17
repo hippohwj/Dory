@@ -827,6 +827,35 @@ long as on PostgreSQL up to hotspot:0.75 and `dory-facts` up to hotspot:0.5;
 at hotspot:1 `long-ssi` takes 2332 s (1850 s), `dory` 1181 s (940 s) and
 `dory-facts` 229 s (78 s). All 39 runs are valid.
 
+`TASK8_MSSQL_TABLES=memory` runs the same methods on memory-optimized tables
+(In-Memory OLTP), which SQL Server runs under its optimistic protocol
+instead of locks: nothing waits, a transaction reads as of its start, and
+what it read is checked when it commits. They are a database of their own
+(`tau2_task8_occ` unless `TASK8_DATABASE` names one), so the disk-based
+database and its template stay as they are; `check-env`, `build-template`
+and `task8_compare` work as above with the variable set, and
+`results/task8-mssql-occ-d5-run.sh` runs the 39 runs again there. What
+differs (`task8_mssql.py` has the details):
+
+- Each table is `<name>_m` behind a view `<name>` that asks for
+  SERIALIZABLE (`WITH (SERIALIZABLE)`), so the tools' SQL is unchanged. SQL
+  Server takes SERIALIZABLE for these tables only as such a table hint and
+  refuses it on the session, so the long transaction runs with the session
+  at READ COMMITTED, and Dory, which notices the tables, leaves the session
+  at its default.
+- Conflicts are the engine's checks, reported as 40001: a row written since
+  the transaction began fails the statement at once (41302), a row read
+  that has changed or a row that has appeared in a range read fails COMMIT
+  (41305, 41325).
+- Change Tracking does not see these tables, so Dory counts validations and
+  deviations instead of asking whether others committed; the run sets both
+  limits to a million, out of the way.
+- These tables have no savepoints. A db step's error that is not a conflict
+  fails the Dory workflow there; task 8's steps raise none.
+
+`plot_task8_paper.py M3 M4` draws these runs' figures, with `long-ssi` as
+Long-OCC.
+
 ### Experiment Output
 
 An output directory holds:

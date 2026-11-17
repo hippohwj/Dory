@@ -47,7 +47,12 @@ ds = SQLAlchemyDatasource.create(
 # One attempt in one transaction
 # ============================================================
 
-@ds.transaction()
+# On SQL Server's memory-optimized tables (TASK8_MSSQL_TABLES=memory) the
+# tables' views ask for SERIALIZABLE and the session must not (task8_mssql.py).
+ISOLATION = "READ COMMITTED" if common.MSSQL_MEMORY else "SERIALIZABLE"
+
+
+@ds.transaction(isolation_level=ISOLATION)  # type: ignore[arg-type]
 def attempt(req: dict[str, Any]) -> dict[str, Any]:
     """The whole request in one SERIALIZABLE transaction; DBOS reruns it on 40001/40P01."""
 

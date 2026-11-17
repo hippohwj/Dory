@@ -27,6 +27,30 @@ PHYSICAL_DESIGN here is only what the tools need to find their rows. The
 design that keeps unrelated requests from blocking each other depends on
 the isolation level and the locks it takes, and is not settled yet.
 
+TASK8_MSSQL_TABLES=memory builds the same tables memory-optimized (In-Memory
+OLTP), in a database of its own (tau2_task8_occ unless TASK8_DATABASE names
+one). SQL Server runs transactions on such tables under its optimistic
+protocol: no locks, a transaction reads as of its start, and what it read is
+checked when it commits. What changes with it:
+
+- each table is <name>_m, and <name> is a view on it that carries the
+  isolation level, SELECT * FROM <name>_m WITH (SERIALIZABLE): SQL Server
+  takes SERIALIZABLE for these tables only as a table hint and refuses it
+  on the session (41333). So the tools' and the checks' SQL stays as it is,
+  and the long transaction runs with the session at READ COMMITTED
+  (task8_dbos_cc.py); Dory leaves the session alone by itself there;
+- the template is built in autocommit, since these tables' DDL is refused
+  inside a transaction, and the DDL the builder runs is rewritten on the way
+  (memory_ddl); task8_fixture, which has no key, stays on disk;
+- conflicts are the engine's checks, filed under 40001: 41302 at the
+  statement (a row written since the transaction began, or being written
+  by another, committed or not), 41305 and 41325 at COMMIT (a row read has
+  changed, a row has appeared in a range read), 41301 (a transaction it
+  depended on failed). Nothing waits;
+- Change Tracking does not see these tables and is left off, so Dory counts
+  validations and deviations, with limits the benchmark sets out of the way
+  (task8_dory.py).
+
     TASK8_DATABASE_URL='mssql+pyodbc://USER:PASSWORD@HOST:PORT/master?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=yes'
 
 The URL's database name is not used: the databases are TASK8_DATABASE, its
@@ -54,12 +78,21 @@ pyodbc.pooling = False
 
 MIN_MAJOR_VERSION = 16  # SQL Server 2022
 
+# The tables memory-optimized, each behind a view (see the module text).
+MEMORY = os.environ.get("TASK8_MSSQL_TABLES", "disk") == "memory"
+MEMORY_SUFFIX = "_m"
+
 _NATIVE = re.compile(r"\((\d+)\) \(SQL\w+\)")
 # SQL Server's error numbers under the SQLSTATEs task 8 counts and reports.
 _SQLSTATE = {
     1205: "40P01",  # deadlock victim
     3960: "40001",  # snapshot isolation: the row changed since the snapshot
     1222: "55P03",  # lock request time out
+    # Memory-optimized tables: the engine's optimistic checks.
+    41302: "40001",  # a row it writes was written since it began, or is being written
+    41305: "40001",  # at COMMIT: a row it read has changed
+    41325: "40001",  # at COMMIT: a row has appeared in a range it read
+    41301: "40001",  # a transaction it depended on failed to commit
 }
 _QUERY_TIMEOUT = "HYT00"
 
@@ -331,6 +364,65 @@ def set_statement_timeout(session: Any, seconds_left: float | None) -> None:
 # The business database and its template
 # ============================================================
 
+_CREATE_TABLE = re.compile(r"\s*CREATE TABLE (\w+)", re.IGNORECASE)
+_CREATE_INDEX = re.compile(r"\s*CREATE INDEX (\w+) ON (\w+)\s*\((.*)\)\s*$", re.IGNORECASE | re.DOTALL)
+
+
+def memory_ddl(statement: str) -> str:
+    """
+    The builder's DDL for memory-optimized tables (TASK8_MSSQL_TABLES=memory):
+    CREATE TABLE t becomes the memory-optimized t_m, its keys NONCLUSTERED
+    as such tables want them, and the view t on it that asks for
+    SERIALIZABLE; CREATE INDEX on t becomes an index of t_m. A table without
+    a key stays on disk (a memory-optimized table needs an index), and any
+    other statement stays as it is.
+    """
+
+    index = _CREATE_INDEX.match(statement)
+    if index is not None:
+        name, table, columns = index.groups()
+        return f"ALTER TABLE {table}{MEMORY_SUFFIX} ADD INDEX {name} NONCLUSTERED ({columns})"
+    table = _CREATE_TABLE.match(statement)
+    if table is None or "PRIMARY KEY" not in statement.upper():
+        return statement
+    name = table.group(1)
+    body = statement.strip()
+    body = re.sub(r"CREATE TABLE \w+", f"CREATE TABLE {name}{MEMORY_SUFFIX}", body, count=1, flags=re.IGNORECASE)
+    body = re.sub(r"REFERENCES (\w+)", rf"REFERENCES \1{MEMORY_SUFFIX}", body, flags=re.IGNORECASE)
+    body = re.sub(r"\bPRIMARY KEY\b", "PRIMARY KEY NONCLUSTERED", body, flags=re.IGNORECASE)
+    body = re.sub(r"\bUNIQUE\b", "UNIQUE NONCLUSTERED", body, flags=re.IGNORECASE)
+    view = f"CREATE VIEW {name} AS SELECT * FROM dbo.{name}{MEMORY_SUFFIX} WITH (SERIALIZABLE)"
+    return (
+        f"{body} WITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_AND_DATA);"
+        f" EXEC(N'{view}')"  # CREATE VIEW must begin its batch
+    )
+
+
+def _rewrite_ddl(conn: Any, cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool) -> Any:
+    return memory_ddl(statement), parameters
+
+
+def add_memory_filegroup(conn: sa.Connection, database: str) -> None:
+    """What a database needs before it can hold memory-optimized tables."""
+
+    directory = conn.exec_driver_sql(
+        "SELECT CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS nvarchar(260))"
+    ).scalar()
+    conn.exec_driver_sql(
+        f"ALTER DATABASE {quote(database)} ADD FILEGROUP memory_optimized CONTAINS MEMORY_OPTIMIZED_DATA"
+    )
+    conn.exec_driver_sql(
+        f"ALTER DATABASE {quote(database)} ADD FILE (NAME = N'{database}_memory',"
+        f" FILENAME = N'{directory}{database}_memory') TO FILEGROUP memory_optimized"
+    )
+
+
+def memory_optimized_tables(conn: sa.Connection, database: str) -> int:
+    return int(conn.exec_driver_sql(
+        f"SELECT COUNT(*) FROM {quote(database)}.sys.tables WHERE is_memory_optimized = 1"
+    ).scalar() or 0)
+
+
 def template_backup(template: str) -> str:
     """The template's backup file, in the server's default backup directory."""
 
@@ -338,12 +430,17 @@ def template_backup(template: str) -> str:
 
 
 def template_version(template: str) -> int | None:
-    """The fixture version of the kept template database, or None without one."""
+    """
+    The fixture version of the kept template database, or None without one,
+    or with one whose tables are not of the kind TASK8_MSSQL_TABLES asks for.
+    """
 
     admin = admin_engine()
     try:
         with admin.connect() as conn:
             if not database_exists(conn, template):
+                return None
+            if (memory_optimized_tables(conn, template) > 0) != MEMORY:
                 return None
     finally:
         admin.dispose()
@@ -494,9 +591,16 @@ def build_template(
             drop_database(conn, template)
             drop_database(conn, database)
             conn.exec_driver_sql(f"CREATE DATABASE {quote(database)}")
-        engine = sa.create_engine(database_url(database))
+            if MEMORY:
+                add_memory_filegroup(conn, database)
+        if MEMORY:
+            # In autocommit: these tables' DDL is refused inside a transaction.
+            engine = sa.create_engine(database_url(database), isolation_level="AUTOCOMMIT")
+            sa.event.listen(engine, "before_cursor_execute", _rewrite_ddl, retval=True)
+        else:
+            engine = sa.create_engine(database_url(database))
         try:
-            with engine.begin() as conn:
+            with engine.connect() if MEMORY else engine.begin() as conn:
                 load_airline(conn, source_db)
                 add_fixtures(conn, source_db)
         finally:
@@ -531,9 +635,12 @@ def enable_change_tracking(database: str) -> list[str]:
     Turn Change Tracking on in the database and on each of its tables that
     has a primary key (the business tables; task8_fixture has none). Dory's
     progress rule reads it; the tables Dory and DBOS create later stay
-    untracked, so their bookkeeping is not progress. Returns the tables.
+    untracked, so their bookkeeping is not progress. Returns the tables:
+    none with memory-optimized tables, which Change Tracking does not see.
     """
 
+    if MEMORY:
+        return []
     admin = admin_engine()
     try:
         with admin.connect() as conn:
@@ -560,7 +667,8 @@ def enable_change_tracking(database: str) -> list[str]:
 def table_hashes(database: str) -> dict[str, str]:
     """An md5 of each dbo table's rows, in a fixed order."""
 
-    engine = sa.create_engine(database_url(database))
+    # In autocommit a memory-optimized table needs no hint.
+    engine = sa.create_engine(database_url(database), **({"isolation_level": "AUTOCOMMIT"} if MEMORY else {}))
     try:
         with engine.connect() as conn:
             tables = conn.exec_driver_sql(
@@ -638,6 +746,7 @@ def database_options(conn: sa.Connection, database: str) -> dict[str, Any]:
         "recovery_model": row[2],
         "collation": row[3],
         "change_tracking": bool(row[4]),
+        "memory_optimized_tables": memory_optimized_tables(conn, database),
     }
 
 
@@ -764,7 +873,19 @@ def check_env(workers: int, needed_connections: int) -> tuple[bool, dict[str, An
                 )
             return f"{settings['max_connections']} allowed, {needed_connections} needed"
 
+        def in_memory() -> str:
+            admin = admin_engine()
+            try:
+                with admin.connect() as conn:
+                    if not conn.exec_driver_sql("SELECT CAST(SERVERPROPERTY('IsXTPSupported') AS int)").scalar():
+                        raise RuntimeError("this SQL Server has no In-Memory OLTP")
+            finally:
+                admin.dispose()
+            return "supported"
+
         check("SQL Server 2022 or later", version)
+        if MEMORY:
+            check("In-Memory OLTP, for TASK8_MSSQL_TABLES=memory", in_memory)
         check("login can create and restore databases", create_databases)
         check(f"connections cover {workers} workers", connections)
 

@@ -26,14 +26,17 @@ The data are the committed results in tau-bench/results/:
     M1 task8-mssql-2pl-d5         on SQL Server (lock-based SERIALIZABLE): average latency,
                                   h = 0.9, d = 5 s, 1-48 workers
     M2 task8-mssql-2pl-d5         on SQL Server: average latency, 30 workers, d = 5 s, h = 0-1
+    M3 task8-mssql-occ-d5         M1 on SQL Server's memory-optimized tables (its optimistic
+                                  protocol)
+    M4 task8-mssql-occ-d5         M2 there
 
-M1 and M2 are drawn only when named: long-ssi (there a long transaction under
-two-phase locking, so its legend entry is Long-2PL), dory and dory-facts; plain
-was not run there.
+M1 to M4 are drawn only when named: long-ssi, dory and dory-facts; plain was not
+run there. long-ssi's legend entry says what the long transaction runs under
+there: Long-2PL (two-phase locking) in M1 and M2, Long-OCC in M3 and M4.
 
 From tau-bench/ (needs numpy and matplotlib):
 
-    python plots/task8/plot_task8_paper.py [F1 ... F6] [M1] [M2]
+    python plots/task8/plot_task8_paper.py [F1 ... F6] [M1 ... M4]
 
 writes plots/task8/figures/<name>.pdf and .png, for the figures named (all
 by default); F6 also writes figures/task8-real-latency.csv and prints it as
@@ -405,32 +408,39 @@ FIGURES = ["F1", "F2", "F3", "F4", "F5", "F6"]
 
 
 # ============================================================
-# M1, M2: the SQL Server runs
+# M1 to M4: the SQL Server runs
 # ============================================================
 
-# Drawn only when named. Both sweeps are in one result directory.
-MSSQL_FIGURES = ["M1", "M2"]
-MSSQL_RESULTS = "task8-mssql-2pl-d5"
+# Drawn only when named. A result directory holds both sweeps: per protocol,
+# its directory, its part of the figures' names, the long transaction's
+# legend entry, and the names of its concurrency and skew figures.
+MSSQL_FIGURES = ["M1", "M2", "M3", "M4"]
+MSSQL_SETS = (
+    ("task8-mssql-2pl-d5", "mssql", "Long-2PL", "M1", "M2"),
+    ("task8-mssql-occ-d5", "mssql-occ", "Long-OCC", "M3", "M4"),
+)
 MSSQL_METHODS = ["long-ssi", "dory", "dory-facts"]
-MSSQL_LABEL = {**LABEL, "long-ssi": "Long-2PL"}  # the long transaction runs under two-phase locking there
 MSSQL_WORKERS = [1, 8, 16, 32, 48]  # at h = 0.9
 MSSQL_SKEW_WORKERS, MSSQL_HS = 30, [0, 0.25, 0.5, 0.75, 0.9, 1]
 
 
 def mssql_figures(wanted: set[str]) -> None:
-    """Average latency on SQL Server: M1 by workers at h = 0.9, M2 by h at 30 workers."""
+    """Average latency on SQL Server, by workers at h = 0.9 and by h at 30 workers."""
 
-    rows = [r for r in sweep(MSSQL_RESULTS) if r["method"] in MSSQL_METHODS]
     wx = lambda r: int(r["workers"])  # noqa: E731
-    style = dict(methods=MSSQL_METHODS, legend_columns=3, labels=MSSQL_LABEL)
-    if "M1" in wanted:
-        conc = [r for r in rows if h_of(r) == 0.9 and wx(r) in MSSQL_WORKERS]
-        bar_figure(conc, MSSQL_WORKERS, wx, latency, "task8-mssql-concurrency-latency", "Number of Workers",
-                   "Avg Latency (s)", **style)
-    if "M2" in wanted:
-        skew = [r for r in rows if wx(r) == MSSQL_SKEW_WORKERS]
-        line_figure(skew, h_of, latency, "task8-mssql-skew-latency", "Skewness (h)", "Avg Latency (s)",
-                    xticks=MSSQL_HS, **style)
+    for results, part, long_label, concurrency, skew_name in MSSQL_SETS:
+        if not wanted & {concurrency, skew_name}:
+            continue
+        rows = [r for r in sweep(results) if r["method"] in MSSQL_METHODS]
+        style = dict(methods=MSSQL_METHODS, legend_columns=3, labels={**LABEL, "long-ssi": long_label})
+        if concurrency in wanted:
+            conc = [r for r in rows if h_of(r) == 0.9 and wx(r) in MSSQL_WORKERS]
+            bar_figure(conc, MSSQL_WORKERS, wx, latency, f"task8-{part}-concurrency-latency",
+                       "Number of Workers", "Avg Latency (s)", **style)
+        if skew_name in wanted:
+            skew = [r for r in rows if wx(r) == MSSQL_SKEW_WORKERS]
+            line_figure(skew, h_of, latency, f"task8-{part}-skew-latency", "Skewness (h)", "Avg Latency (s)",
+                        xticks=MSSQL_HS, **style)
 
 
 def main(wanted: set[str]) -> None:

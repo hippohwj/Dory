@@ -120,7 +120,13 @@ import sqlalchemy as sa
 # Configuration
 # ============================================================
 
-TASK8_DATABASE = os.environ.get("TASK8_DATABASE", "tau2_task8")
+# TASK8_MSSQL_TABLES=memory, on SQL Server only, keeps the tables in memory,
+# where SQL Server runs transactions under its optimistic protocol instead of
+# locks (task8_mssql.py). That is a database of its own, so the disk-based one
+# and its template stay as they are.
+MSSQL_MEMORY = os.environ.get("TASK8_MSSQL_TABLES", "disk") == "memory"
+
+TASK8_DATABASE = os.environ.get("TASK8_DATABASE", "tau2_task8_occ" if MSSQL_MEMORY else "tau2_task8")
 TASK8_TEMPLATE = f"{TASK8_DATABASE}_template"
 
 # The database server. Unset: PostgreSQL, the server connect_db() uses
@@ -134,6 +140,10 @@ if SERVER_URL is not None and not MSSQL:
     raise RuntimeError(
         "TASK8_DATABASE_URL names a server that is not a SQL Server; "
         "PostgreSQL is configured through TAU2_POSTGRES_*"
+    )
+if os.environ.get("TASK8_MSSQL_TABLES", "disk") not in ("disk", "memory") or (MSSQL_MEMORY and not MSSQL):
+    raise RuntimeError(
+        "TASK8_MSSQL_TABLES is disk or memory, and memory only with a SQL Server in TASK8_DATABASE_URL"
     )
 
 # connect_db() and the colleague's loader read their database from this
