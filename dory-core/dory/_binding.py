@@ -417,6 +417,7 @@ class DatabaseBinding:
         if self._mssql:
             mssql.listen(engine)
         self._tracking: Optional[bool] = None  # SQL Server: is Change Tracking on
+        self._memory_optimized: Optional[bool] = None  # SQL Server: see optimistic
         if not sa.event.contains(engine, "before_cursor_execute", _refuse_after_end):
             sa.event.listen(engine, "before_cursor_execute", _refuse_after_end)
 
@@ -430,11 +431,24 @@ class DatabaseBinding:
             b.database,
         )
 
+    @property
+    def optimistic(self) -> bool:
+        """SQL Server: whether the business database has memory-optimized
+        tables, which run under the engine's optimistic protocol (_mssql.py).
+        Asked once, when the first business transaction begins."""
+        if not self._mssql:
+            return False
+        if self._memory_optimized is None:
+            self._memory_optimized = mssql.memory_optimized(self.engine)
+        return self._memory_optimized
+
     def begin(self, *, outside_v: bool = False) -> BusinessTx:
         """Open a SERIALIZABLE business transaction: V, or one outside V,
         with the commit guard armed. A transaction outside V also gets short
         lock and statement timeouts, since it holds real locks while it runs
-        (§4.5)."""
+        (§4.5). On SQL Server's memory-optimized tables the tables carry the
+        level and the session keeps its default (_mssql.py)."""
+        optimistic = self.optimistic
         conn = self.engine.connect()
         backend: Optional[tuple[int, Any]] = None
         snapshot: Optional[str] = None
@@ -444,7 +458,8 @@ class DatabaseBinding:
                 trans = conn.begin()
                 conn.exec_driver_sql("BEGIN" if outside_v else "BEGIN IMMEDIATE")
             elif self._mssql:
-                conn.execution_options(isolation_level="SERIALIZABLE")
+                if not optimistic:
+                    conn.execution_options(isolation_level="SERIALIZABLE")
                 trans = conn.begin()
                 config = self._config
                 snapshot, txid = mssql.begin(
@@ -485,6 +500,8 @@ class DatabaseBinding:
         """Whether committed_since can tell: on PostgreSQL, on SQL Server
         with Change Tracking on (asked once), not on SQLite."""
         if self._mssql:
+            if self.optimistic:  # Change Tracking does not see those tables
+                return False
             if self._tracking is None:
                 self._tracking = mssql.tracking_enabled(self.engine)
             return self._tracking
@@ -497,7 +514,7 @@ class DatabaseBinding:
         if self._sqlite or snapshot is None:
             return None
         if self._mssql:
-            return mssql.committed_since(self.engine, snapshot)
+            return None if self.optimistic else mssql.committed_since(self.engine, snapshot)
         own = getattr(self._status, "own", None)
         with self.engine.connect() as conn:
             conn.execution_options(isolation_level="READ COMMITTED")
@@ -535,9 +552,11 @@ class DatabaseBinding:
         savepoint and come back as error results; conflict, timing and
         connection errors raise RetryableDbError (§4.6). A step that broke
         the rules of its session (Appendix A.3) fails the workflow with
-        UNSUPPORTED."""
+        UNSUPPORTED. SQL Server's memory-optimized tables have no savepoints
+        (_mssql.py): there the step runs in the transaction itself."""
         session = ControlledSession(
-            bind=tx.connection, join_transaction_mode="create_savepoint"
+            bind=tx.connection,
+            join_transaction_mode="rollback_only" if self.optimistic else "create_savepoint",
         )
         info = tx.connection.info
         info[_IN_STEP] = True  # see _refuse_after_end
@@ -588,7 +607,8 @@ class DatabaseBinding:
             if sqlstate is not None and is_retryable_sqlstate(sqlstate):
                 raise RetryableDbError(sqlstate, str(exc)) from exc
             if tx.lost:  # SQL Server: no savepoint holds this error
-                raise DoryError(Reason.UNSUPPORTED, mssql.LOST, sqlstate=sqlstate) from exc
+                why = mssql.NO_SAVEPOINT if self.optimistic else mssql.LOST
+                raise DoryError(Reason.UNSUPPORTED, why, sqlstate=sqlstate) from exc
             return StepResult(error=canonical_error(exc, sqlstate))
         self._end_step(tx, session, release=True)
         return StepResult(output=payload)
@@ -605,11 +625,13 @@ class DatabaseBinding:
                 raise DoryError(Reason.UNSUPPORTED, _ENDED)
             if release and self._mssql and self._lost(tx):
                 raise DoryError(Reason.UNSUPPORTED, mssql.LOST)
-            if not release and self._mssql and self._lost(tx):
+            if not release and self._mssql and (self.optimistic or self._lost(tx)):
                 # The step's error ended the transaction on the server, and the
-                # savepoint with it. Rolling back to the savepoint could only
+                # savepoint with it; or the tables are memory-optimized and the
+                # step never had one. Rolling back to the savepoint could only
                 # fail: end SQLAlchemy's transaction instead, which ends its
                 # savepoints without a statement.
+                tx.lost = True
                 tx.transaction.rollback()
                 return
             if release:
@@ -641,9 +663,13 @@ class DatabaseBinding:
         return tx.lost
 
     def savepoint(self, tx: BusinessTx, name: str) -> None:
-        tx.savepoints[name] = tx.connection.begin_nested()
+        if not self.optimistic:  # memory-optimized tables have none (_mssql.py)
+            tx.savepoints[name] = tx.connection.begin_nested()
 
     def rollback_to_savepoint(self, tx: BusinessTx, name: str) -> None:
+        if self.optimistic:
+            self.rollback(tx)
+            raise DoryError(Reason.UNSUPPORTED, mssql.NO_UNDO)
         tx.savepoints.pop(name).rollback()
 
     def rollback(self, tx: BusinessTx) -> None:
