@@ -515,7 +515,7 @@ def test_the_b_oltp_stages_and_options():
 
 TAU_BENCH = __import__("pathlib").Path(__file__).resolve().parents[1]
 
-# Result sets whose summaries the current runner reproduces byte for byte
+# Result sets whose summaries the current runners reproduce byte for byte
 # (task8-primary's was written by an earlier summary).
 SUMMARIZED = sorted(
     p.parent for p in (TAU_BENCH / "results").glob("task8-*/runs.jsonl") if p.parent.name != "task8-primary"
@@ -527,7 +527,15 @@ def test_summarize_reproduces_the_committed_summaries(directory, tmp_path):
     from premise_bench import task8_compare as compare
 
     runs = [__import__("json").loads(t) for t in (directory / "runs.jsonl").read_text().splitlines()]
-    compare.write_summary(runs, compare.read_requests([directory]), tmp_path)
+    if "history" in runs[0]:
+        # A set of the history family (experiment 2(c)): its runner wrote the summary, by K.
+        from premise_bench import task8_history_compare as history_compare
+
+        history_compare.write_summary(
+            runs, compare.read_requests([directory]), history_compare.read_calls([directory]), tmp_path
+        )
+    else:
+        compare.write_summary(runs, compare.read_requests([directory]), tmp_path)
     assert (tmp_path / "summary.md").read_text() == (directory / "summary.md").read_text()
     assert (tmp_path / "sweep.csv").read_text() == (directory / "sweep.csv").read_text()
 
