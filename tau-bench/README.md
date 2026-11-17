@@ -856,6 +856,35 @@ differs (`task8_mssql.py` has the details):
 `plot_task8_paper.py M3 M4` draws these runs' figures, with `long-ssi` as
 Long-OCC.
 
+`results/task8-mssql-occ-d5` holds those runs, all 39 valid. The batch times
+are close to PostgreSQL's, whose SERIALIZABLE is optimistic too: `dory`
+within 5% at every point (48 workers: 1308 s, 1306 s on PostgreSQL) and
+`long-ssi` 8-17% slower from 8 workers on (48 workers: 2873 s against
+2620 s), because a request that loses fails at once at its booking and
+starts again before the winner has committed, so that attempt is lost too.
+Against the disk-based tables, the contended points with 30 workers or more
+are faster: `long-ssi` by 13-29% from hotspot:0.5 on, `dory` by 12-27% from
+hotspot:0.9 on, `dory-facts` by 50-78% from hotspot:0.75 on (48 workers:
+`long-ssi` 2873 s against 4050 s, `dory` 1308 s against 1788 s,
+`dory-facts` 95 s against 441 s); at hotspot:0 `long-ssi` takes half the
+time (109 s against 213 s at 30 workers), having no key-range locks to meet,
+and at 8 workers it is slower (472 s against 354 s). `dory` makes as many
+reasoning calls as on PostgreSQL (66.0 per request at 48 workers) and
+`dory-facts` 4.
+
+`dory-facts` takes 62-112 s, and not in the order of the contention:
+hotspot:0.9 at 30 workers takes 112 s and hotspot:1 65 s. With nothing
+waiting, requests that reach validate together try again at once, and a
+booking step outside V writes the hot row in a transaction that is rolled
+back, which fails every other update of that row meanwhile (41302; more
+than half of the failed updates had no commit of the hot date inside their
+transaction's time). In most rounds the requests still commit one per
+0.15 s; in some (the first round at hotspot:0.9 with 30 and with 32 workers,
+the last with 48) they fall into retrying at full speed, statements take ten
+times as long, and the hot date commits one booking per 0.8-2 s until the
+round is through (34-51 s). With one seed per point, which rounds do so is
+chance as far as these runs show.
+
 ### Experiment Output
 
 An output directory holds:
