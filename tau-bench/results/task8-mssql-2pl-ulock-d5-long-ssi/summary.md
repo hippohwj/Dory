@@ -12,5 +12,6 @@
 | long-ssi | 30 | hotspot:0.9 | 5.0 | 1 / 1 | 816.21 | 0.11 | 280.53 | 303.01 | 4.13 | 4.19 | 5 | 4 | 1.0 | 0 |
 | long-ssi | 30 | hotspot:1 | 5.0 | 1 / 1 | 917.64 | 0.098 | 300.59 | 300.69 | 4.02 | 4.03 | 1 | 1 | 1.0 | 0 |
 | long-ssi | 32 | hotspot:0.9 | 5.0 | 1 / 1 | 868.74 | 0.111 | 270.72 | 320.86 | 4.11 | 4.16 | 4 | 2 | 1.0 | 0 |
+| long-ssi | 48 | hotspot:0.9 | 5.0 | 1 / 1 | 1318.59 | 0.109 | 422.54 | 483.62 | 4.45 | 4.62 | 24 | 21 | 1.0 | 0 |
 
 batch s: the barrier's release to the last request's end, mean over the runs. correct / s: booked or rejected requests the business check finds no problem with, per second of the batch. Latency: booked and rejected requests, start to end, retries and waits included. reasoning / req: reasoning executions (a call Dory reused is not one). db steps / req: tool executions (plain: each DBOS rerun; long-ssi: each attempt; Dory: prepare, repair, re-executions inside later db steps and validate's replays). 40001s: serialization failures (plain: tool transactions, long-ssi: whole attempts); unchanged: those whose retry returned the same results. consistent: the share of booked requests whose search saw the inventory their booking changed. Dory's unchanged: validate conflicts after which the next validate found no deviation.

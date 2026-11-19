@@ -1,31 +1,33 @@
 | method | C | policy | d | valid / runs | batch s | correct / s | latency p50 s | p95 s | reasoning / req | db steps / req | 40001s | unchanged | consistent | pool waits |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| dory | 1 | hotspot:0.9 | 5.0 | 1 / 1 | 60.71 | 0.049 | 20.16 | 20.4 | 4 | 14 | 0 | 0 | 1.0 | 0 |
-| dory | 8 | hotspot:0.9 | 5.0 | 1 / 1 | 244.04 | 0.098 | 80.7 | 100.89 | 13.42 | 65.96 | 0 | 0 | 1.0 | 0 |
-| dory | 16 | hotspot:0 | 5.0 | 1 / 1 | 82.6 | 0.581 | 20.21 | 22.54 | 4.08 | 17.73 | 0 | 0 | 1.0 | 0 |
-| dory | 16 | hotspot:0.5 | 5.0 | 1 / 1 | 334.59 | 0.143 | 66.24 | 141.13 | 14.04 | 67.65 | 0 | 0 | 1.0 | 0 |
-| dory | 16 | hotspot:0.9 | 5.0 | 1 / 1 | 457.92 | 0.105 | 147.7 | 188.99 | 24.21 | 119.29 | 0 | 0 | 1.0 | 0 |
-| dory | 30 | hotspot:0 | 5.0 | 1 / 1 | 75.21 | 1.197 | 20.26 | 30.36 | 4.29 | 23.46 | 0 | 0 | 1.0 | 0 |
-| dory | 30 | hotspot:0.25 | 5.0 | 1 / 1 | 216.1 | 0.416 | 23.59 | 131.09 | 7.02 | 36.73 | 0 | 0 | 1.0 | 0 |
-| dory | 30 | hotspot:0.5 | 5.0 | 1 / 1 | 506.76 | 0.178 | 31.51 | 263.24 | 18.38 | 89.33 | 0 | 0 | 1.0 | 0 |
-| dory | 30 | hotspot:0.75 | 5.0 | 1 / 1 | 668.63 | 0.135 | 126.05 | 307.91 | 28.56 | 140.09 | 0 | 0 | 1.0 | 0 |
-| dory | 30 | hotspot:0.9 | 5.0 | 1 / 1 | 832.56 | 0.108 | 255.03 | 374.11 | 41.8 | 209.91 | 0 | 0 | 1.0 | 0 |
-| dory | 30 | hotspot:1 | 5.0 | 1 / 1 | 940.8 | 0.096 | 312.75 | 358.71 | 51.02 | 249.66 | 0 | 0 | 1.0 | 0 |
-| dory | 32 | hotspot:0.9 | 5.0 | 1 / 1 | 884.33 | 0.109 | 212.1 | 410.52 | 41.4 | 204.03 | 0 | 0 | 1.0 | 0 |
+| dory | 1 | hotspot:0.9 | 5.0 | 1 / 1 | 60.58 | 0.05 | 20.13 | 20.33 | 4 | 14 | 0 | 0 | 1.0 | 0 |
+| dory | 8 | hotspot:0.9 | 5.0 | 1 / 1 | 243.06 | 0.099 | 60.92 | 119.44 | 12.08 | 55.71 | 0 | 0 | 1.0 | 0 |
+| dory | 16 | hotspot:0 | 5.0 | 1 / 1 | 73.86 | 0.65 | 20.19 | 23.41 | 4.08 | 17.27 | 0 | 0 | 1.0 | 0 |
+| dory | 16 | hotspot:0.5 | 5.0 | 1 / 1 | 335.01 | 0.143 | 60.61 | 159.69 | 13.21 | 61.25 | 0 | 0 | 1.0 | 0 |
+| dory | 16 | hotspot:0.9 | 5.0 | 1 / 1 | 455.57 | 0.105 | 137.59 | 208.51 | 23.17 | 111.21 | 0 | 0 | 1.0 | 0 |
+| dory | 30 | hotspot:0 | 5.0 | 1 / 1 | 84.9 | 1.06 | 20.2 | 30.25 | 4.29 | 21.21 | 0 | 0 | 1.0 | 0 |
+| dory | 30 | hotspot:0.25 | 5.0 | 1 / 1 | 226.36 | 0.398 | 21.75 | 136.31 | 6.98 | 34.01 | 0 | 0 | 1.0 | 0 |
+| dory | 30 | hotspot:0.5 | 5.0 | 1 / 1 | 506.03 | 0.178 | 32.35 | 271.96 | 19.89 | 96.43 | 0 | 0 | 1.0 | 0 |
+| dory | 30 | hotspot:0.75 | 5.0 | 1 / 1 | 670.26 | 0.134 | 146.7 | 322.69 | 29.24 | 143.48 | 0 | 0 | 1.0 | 0 |
+| dory | 30 | hotspot:0.9 | 5.0 | 1 / 1 | 832.06 | 0.108 | 221.8 | 363.26 | 41.42 | 204.13 | 0 | 0 | 1.0 | 0 |
+| dory | 30 | hotspot:1 | 5.0 | 1 / 1 | 942.19 | 0.096 | 272.03 | 390.72 | 48.2 | 236.96 | 0 | 0 | 1.0 | 0 |
+| dory | 32 | hotspot:0.9 | 5.0 | 1 / 1 | 880.38 | 0.109 | 248.1 | 423.82 | 40.42 | 199 | 0 | 0 | 1.0 | 0 |
+| dory | 48 | hotspot:0.9 | 5.0 | 1 / 1 | 1307.16 | 0.11 | 339.6 | 594.45 | 63.62 | 315.9 | 0 | 0 | 1.0 | 0 |
 
 | method | C | policy | d | validates / req | conflicts / req | unchanged | deviations / req | repairs / req | reused / req | max step executions |
 |---|---|---|---|---|---|---|---|---|---|---|
 | dory | 1 | hotspot:0.9 | 5.0 | 1 | 0 | 0 | 0 | 0 | 0 | 4 |
-| dory | 8 | hotspot:0.9 | 5.0 | 6.17 | 0 | 0 | 4.71 | 5.17 | 0 | 22 |
-| dory | 16 | hotspot:0 | 5.0 | 1.29 | 0 | 0 | 0.04 | 0.29 | 0 | 6 |
-| dory | 16 | hotspot:0.5 | 5.0 | 6.33 | 0 | 0 | 5.02 | 5.33 | 0 | 28 |
-| dory | 16 | hotspot:0.9 | 5.0 | 11.54 | 0 | 0 | 10.1 | 10.54 | 0 | 40 |
-| dory | 30 | hotspot:0 | 5.0 | 1.83 | 0 | 0 | 0.14 | 0.83 | 0 | 6 |
-| dory | 30 | hotspot:0.25 | 5.0 | 3.18 | 0.01 | 0.01 | 1.51 | 2.17 | 0 | 34 |
-| dory | 30 | hotspot:0.5 | 5.0 | 8.46 | 0 | 0 | 7.19 | 7.46 | 0 | 54 |
-| dory | 30 | hotspot:0.75 | 5.0 | 13.57 | 0.01 | 0.01 | 12.28 | 12.56 | 0 | 62 |
-| dory | 30 | hotspot:0.9 | 5.0 | 20.61 | 0 | 0 | 18.9 | 19.61 | 0 | 76 |
-| dory | 30 | hotspot:1 | 5.0 | 24.53 | 0 | 0 | 23.51 | 23.53 | 0 | 78 |
-| dory | 32 | hotspot:0.9 | 5.0 | 20.01 | 0 | 0 | 18.7 | 19.01 | 0 | 84 |
+| dory | 8 | hotspot:0.9 | 5.0 | 5.12 | 0 | 0 | 4.04 | 4.12 | 0 | 24 |
+| dory | 16 | hotspot:0 | 5.0 | 1.25 | 0 | 0 | 0.04 | 0.25 | 0 | 6 |
+| dory | 16 | hotspot:0.5 | 5.0 | 5.71 | 0 | 0 | 4.6 | 4.71 | 0 | 34 |
+| dory | 16 | hotspot:0.9 | 5.0 | 10.69 | 0 | 0 | 9.58 | 9.69 | 0 | 44 |
+| dory | 30 | hotspot:0 | 5.0 | 1.63 | 0 | 0 | 0.14 | 0.63 | 0 | 6 |
+| dory | 30 | hotspot:0.25 | 5.0 | 2.94 | 0 | 0 | 1.49 | 1.94 | 0 | 32 |
+| dory | 30 | hotspot:0.5 | 5.0 | 9.2 | 0 | 0 | 7.94 | 8.2 | 0 | 58 |
+| dory | 30 | hotspot:0.75 | 5.0 | 13.89 | 0.01 | 0.01 | 12.62 | 12.88 | 0 | 70 |
+| dory | 30 | hotspot:0.9 | 5.0 | 19.94 | 0 | 0 | 18.71 | 18.94 | 0 | 74 |
+| dory | 30 | hotspot:1 | 5.0 | 23.27 | 0 | 0 | 22.1 | 22.27 | 0 | 80 |
+| dory | 32 | hotspot:0.9 | 5.0 | 19.48 | 0 | 0 | 18.21 | 18.48 | 0 | 90 |
+| dory | 48 | hotspot:0.9 | 5.0 | 31.15 | 0 | 0 | 29.81 | 30.15 | 0 | 130 |
 
 batch s: the barrier's release to the last request's end, mean over the runs. correct / s: booked or rejected requests the business check finds no problem with, per second of the batch. Latency: booked and rejected requests, start to end, retries and waits included. reasoning / req: reasoning executions (a call Dory reused is not one). db steps / req: tool executions (plain: each DBOS rerun; long-ssi: each attempt; Dory: prepare, repair, re-executions inside later db steps and validate's replays). 40001s: serialization failures (plain: tool transactions, long-ssi: whole attempts); unchanged: those whose retry returned the same results. consistent: the share of booked requests whose search saw the inventory their booking changed. Dory's unchanged: validate conflicts after which the next validate found no deviation.

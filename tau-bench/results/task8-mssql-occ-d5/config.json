@@ -101,7 +101,8 @@
       "recovery_model": "SIMPLE",
       "collation": "SQL_Latin1_General_CP1_CI_AS",
       "change_tracking": false,
-      "memory_optimized_tables": 10
+      "memory_optimized_tables": 10,
+      "seat_rows_under_update_locks": false
     }
   },
   "versions": {

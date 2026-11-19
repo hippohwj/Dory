@@ -801,7 +801,10 @@ differs:
 - Dory's transactions outside V give up a lock wait after 200 ms
   (`outside_v_lock_timeout_ms`; 2 s by default): they hold real locks
   there, and one that waits may be part of a deadlock the server takes
-  seconds to notice.
+  seconds to notice. After such a timeout, and after a conflict outside V,
+  Dory waits before it tries again (`outside_v_lock_backoff_seconds`,
+  Dory's default: 0.2 s after a request's first such error, doubling up to
+  4 s with each further one).
 
 SQL Server's SERIALIZABLE is lock-based (two-phase locking), so conflicts
 between requests are deadlocks and lock waits, also in Dory's transactions
@@ -819,13 +822,16 @@ hotspot:0-1) and two more points at 16 workers.
 `plots/task8/plot_task8_paper.py M1 M2` draws the average latency of the
 two sweeps, with `long-ssi` as Long-2PL. Up to 16 workers the batch times
 are within 20% of PostgreSQL's (`results/task8-d5-v5-concurrency`). From 32
-workers on, lock waits make every method slower than on PostgreSQL, in the
-same order: at 48 workers `long-ssi` takes 4050 s (2620 s on PostgreSQL),
-`dory` 1788 s (1306 s) and `dory-facts` 441 s (97 s), `dory-facts` still
-with 4 reasoning calls per request. In the skew sweep `dory` takes about as
-long as on PostgreSQL up to hotspot:0.75 and `dory-facts` up to hotspot:0.5;
-at hotspot:1 `long-ssi` takes 2332 s (1850 s), `dory` 1181 s (940 s) and
-`dory-facts` 229 s (78 s). All 39 runs are valid.
+workers on, lock waits make `long-ssi` slower than on PostgreSQL: 2236 s at
+32 workers (1732 s on PostgreSQL), 4050 s at 48 (2620 s), and 2332 s at
+hotspot:1 with 30 workers (1850 s). `dory` is within 7% of PostgreSQL at
+every point (48 workers: 1390 s against 1306 s). `dory-facts` is within 12%
+at every point but 48 workers (143 s against 97 s): there the searches share
+the hot row's lock and the bookings deadlock (340 deadlock victims in that
+run). It makes 4 reasoning calls per request throughout. All 39 runs are
+valid. The `dory` and `dory-facts` runs were made with Dory's wait after a
+lock timeout outside V (described with the update locks below); without it
+they took 1788 s and 441 s at 48 workers and 1098 s and 232 s at 32.
 
 `TASK8_MSSQL_TABLES=memory` runs the same methods on memory-optimized tables
 (In-Memory OLTP), which SQL Server runs under its optimistic protocol
@@ -858,32 +864,61 @@ Long-OCC.
 
 `results/task8-mssql-occ-d5` holds those runs, all 39 valid. The batch times
 are close to PostgreSQL's, whose SERIALIZABLE is optimistic too: `dory`
-within 5% at every point (48 workers: 1308 s, 1306 s on PostgreSQL) and
-`long-ssi` 8-17% slower from 8 workers on (48 workers: 2873 s against
-2620 s), because a request that loses fails at once at its booking and
-starts again before the winner has committed, so that attempt is lost too.
-Against the disk-based tables, the contended points with 30 workers or more
-are faster: `long-ssi` by 13-29% from hotspot:0.5 on, `dory` by 12-27% from
-hotspot:0.9 on, `dory-facts` by 50-78% from hotspot:0.75 on (48 workers:
-`long-ssi` 2873 s against 4050 s, `dory` 1308 s against 1788 s,
-`dory-facts` 95 s against 441 s); at hotspot:0 `long-ssi` takes half the
-time (109 s against 213 s at 30 workers), having no key-range locks to meet,
-and at 8 workers it is slower (472 s against 354 s). `dory` makes as many
-reasoning calls as on PostgreSQL (66.0 per request at 48 workers) and
-`dory-facts` 4.
+within 1% at every point but hotspot:0 and hotspot:0.25 with 30 workers,
+where it is faster (72 s against 82 s, 213 s against 224 s), and `long-ssi`
+8-17% slower from 8 workers on (48 workers: 2873 s against 2620 s), because
+a request that loses fails at once at its booking and starts again before
+the winner has committed, so that attempt is lost too. Against the
+disk-based tables, at the contended points with 30 workers or more
+`long-ssi` is faster by 13-29% from hotspot:0.5 on (48 workers: 2873 s
+against 4050 s) and `dory` by up to 5% (48 workers: 1316 s against 1390 s).
+`dory-facts` is faster at every point from 8 workers on: by up to 10%, and
+by more at 32 workers (68 s against 81 s), at hotspot:0.9 with 30 workers
+(70 s against 84 s) and at 48 workers (74 s against 143 s). At hotspot:0
+`long-ssi` takes half the time (109 s against 213 s at 30 workers), having
+no key-range locks to meet, and at 8 workers it is slower (472 s against
+354 s). `dory` makes as many reasoning calls as on PostgreSQL (65.3 per
+request at 48 workers) and `dory-facts` 4.
 
-`dory-facts` takes 62-112 s, and not in the order of the contention:
-hotspot:0.9 at 30 workers takes 112 s and hotspot:1 65 s. With nothing
-waiting, requests that reach validate together try again at once, and a
-booking step outside V writes the hot row in a transaction that is rolled
-back, which fails every other update of that row meanwhile (41302; more
-than half of the failed updates had no commit of the hot date inside their
-transaction's time). In most rounds the requests still commit one per
-0.15 s; in some (the first round at hotspot:0.9 with 30 and with 32 workers,
-the last with 48) they fall into retrying at full speed, statements take ten
-times as long, and the hot date commits one booking per 0.8-2 s until the
-round is through (34-51 s). With one seed per point, which rounds do so is
-chance as far as these runs show.
+`dory-facts` takes 61-74 s at every point, more where more requests want
+the hot date: with 30 workers 62 s at hotspot:0, 65 s at hotspot:0.5 and
+69-70 s at hotspot:0.9 and hotspot:1, and 74 s with 48 workers. The set's
+`dory` and `dory-facts` runs were made with Dory's wait after a conflict
+outside V (next paragraphs); `long-ssi` does not go through Dory. The
+PostgreSQL results are from before that wait.
+
+Without that wait `dory-facts` took 61-112 s, and not in the order of the
+contention: hotspot:0.9 took 112 s at 30 workers and 107 s at 32, and
+hotspot:1 at 30 workers 65 s. With nothing waiting, requests that reach
+validate together tried again at once, and a booking step outside V writes
+the hot row in a transaction that is rolled back, which fails every other
+update of that row meanwhile (41302). In most rounds the requests still
+committed one per 0.15 s; in some they fell into retrying at full speed
+(the workers' one Python process at 1.7 cores, statements ten times as
+slow), and the hot date committed one booking per 0.8-2 s until the round
+was through. Of five runs each with 30 workers, those at hotspot:0.9 took
+65, 66, 81, 112 and 115 s and those at hotspot:1 65-71 s.
+
+Dory now waits after a conflict outside V as it does after a lock timeout
+(`outside_v_lock_backoff_seconds`, one count for both: 0.2 s after a
+request's first such error, doubling up to 4 s with each further one); a
+deadlock victim is still tried again at once. The count goes on until the
+request commits. In the wait's first version a transaction outside V that
+ran through started it again, and that was not enough at 48 workers: four
+runs of the point took 98, 148, 75 and 187 s. In the slow ones the first
+round, where the 41 requests for the hot date reach validate at the same
+moment, still retried at full speed and ended after 57-146 s instead of
+33-35 s. A booking that runs through outside V does not mean the request
+can commit: the validate after it failed again, without a wait, and the
+next error counted as a first one, so the waits stayed at their shortest (a
+request's errors came 0.6 s apart). With the count kept, tried first in a
+copy of the code, three runs of the point took 75, 74 and 73 s, and three
+runs each with 30 workers 67-71 s at hotspot:0.9 and 70-74 s at hotspot:1,
+as with the first version (68-74 s and 70-73 s). In the set's runs
+`dory-facts` has 839 conflicts in its 13 runs (5,836 without the wait) and
+`dory` 742 (1,930); `dory`'s batch times are within 1% of those without the
+wait at every point but hotspot:0 and hotspot:0.25 with 30 workers (72 s
+against 82 s, 213 s against 234 s).
 
 `TASK8_MSSQL_UPDATE_LOCKS=1`, with the disk-based tables, has the seat rows
 read under update locks: `flight_dates` becomes a view on its table,
@@ -896,22 +931,80 @@ date's conflicts in `results/task8-mssql-2pl-d5` are such deadlocks. With
 the update lock taken at the search, later requests wait there instead; the
 transaction, its isolation level and what it reads stay as they are.
 
-`results/task8-mssql-2pl-ulock-d5-run.sh` runs the set again with it, up to
-32 workers in the concurrency sweep (36 runs): the three methods at the same
-time, each in a business database and a result directory of its own
-(`results/task8-mssql-2pl-ulock-d5-<method>`), with their one summary in
-`results/task8-mssql-2pl-ulock-d5`; `plot_task8_paper.py M5 M6` draws the
-figures. All runs are valid. `long-ssi` now commits one booking of the hot
-date per about 10 s, which is `dory`'s pace, with 4-6 reasoning calls per
-request: at 32 workers it takes 869 s (2236 s without the update locks)
-against `dory`'s 884 s (1098 s), and `dory-facts` takes 74 s (232 s). At
-hotspot:0 `long-ssi` still takes 177 s with 30 workers (213 s): the
+`results/task8-mssql-2pl-ulock-d5-run.sh` runs the 39 runs again with it:
+the three methods at the same time, each in a business database and a
+result directory of its own (`results/task8-mssql-2pl-ulock-d5-<method>`),
+with their one summary in `results/task8-mssql-2pl-ulock-d5`;
+`plot_task8_paper.py M5 M6` draws the figures. All runs are valid.
+`long-ssi` now commits one booking of the hot date per about 10 s, which is
+`dory`'s pace, with 4-6 reasoning calls per request: at 48 workers it takes
+1319 s (4050 s without the update locks) against `dory`'s 1307 s.
+At hotspot:0 `long-ssi` still takes 177 s with 30 workers (213 s): the
 deadlocks left are on key-range locks (`booking_audit`'s gap, and the range
 a waiting request's read of its reservation holds where a booking inserts).
+
+`dory-facts` takes 61-76 s at every point (71 s at 32 workers, 76 s at 48).
+The set's `dory` and `dory-facts` runs were made with Dory's wait after a
+lock timeout outside V (below); `long-ssi` does not go through Dory.
+
+Without that wait `dory-facts` took 61-89 s up to 32 workers and was not
+stable at 48. The set's run then took 453 s, with 18,075 lock timeouts; the
+same configuration run four more times took 88, 107, 314 and 299 s (924,
+1016, 12,758 and 12,595 lock timeouts), the last of them beside the other
+two methods as in the set, the others alone. Every run was valid, booked its
+144 requests and made 4 reasoning calls per request. In the slow runs the
+requests timed out on locks and tried again through the whole run, and the
+hot date committed one booking per 1.8-3.4 s (median) instead of one per
+0.3-0.4 s. None of these runs is in the repository.
+
+The cause was a retry storm that kept itself going. A transaction outside V
+gave up a lock wait after 200 ms, ran its earlier steps again and tried at
+once, and after two timeouts Dory validated the memo as far as it got; a
+validate waits for the hot row without a limit, also one whose memo is
+incomplete and cannot commit. The 48 workers are threads of one Python
+process, which the retries saturated (1.7 cores, bound by the interpreter
+lock; SQL Server used one core of its 96), so whoever held the hot row was
+slow to give it back: a committing validate kept it for 150-330 ms instead
+of 17 ms, longer than the 200 ms of everyone waiting outside V, who then
+timed out and tried again. Every run began in the storm, because the first
+round's 41 requests for the hot date reach the search within one second; a
+run that committed enough of them in the next seconds got out, the others
+stayed in until the workers finished. Of ten runs of this configuration three
+took 88-107 s and six 229-515 s, and one was stopped after 25 minutes: its 7
+requests for other dates had committed in the first 32 s and nothing after
+them. Up to 32 workers the runs showed no storm (1-6 validates per request;
+63 at 48 workers).
+
+Dory now waits after a lock timeout outside V before it tries again
+(`outside_v_lock_backoff_seconds`: 0.2 s after a request's first lock
+timeout or conflict outside V, doubling up to 4 s with each further one,
+until the request commits). The set's 26 Dory runs made with it are all
+valid: `dory-facts` takes 76 s at 48 workers and has 860 lock timeouts in
+its 13 runs (19,845 without the wait), and `dory`'s batch times are within
+1% of those without the wait at every point but three, which have little
+contention (30 workers: 85 s against 75 s at hotspot:0 and 226 s against
+216 s at hotspot:0.25; 16 workers at hotspot:0: 74 s against 83 s), with
+1307 s against 1314 s at 48 workers. A 2 s lock timeout instead of the
+wait, tried in a copy of the code, gave 264 and 268 s. In the wait's first
+version a transaction outside V that ran through started the count again
+(the memory-optimized tables' paragraphs above say why that was changed);
+with it `dory-facts` took 83 s at 48 workers in the set and 81, 81 and
+101 s in three more runs (369-597 lock timeouts), against 77, 76 and 78 s
+(139-148) with the count kept.
+
+The Dory runs of `results/task8-mssql-2pl-d5`, the set without the update
+locks, were made with the wait too (26 runs, all valid): `dory-facts` takes
+81 s at 32 workers (232 s without the wait) and 143 s at 48 (441 s), `dory`
+914 s (1098 s) and 1390 s (1788 s), and the set's lock timeouts fell from
+42,371 to 2,563 (`dory`) and from 30,356 to 2,091 (`dory-facts`). With the
+wait's first version the 48-worker runs took 332 s and 1510 s.
+
 Running the methods at the same time does not change the numbers: `long-ssi`
 at 30 workers and hotspot:0, run alone twice afterwards, had a mean latency
 of 39.9 s and 39.7 s, against 40.3 s in the set (its batch time, which ends
-with the slowest request, was 155 s and 164 s against 177 s).
+with the slowest request, was 155 s and 164 s against 177 s), and `long-ssi`
+and `dory` at 16 workers and hotspot:0.9, run again at the same time before
+the wait, took 451 s and 455 s (463 s and 458 s in the set then).
 
 ### Experiment Output
 
