@@ -208,8 +208,11 @@ def test_a_method_books_every_request(t8: Any, tmp_path: Path, module: str, vari
     assert tracked is (method != "long-ssi" and not MEMORY)
     if method != "long-ssi":
         limits = result["launch"]["dory_limits"]
-        # A transaction outside V gives up a lock wait early there (task8_dory.py).
+        # A transaction outside V gives up a lock wait early there (task8_dory.py),
+        # and then waits before it tries again, as long as Dory does by default.
         assert limits["outside_v_lock_timeout_ms"] == 200
+        assert limits["outside_v_lock_backoff_seconds"] == 0.2
+        assert limits["outside_v_lock_backoff_max_seconds"] == 4.0
         # Without Change Tracking Dory counts; the counts are set out of the way.
         assert limits["max_validations"] == (1_000_000 if MEMORY else None)
     codes = {e["sqlstate"] for r in result["records"] for e in r["trace"] if e["kind"] == "db_error"}

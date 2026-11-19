@@ -542,8 +542,10 @@ def test_summarize_reproduces_the_committed_summaries(directory, tmp_path):
 
 def test_summarize_keeps_two_methods_with_one_run_id_apart(tmp_path):
     """Directories whose runs went at the same time can hold one run ID under
-    two methods (the three of task8-mssql-2pl-ulock-d5 do, at 1 and at 8
-    workers); summarized together, each method's row is its own."""
+    two methods: a run ID is the configuration and the second the run began.
+    Summarized together, each method's row is its own. The test gives the
+    1-worker runs of two of task8-mssql-2pl-ulock-d5's three directories one
+    run ID, in copies, and expects the set's summary as it is."""
 
     import csv
     import json
@@ -552,18 +554,36 @@ def test_summarize_keeps_two_methods_with_one_run_id_apart(tmp_path):
     from premise_bench import task8_compare as compare
 
     results = TAU_BENCH / "results"
-    directories = sorted(p for p in results.glob("task8-mssql-2pl-ulock-d5-*") if p.is_dir())
-    runs = [json.loads(t) for d in directories for t in (d / "runs.jsonl").read_text().splitlines()]
+    directories = [results / f"task8-mssql-2pl-ulock-d5-{method}" for method in ("dory", "dory-facts", "long-ssi")]
+    copies = []
+    shared = None
+    for directory in directories[:2]:
+        runs = [json.loads(t) for t in (directory / "runs.jsonl").read_text().splitlines()]
+        requests = [json.loads(t) for t in (directory / "requests.jsonl").read_text().splitlines()]
+        (own,) = [r["run_id"] for r in runs if r["workers"] == 1]
+        shared = shared or own
+        for line in runs + requests:
+            if line["run_id"] == own:
+                line["run_id"] = shared
+        copy = tmp_path / directory.name
+        copy.mkdir()
+        (copy / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in runs))
+        (copy / "requests.jsonl").write_text("".join(json.dumps(r) + "\n" for r in requests))
+        copies.append(copy)
+    copies.append(directories[2])
+    runs = [json.loads(t) for d in copies for t in (d / "runs.jsonl").read_text().splitlines()]
     assert max(Counter(r["run_id"] for r in runs).values()) == 2
-    compare.write_summary(runs, compare.read_requests(directories), tmp_path)
+    output = tmp_path / "together"
+    output.mkdir()
+    compare.write_summary(runs, compare.read_requests(copies), output)
     together = {
-        (r["method"], r["workers"], r["policy"]): r for r in csv.DictReader((tmp_path / "sweep.csv").open())
+        (r["method"], r["workers"], r["policy"]): r for r in csv.DictReader((output / "sweep.csv").open())
     }
     for directory in directories:
         for row in csv.DictReader((directory / "sweep.csv").open()):
             assert {k: together[row["method"], row["workers"], row["policy"]][k] for k in row} == row
     for name in ("summary.md", "sweep.csv"):
-        assert (tmp_path / name).read_text() == (results / "task8-mssql-2pl-ulock-d5" / name).read_text()
+        assert (output / name).read_text() == (results / "task8-mssql-2pl-ulock-d5" / name).read_text()
 
 
 # The fields task8_compare wrote before b_oltp (2 workers, private, d 0.05,

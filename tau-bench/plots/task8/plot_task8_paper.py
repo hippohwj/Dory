@@ -34,7 +34,7 @@ The data are the committed results in tau-bench/results/:
     M3 task8-mssql-occ-d5         M1 on SQL Server's memory-optimized tables (its optimistic
                                   protocol)
     M4 task8-mssql-occ-d5         M2 there
-    M5 task8-mssql-2pl-ulock-d5   M1 with the seat rows read under update locks, 1-32 workers
+    M5 task8-mssql-2pl-ulock-d5   M1 with the seat rows read under update locks
     M6 task8-mssql-2pl-ulock-d5   M2 with them
 
 F7 and F8 use the numbers of the b_oltp results tab (HYBRID below: median
@@ -612,15 +612,15 @@ FIGURES = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8"]
 
 # Drawn only when named. A result directory holds both sweeps: per protocol,
 # its directory, its part of the figures' names, the long transaction's
-# legend entry, the names of its concurrency and skew figures, and the
-# concurrency figure's workers (at h = 0.9).
+# legend entry, and the names of its concurrency and skew figures.
 MSSQL_FIGURES = ["M1", "M2", "M3", "M4", "M5", "M6"]
 MSSQL_SETS = (
-    ("task8-mssql-2pl-d5", "mssql", "Long-2PL", "M1", "M2", [1, 8, 16, 32, 48]),
-    ("task8-mssql-occ-d5", "mssql-occ", "Long-OCC", "M3", "M4", [1, 8, 16, 32, 48]),
-    ("task8-mssql-2pl-ulock-d5", "mssql-2pl-ulock", "Long-2PL", "M5", "M6", [1, 8, 16, 32]),
+    ("task8-mssql-2pl-d5", "mssql", "Long-2PL", "M1", "M2"),
+    ("task8-mssql-occ-d5", "mssql-occ", "Long-OCC", "M3", "M4"),
+    ("task8-mssql-2pl-ulock-d5", "mssql-2pl-ulock", "Long-2PL", "M5", "M6"),
 )
 MSSQL_METHODS = ["long-ssi", "dory", "dory-facts"]
+MSSQL_WORKERS = [1, 8, 16, 32, 48]  # at h = 0.9
 MSSQL_SKEW_WORKERS, MSSQL_HS = 30, [0, 0.25, 0.5, 0.75, 0.9, 1]
 
 
@@ -628,14 +628,14 @@ def mssql_figures(wanted: set[str]) -> None:
     """Average latency on SQL Server, by workers at h = 0.9 and by h at 30 workers."""
 
     wx = lambda r: int(r["workers"])  # noqa: E731
-    for results, part, long_label, concurrency, skew_name, workers in MSSQL_SETS:
+    for results, part, long_label, concurrency, skew_name in MSSQL_SETS:
         if not wanted & {concurrency, skew_name}:
             continue
         rows = [r for r in sweep(results) if r["method"] in MSSQL_METHODS]
         style = dict(methods=MSSQL_METHODS, legend_columns=3, labels={**LABEL, "long-ssi": long_label})
         if concurrency in wanted:
-            conc = [r for r in rows if h_of(r) == 0.9 and wx(r) in workers]
-            bar_figure(conc, workers, wx, latency, f"task8-{part}-concurrency-latency",
+            conc = [r for r in rows if h_of(r) == 0.9 and wx(r) in MSSQL_WORKERS]
+            bar_figure(conc, MSSQL_WORKERS, wx, latency, f"task8-{part}-concurrency-latency",
                        "Number of Workers", "Avg Latency (s)", **style)
         if skew_name in wanted:
             skew = [r for r in rows if wx(r) == MSSQL_SKEW_WORKERS]
