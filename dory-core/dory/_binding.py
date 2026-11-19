@@ -69,8 +69,10 @@ from ._types import (
 # Attempt.execute_db_step).
 StepRunner = Callable[[Session], Any]
 
-_CONFLICT = frozenset({"40001", "40P01"})
-_TIMING = frozenset({"55P03", "57014"})
+CONFLICT = "40001"  # serialization_failure: a conflict with another transaction
+_CONFLICT = frozenset({CONFLICT, "40P01"})
+LOCK_TIMEOUT = "55P03"  # lock_not_available: a lock wait given up
+_TIMING = frozenset({LOCK_TIMEOUT, "57014"})
 # The server went away: admin_shutdown, crash_shutdown, cannot_connect_now.
 _SHUTDOWN = frozenset({"57P01", "57P02", "57P03"})
 # A lost connection the driver reports without a SQLSTATE (connection_failure).
@@ -915,7 +917,7 @@ def sqlstate_of(exc: BaseException) -> Optional[str]:
     if isinstance(exc, sa.exc.DBAPIError) and exc.connection_invalidated:
         return CONNECTION_LOST
     if "database is locked" in str(orig):  # FAKE: SQLite stand-in for 55P03
-        return "55P03"
+        return LOCK_TIMEOUT
     return None
 
 

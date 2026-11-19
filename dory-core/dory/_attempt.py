@@ -79,6 +79,7 @@ import copy
 import dataclasses
 import inspect
 import logging
+import random
 import threading
 import time
 from collections.abc import Awaitable, Coroutine, Iterable, Iterator
@@ -87,7 +88,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, TypeVar
 
-from ._binding import BusinessTx, DatabaseBinding, StepRunner
+from ._binding import CONFLICT, LOCK_TIMEOUT, BusinessTx, DatabaseBinding, StepRunner
 from ._codec import Canonicalizer
 from ._config import DoryConfig
 from ._contract import step_version
@@ -237,6 +238,7 @@ class Attempt:
         # the one of the latest V (_progress.py).
         self._read_on: dict[int, Optional[str]] = {}
         self.v_snapshot: Optional[str] = None
+        self._backoffs = 0  # conflicts and lock timeouts outside V in this attempt (_backoff_outside_v)
         self.next_step_id = 0  # reset for each run of the function (§3.3)
         self._open = False  # step calls are accepted: the function's run has not ended
         self._run_no = 0  # counts runs; a step that outlives its run is not recorded
@@ -709,7 +711,9 @@ class Attempt:
     def _run_outside_v(self, call: StepCall) -> StepResult:
         """Run a db step of prepare or repair outside V, after this run's
         earlier db steps (§4.5). A conflict or timing error is tried again
-        once; a second one ends the run early."""
+        once; a second one ends the run early. After a conflict or a lock
+        wait that was given up the attempt waits before either
+        (_backoff_outside_v)."""
         prior = self.memo.db_steps()
         for try_no in range(2):
             try:
@@ -717,10 +721,42 @@ class Attempt:
                 self._read_on[call.key.step_id] = snapshot
                 return result
             except RetryableDbError as exc:
+                if exc.sqlstate in (CONFLICT, LOCK_TIMEOUT):
+                    self._backoff_outside_v(call, exc.sqlstate)
                 if try_no == 1:
                     raise EarlyEnd(f"{call.key} failed outside V with {exc.sqlstate}") from exc
                 self.event(self.phase, f"{exc.sqlstate} outside V, try again", call)
         raise AssertionError("unreachable")
+
+    def _backoff_outside_v(self, call: StepCall, sqlstate: str) -> None:
+        """Wait after a transaction outside V met a conflict (40001) or gave
+        up a lock wait (55P03), before its step is tried again or the run
+        ends early and validate takes its turn. What it ran into is usually
+        still there: the lock is still held, or the other transaction is
+        still writing the row. Trying again at once then fails again, and
+        when many workflows want one row, their retries keep the one that
+        has it from finishing, which keeps them retrying. The wait is
+        outside_v_lock_backoff_seconds after the attempt's first such error
+        and doubles with each further one, up to
+        outside_v_lock_backoff_max_seconds. The count is the attempt's and
+        does not start again when a transaction outside V runs through:
+        that the step ran does not mean the workflow can commit, the
+        validate after it may well fail, and a workflow that keeps failing
+        should come back later each time. The wait is taken at random from
+        the second half of that time, so that the workflows do not come
+        back together. A deadlock victim (40P01) is tried again at once:
+        the database has ended the deadlock already."""
+        base = self.config.outside_v_lock_backoff_seconds
+        if base <= 0:
+            return
+        self._backoffs += 1
+        longest = min(
+            self.config.outside_v_lock_backoff_max_seconds,
+            base * 2 ** min(self._backoffs - 1, 30),
+        )
+        delay = longest * random.uniform(0.5, 1.0)
+        self.event(self.phase, f"{sqlstate} outside V, wait {delay * 1000:.0f} ms", call)
+        time.sleep(delay)
 
     def _execute_compute_step(self, call: StepCall) -> StepResult:
         """Execute the compute step with its retry policy, taking one unit of

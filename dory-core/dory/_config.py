@@ -40,6 +40,8 @@ class DorySettings(TypedDict, total=False):
     recovery_delay_seconds: float
     outside_v_lock_timeout_ms: int
     outside_v_statement_timeout_ms: int
+    outside_v_lock_backoff_seconds: float
+    outside_v_lock_backoff_max_seconds: float
     max_input_bytes: int
     max_result_bytes: int
     compute_retry: ComputeRetry
@@ -87,6 +89,17 @@ class DoryConfig:
     # A transaction outside V holds real locks while it runs; keep it short (§4.5).
     outside_v_lock_timeout_ms: int = 2_000
     outside_v_statement_timeout_ms: int = 10_000
+    # A transaction outside V that met a conflict (40001) or gave up a lock
+    # wait (55P03) is not run again at once: the lock is still held, or the
+    # row is still being written, and when every workflow that wants the row
+    # comes back at once, their retries keep the one that has it from
+    # finishing. The attempt waits first: this long after its first such
+    # error, twice as long after each further one, up to the maximum (the
+    # count goes on to the attempt's end, also after a transaction outside
+    # V ran through); the wait is a random time in the second half of
+    # that, so that the workflows do not come back together. 0 for no wait.
+    outside_v_lock_backoff_seconds: float = 0.2
+    outside_v_lock_backoff_max_seconds: float = 4.0
     # Size limits for canonical inputs and results (§3.4).
     max_input_bytes: int = 1 << 20
     max_result_bytes: int = 1 << 20

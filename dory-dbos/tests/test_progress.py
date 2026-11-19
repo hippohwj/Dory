@@ -50,7 +50,12 @@ def run(workflow: Any, *args: Any) -> tuple[str, Any]:
         return wid, workflow(*args)
 
 
-def test_others_committing_is_contention(pg_dbos: None, pg_business: Business, events: Events) -> None:
+def test_others_committing_is_contention(
+    pg_start: Callable[..., None], pg_business: Business, events: Events
+) -> None:
+    # No wait after a conflict outside V (test_lock_backoff.py has it): the
+    # other session's two seconds are to hold more validates than the old limits.
+    pg_start(outside_v_lock_backoff_seconds=0)
     table = f"{pg_business.prefix}counter"
     with pg_business.engine.begin() as conn:
         conn.exec_driver_sql(f"CREATE TABLE {table} (id int PRIMARY KEY, n int NOT NULL)")
