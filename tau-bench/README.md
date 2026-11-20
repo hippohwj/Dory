@@ -787,7 +787,13 @@ transaction protocol,
 | `-mssql-long-occ` | SQL Server, memory-optimized tables | Long-OCC | `long-ssi` |
 
 Each holds the set's final data: config, manifests, `runs.jsonl`,
-`requests.jsonl`, `model_calls.jsonl`, the summary and `sweep.csv`.
+`requests.jsonl`, `model_calls.jsonl`, the summary and `sweep.csv`, and
+its `runs/` directory (each run's records and b_oltp's transactions) as
+one archive, `runs.tar.gz`. `plots/task8/plot_task8_hybrid_real.py` draws
+them by skewness, one line per protocol: tasks booked, LLM calls per
+task, the tasks' average and P95 latency (a task that timed out counts
+as its 100 s deadline), b_oltp's throughput and its average and P95
+latency.
 
 ### Run on SQL Server
 
