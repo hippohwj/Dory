@@ -30,6 +30,14 @@ template prices and schedule loaded) before the start barrier;
 summary() adds each row's lambda * d to the runner's summary; held()
 gives business_check the seats each date holds at the end; check() is
 b_oltp_check.
+
+On SQL Server (TASK8_DATABASE_URL, task8_mssql.py) the transactions are
+the same; the four statements in SQL below are T-SQL there, and an
+error's code goes by SQL Server's error number (a deadlock victim is
+40P01, a conflict on memory-optimized tables 40001), so both are retried
+as on PostgreSQL. Under lock-based SERIALIZABLE a b_oltp transaction
+waits for the locks of the agents' transactions on its row, however long
+they hold them; b_oltp sets no lock timeout.
 """
 
 from __future__ import annotations
@@ -63,6 +71,34 @@ FLIGHT_DATES_COLUMNS = (
     "estimated_departure_time_est", "estimated_arrival_time_est",
     "actual_departure_time_est", "actual_arrival_time_est",
 )
+
+# The statements that are PostgreSQL's own, the session's isolation level and
+# how an error's code is read; task8_mssql.py has SQL Server's.
+SQL = {
+    "prices": sa.text(
+        "SELECT date, price_economy FROM flight_dates "
+        "WHERE flight_number = :flight AND date = ANY(:dates)"
+    ),
+    "hold": sa.text(
+        "UPDATE flight_dates SET available_economy = available_economy - :step "
+        "WHERE flight_number = :flight AND date = :date AND available_economy >= :step "
+        "RETURNING available_economy"
+    ),
+    "release": sa.text(
+        "UPDATE flight_dates SET available_economy = available_economy + :step "
+        "WHERE flight_number = :flight AND date = :date RETURNING available_economy"
+    ),
+    "price": sa.text(
+        "SELECT price_economy FROM flight_dates "
+        "WHERE flight_number = :flight AND date = :date FOR UPDATE"
+    ),
+}
+ISOLATION = "SERIALIZABLE"
+CODE_OF = b_oltp.sqlstate
+if common.MSSQL:
+    from premise_bench import task8_mssql
+
+    SQL, ISOLATION, CODE_OF = task8_mssql.B_OLTP_SQL, task8_mssql.B_OLTP_ISOLATION, common.sqlstate
 
 
 def price_ladder(p0: int) -> list[int]:
@@ -104,11 +140,7 @@ class Task8Workload:
         """The template prices and HAT271's schedule, read before the run (the database was just reset)."""
 
         prices = dict(conn.execute(
-            sa.text(
-                "SELECT date, price_economy FROM flight_dates "
-                "WHERE flight_number = :flight AND date = ANY(:dates)"
-            ),
-            {"flight": common.TARGET_FLIGHT, "dates": self.dates},
+            SQL["prices"], {"flight": common.TARGET_FLIGHT, "dates": self.dates}
         ).all())
         missing = [date for date in self.dates if prices.get(date) is None]
         if missing:
@@ -172,34 +204,19 @@ def seat_hold(workload: Task8Workload, conn: sa.Connection, date: str, params: d
         direction = "release"
     if direction == "hold":
         left = conn.execute(
-            sa.text(
-                "UPDATE flight_dates SET available_economy = available_economy - :step "
-                "WHERE flight_number = :flight AND date = :date AND available_economy >= :step "
-                "RETURNING available_economy"
-            ),
-            {"step": HOLD_STEP, "flight": common.TARGET_FLIGHT, "date": date},
+            SQL["hold"], {"step": HOLD_STEP, "flight": common.TARGET_FLIGHT, "date": date}
         ).scalar_one_or_none()
         if left is None:
             return b_oltp.Outcome("skipped", {"direction": "hold"})
         return b_oltp.Outcome("committed", {"direction": "hold", "seats_after": left}, effect=HOLD_STEP)
     left = conn.execute(
-        sa.text(
-            "UPDATE flight_dates SET available_economy = available_economy + :step "
-            "WHERE flight_number = :flight AND date = :date RETURNING available_economy"
-        ),
-        {"step": HOLD_STEP, "flight": common.TARGET_FLIGHT, "date": date},
+        SQL["release"], {"step": HOLD_STEP, "flight": common.TARGET_FLIGHT, "date": date}
     ).scalar_one()
     return b_oltp.Outcome("committed", {"direction": "release", "seats_after": left}, effect=-HOLD_STEP)
 
 
 def price_change(workload: Task8Workload, conn: sa.Connection, date: str, params: dict[str, Any]) -> b_oltp.Outcome:
-    price = conn.execute(
-        sa.text(
-            "SELECT price_economy FROM flight_dates "
-            "WHERE flight_number = :flight AND date = :date FOR UPDATE"
-        ),
-        {"flight": common.TARGET_FLIGHT, "date": date},
-    ).scalar_one()
+    price = conn.execute(SQL["price"], {"flight": common.TARGET_FLIGHT, "date": date}).scalar_one()
     ladder = workload.ladders[date]
     if price not in ladder:
         raise RuntimeError(f"{common.TARGET_FLIGHT} on {date}: price {price} is not on its ladder {ladder}")
@@ -244,7 +261,7 @@ def engine(threads: int) -> sa.Engine:
         common.database_url(common.TASK8_DATABASE),
         pool_size=max(threads, 1),
         max_overflow=0,
-        isolation_level="SERIALIZABLE",
+        isolation_level=ISOLATION,
     )
 
 
@@ -256,7 +273,7 @@ def prepare(manifest: dict[str, Any], spec: dict[str, Any]) -> b_oltp.Runner:
     made = engine(checked.threads)
     with made.connect() as conn:
         workload.prepare(conn)
-    runner = b_oltp.Runner(checked, workload, made, seed=manifest["seed"])
+    runner = b_oltp.Runner(checked, workload, made, seed=manifest["seed"], code_of=CODE_OF)
     runner.prepare()
     return runner
 

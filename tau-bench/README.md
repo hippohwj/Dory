@@ -772,7 +772,8 @@ lock waits, the hottest row's λd).
 
 Task 8 also runs with SQL Server in place of PostgreSQL, for the business
 database and for DBOS's system database: `long-ssi`, `dory` and
-`dory-facts` (`plain` and b_oltp have not been run there). It needs SQL
+`dory-facts` (`plain` has not been run there; b_oltp has, beside
+`long-ssi`). It needs SQL
 Server 2022 or later, Microsoft's ODBC Driver 18 with `pyodbc`, and a
 login that may create, back up, restore and drop databases.
 
@@ -798,6 +799,12 @@ differs:
 - A run records the server's version and the business database's options.
 - `long-ssi` keeps its name, but there it is a long transaction under
   two-phase locking: SQL Server's SERIALIZABLE takes locks.
+- b_oltp (`--b-oltp-ratio`, the b_oltp stages) runs the same three
+  transactions in T-SQL, SERIALIZABLE, and retries a deadlock victim or a
+  conflict on memory-optimized tables as it retries 40001 on PostgreSQL.
+  Under locks a b_oltp transaction waits for the agents' transactions on
+  its row for as long as they hold their locks (no lock timeout), so its
+  throughput and latency there show how long the agents block it.
 - Dory's transactions outside V give up a lock wait after 200 ms
   (`outside_v_lock_timeout_ms`; 2 s by default): they hold real locks
   there, and one that waits may be part of a deadlock the server takes

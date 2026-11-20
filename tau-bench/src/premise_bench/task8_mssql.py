@@ -17,7 +17,8 @@ imported. task8_common.py calls into this module where the two differ:
 - errors: SQL Server's error number, filed under the SQLSTATEs the
   benchmark already counts (a deadlock victim, 1205, as 40P01);
 - the environment check and the server settings recorded with a run;
-- a run's DBOS system database.
+- a run's DBOS system database;
+- b_oltp's statements that are PostgreSQL's own (B_OLTP_SQL).
 
 Strings are NVARCHAR, the type pyodbc sends a str as: against a VARCHAR key
 a lookup scans, and under SERIALIZABLE that locks the whole table. They are
@@ -376,6 +377,41 @@ def set_statement_timeout(session: Any, seconds_left: float | None) -> None:
 
     driver = session.connection().connection.dbapi_connection
     driver.timeout = 0 if seconds_left is None else max(1, math.ceil(seconds_left))
+
+
+# ============================================================
+# b_oltp
+# ============================================================
+
+# task8_b_oltp.py's statements where PostgreSQL's are its own: OUTPUT for
+# RETURNING, IN for = ANY, and for FOR UPDATE the update lock as a table hint.
+# Memory-optimized tables take no lock hints (there the read is checked when
+# the transaction commits, like every read), and with
+# TASK8_MSSQL_UPDATE_LOCKS=1 the view reads the row under that lock already.
+_PRICE_LOCK = "" if MEMORY or UPDATE_LOCKS else " WITH (UPDLOCK)"
+B_OLTP_SQL = {
+    "prices": sa.text(
+        "SELECT date, price_economy FROM flight_dates "
+        "WHERE flight_number = :flight AND date IN :dates"
+    ).bindparams(sa.bindparam("dates", expanding=True)),
+    "hold": sa.text(
+        "UPDATE flight_dates SET available_economy = available_economy - :step "
+        "OUTPUT inserted.available_economy "
+        "WHERE flight_number = :flight AND date = :date AND available_economy >= :step"
+    ),
+    "release": sa.text(
+        "UPDATE flight_dates SET available_economy = available_economy + :step "
+        "OUTPUT inserted.available_economy "
+        "WHERE flight_number = :flight AND date = :date"
+    ),
+    "price": sa.text(
+        f"SELECT price_economy FROM flight_dates{_PRICE_LOCK} "
+        "WHERE flight_number = :flight AND date = :date"
+    ),
+}
+# b_oltp's transactions are SERIALIZABLE: on the session, or, with
+# memory-optimized tables, from the tables' views (the session must not ask).
+B_OLTP_ISOLATION = "READ COMMITTED" if MEMORY else "SERIALIZABLE"
 
 
 # ============================================================

@@ -23,7 +23,9 @@ framework runs it:
   two b_oltp transactions never conflict with each other in the database.
 - Retries: 40001 or 40P01 is retried MAX_RETRIES times, the backoff
   starting at BACKOFF_SECONDS and doubling; still failing, or failing with
-  another database error, the transaction is recorded as failed.
+  another database error, the transaction is recorded as failed. A
+  database whose driver does not give these codes has the runner told how
+  to read an error's (Runner's code_of).
 - Stop (Runner.stop): a transaction already running completes; a thread
   thinking or waiting for its row starts nothing more.
 - Records: one event per transaction (Runner.events), a line every
@@ -149,11 +151,12 @@ def transaction(
     retries: int = MAX_RETRIES,
     backoff: float = BACKOFF_SECONDS,
     sleep: Callable[[float], None] = time.sleep,
+    code_of: Callable[[BaseException], str | None] = sqlstate,
 ) -> tuple[Outcome | None, int, list[str | None]]:
     """
     work(conn) in a transaction, retried after 40001 or 40P01 at most
     retries times. Returns its outcome (None: it failed), the retries made
-    and the SQLSTATE of each error met.
+    and the SQLSTATE of each error met (code_of reads it from the error).
     """
 
     codes: list[str | None] = []
@@ -166,7 +169,7 @@ def transaction(
         except sa.exc.DBAPIError as e:
             if conn.in_transaction():
                 conn.rollback()
-            code = sqlstate(e)
+            code = code_of(e)
             codes.append(code)
             if code in RETRYABLE and made < retries:
                 made += 1
@@ -206,6 +209,7 @@ class Runner:
         report: Callable[[str], None] | None = print,
         report_seconds: float = REPORT_SECONDS,
         clock: Callable[[], float] = time.monotonic,
+        code_of: Callable[[BaseException], str | None] = sqlstate,
     ) -> None:
         self.spec = spec
         self.workload = workload
@@ -215,6 +219,7 @@ class Runner:
         self._report = report
         self._report_seconds = report_seconds
         self._clock = clock
+        self._code_of = code_of
         self._weights = [spec.mix.get(kind, 0) for kind in workload.kinds]
         self._locks: dict[Hashable, threading.Lock] = {row: threading.Lock() for row in workload.rows()}
         self._lock = threading.Lock()  # events, counters, errors
@@ -296,7 +301,7 @@ class Runner:
                         self._running += 1
                     began = self._clock()
                     outcome, retries, codes = transaction(
-                        conn, lambda c: self.workload.execute(c, kind, row, params)
+                        conn, lambda c: self.workload.execute(c, kind, row, params), code_of=self._code_of
                     )
                     if outcome is not None and outcome.outcome == "committed":
                         self.workload.committed(kind, row, outcome)

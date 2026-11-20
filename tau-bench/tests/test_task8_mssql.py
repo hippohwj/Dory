@@ -1,8 +1,10 @@
 """
 Task 8 on SQL Server (premise_bench/task8_mssql.py): the template and its
-restore, the tools' SQL, the request deadline, and each protected method
+restore, the tools' SQL, the request deadline, each protected method
 booking every request with the business database and DBOS's system database
-both on SQL Server.
+both on SQL Server, and b_oltp there: its three transactions, a conflict
+with another transaction retried, and the long transaction's run with
+b_oltp beside it.
 
 Set TASK8_DATABASE_URL to the server's SQLAlchemy URL
 (mssql+pyodbc://USER:PASSWORD@HOST:PORT/master?driver=ODBC+Driver+18+for+SQL+Server&...);
@@ -23,6 +25,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -219,3 +222,179 @@ def test_a_method_books_every_request(t8: Any, tmp_path: Path, module: str, vari
     # SQL Server's errors under the codes task 8 counts: deadlocks and lock
     # timeouts under locks, the engine's checks (40001) on memory-optimized tables.
     assert codes <= ({"40001", "57014"} if MEMORY else {"40P01", "55P03", "57014"}), codes
+
+
+# ============================================================
+# b_oltp
+# ============================================================
+
+@pytest.fixture
+def oltp(t8: Any) -> Any:
+    """b_oltp's engine on the business database as the template has it, a workload on two private dates, and its helpers."""
+
+    import sqlalchemy as sa
+
+    from premise_bench import b_oltp
+    from premise_bench import task8_b_oltp as tb
+
+    t8.reset_business_database()
+    engine = tb.engine(4)
+    manifest = t8.make_manifest(2, "private", seed=0, requests_per_worker=2)
+    workload = tb.Task8Workload(manifest)
+    with engine.connect() as conn:
+        workload.prepare(conn)
+
+    class Helpers:
+        date = manifest["requests"][0]["date"]
+
+        def row(self) -> dict[str, Any]:
+            with engine.connect() as conn:
+                return dict(conn.execute(
+                    sa.text("SELECT * FROM flight_dates WHERE flight_number = :f AND date = :d"),
+                    {"f": t8.TARGET_FLIGHT, "d": self.date},
+                ).mappings().one())
+
+        def transaction(self, kind: str, **params: Any) -> tuple[Any, int, list[str | None]]:
+            with engine.connect() as conn:
+                return b_oltp.transaction(
+                    conn, lambda c: workload.execute(c, kind, self.date, params), code_of=tb.CODE_OF
+                )
+
+        def run(self, kind: str, **params: Any) -> Any:
+            outcome, retries, codes = self.transaction(kind, **params)
+            assert outcome is not None and retries == 0, codes
+            if outcome.outcome == "committed":
+                workload.committed(kind, self.date, outcome)
+            return outcome
+
+    helpers = Helpers()
+    helpers.engine, helpers.workload, helpers.tb = engine, workload, tb  # type: ignore[attr-defined]
+    yield helpers
+    engine.dispose()
+
+
+def test_b_oltp_transactions(t8: Any, oltp: Any) -> None:
+    """The three transactions' T-SQL (OUTPUT, the update lock, IN) do what PostgreSQL's do."""
+
+    import sqlalchemy as sa
+
+    w, date, before = oltp.workload, oltp.date, oltp.row()
+    assert w.ladders[date] == [157, 174, 191, 209, 235] and w.schedule == ("19:00:00", "21:00:00")
+    seats = before["available_economy"]
+
+    assert oltp.run("seat_hold", direction="hold").fields == {"direction": "hold", "seats_after": seats - 2}
+    assert oltp.row()["available_economy"] == seats - 2 and w.held[date] == 2
+    assert oltp.run("seat_hold", direction="release").fields == {"direction": "release", "seats_after": seats}
+    assert oltp.row()["available_economy"] == seats and w.held[date] == 0
+
+    assert oltp.run("price_change", direction="up").fields == {"price_from": 174, "price_to": 191}
+    assert oltp.run("price_change", direction="down").fields == {"price_from": 191, "price_to": 174}
+    assert oltp.run("price_change", direction="down").fields == {"price_from": 174, "price_to": 157}
+    assert oltp.run("price_change", direction="down").fields == {"price_from": 157, "price_to": 174}
+
+    outcome = oltp.run("ops_retime", delay_minutes=35)
+    assert outcome.fields == {"departure": f"{date}T19:35:00", "arrival": f"{date}T21:35:00"}
+    after = oltp.row()
+    assert {k for k in before if before[k] != after[k]} == {
+        "estimated_departure_time_est", "estimated_arrival_time_est",
+    }
+
+    # With fewer than two seats a hold changes nothing and is skipped.
+    with oltp.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE flight_dates SET available_economy = 1 WHERE flight_number = :f AND date = :d"),
+            {"f": t8.TARGET_FLIGHT, "d": date},
+        )
+    skipped = oltp.run("seat_hold", direction="hold")
+    assert (skipped.outcome, skipped.fields) == ("skipped", {"direction": "hold"})
+    assert oltp.row()["available_economy"] == 1 and w.held[date] == 0
+
+
+def test_b_oltp_retries_a_conflict(t8: Any, oltp: Any) -> None:
+    """price_change against another transaction on its row, in each mode's
+    own way: a conflict on memory-optimized tables (40001) and a deadlock
+    under locks (40P01) are retried; with the seat rows read under update
+    locks price_change waits at its read and meets no error."""
+
+    import sqlalchemy as sa
+
+    from premise_bench import b_oltp
+
+    w, date, tb = oltp.workload, oltp.date, oltp.tb
+    where = {"f": t8.TARGET_FLIGHT, "d": date}
+    hold = sa.text(
+        "UPDATE flight_dates SET available_economy = available_economy - 2 WHERE flight_number = :f AND date = :d"
+    )
+    seats = oltp.row()["available_economy"]
+
+    if MEMORY:
+        # The other transaction commits its change after price_change's began:
+        # price_change's update of the row fails at once, and its second try commits.
+        tries = []
+
+        def work(conn: Any) -> Any:
+            tries.append(1)
+            if len(tries) == 1:
+                conn.execute(sa.text("SELECT price_economy FROM flight_dates WHERE flight_number = :f AND date = :d"), where).all()
+                with oltp.engine.begin() as other:
+                    other.execute(hold, where)
+            return w.execute(conn, "price_change", date, {"direction": "up"})
+
+        with oltp.engine.connect() as conn:
+            outcome, retries, codes = b_oltp.transaction(conn, work, code_of=tb.CODE_OF)
+        assert (outcome.outcome, retries, codes) == ("committed", 1, ["40001"])
+    else:
+        # The other transaction has read the row and then changes it, while
+        # price_change is between its own read and its update.
+        other = oltp.engine.connect()
+        other.begin()
+        other.exec_driver_sql("SET DEADLOCK_PRIORITY HIGH")
+        other.execute(sa.text("SELECT available_economy FROM flight_dates WHERE flight_number = :f AND date = :d"), where).all()
+        done: dict[str, Any] = {}
+        thread = threading.Thread(target=lambda: done.update(result=oltp.transaction("price_change", direction="up")))
+        thread.start()
+        time.sleep(1.0)
+        assert thread.is_alive()  # waiting for the other transaction's lock
+        try:
+            other.execute(hold, where)
+            other.commit()
+        finally:
+            other.close()
+        thread.join(30)
+        assert not thread.is_alive()
+        outcome, retries, codes = done["result"]
+        # Under update locks the second reader waits at its read: no deadlock.
+        assert (outcome.outcome, retries, codes) == (("committed", 0, []) if UPDATE_LOCKS else ("committed", 1, ["40P01"]))
+
+    row = oltp.row()
+    assert (row["price_economy"], row["available_economy"]) == (191, seats - 2)
+
+
+def test_the_long_transaction_runs_with_b_oltp(t8: Any, tmp_path: Path) -> None:
+    """Four workers, two requests each, hotspot:0.9, with four b_oltp
+    threads beside them: the run of task8_dbos_cc in its own process, as
+    task8_compare runs it with --b-oltp-ratio 1."""
+
+    manifest = t8.make_manifest(4, "hotspot:0.9", 0, 2)
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    out = tmp_path / "result.json"
+    spec = {"threads": 4, "think": 2.0, "mix": {"seat_hold": 34, "price_change": 33, "ops_retime": 33}}
+    ran = subprocess.run(
+        [
+            sys.executable, "-m", "premise_bench.task8_dbos_cc", "--manifest", str(tmp_path / "manifest.json"),
+            "--run-id", f"mssql-oltp-{os.getpid()}", "--out", str(out), "--deadline", "120",
+            "--b-oltp", json.dumps(spec),
+        ],
+        env={**os.environ, "TASK8_REASONING_SECONDS": "0.2"}, capture_output=True, text=True, timeout=900,
+    )
+    assert ran.returncode == 0, ran.stderr[-3000:]
+    result = json.loads(out.read_text())
+    outcomes = [r["outcome"] for r in result["records"]]
+    assert set(outcomes) <= {"booked", "timed_out"} and outcomes.count("booked") >= 4, outcomes
+    assert result["business_check"] == [] and result["consistency_check"] == []
+    assert result["b_oltp_check"] == []
+    oltp = result["b_oltp"]
+    assert oltp["committed"] >= 8 and set(oltp["outcomes"]) == {"seat_hold", "price_change", "ops_retime"}
+    # Whatever b_oltp met and retried is filed under the codes it retries on.
+    assert set(oltp["sqlstates"]) <= ({"40001"} if MEMORY else {"40P01"}), oltp["sqlstates"]
+    assert oltp["failed"] <= oltp["transactions"] // 4, (oltp["failed"], oltp["transactions"])
