@@ -1,0 +1,30 @@
+{
+  "llm": {
+    "backend": "real",
+    "model": "gpt-4o",
+    "temperature": 0.0,
+    "json_mode": true,
+    "extra_body": {},
+    "timeout": 120.0,
+    "max_retries": 0,
+    "prompt_sha256": "805ca0d165e4759326b4bccea7648dc014e2ec8c32e60b722c8aacdccc553870"
+  },
+  "lines": [
+    {
+      "view": "full",
+      "request_id": "request_0001",
+      "outcome": "booked",
+      "detail": null,
+      "seconds": 10.012,
+      "model_usage": {
+        "calls": 4,
+        "model_seconds": 9.959763,
+        "prompt_tokens": 4392,
+        "completion_tokens": 405,
+        "retries": 0,
+        "errors": 0
+      },
+      "reply": "Your reservation has been successfully booked! Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare)\n- **Destination**: PHL (Philadelphia)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0001)\n\nThank you for booking with us, and have a great trip!"
+    }
+  ]
+}

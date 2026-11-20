@@ -768,6 +768,27 @@ errors, failed, timed out), the booked share (booked ÷ requests) and
 timed-out columns and a b_oltp table (stale fares, b_oltp tpm, latency,
 lock waits, the hottest row's λd).
 
+The skew stage has also run on a real model, as the hybrid Task 8 (the
+agents with b_oltp beside them): gpt-4o, 16 workers and 16 b_oltp
+threads, d = 0, a 100 s deadline, hotspot:0 to hotspot:1.
+`results/task8-hybrid-real-gpt-4o-dl100-run.sh METHOD CAP [OUT]` runs one
+method, one point per invocation, and stops between two points when the
+method's model calls could pass CAP, a run is not valid or the model's
+API keeps failing (`results/task8-hybrid-real-gpt-4o-dl100-check.py`).
+Each method has a directory of its own, named by the database and the
+transaction protocol,
+`results/task8-hybrid-real-gpt-4o-dl100-skew-<database>-<protocol>`:
+
+| directory ends in | database | protocol | method |
+|---|---|---|---|
+| `-pg-plain` | PostgreSQL | none around the request | `plain` |
+| `-pg-long-ssi` | PostgreSQL | Long-SSI | `long-ssi` |
+| `-mssql-long-2pl` | SQL Server, the seat rows read under update locks | Long-2PL | `long-ssi` |
+| `-mssql-long-occ` | SQL Server, memory-optimized tables | Long-OCC | `long-ssi` |
+
+Each holds the set's final data: config, manifests, `runs.jsonl`,
+`requests.jsonl`, `model_calls.jsonl`, the summary and `sweep.csv`.
+
 ### Run on SQL Server
 
 Task 8 also runs with SQL Server in place of PostgreSQL, for the business
