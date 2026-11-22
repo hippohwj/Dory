@@ -3,7 +3,8 @@ recorded outcome (design §2.4, §4, §8).
 
     init_workflow                        # take the workflow for this execution
     attempt 1: prepare
-               validate → commit, or repair → validate → ...  (while others commit)
+               validate → commit, or repair → validate → ...  (while others commit,
+                                                               up to the deadline)
     attempt 2: prepare again ...                                (max_attempts)
 
 The controller works at the level of the workflow: it records the running
@@ -161,8 +162,9 @@ class LifecycleController:
 
     def _run_attempt(self, attempt: Attempt) -> Optional[Committed]:
         """prepare, then validate and repair in turn, for as long as others
-        commit while validate fails (_progress.py). None when validate failed
-        max_validations times, if that is set (on SQLite, 5 times)."""
+        commit while validate fails (_progress.py) and the deadline has not
+        passed. None when validate failed max_validations times, if that is
+        set (on SQLite, 5 times)."""
         limit = self._validation_limit()
         name = f"a{attempt.attempt}"
         workflow_id = attempt.execution.workflow_id
@@ -173,6 +175,9 @@ class LifecycleController:
             for n in itertools.count(1):
                 if limit is not None and n > limit:
                     break
+                # A round that claims or reuses every compute step reserves
+                # no budget, so nothing else would check the deadline.
+                self._status.check_deadline(attempt.execution)
                 try:
                     result = attempt.validate(memo)
                 except ValidationConflict as exc:

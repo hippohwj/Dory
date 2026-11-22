@@ -134,6 +134,23 @@ def test_the_deadline_is_checked_on_reserve(engine: sa.Engine, database_url: str
     assert info.value.reason is Reason.DEADLINE_EXCEEDED
 
 
+def test_check_deadline_takes_no_budget(engine: sa.Engine, database_url: str) -> None:
+    s = make(engine, database_url, deadline_seconds=0.5)
+    e = init(s, "wf", "x1")
+    s.status.check_deadline(e)  # before the deadline: nothing happens
+    r = row(engine, s, "wf")
+    assert (r.attempts_used, r.step_executions_used) == (0, 0)
+    time.sleep(0.6)
+    with pytest.raises(DoryError) as info:
+        s.status.check_deadline(e)
+    assert info.value.reason is Reason.DEADLINE_EXCEEDED
+    # It checks the owner too: a replaced execution learns it there.
+    init(s, "wf", "x2")
+    with pytest.raises(DoryError) as info:
+        s.status.check_deadline(e)
+    assert info.value.reason is Reason.LOST_OWNERSHIP
+
+
 def test_the_outcome_commits_with_the_workflow_writes(
     engine: sa.Engine, s: SimpleNamespace, table: str
 ) -> None:
