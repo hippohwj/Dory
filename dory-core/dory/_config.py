@@ -23,6 +23,7 @@ class ComputeRetry(TypedDict, total=False):
 
 
 REPAIR_MODES = ("lineage", "prefix")
+EARLY_VALIDATION = ("off", "observe", "repair")
 
 
 class DorySettings(TypedDict, total=False):
@@ -38,6 +39,7 @@ class DorySettings(TypedDict, total=False):
     deadline_seconds: float
     max_step_deviations: Optional[int]
     repair_mode: Literal["lineage", "prefix"]
+    early_validation: Literal["off", "observe", "repair"]
     progress_stall_seconds: float
     conflict_backoff_seconds: float
     resolve_timeout_seconds: float
@@ -84,6 +86,12 @@ class DoryConfig:
     # every step at or after the first deviation again and reuse nothing, as
     # the base protocol does; for measuring what lineage saves.
     repair_mode: str = "lineage"
+    # Early validation (§4.5): each transaction outside V re-executes the
+    # run's earlier db steps; compare their results with the memo. "off", the
+    # default: they are not compared. "observe": a mismatch is logged and
+    # nothing else changes. "repair": the run ends at the first mismatch and
+    # repair starts from that step at once, without V.
+    early_validation: str = "off"
     # When validate keeps failing and nothing at all is committed on the
     # database for this long, the workflow fails with STALLED.
     progress_stall_seconds: float = 30.0
@@ -124,6 +132,11 @@ class DoryConfig:
         if self.repair_mode not in REPAIR_MODES:
             raise ValueError(
                 f"dory repair_mode must be one of {', '.join(REPAIR_MODES)}, not {self.repair_mode!r}"
+            )
+        if self.early_validation not in EARLY_VALIDATION:
+            raise ValueError(
+                f"dory early_validation must be one of {', '.join(EARLY_VALIDATION)},"
+                f" not {self.early_validation!r}"
             )
 
     @staticmethod

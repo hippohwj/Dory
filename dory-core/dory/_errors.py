@@ -143,6 +143,17 @@ class EarlyEnd(DorySignal):
     The memo stays incomplete (§4.5)."""
 
 
+class EarlyDeviation(DorySignal):
+    """Early validation (early_validation = "repair"): a transaction outside
+    V re-executed an earlier db step of the run and got another result than
+    the memo's. The run ends where it stands and repair starts from that
+    step at once, without V (§4.5)."""
+
+    def __init__(self, step_id: int) -> None:
+        super().__init__(f"step {step_id} deviated")
+        self.step_id = step_id
+
+
 class Nondeterminism(DorySignal):
     """The workflow function did not call the memo's steps in the same
     order with the same inputs during repair (§4.4)."""
