@@ -90,6 +90,7 @@ def dory_settings(deadline: float) -> dict[str, Any]:
             {"max_validations": MSSQL_MEMORY_LIMIT, "max_step_deviations": MSSQL_MEMORY_LIMIT}
             if common.MSSQL_MEMORY else {}
         ),
+        **common.DORY_EXTRA,  # an installed experiment's settings (task8_ablation); none otherwise
     }
 
 

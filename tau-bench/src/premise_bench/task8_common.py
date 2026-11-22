@@ -2100,6 +2100,10 @@ class AgentError(Exception):
     """A reasoning call answered something its inputs do not support."""
 
 
+# Dory settings an installed experiment adds to task8_dory.dory_settings()
+# (task8_ablation: repair_mode and early_validation). Empty otherwise.
+DORY_EXTRA: dict[str, Any] = {}
+
 # True while a run with b_oltp runs (run_workers): task8_body then also
 # records the price its search saw (search_price), for consistency_check.
 # Without b_oltp the records are as they always were.
