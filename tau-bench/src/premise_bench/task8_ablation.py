@@ -221,23 +221,46 @@ if _FLIGHT_RULE not in hist.STAGE_PROMPTS["confirm_booking"]:
 
 
 def flight_rule(search: ToolSpec) -> str:
-    """confirm_booking's rule for the flight, with the search result described by the run's search tool."""
+    """
+    confirm_booking's rule for the flight, with the search result described
+    by the run's search tool: its description, and where that flight's
+    economy seats are (the counts, or the flags of a reduced search).
+    """
 
+    seats = (
+        "whether it has free economy seats for one passenger and for two is that flight's "
+        "seat_flags.economy.for_1 and seat_flags.economy.for_2"
+        if search.reduced else "its free economy seats are that flight's available_seats.economy"
+    )
     return (
         "- The flight is the customer's most recent trip on the request's route: of the reservations opened "
         '("past_1", "past_2", ...), the one whose first flight goes from the request\'s origin to its '
         "destination, with the latest date among those; its first flight's flight_number, on params' date. "
         f'"search" is what the tool {search.name} returned. Its description: "{search.description}" '
-        "Take the flight with that flight_number; its fare is prices.economy. If the search has no such "
+        f"Take the flight with that flight_number: its fare is that flight's prices.economy, and {seats}. "
+        "Read them from that flight only; the other flights found do not matter. If the search has no such "
         "flight, do not book."
     )
 
 
+_CHECK = '{"check": {"fare": <the economy fare>,'
+if hist.STAGE_PROMPTS["confirm_booking"].count(_CHECK) != 1:
+    raise RuntimeError("the history family's confirm_booking prompt no longer has the check as expected")
+
+
+def check_start(search: ToolSpec) -> str:
+    """The check's first entries: the flight and what the search says of its economy seats, then the fare."""
+
+    seats = "<that flight's seat_flags.economy>" if search.reduced else "<that flight's available_seats.economy>"
+    return f'{{"check": {{"flight": "<the flight number>", "seats": {seats}, "fare": <the economy fare>,'
+
+
 def stage_prompts(search: ToolSpec) -> dict[str, str]:
+    confirm = hist.STAGE_PROMPTS["confirm_booking"].replace(_FLIGHT_RULE, flight_rule(search))
     return {
         **hist.STAGE_PROMPTS,
         "search_params": SEARCH_PARAMS_PROMPT,
-        "confirm_booking": hist.STAGE_PROMPTS["confirm_booking"].replace(_FLIGHT_RULE, flight_rule(search)),
+        "confirm_booking": confirm.replace(_CHECK, check_start(search)),
     }
 
 
