@@ -871,3 +871,61 @@ def test_the_mechanism_stage_through_the_runner(database, tmp_path):
     assert len(table) == 3 and all("| yes |" in l for l in table), table
     assert "| early validation | react | C3 | 0 | booked | 13 / 13 | 1 / 1 | yes |" in summary
     assert not (out / "pairs.csv").read_text().strip().splitlines()[1:]  # mechanism runs are not paired
+
+
+# ============================================================
+# The figure
+# ============================================================
+
+def test_the_figure(tmp_path):
+    """
+    The figure script on a made-up sweep.csv: every agent's C0 to C3 at
+    a = 2-8 but ReAct C1 at 6 and 8 (drawn nowhere even when present),
+    no C2-observe, no injected write, only the sweep's condition.
+    """
+
+    pytest.importorskip("matplotlib")
+    sweep = tmp_path / "sweep"
+    control = tmp_path / "control"
+    sweep.mkdir()
+    control.mkdir()
+    fields = ["condition", "injection", "agent", "line", "position", "latency_all_mean_s", "reasoning_per_request"]
+    rows = [
+        {"condition": "w16-h0.9-d0-r1-k28-pf", "injection": "", "agent": agent, "line": line, "position": a,
+         "latency_all_mean_s": 10.0 * (i + 1) * a, "reasoning_per_request": 10 + a}
+        for agent in ("react", "workflow") for i, line in enumerate(("C0", "C1", "C2", "C3", "C2-observe"))
+        for a in (2, 4, 6, 8)
+    ]
+    rows.append({**rows[0], "injection": "after_search/price_change"})
+    rows.append({**rows[0], "condition": "w16-h0.9-d0-r1-k28-a8"})
+    with open(sweep / "sweep.csv", "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+    with open(control / "sweep.csv", "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        writer.writerow({**rows[0], "condition": "w16-priv-d0", "line": "C2", "position": 8,
+                         "latency_all_mean_s": 14.5})
+    figures = tmp_path / "figures"
+    script = TAU_BENCH / "plots" / "task8" / "plot_task8_ablation.py"
+    done = subprocess.run(
+        [sys.executable, str(script), "--results", str(sweep), "--control", str(control), "--out", str(figures)],
+        capture_output=True, text=True, timeout=300,
+    )
+    assert done.returncode == 0, done.stderr[-3000:]
+    for agent in ("react", "workflow"):
+        for kind in ("latency", "llm-calls"):
+            for suffix in ("pdf", "png"):
+                assert (figures / f"task8-ablation-{agent}-{kind}.{suffix}").stat().st_size > 0
+    drawn = list(csv.DictReader(open(figures / "task8-ablation.csv")))
+    assert len(drawn) == 2 * 4 * 4 - 2
+    assert {(r["agent"], r["line"], r["a"]) for r in drawn if r["line"] == "C1" and r["agent"] == "react"} == {
+        ("react", "C1", "2"), ("react", "C1", "4")}
+    assert not [r for r in drawn if r["line"] == "C2-observe"]
+    assert [r["latency_all_mean_s"] for r in drawn if (r["agent"], r["line"], r["a"]) == ("react", "C0", "2")] == ["20.0"]
+    missing = subprocess.run(
+        [sys.executable, str(script), "--results", str(sweep), "--condition", "w16-h0.5-d0", "--out", str(figures)],
+        capture_output=True, text=True, timeout=300,
+    )
+    assert missing.returncode != 0 and "no row at w16-h0.5-d0" in missing.stderr

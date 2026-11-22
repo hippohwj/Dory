@@ -4,9 +4,9 @@ Bugs found while implementing the ablation (the plan: the Claude Doc "Dory Optim
 
 | ID | Date | Introduced in | Found in | Fixed in | Where | Summary | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| B6 | 2026-11-22 | step 9 (the test) | step 9 | not yet | `tests/test_task8_ablation.py::test_a_small_stage_on_the_fake_model` | the small-stage test failed once, cause unknown | open: not reproduced in 13 runs; its assertions now report what they saw |
-| B5 | 2026-11-22 | step 9 | step 9 | step 9, before its commit | `task8_ablation.run_on_dbos`, `Timeline` | every request's exposure window was empty | fixed |
-| B4 | 2026-11-22 | step 9 | step 9 | step 9, before its commit | `task8_ablation_compare.run` | resume could skip the workflow agent's runs | fixed |
+| B6 | 2026-11-22 | step 9 (99154f3, the test) | step 9 | not yet | `tests/test_task8_ablation.py::test_a_small_stage_on_the_fake_model` | the small-stage test failed once, cause unknown | open: not reproduced in 13 runs; its assertions now report what they saw |
+| B5 | 2026-11-22 | step 9 | step 9 | step 9, before its commit (99154f3) | `task8_ablation.run_on_dbos`, `Timeline` | every request's exposure window was empty | fixed |
+| B4 | 2026-11-22 | step 9 | step 9 | step 9, before its commit (99154f3) | `task8_ablation_compare.run` | resume could skip the workflow agent's runs | fixed |
 | B3 | 2026-11-22 | step 6 (e9a5ca9) | step 8 | step 8 (615f547) | `task8_ablation.flight_rule`, `check_start` | gpt-4o read another flight's seats with the raw search far back | fixed; the model check then booked 48 of 48 |
 | B2 | 2026-11-22 | step 6 | step 6 | step 6, before its commit (e9a5ca9) | `task8_ablation.injection` | the injected write could happen twice | fixed |
 | B1 | 2026-11-22 | step 6 | step 6 | step 6, before its commit (e9a5ca9) | `task8_ablation.commit_write` | the injected write always failed | fixed |
@@ -17,7 +17,7 @@ B1 and B2 are in the injection seam: the piece that commits one outside write, a
 
 ## B6: the small-stage test failed once (open)
 
-- **Steps:** introduced in step 9 (the test, written in that step); found in step 9; not fixed yet.
+- **Steps:** introduced in step 9 (the test, written in that step and committed as 99154f3); found in step 9; not fixed yet.
 - **Symptom:** in one run of the ablation, history, b_oltp and compare suites together (155 tests), `test_a_small_stage_on_the_fake_model` failed on an assertion without a message; the other 154 passed.
 - **Cause:** unknown. That run's output was not kept, and pytest's one-line summary showed only that an assertion with no message failed.
 - **What was done:** the test then passed 12 times alone and once in a run of the whole ablation file. Its assertions without a message (request outcomes and windows, the runs after resume, the refused resume, the pairs) now carry messages that show the outcome, the problems or the output, so a repeat shows the cause.
@@ -25,7 +25,7 @@ B1 and B2 are in the injection seam: the piece that commits one outside write, a
 
 ## B5: every request's exposure window was empty
 
-- **Steps:** introduced in step 9 (the timeline added to the install layer for the runner); found and fixed in step 9, before its commit.
+- **Steps:** introduced in step 9 (the timeline added to the install layer for the runner); found and fixed in step 9, before its commit (99154f3).
 - **Symptom:** in the runner's first fake-model run, every request's window was missing, so the window columns of the summary were empty.
 - **Cause:** the install layer put its timeline handler on Dory's logger before the method's own launch hook ran, and that hook (task 8's event counter, `count_dory_events`) sets every handler already on the logger to `DORY_LOG_LEVEL`, INFO by default. The timeline then never saw Dory's DEBUG events.
 - **Fix:** the timeline goes on the logger after the method's launch hook, at DEBUG.
@@ -34,7 +34,7 @@ B1 and B2 are in the injection seam: the piece that commits one outside write, a
 
 ## B4: resume could skip the workflow agent's runs
 
-- **Steps:** introduced in step 9 (the runner); found and fixed in step 9, before its commit.
+- **Steps:** introduced in step 9 (the runner); found and fixed in step 9, before its commit (99154f3).
 - **Symptom:** a test that every run of every stage has a key of its own failed: the sweep's 30 runs had 16 keys.
 - **Cause:** a key names the condition and the cell (position, line, injected write) but not the agent, as task 8's keys leave out the method. Resume skipped a run whose key and seed it had kept, so after a ReAct run it would have skipped the workflow run with the same key and seed.
 - **Fix:** resume matches on agent, key and seed; config.json's run order names the agent too. The keys stay as the design names them.
