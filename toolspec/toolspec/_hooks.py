@@ -42,9 +42,10 @@ _listeners: list[Callable[[ToolCall], None]] = []
 
 
 def digest(value: Any) -> str:
-    """A short digest of a JSON value: equal values, equal digests."""
+    """A short digest of a JSON value: equal values, equal digests (the
+    first 16 hex digits of the SHA-256 of its JSON with sorted keys)."""
 
-    text = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+    text = json.dumps(value, sort_keys=True, default=str)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
