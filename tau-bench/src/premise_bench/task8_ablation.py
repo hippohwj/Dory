@@ -31,8 +31,11 @@ route), search_facts for both search shapes, the consistency check
 and the fare), the business check (with the seats an injected hold
 took), the model's client (each call also records its 429s and the time
 spent waiting to retry), run_on_dbos (the run records its configuration
-and the writes injected), and Dory's event patterns (claims, early
-checks, misses and repairs). uninstall() puts everything back.
+and the writes injected, and each record its exposure window: window(),
+from a timeline of Dory's events kept per workflow), and Dory's event
+patterns (claims, early checks, misses and repairs, the reasoning
+executions split into first runs and reruns, db steps outside V).
+uninstall() puts everything back.
 
 The configuration comes as JSON in TASK8_ABLATION:
 {"position": 8, "line": "C3"}, or the fields themselves (position,
@@ -59,7 +62,9 @@ import contextvars
 import dataclasses
 import hashlib
 import json
+import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -634,13 +639,107 @@ def model_completion(stage: str, history: list[list[Any]], usage: dict[str, Any]
 
 
 def run_on_dbos(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    """The installed run, recording the configuration, its prompts' digest and the writes injected."""
+    """
+    The installed run, recording the configuration, its prompts' digest
+    and the writes injected, and each record's exposure window (window(),
+    from the run's Dory timeline).
+    """
 
     config = _installed["config"]
+    on_launch = kwargs.get("on_launch")
+
+    def launched() -> dict[str, Any] | None:
+        # After DBOS's launch and the method's own on_launch, which sets the
+        # handlers already on the "dory" logger to DORY_LOG_LEVEL: the
+        # timeline goes on last, at DEBUG.
+        extra = on_launch() if on_launch is not None else None
+        logger = logging.getLogger("dory")
+        timeline = _installed["timeline"]
+        if timeline not in logger.handlers:
+            logger.addHandler(timeline)
+        timeline.setLevel(logging.DEBUG)
+        return extra
+
+    result = _installed["saved"]["run_on_dbos"](*args, **{**kwargs, "on_launch": launched})
+    manifest = args[2] if len(args) > 2 else kwargs["manifest"]
+    workflow_id = kwargs.get("workflow_id")
+    timeline = _installed["timeline"]
+    if workflow_id is not None and timeline is not None:
+        requests = {req["request_id"]: req for req in manifest["requests"]}
+        for record in result["records"]:
+            req = requests.get(record["request_id"])
+            if req is not None:
+                record["window"] = window(timeline.of(workflow_id(req)))
     return {
-        **_installed["saved"]["run_on_dbos"](*args, **kwargs),
+        **result,
         "ablation": {**config.to_dict(), "prompt_sha256": common.PROMPT_SHA256},
         "injected": list(_installed["injected"]),
+    }
+
+
+# ============================================================
+# The exposure window
+# ============================================================
+
+# The Dory events of a workflow the window needs, each kept with its time
+# since the barrier's release (the clock of the trace and of b_oltp's events).
+TIMELINE = {
+    "run": re.compile(r" (PREPARE|REPAIR) run the function"),
+    "search": re.compile(r" (PREPARE|REPAIR) run outside V \d+:\S*search_direct_flight"),
+    "search_miss": re.compile(r" early miss \d+:\S*search_direct_flight"),
+    "commit": re.compile(r" VALIDATE commit$"),
+}
+
+
+class Timeline(logging.Handler):
+    """Per workflow, the TIMELINE events in their order, each with its time since the release."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.DEBUG)
+        self.events: dict[str, list[tuple[str, float]]] = {}
+
+    def emit(self, record: logging.LogRecord) -> None:
+        message = record.getMessage()
+        if not message.startswith("Dory "):
+            return
+        for name, pattern in TIMELINE.items():
+            if pattern.search(message):
+                at = common._since_release()
+                if at is not None:
+                    # handle() holds the handler's lock while emit() runs.
+                    self.events.setdefault(message.split(" ", 2)[1], []).append((name, at))
+                return
+
+    def of(self, workflow_id: str) -> list[tuple[str, float]]:
+        with self.lock:
+            return list(self.events.get(workflow_id, []))
+
+
+def window(events: list[tuple[str, float]]) -> dict[str, Any] | None:
+    """
+    The committing V's exposure window: from the search's last run outside
+    V before V's commit (the observation that V validated: a run that
+    claimed the search kept the earlier run's) to that commit. search_missed:
+    an early check in the committing run found the search changed (only
+    with early_validation observe; repair would have ended that run), so V
+    matched only because the value came back. None: no commit, or no search
+    before it.
+    """
+
+    commits = [i for i, (name, _) in enumerate(events) if name == "commit"]
+    if not commits:
+        return None
+    end = commits[-1]
+    searches = [i for i in range(end) if events[i][0] == "search"]
+    if not searches:
+        return None
+    start = searches[-1]
+    run = max((i for i in range(end) if events[i][0] == "run"), default=-1)
+    return {
+        "search_at": events[start][1],
+        "commit_at": events[end][1],
+        "seconds": round(events[end][1] - events[start][1], 6),
+        "search_missed": any(events[i][0] == "search_miss" for i in range(run + 1, end)),
     }
 
 
@@ -654,9 +753,15 @@ DORY_PATTERNS = {
     "early_checks": r" (PREPARE|REPAIR) early check \d+:",
     "early_misses": r" (PREPARE|REPAIR) early miss \d+:",
     "early_repairs": r" early repair: deviation at step \d+$",
+    # The reasoning executions split: the first attempt's prepare, and every later run.
+    "reasoning_first_runs": r" a1 PREPARE execute \d+:\S*reason\S*$",
+    "reasoning_reruns": r" (a\d+ REPAIR|a([2-9]|\d{2,}) PREPARE) execute \d+:\S*reason\S*$",
+    "db_outside_v": r" (PREPARE|REPAIR) run outside V \d+:",
 }
 
-_installed: dict[str, Any] = {"config": None, "saved": {}, "history": False, "patterns": None, "injected": []}
+_installed: dict[str, Any] = {
+    "config": None, "saved": {}, "history": False, "patterns": None, "injected": [], "timeline": None,
+}
 
 
 def install(config: Configuration | None = None, environ: Any = os.environ) -> Configuration:
@@ -708,6 +813,7 @@ def install(config: Configuration | None = None, environ: Any = os.environ) -> C
     _installed["patterns"] = DoryEvents.PATTERNS
     DoryEvents.PATTERNS = {**DoryEvents.PATTERNS, **DORY_PATTERNS}
     _installed["injected"] = []
+    _installed["timeline"] = Timeline()  # on the "dory" logger once DBOS has launched (run_on_dbos)
     _installed["config"] = config
     return config
 
@@ -720,10 +826,11 @@ def uninstall() -> None:
     for name, value in _installed["saved"].items():
         setattr(common, name, value)
     DoryEvents.PATTERNS = _installed["patterns"]
+    logging.getLogger("dory").removeHandler(_installed["timeline"])
     tools.uninstall()
     if _installed["history"]:
         hist.uninstall()
-    _installed.update(config=None, saved={}, history=False, patterns=None, injected=[])
+    _installed.update(config=None, saved={}, history=False, patterns=None, injected=[], timeline=None)
 
 
 def installed() -> Configuration | None:

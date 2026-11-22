@@ -30,13 +30,18 @@ TASK8_DATABASE (tau2_task8_test). From tau-bench/:
 
 from __future__ import annotations
 
+import argparse
 import copy
+import csv
 import json
 import os
+import shutil
+import statistics
 import subprocess
 import sys
 import threading
 import uuid
+from collections import Counter
 from pathlib import Path
 
 os.environ.setdefault("TASK8_DATABASE", "tau2_task8_test")
@@ -47,6 +52,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from premise_bench import task8_ablation as ab
+from premise_bench import task8_ablation_compare as rc
 from premise_bench import task8_common as t8
 from premise_bench import task8_history as hist
 from premise_bench import task8_tools as tools
@@ -473,50 +479,17 @@ def needs_methods():
     pytest.importorskip("dory")
 
 
-def stages(pick=1, params=1, reviews=6, confirm=1, final=1) -> dict[str, int]:
-    return {"pick_history": pick, "review_history": reviews, "search_params": params,
-            "confirm_booking": confirm, "final_response": final}
-
-
-# The main tab's mechanism tests at a = 8 (the search first): one task
-# alone, one write injected; per line, its reasoning executions and validates.
-MECHANISM = {
-    # Selective repair: the fare changes after the search. Prefix rollback
-    # calls all 8 after it again; lineage reuses the six reviews.
-    "selective repair": ("workflow", "after_search", "price_change", {
-        "C0": (stages(reviews=12, confirm=2, final=2), 2),
-        "C1": (stages(confirm=2, final=2), 2),
-    }),
-    # Observation reduction on react: a hold of 2 seats after the search.
-    # With seat counts every call after the search runs again; with flags
-    # nothing changed.
-    "observation reduction, react": ("react", "after_search", "seat_hold", {
-        "C1": (stages(reviews=12, confirm=2, final=2), 2),
-        "C2": (stages(), 1),
-    }),
-    # On the workflow agent only confirm_booking reads the seats; its answer
-    # does not change, so final_response is reused.
-    "observation reduction, workflow": ("workflow", "after_search", "seat_hold", {
-        "C1": (stages(confirm=2), 2),
-        "C2": (stages(), 1),
-    }),
-    # Early validation: the fare changes during review 3. Without it V
-    # finds the change after the last call; with it the next db step does,
-    # and only reviews 1-3 are lost.
-    "early validation": ("react", "after_review_3", "price_change", {
-        "C2": (stages(reviews=12, confirm=2, final=2), 2),
-        "C3": (stages(reviews=9), 1),
-    }),
-}
+# The main tab's mechanism table, as the runner holds it (rc.MECHANISM).
+MECHANISM = {case["case"]: case for case in rc.MECHANISM}
 
 
 @pytest.mark.parametrize(
-    "case,line", [(case, line) for case, (_, _, _, lines) in MECHANISM.items() for line in lines],
+    "case,line", [(case["case"], line) for case in rc.MECHANISM for line in case["lines"]],
 )
 def test_the_mechanism_cases(database, tmp_path, case, line):
     needs_methods()
-    agent, point, write, lines = MECHANISM[case]
-    executions, validates = lines[line]
+    agent, (point, write) = MECHANISM[case]["agent"], MECHANISM[case]["injection"]
+    executions, validates = MECHANISM[case]["lines"][line]
     manifest = hist.make_manifest(ab.HISTORY, 1, "private", seed=0, requests_per_worker=1)
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps(manifest))
@@ -546,3 +519,355 @@ def test_the_mechanism_cases(database, tmp_path, case, line):
     assert result["business_check"] == [] and result["consistency_check"] == []
     early = record["dory"]["early_repairs"]
     assert early == (1 if line == "C3" else 0)
+    # The window: from the search V validated (after the early repair's, with C3) to V's commit.
+    window = record["window"]
+    assert window is not None and 0 < window["seconds"] < record["latency"] and not window["search_missed"]
+    assert record["dory"]["reasoning_first_runs"] + record["dory"]["reasoning_reruns"] == sum(executions.values())
+
+
+# ============================================================
+# The runner: stages, keys, order and environment
+# ============================================================
+
+def stage_runs(name: str) -> list[tuple[rc.Cell, int]]:
+    return rc.plan(rc.STAGES[name]["cells"])
+
+
+def test_the_stages_are_the_designs():
+    sizes = {name: len(stage_runs(name)) for name in rc.STAGES}
+    assert sizes == {
+        "ablation-sweep": 30, "ablation-repeats-ev": 58, "ablation-repeats-large": 12,
+        "ablation-control-private": 26, "ablation-control-ladder": 16, "ablation-control-3a": 6,
+        "ablation-mechanism": 24, "ablation-pilot": 6,
+    }
+    assert sum(n for name, n in sizes.items() if name != "ablation-pilot") == 172
+    sweep = {(c.agent, c.line, c.position) for c, _ in stage_runs("ablation-sweep")}
+    assert ("react", "C1", 6) not in sweep and ("react", "C1", 8) not in sweep and ("react", "C1", 4) in sweep
+    assert ("workflow", "C1", 8) in sweep
+    # The diagnostic run goes with 3 ReAct pairs at a = 6 and 8, on their manifests.
+    observe = [(c.agent, c.position, s) for c, s in stage_runs("ablation-repeats-ev") if c.line == rc.OBSERVE]
+    assert sorted(observe) == [("react", a, s) for a in (6, 8) for s in (1, 2, 3)]
+    pairs = Counter((c.agent, c.position, s) for c, s in stage_runs("ablation-repeats-ev") if c.line != rc.OBSERVE)
+    assert set(pairs.values()) == {2}
+    assert len([k for k in pairs if k[0] == "react"]) == 18 and len([k for k in pairs if k[0] == "workflow"]) == 8
+    for name, stage in rc.STAGES.items():
+        condition = stage["condition"]
+        if name == "ablation-mechanism":
+            assert (condition.workers, condition.requests_per_worker, condition.policy) == (1, 1, "private")
+            assert condition.b_oltp() is None and all(c.injection for c in stage["cells"])
+        else:
+            assert (condition.workers, condition.requests_per_worker) == (16, 2), name
+            assert not any(c.injection for c in stage["cells"])
+    assert rc.STAGES["ablation-sweep"]["condition"].b_oltp() == {
+        "ratio": 1.0, "threads": 16, "think": 28.0, "mix": dict(rc.DEFAULT_MIX), "price": "fine"}
+    assert "price" not in rc.STAGES["ablation-control-ladder"]["condition"].b_oltp()
+    assert rc.STAGES["ablation-control-3a"]["condition"].think == 15.0
+    assert rc.STAGES["ablation-control-private"]["condition"].b_oltp() is None
+
+
+def test_the_keys():
+    sweep, private = rc.STAGES["ablation-sweep"]["condition"], rc.STAGES["ablation-control-private"]["condition"]
+    ladder = rc.STAGES["ablation-control-ladder"]["condition"]
+    mechanism = rc.STAGES["ablation-mechanism"]["condition"]
+    assert rc.run_key(sweep, rc.Cell("react", "C2", 8, (0,)), 0.0, "real") == "w16-h0.9-d0-r1-k28-pf-a8-C2-real"
+    assert rc.run_key(private, rc.Cell("workflow", rc.OBSERVE, 8, (0,)), 0.0, "real") == "w16-priv-d0-a8-C2-observe-real"
+    assert rc.run_key(ladder, rc.Cell("react", "C3", 8, (0,)), 0.0, "real") == "w16-h0.9-d0-r1-k28-a8-C3-real"
+    cell = rc.Cell("react", "C3", 8, (0,), ("after_review_3", "price_change"))
+    assert rc.run_key(mechanism, cell, 0.0, "real") == "w1-priv-d0-a8-C3-xr3-fare-real"
+    assert rc.run_key(sweep, rc.Cell("react", "C0", 2, (0,)), 0.05, "scripted") == "w16-h0.9-d0.05-r1-k28-pf-a2-C0"
+    # Every run of every stage has a key of its own beside its agent (a key, as task 8's, leaves the agent out).
+    for name, stage in rc.STAGES.items():
+        keys = [(c.agent, rc.run_key(stage["condition"], c, 0.0, "real"), s) for c, s in rc.plan(stage["cells"])]
+        assert len(keys) == len(set(keys)), name
+
+
+def test_the_runs_on_a_manifest_go_back_to_back_alternating():
+    order = [(c.agent, c.position, c.line, s) for c, s in stage_runs("ablation-pilot")]
+    assert order == [
+        ("react", 8, "C2", 0), ("react", 8, "C3", 0), ("react", 8, rc.OBSERVE, 0), ("workflow", 8, "C1", 0),
+        ("react", 8, "C3", 1), ("react", 8, "C2", 1),
+    ]
+    sweep = [(c.agent, c.position, c.line) for c, _ in stage_runs("ablation-sweep")]
+    assert sweep[:4] == [("react", 2, line) for line in ("C0", "C1", "C2", "C3")]
+    assert sweep[11:15] == [("react", 8, "C0"), ("react", 8, "C2"), ("react", 8, "C3"), ("workflow", 2, "C0")]
+    seeds = [s for _, s in stage_runs("ablation-repeats-ev")]
+    assert seeds == sorted(seeds)  # the first pairs at a = 8 come first, so they can set the count
+
+
+def narrowed(**given) -> argparse.Namespace:
+    fields = {"stage": "ablation-repeats-ev", "agents": None, "lines": None, "positions": None, "seeds": None,
+              "workers": None, "requests_per_worker": None, "b_oltp_think": None}
+    return argparse.Namespace(**{**fields, **given})
+
+
+def test_a_stage_narrows():
+    chosen = rc.chosen_cells(narrowed(seeds="1,2,3,4"))
+    assert {c.seeds for c in chosen} == {(1, 2, 3, 4), (1, 2, 3)}
+    assert len(rc.plan(chosen)) == 4 * 2 * 2 * 2 + 3 * 2
+    with pytest.raises(SystemExit, match="nothing of ablation-repeats-ev"):
+        rc.chosen_cells(narrowed(agents="workflow", seeds="9"))
+    with pytest.raises(SystemExit, match="--lines: 'C4'"):
+        rc.chosen_cells(narrowed(lines="C4"))
+    with pytest.raises(SystemExit, match="--positions: 3"):
+        rc.chosen_cells(narrowed(positions="3"))
+    condition = rc.chosen_condition(narrowed(workers=2, requests_per_worker=1, b_oltp_think=2.0))
+    assert (condition.workers, condition.requests_per_worker, condition.think, condition.price) == (2, 1, 2.0, "fine")
+    with pytest.raises(SystemExit, match="runs without b_oltp"):
+        rc.chosen_condition(narrowed(stage="ablation-control-private", b_oltp_think=2.0))
+
+
+def test_a_runs_environment():
+    env = rc.run_environment({"TASK8_LLM": "real"}, rc.Cell("react", rc.OBSERVE, 6, (1,)))
+    assert env["TASK8_HISTORY"] == "7" and env["TASK8_LLM"] == "real"
+    assert env["TASK8_ABLATION_INJECT"] == ""  # a variable left in the shell injects nothing
+    config = ab.configuration_from_env(env)
+    assert config == rc.configuration(6, rc.OBSERVE) and config.line == "C2-observe"
+    assert config.dory_settings() == {"repair_mode": "lineage", "early_validation": "observe"}
+    cell = rc.Cell("workflow", "C0", 8, (0,), ("after_search", "price_change"))
+    env = rc.run_environment({}, cell)
+    assert json.loads(env["TASK8_ABLATION_INJECT"]) == {"point": "after_search", "write": "price_change"}
+    assert ab.configuration_from_env(env) == ab.Configuration(8, "prefix")
+    assert rc.expected_mechanism("react", "C3", ("after_review_3", "price_change"))[1:] == (
+        {"pick_history": 1, "review_history": 9, "search_params": 1, "confirm_booking": 1, "final_response": 1}, 1)
+    assert rc.expected_mechanism("react", "C3", None) is None
+
+
+# ============================================================
+# The runner: windows, run lines and pairs, without a database
+# ============================================================
+
+def test_the_window_of_the_committing_v():
+    # A repair that claimed the search: the window starts at the earlier run's observation.
+    events = [("run", 0.0), ("search", 1.0), ("run", 4.0), ("commit", 9.0)]
+    assert ab.window(events) == {"search_at": 1.0, "commit_at": 9.0, "seconds": 8.0, "search_missed": False}
+    # V failed at COMMIT once, then committed; the search ran again in between.
+    events = [("run", 0.0), ("search", 1.0), ("commit", 3.0), ("run", 3.5), ("search", 4.0), ("commit", 6.0)]
+    assert ab.window(events)["search_at"] == 4.0
+    # An early miss counts only in the run whose V committed.
+    assert ab.window([("run", 0), ("search", 1), ("search_miss", 2), ("commit", 5)])["search_missed"] is True
+    assert ab.window([("run", 0), ("search", 1), ("search_miss", 2), ("run", 3), ("commit", 5)])["search_missed"] is False
+    assert ab.window([("run", 0.0), ("search", 1.0)]) is None
+    assert ab.window([("run", 0.0), ("commit", 1.0)]) is None
+
+
+def fare(row: str, end: float, price_from: int, price_to: int, outcome: str = "committed") -> dict:
+    return {"kind": "price_change", "row": row, "end": end, "outcome": outcome,
+            "price_from": price_from, "price_to": price_to}
+
+
+def test_the_writes_inside_a_window():
+    record = {"window": {"search_at": 10.0, "commit_at": 20.0, "seconds": 10.0, "search_missed": False}}
+    events = [
+        fare("2024-08-04", 9.0, 170, 174),                      # before the search
+        fare("2024-08-04", 12.0, 174, 177),
+        fare("2024-08-05", 13.0, 160, 161),                     # another row
+        fare("2024-08-04", 14.0, 177, 180, outcome="failed"),   # not committed
+        fare("2024-08-04", 18.0, 177, 174),
+        fare("2024-08-04", 21.0, 174, 176),                     # after V's commit
+        {"kind": "seat_hold", "row": "2024-08-04", "end": 15.0, "outcome": "committed"},
+        {"kind": "ops_retime", "row": "2024-08-04", "end": 16.0, "outcome": "committed"},
+    ]
+    assert rc.window_fields(record, "2024-08-04", events) == {
+        "window_seconds": 10.0, "search_missed": False, "window_fare_changes": 2,
+        "window_fare_returned": True, "window_seat_holds": 1,
+    }
+    assert rc.window_fields(record, "2024-08-04", events[:2])["window_fare_returned"] is False
+    assert rc.window_fields(record, "2024-08-04", [])["window_fare_returned"] is False
+    without = rc.window_fields(record, "2024-08-04", None)  # no b_oltp
+    assert without["window_seconds"] == 10.0 and without["window_fare_changes"] is None
+    assert rc.window_fields({}, "2024-08-04", events)["window_seconds"] is None
+    manifest = {"requests": [{"date": "2024-08-04"}] * 3 + [{"date": "2024-08-05"}]}
+    assert rc.hot_row(manifest) == "2024-08-04"
+    assert rc.hot_fare_rate(events, manifest, 30.0) == round(4 / 30, 6)
+
+
+def ran_result(cell: rc.Cell, manifest: dict, **changes) -> dict:
+    """A method's output that passes every check of a run line."""
+
+    config = rc.configuration(cell.position, cell.line)
+    records = [
+        {"request_id": req["request_id"], "outcome": "booked", "latency": 30.0, "pool_waits": {"seconds": 0.0}}
+        for req in manifest["requests"]
+    ]
+    result = {
+        "records": records, "history": ab.HISTORY, "manifest_sha256": manifest["sha256"],
+        "system_database": {"missing": [], "unexpected": [], "found": 1, "expected": 1},
+        "workflows": {r["request_id"]: "SUCCESS" for r in records}, "business_check": [],
+        "consistency_check": [], "batch_seconds": 60.0, "pools": {},
+        "launch": {"dory_limits": config.dory_settings()},
+        "ablation": {**config.to_dict(), "prompt_sha256": ab.prompt_sha256(config.search)},
+        "injected": [{"point": cell.injection[0], "write": cell.injection[1]}] if cell.injection else [],
+    }
+    for name, value in changes.items():
+        result[name] = value
+    return result
+
+
+def test_a_run_lines_checks(tmp_path):
+    condition = rc.STAGES["ablation-control-private"]["condition"]
+    cell = rc.Cell("react", "C3", 8, (0,))
+    manifest = hist.make_manifest(ab.HISTORY, 2, "private", seed=0, requests_per_worker=1)
+
+    def line(**changes):
+        ran = {"exit_code": 0, "process_seconds": 61.0, "result": ran_result(cell, manifest, **changes)}
+        return rc.run_line("ablation-control-private", cell, 0, "KEY", condition, 0.0, "RUN", manifest, ran, None,
+                           tmp_path)
+
+    good = line()
+    assert good["valid"], good["problems"]
+    assert (good["method"], good["agent"], good["line"], good["position"], good["config"]) == (
+        "react", "react", "C3", 8, "KEY")
+    assert good["condition"] == "w16-priv-d0" and good["history"] == 7 and good["injection"] is None
+    # Agent errors and timed-out tasks are outcomes, not reasons.
+    records = ran_result(cell, manifest)["records"]
+    records[0]["outcome"], records[1]["outcome"] = "agent_error", "timed_out"
+    assert line(records=records)["valid"]
+    assert line(history=1)["problems"] == ["the run had history 1, not 7"]
+    assert "is not" in line(ablation={**ran_result(cell, manifest)["ablation"], "search": "raw"})["problems"][0]
+    assert line(launch={"dory_limits": {"repair_mode": "lineage", "early_validation": "off"}})["problems"] == [
+        "Dory ran with early_validation 'off', not 'repair'"]
+    assert line(consistency_check=[{"request_id": "request_0001"}])["problems"] == ["1 inconsistent bookings"]
+    assert line(injected=[{"point": "after_search", "write": "seat_hold"}])["problems"] == [
+        "injected [('after_search', 'seat_hold')], not []"]
+    records = ran_result(cell, manifest)["records"]
+    records[0]["outcome"] = "failed"
+    assert line(records=records)["problems"] == ["1 failed"]
+
+
+def summary_run(agent, line, position, seed, run_id, valid=True, condition="w16-h0.9-d0-r1-k28-pf") -> dict:
+    return {"method": agent, "agent": agent, "line": line, "position": position, "seed": seed, "run_id": run_id,
+            "condition": condition, "valid": valid, "injection": None, "llm": "real", "llm_model": "gpt-4o"}
+
+
+def summary_request(run: dict, latency: float, executions: int, outcome: str = "booked") -> dict:
+    return {"method": run["method"], "run_id": run["run_id"], "latency": latency, "outcome": outcome,
+            "reasoning": {"review_history": executions}}
+
+
+def test_the_pairs():
+    runs = [
+        summary_run("react", "C2", 8, 0, "a"), summary_run("react", "C3", 8, 0, "b"),
+        summary_run("react", "C2", 8, 1, "c"), summary_run("react", "C3", 8, 1, "d"),
+        summary_run("react", "C2", 8, 2, "e"), summary_run("react", "C3", 8, 2, "f", valid=False),
+        summary_run("react", "C0", 6, 0, "g"), summary_run("react", "C2", 6, 0, "h"),
+        summary_run("workflow", "C0", 6, 0, "i"), summary_run("workflow", "C1", 6, 0, "j"),
+        summary_run("workflow", "C2", 6, 0, "k"),
+    ]
+    latency = {"a": 60, "b": 50, "c": 70, "d": 56, "e": 80, "f": 10, "g": 90, "h": 60, "i": 40, "j": 30, "k": 28}
+    requests = [summary_request(run, latency[run["run_id"]], 10) for run in runs]
+    requests.append(summary_request(runs[1], 30, 8, outcome="timed_out"))  # b: 50 and 30, booked 50
+    rows = {(r["agent"], r["position"], r["step"], r["metric"]): r for r in rc.pairs(runs, requests)}
+    c2c3 = rows[("react", 8, "C2 -> C3", "latency_all_mean_s")]
+    assert (c2c3["pairs"], c2c3["seeds"]) == (2, "0,1")  # seed 2's C3 is not valid
+    assert (c2c3["mean_first"], c2c3["mean_second"], c2c3["mean_difference"]) == (65, 48, -17)
+    assert c2c3["sd_difference"] == round(statistics.stdev([-20, -14]), 2)
+    assert rows[("react", 8, "C2 -> C3", "latency_booked_mean_s")]["mean_second"] == 53
+    assert rows[("react", 8, "C2 -> C3", "llm_executions_per_task")]["mean_second"] == 9.5
+    proxy = rows[("react", 6, "C0 -> C2", "latency_all_mean_s")]
+    assert proxy["note"] == "C0 stands for C1 (not run)" and proxy["mean_difference"] == -30
+    # Where C1 ran, its two steps are reported and the C0 -> C2 shortcut is not.
+    assert ("workflow", 6, "C0 -> C1", "latency_all_mean_s") in rows
+    assert ("workflow", 6, "C1 -> C2", "latency_all_mean_s") in rows
+    assert ("workflow", 6, "C0 -> C2", "latency_all_mean_s") not in rows
+
+
+# ============================================================
+# The runner through Dory
+# ============================================================
+
+def run_runner(*args: str, timeout: int = 900) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "premise_bench.task8_ablation_compare", *args],
+        cwd=TAU_BENCH, env=os.environ.copy(), capture_output=True, text=True, timeout=timeout,
+    )
+
+
+def jsonl(path: Path) -> list[dict]:
+    return [json.loads(text) for text in path.read_text().splitlines()]
+
+
+SMALL = ("--stage", "ablation-repeats-ev", "--agents", "react", "--lines", "C2,C3", "--positions", "8", "--workers", "2",
+         "--requests-per-worker", "1", "--reasoning-seconds", "0.05", "--b-oltp-think", "2", "--llm", "fake",
+         "--deadline", "300")
+
+
+def test_a_small_stage_on_the_fake_model(database, tmp_path):
+    """ReAct C2 against C3 at a = 8 on 2 workers, the sweep's condition: valid runs, keys, pairing, resume, summaries."""
+
+    needs_methods()
+    out = tmp_path / "run"
+    done = run_runner("run", *SMALL, "--seeds", "1,2", "--output", str(out))
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+    runs = jsonl(out / "runs.jsonl")
+    assert all(r["valid"] for r in runs), [r["problems"] for r in runs]
+    assert [(r["line"], r["seed"]) for r in runs] == [("C3", 1), ("C2", 1), ("C2", 2), ("C3", 2)]
+    assert {r["config"] for r in runs} == {"w2-h0.9-d0.05-r1-k2-pf-a8-C2-fake", "w2-h0.9-d0.05-r1-k2-pf-a8-C3-fake"}
+    for seed in (1, 2):
+        assert len({r["manifest_sha256"] for r in runs if r["seed"] == seed}) == 1  # a pair shares its manifest
+    assert runs[0]["manifest_sha256"] != runs[2]["manifest_sha256"]
+    for r in runs:
+        assert (r["agent"], r["position"], r["history"], r["llm"]) == ("react", 8, 7, "fake")
+        assert r["b_oltp"] == {"ratio": 1.0, "threads": 2, "think": 2.0, "mix": dict(rc.DEFAULT_MIX), "price": "fine"}
+        assert r["hot_fare_changes_per_s"] is not None and r["injected"] == []
+    config = json.loads((out / "config.json").read_text())
+    assert config["llm"]["prompt_sha256"] == t8.PROMPT_SHA256  # the runner's own; each run shows its search's
+    assert config["order"][0] == "react w2-h0.9-d0.05-r1-k2-pf-a8-C3-fake-s1"
+    requests = jsonl(out / "requests.jsonl")
+    assert len(requests) == 8 and {r["line"] for r in requests} == {"C2", "C3"}
+    for r in requests:
+        assert r["outcome"] == "booked" and r["position"] == 8, (r["outcome"], r.get("detail"), r.get("dory"))
+        assert r["window_seconds"] > 0 and r["window_fare_changes"] is not None, (r["window_seconds"], r.get("dory"))
+    calls = jsonl(out / "model_calls.jsonl")
+    assert len(calls) >= 80 and all(c["rate_limited"] == 0 for c in calls)
+    pairs = {(p["step"], p["metric"]): p for p in csv.DictReader(open(out / "pairs.csv"))}
+    assert pairs[("C2 -> C3", "latency_all_mean_s")]["pairs"] == "2", pairs
+    assert len(list(csv.DictReader(open(out / "sweep.csv")))) == 2
+    summary = (out / "summary.md").read_text()
+    assert "Steps of the stack" in summary and "Invalid runs" not in summary
+
+    # Resume keeps the four runs and adds seed 3's pair.
+    done = run_runner("run", *SMALL, "--seeds", "1,2,3", "--output", str(out), "--resume")
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+    again = jsonl(out / "runs.jsonl")
+    assert again[:4] == runs
+    assert [(r["line"], r["seed"]) for r in again[4:]] == [("C3", 3), ("C2", 3)], done.stdout[-3000:]
+    assert all(r["valid"] for r in again), [r["problems"] for r in again]
+    refused = run_runner("run", *SMALL[:-4], "--llm", "scripted", "--deadline", "300", "--output", str(out), "--resume")
+    assert refused.returncode != 0 and "was run with llm" in refused.stderr, refused.stderr[-2000:]
+
+    # summarize reproduces the run's summaries, also from runs/ alone.
+    copy_dir = tmp_path / "copy"
+    shutil.copytree(out, copy_dir)
+    (copy_dir / "requests.jsonl").unlink()
+    for source in (out, copy_dir):
+        target = tmp_path / f"summary-{source.name}"
+        done = run_runner("summarize", str(source), "--output", str(target))
+        assert done.returncode == 0, done.stderr[-3000:]
+        for name in ("summary.md", "sweep.csv", "pairs.csv"):
+            assert (target / name).read_bytes() == (out / name).read_bytes(), (source.name, name)
+
+
+def test_the_mechanism_stage_through_the_runner(database, tmp_path):
+    """The early-validation pair and ReAct C2's seat hold, scripted: the summary finds the main tab's counts."""
+
+    needs_methods()
+    out = tmp_path / "mechanism"
+    done = run_runner(
+        "run", "--stage", "ablation-mechanism", "--agents", "react", "--lines", "C2,C3", "--seeds", "0",
+        "--llm", "scripted", "--reasoning-seconds", "0.05", "--deadline", "300", "--output", str(out),
+    )
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+    runs = jsonl(out / "runs.jsonl")
+    assert [(r["line"], r["injection"]) for r in runs] == [
+        ("C2", {"point": "after_search", "write": "seat_hold"}),
+        ("C2", {"point": "after_review_3", "write": "price_change"}),
+        ("C3", {"point": "after_review_3", "write": "price_change"}),
+    ]
+    assert all(r["valid"] for r in runs), [r["problems"] for r in runs]
+    assert [r["config"] for r in runs] == ["w1-priv-d0.05-a8-C2-xs-hold", "w1-priv-d0.05-a8-C2-xr3-fare",
+                                           "w1-priv-d0.05-a8-C3-xr3-fare"]
+    summary = (out / "summary.md").read_text()
+    table = [l for l in summary.splitlines() if l.startswith("| observation reduction") or l.startswith("| early")]
+    assert len(table) == 3 and all("| yes |" in l for l in table), table
+    assert "| early validation | react | C3 | 0 | booked | 13 / 13 | 1 / 1 | yes |" in summary
+    assert not (out / "pairs.csv").read_text().strip().splitlines()[1:]  # mechanism runs are not paired
