@@ -656,7 +656,9 @@ class Attempt:
         deviation the call claims the old entry, which must be the same call.
         After it, a call that is not affected claims it as well; an affected
         compute step reuses the old output when its input is unchanged. A
-        call that differs from the old entry, or has none, is affected."""
+        call that differs from the old entry, or has none, is affected.
+        With repair_mode "prefix" every call from the first deviation on
+        is affected and executes: no claim, no reuse."""
         if self.phase != REPAIR:
             return None
         i = call.key.step_id
@@ -666,6 +668,11 @@ class Attempt:
                 where = f"the memo has {old.call.key}" if old is not None else "the memo ends"
                 raise Nondeterminism(f"{call.key} called where {where}")
             return self._take(call, old.result, parents, "claim")
+        if self.config.repair_mode == "prefix":
+            self._affected.add(i)
+            why = "it deviated" if i in self._deviations else "at or after the first deviation"
+            self.event(REPAIR, "affected", call, why)
+            return None
         same = old is not None and old.call == call and old.result is not PENDING
         if i in self._deviations:
             why = "it deviated"

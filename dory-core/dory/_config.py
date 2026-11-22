@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
-from typing import Any, Optional, TypedDict
+from typing import Any, Literal, Optional, TypedDict
 
 from ._types import RetryPolicy
 
@@ -22,6 +22,9 @@ class ComputeRetry(TypedDict, total=False):
     backoff_rate: float
 
 
+REPAIR_MODES = ("lineage", "prefix")
+
+
 class DorySettings(TypedDict, total=False):
     """database_url and tenant_id are required; the other keys default to
     the DoryConfig fields of the same names."""
@@ -34,6 +37,7 @@ class DorySettings(TypedDict, total=False):
     max_step_executions: int
     deadline_seconds: float
     max_step_deviations: Optional[int]
+    repair_mode: Literal["lineage", "prefix"]
     progress_stall_seconds: float
     conflict_backoff_seconds: float
     resolve_timeout_seconds: float
@@ -74,6 +78,12 @@ class DoryConfig:
     # (§8.6). With max_step_deviations set, so does a step whose result
     # changed that many times with the same input, whatever the reason.
     max_step_deviations: Optional[int] = None
+    # How repair runs again what the deviations reach (§4.4). "lineage", the
+    # default: claim the steps they do not affect, and let an affected compute
+    # step reuse its old output when its input is unchanged. "prefix": run
+    # every step at or after the first deviation again and reuse nothing, as
+    # the base protocol does; for measuring what lineage saves.
+    repair_mode: str = "lineage"
     # When validate keeps failing and nothing at all is committed on the
     # database for this long, the workflow fails with STALLED.
     progress_stall_seconds: float = 30.0
@@ -109,6 +119,12 @@ class DoryConfig:
     # Recorded in workflow_status; part of the workflow binding (Appendix B).
     code_version: str = "0"
     policy_version: str = "0"
+
+    def __post_init__(self) -> None:
+        if self.repair_mode not in REPAIR_MODES:
+            raise ValueError(
+                f"dory repair_mode must be one of {', '.join(REPAIR_MODES)}, not {self.repair_mode!r}"
+            )
 
     @staticmethod
     def from_settings(settings: DorySettings) -> DoryConfig:
