@@ -15,10 +15,12 @@ framework runs it:
   think time, so the threads do not all begin at the barrier's release.
 - Mix: before each transaction the thread draws its kind by Spec.mix's
   weights; any thread may run any kind.
-- Determinism: each thread draws its kinds, rows, parameters and think
-  times from four random sequences of its own, seeded by the seed and the
-  thread number, so with the same seed thread i's k-th transaction is
-  drawn the same in every run; only its start time differs.
+- Determinism: each thread draws its kinds, rows, parameters, steps and
+  think times from five random sequences of its own, seeded by the seed,
+  the thread number and the sequence's name, so with the same seed thread
+  i's k-th transaction is drawn the same in every run; only its start
+  time differs. A sequence added later (step was) changes none of the
+  others' draws.
 - One transaction per row at a time: a lock per row in this process, so
   two b_oltp transactions never conflict with each other in the database.
 - Retries: 40001 or 40P01 is retried MAX_RETRIES times, the backoff
@@ -58,7 +60,7 @@ MAX_RETRIES = 3
 BACKOFF_SECONDS = 0.05
 REPORT_SECONDS = 5.0
 
-STREAMS = ("kind", "row", "params", "think")
+STREAMS = ("kind", "row", "params", "think", "step")
 
 
 # ============================================================
@@ -122,9 +124,10 @@ class Workload(Protocol):
         """Every row a transaction may run on (the summary reports each); events record the row as it is, so a JSON value."""
 
     def draw(
-        self, kind: str, row_rng: random.Random, params_rng: random.Random
+        self, kind: str, row_rng: random.Random, params_rng: random.Random, step_rng: random.Random
     ) -> tuple[Hashable, dict[str, Any], dict[str, Any]]:
-        """A transaction of this kind: its row, the fields its event records, its parameters."""
+        """A transaction of this kind: its row, the fields its event records, its parameters
+        (step_rng: a sequence of its own for a size that only some settings draw)."""
 
     def execute(self, conn: sa.Connection, kind: str, row: Hashable, params: dict[str, Any]) -> Outcome:
         """Run it on conn, inside a transaction the framework begins and commits."""
@@ -286,7 +289,7 @@ class Runner:
                 if self._stop.wait(rng["think"].expovariate(1.0 / self.spec.think)):
                     break
                 kind = rng["kind"].choices(kinds, weights=self._weights)[0]
-                row, fields, params = self.workload.draw(kind, rng["row"], rng["params"])
+                row, fields, params = self.workload.draw(kind, rng["row"], rng["params"], rng["step"])
                 asked = self._clock()
                 with self._lock:
                     self._waiting += 1

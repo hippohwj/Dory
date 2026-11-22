@@ -18,7 +18,12 @@ and b_oltp touches nothing else:
 - price_change (revenue management reprices; TPC-C Payment's read and
   update of an amount): reads the economy price FOR UPDATE and moves it
   one step up or down its ladder, PRICE_STEPS times the template price
-  (rounded half up), bouncing at either end.
+  (rounded half up), bouncing at either end. With the fine price grid
+  (the spec's "price": "fine", for the optimizations' ablation) it moves
+  the price by $1 to $5 instead, the step drawn from the thread's step
+  sequence, within the ladder's lowest and highest price (a step that
+  would leave them is taken the other way); the kinds, rows, directions and think times are drawn as
+  with the ladder, so a fine run pairs with a ladder run of its seed.
 - ops_retime (operations update the estimate; TPC-C Payment beside
   New-Order on the same row's other columns): sets the two estimated
   times to the scheduled times plus a delay of 0-120 minutes in steps of
@@ -26,8 +31,11 @@ and b_oltp touches nothing else:
 
 Task8Workload is the workload b_oltp.Runner runs. prepare() makes the
 runner for a run (its engine, SERIALIZABLE, a connection per thread, the
-template prices and schedule loaded) before the start barrier;
-summary() adds each row's lambda * d to the runner's summary; held()
+template prices and schedule loaded) before the start barrier; it takes
+the spec's "price" ("ladder", the default, or "fine") out before the
+framework checks the rest. summary() adds each row's lambda * d to the
+runner's summary, and "price": "fine" to its spec in fine mode only, so a
+ladder run's fields stay as they were; held()
 gives business_check the seats each date holds at the end; check() is
 b_oltp_check.
 
@@ -59,6 +67,8 @@ DEFAULT_MIX = {"seat_hold": 34, "price_change": 33, "ops_retime": 33}
 HOLD_STEP = 2  # seats a hold or a release moves: an agent books 2
 HOLD_LIMIT = 20  # the most seats a row holds
 PRICE_STEPS = (0.9, 1.0, 1.1, 1.2, 1.35)
+PRICE_GRIDS = ("ladder", "fine")
+FINE_STEP_DOLLARS = 5  # the fine grid moves the price by 1 to this many dollars
 DELAY_STEP_MINUTES = 5
 MAX_DELAY_MINUTES = 120
 
@@ -107,6 +117,17 @@ def price_ladder(p0: int) -> list[int]:
     return [int(math.floor(p0 * step + 0.5)) for step in PRICE_STEPS]
 
 
+def fine_price(price: int, up: bool, step: int, low: int, high: int) -> int:
+    """The fine grid's next price: step dollars up or down; a step that would
+    leave low..high is taken the other way, so the price always moves, as at
+    the ladder's ends."""
+
+    moved = price + step if up else price - step
+    if not low <= moved <= high:
+        moved = price - step if up else price + step
+    return moved
+
+
 def shifted(date: str, scheduled: str, minutes: int) -> str:
     """A scheduled time ("19:00:00", "+1" for the next day) on date, plus minutes, as db.json writes it."""
 
@@ -125,7 +146,10 @@ class Task8Workload:
 
     kinds = KINDS
 
-    def __init__(self, manifest: dict[str, Any]) -> None:
+    def __init__(self, manifest: dict[str, Any], price: str = "ladder") -> None:
+        if price not in PRICE_GRIDS:
+            raise ValueError(f"price {price!r}: one of {', '.join(PRICE_GRIDS)}")
+        self.price = price
         self.requests = list(manifest["requests"])
         self.groups = {r["date"]: r["target_group"] for r in self.requests}
         self.dates = sorted(self.groups)
@@ -159,13 +183,17 @@ class Task8Workload:
         return list(self.dates)
 
     def draw(
-        self, kind: str, row_rng: random.Random, params_rng: random.Random
+        self, kind: str, row_rng: random.Random, params_rng: random.Random,
+        step_rng: random.Random | None = None,
     ) -> tuple[str, dict[str, Any], dict[str, Any]]:
         req = row_rng.choice(self.requests)
         if kind == "seat_hold":
             params: dict[str, Any] = {"direction": "hold" if params_rng.random() < 0.5 else "release"}
         elif kind == "price_change":
             params = {"direction": "up" if params_rng.random() < 0.5 else "down"}
+            if self.price == "fine":
+                assert step_rng is not None, "the fine grid draws its steps from the step sequence"
+                params["step"] = step_rng.randint(1, FINE_STEP_DOLLARS)
         else:
             params = {"delay_minutes": params_rng.randrange(0, MAX_DELAY_MINUTES + 1, DELAY_STEP_MINUTES)}
         return req["date"], {"group": req["target_group"]}, params
@@ -218,21 +246,28 @@ def seat_hold(workload: Task8Workload, conn: sa.Connection, date: str, params: d
 def price_change(workload: Task8Workload, conn: sa.Connection, date: str, params: dict[str, Any]) -> b_oltp.Outcome:
     price = conn.execute(SQL["price"], {"flight": common.TARGET_FLIGHT, "date": date}).scalar_one()
     ladder = workload.ladders[date]
-    if price not in ladder:
-        raise RuntimeError(f"{common.TARGET_FLIGHT} on {date}: price {price} is not on its ladder {ladder}")
-    level = ladder.index(price) + (1 if params["direction"] == "up" else -1)
-    if level < 0:
-        level = 1
-    elif level >= len(ladder):
-        level = len(ladder) - 2
+    if workload.price == "fine":
+        low, high = ladder[0], ladder[-1]
+        if not low <= price <= high:
+            raise RuntimeError(f"{common.TARGET_FLIGHT} on {date}: price {price} is not in its range [{low}, {high}]")
+        new = fine_price(price, params["direction"] == "up", params["step"], low, high)
+    else:
+        if price not in ladder:
+            raise RuntimeError(f"{common.TARGET_FLIGHT} on {date}: price {price} is not on its ladder {ladder}")
+        level = ladder.index(price) + (1 if params["direction"] == "up" else -1)
+        if level < 0:
+            level = 1
+        elif level >= len(ladder):
+            level = len(ladder) - 2
+        new = ladder[level]
     conn.execute(
         sa.text(
             "UPDATE flight_dates SET price_economy = :price "
             "WHERE flight_number = :flight AND date = :date"
         ),
-        {"price": ladder[level], "flight": common.TARGET_FLIGHT, "date": date},
+        {"price": new, "flight": common.TARGET_FLIGHT, "date": date},
     )
-    return b_oltp.Outcome("committed", {"price_from": price, "price_to": ladder[level]})
+    return b_oltp.Outcome("committed", {"price_from": price, "price_to": new})
 
 
 def ops_retime(workload: Task8Workload, conn: sa.Connection, date: str, params: dict[str, Any]) -> b_oltp.Outcome:
@@ -268,8 +303,9 @@ def engine(threads: int) -> sa.Engine:
 def prepare(manifest: dict[str, Any], spec: dict[str, Any]) -> b_oltp.Runner:
     """The runner of a run, its threads connected and waiting for start() (before the barrier)."""
 
-    checked = b_oltp.Spec.from_dict(spec, KINDS)
-    workload = Task8Workload(manifest)
+    price = spec.get("price", "ladder")
+    checked = b_oltp.Spec.from_dict({k: v for k, v in spec.items() if k != "price"}, KINDS)
+    workload = Task8Workload(manifest, price)
     made = engine(checked.threads)
     with made.connect() as conn:
         workload.prepare(conn)
@@ -282,6 +318,8 @@ def summary(runner: b_oltp.Runner, reasoning_seconds: float) -> dict[str, Any]:
     """The runner's summary, each row's lambda * d (all writes, and seat_hold + price_change only) and the hottest row."""
 
     result = runner.summary()
+    if getattr(runner.workload, "price", "ladder") == "fine":
+        result["spec"]["price"] = "fine"
     seconds = result["seconds"]
     for row in result["rows"].values():
         changing = row["committed"]["seat_hold"] + row["committed"]["price_change"]
@@ -323,12 +361,14 @@ def check(database: str, manifest: dict[str, Any], result: dict[str, Any]) -> li
     b_oltp_check, each problem as a sentence: every row holds 0 to
     HOLD_LIMIT seats, HOLD_STEP times its committed holds minus releases;
     every manifest date's HAT271 economy price is on its ladder (from the
-    template's price); its estimated times are the last committed
+    template's price), or with the fine grid within the ladder's lowest
+    and highest price; its estimated times are the last committed
     ops_retime's, or the template's without one; and every other column of
     every flight_dates row is as the template has it.
     """
 
     problems: list[str] = []
+    fine = result.get("spec", {}).get("price") == "fine"
     now = _flight_dates(database)
     template = _flight_dates(common.TASK8_TEMPLATE)
     dates = {r["date"] for r in manifest["requests"]}
@@ -356,7 +396,13 @@ def check(database: str, manifest: dict[str, Any], result: dict[str, Any]) -> li
         if not target:
             continue
         ladder = price_ladder(before["price_economy"])
-        if after["price_economy"] not in ladder:
+        if fine:
+            if not ladder[0] <= after["price_economy"] <= ladder[-1]:
+                problems.append(
+                    f"{key[0]} on {key[1]}: price {after['price_economy']} is not in its range "
+                    f"[{ladder[0]}, {ladder[-1]}]"
+                )
+        elif after["price_economy"] not in ladder:
             problems.append(f"{key[0]} on {key[1]}: price {after['price_economy']} is not on its ladder {ladder}")
         retimed = (result["rows"].get(key[1]) or {}).get("retimed")
         expected = retimed or [before["estimated_departure_time_est"], before["estimated_arrival_time_est"]]
