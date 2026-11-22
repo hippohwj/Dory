@@ -773,6 +773,7 @@ def _check_one(engine: sa.Engine, req: dict[str, Any], search: str, position: in
         "request_id": req["request_id"],
         "outcome": result["outcome"],
         "detail": result["detail"],
+        "seen": {k: result.get(k) for k in ("search_seats", "search_flags", "search_price")},
         "seconds": round(time.monotonic() - started, 3),
         "model_usage": common.model_usage(events),
         "calls": [
