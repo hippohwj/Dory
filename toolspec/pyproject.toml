@@ -1,0 +1,21 @@
+[project]
+# Imported as `toolspec` (a working name). It depends on nothing: no
+# runtime, no agent framework, no application.
+name = "toolspec"
+version = "0.1.0"
+description = "Tools as data, with observation reduction declared on them, for any agent host"
+requires-python = ">=3.10"
+readme = "README.md"
+dependencies = []
+
+[project.optional-dependencies]
+# The tests: jsonschema for the declared output schemas; test_pushdown.py
+# also needs dory-core and dory-dbos on the path and a PostgreSQL database.
+test = ["pytest", "jsonschema>=4"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["toolspec"]
