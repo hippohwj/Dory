@@ -28,7 +28,14 @@ The data are the committed results in tau-bench/results/:
     F7 hybrid workload, hotspot   task 8's agents plus b_oltp's OLTP transactions
                                   (r = 1, think 15 s, d = 5 s), h = 0.9, 1-16 workers
     F8 hybrid workload, skew      the same at 16 workers, h = 0-0.9
-    M1 task8-mssql-2pl-d5         on SQL Server (lock-based SERIALIZABLE): average latency,
+    F9 the long transaction under three concurrency controls against Dory, 30 workers,
+                                  d = 5 s, h = 0-1: PostgreSQL's SSI (task8-d5-v5-skew),
+                                  SQL Server's 2PL with the seat rows read under update
+                                  locks (task8-mssql-2pl-ulock-d5) and its OCC on
+                                  memory-optimized tables (task8-mssql-occ-d5): the
+                                  speedup over Dory and over Dory-Full-History (h = 0.9
+                                  left out), then each one's average latency
+    M1 task8-mssql-2pl-d5        on SQL Server (lock-based SERIALIZABLE): average latency,
                                   h = 0.9, d = 5 s, 1-48 workers
     M2 task8-mssql-2pl-d5         on SQL Server: average latency, 30 workers, d = 5 s, h = 0-1
     M3 task8-mssql-occ-d5         M1 on SQL Server's memory-optimized tables (its optimistic
@@ -47,11 +54,12 @@ there: Long-2PL (two-phase locking) in M1, M2, M5 and M6, Long-OCC in M3 and M4.
 
 From tau-bench/ (needs numpy and matplotlib):
 
-    python plots/task8/plot_task8_paper.py [F1 ... F8] [M1 ... M6]
+    python plots/task8/plot_task8_paper.py [F1 ... F9] [M1 ... M6]
 
 writes plots/task8/figures/<name>.pdf and .png, for the figures named (all
 by default); F6 also writes figures/task8-real-latency.csv and prints it as
-a markdown table, F7 and F8 figures/task8-hybrid-latency.csv.
+a markdown table, F7 and F8 figures/task8-hybrid-latency.csv, F9
+figures/task8-protocols.csv.
 """
 
 from __future__ import annotations
@@ -603,7 +611,109 @@ def hybrid_table(name: str) -> None:
 # The figures
 # ============================================================
 
-FIGURES = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8"]
+FIGURES = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"]
+
+
+# ============================================================
+# F9: the long transaction under three concurrency controls, against Dory
+# ============================================================
+
+# Per protocol: the part of the latency figure's name, the result set (its skew
+# sweep at 30 workers, d = 5 s), the long transaction's legend entry, color and
+# marker. Dory is dory-facts. SQL Server's 2PL set is the one with the seat rows
+# read under update locks.
+PROTOCOLS = (
+    ("ssi", "task8-d5-v5-skew", "Long-SSI", C["PURPLE"], "o"),
+    ("2pl", "task8-mssql-2pl-ulock-d5", "Long-2PL", C["RED"], "v"),
+    ("occ", "task8-mssql-occ-d5", "Long-OCC", C["YELLOW"], "D"),
+)
+PROTOCOL_WORKERS, PROTOCOL_HS = 30, [0, 0.25, 0.5, 0.75, 0.9, 1]
+SPEEDUP_HS = [h for h in PROTOCOL_HS if h != 0.9]  # F9a and F9b leave h = 0.9 out (the user's choice)
+PROTOCOL_YLIM = (0, 360)  # one latency axis for the three, so they compare at a glance
+
+
+def protocol_latency(results: str) -> dict[tuple[str, float], float]:
+    """Average latency (s) of long-ssi, dory and dory-facts per h at 30 workers."""
+
+    return {
+        (r["method"], h_of(r)): latency(r)
+        for r in sweep(results)
+        if int(r["workers"]) == PROTOCOL_WORKERS and r["method"] in ("long-ssi", "dory", "dory-facts")
+    }
+
+
+def speedup_figure(speedup: dict[str, list[float]], ylabel: str, yticks: list[float], name: str) -> None:
+    """The long transaction's speedup over one Dory method per protocol, at SPEEDUP_HS."""
+
+    fig, ax = plt.subplots(figsize=(10, 8))
+    shown = [i for i, h in enumerate(PROTOCOL_HS) if h in SPEEDUP_HS]
+    for key, _, label, color, marker in PROTOCOLS:
+        protocol_line(ax, [speedup[key][i] for i in shown], color, marker, label, SPEEDUP_HS)
+    ax.axhline(1, color="grey", linestyle="--", linewidth=2, zorder=0)
+    top = max(speedup[key][i] for key in speedup for i in shown)
+    ax.set_yticks(yticks)
+    ax.set_ylim(0, max(top * 1.07, yticks[-1]))
+    protocol_axes(ax, ylabel, SPEEDUP_HS)
+    legend_above(ax, ncol=3)
+    save(fig, name)
+
+
+def protocol_line(ax, ys, color, marker, label, hs=PROTOCOL_HS) -> None:
+    ax.plot(hs, ys, color=color, marker=marker, markersize=ms, linewidth=line_width,
+            markeredgecolor="black", markeredgewidth=0.8, label=label)
+
+
+def protocol_axes(ax, ylabel: str, hs=PROTOCOL_HS) -> None:
+    ax.set_xticks(hs)
+    ax.set_xticklabels([f"{h:g}" for h in hs])
+    ax.minorticks_off()
+    finish(ax, "Skewness (h)", ylabel)
+
+
+def protocol_figures(name: str) -> None:
+    """F9a: the long transaction's speedup over Dory (its latency / Dory's) per protocol;
+    F9b: the same over Dory-Full-History; F9c-e: each protocol's average latency, the long
+    transaction and Dory; and the table."""
+
+    data = {key: protocol_latency(results) for key, results, *_ in PROTOCOLS}
+
+    def over(method: str) -> dict[str, list[float]]:
+        return {key: [data[key][("long-ssi", h)] / data[key][(method, h)] for h in PROTOCOL_HS]
+                for key in data}
+
+    speedup, speedup_full = over("dory-facts"), over("dory")
+    top = max(max(s) for s in speedup.values())
+    speedup_figure(speedup, "Dory Speedup", list(range(0, int(top) + 4, 4)), f"{name}-speedup")
+    speedup_figure(speedup_full, "Speedup over\nDory-Full-History (×)", [0, 0.5, 1, 1.5, 2],
+                   f"{name}-speedup-full-history")
+
+    for key, _, label, color, marker in PROTOCOLS:
+        fig, ax = plt.subplots(figsize=(10, 8))
+        protocol_line(ax, [data[key][("long-ssi", h)] for h in PROTOCOL_HS], color, marker, label)
+        protocol_line(ax, [data[key][("dory-facts", h)] for h in PROTOCOL_HS], COLOR["dory-facts"],
+                      MARKER["dory-facts"], LABEL["dory-facts"])
+        ax.set_ylim(*PROTOCOL_YLIM)
+        protocol_axes(ax, "Avg Latency (s)")
+        legend_above(ax)
+        save(fig, f"{name}-latency-{key}")
+
+    header = ["protocol", "results", "h", "long_latency_s", "dory_latency_s", "speedup",
+              "dory_full_history_latency_s", "speedup_full_history"]
+    rows = [
+        [label, results, h, round(data[key][("long-ssi", h)], 2), round(data[key][("dory-facts", h)], 2),
+         round(speedup[key][i], 2), round(data[key][("dory", h)], 2), round(speedup_full[key][i], 2)]
+        for key, results, label, *_ in PROTOCOLS
+        for i, h in enumerate(PROTOCOL_HS)
+    ]
+    with open(OUT / f"{name}.csv", "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(header)
+        writer.writerows(rows)
+    print(f"wrote figures/{name}.csv")
+    print("| " + " | ".join(header) + " |")
+    print("|" + "---|" * len(header))
+    for row in rows:
+        print("| " + " | ".join(str(v) for v in row) + " |")
 
 
 # ============================================================
@@ -663,6 +773,8 @@ def main(wanted: set[str]) -> None:
                       "Skewness (h)", "Median OLTP Txn Latency (ms)", (1, 10000))
     if wanted & {"F7", "F8"}:
         hybrid_table("task8-hybrid-latency")
+    if "F9" in wanted:
+        protocol_figures("task8-protocols")
 
     # F1: concurrency sweep at h = 0.9.
     if "F1" in wanted:
