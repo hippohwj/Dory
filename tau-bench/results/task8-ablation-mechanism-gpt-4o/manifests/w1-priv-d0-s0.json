@@ -1,0 +1,32 @@
+{
+  "policy": "private",
+  "seed": 0,
+  "workers": 1,
+  "requests_per_worker": 1,
+  "fixture_version": 5,
+  "requests": [
+    {
+      "request_id": "request_0001",
+      "customer_id": "customer_0001",
+      "historical_reservation_id": "history_0001",
+      "certificate_id": "certificate_0001",
+      "credit_card_id": "credit_card_0001",
+      "new_booking_id": "booking_0001",
+      "worker_id": 0,
+      "task_number": 0,
+      "target_group": 64,
+      "origin": "ORD",
+      "destination": "PHL",
+      "date": "2024-08-04",
+      "companion": {
+        "first_name": "Hugo",
+        "last_name": "Evans",
+        "dob": "1991-07-11"
+      },
+      "budget": 500,
+      "request_text": "Book a one-way flight from ORD to PHL on August 4, 2024: the exact same flight as my most recent flight from ORD to PHL, no other flight. Economy. Add Hugo Evans, DOB 1991-07-11. No bags, no insurance. Pay with exactly one certificate. Up to $500 in total; if it's more, book only me."
+    }
+  ],
+  "history": 7,
+  "sha256": "afffc9b65c6e5b18a187618aab878cdb7c262faf74dfc9bda94ffc6a586b9879"
+}

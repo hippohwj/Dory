@@ -1,0 +1,187 @@
+{
+  "stage": "ablation-mechanism",
+  "condition": {
+    "workers": 1,
+    "policy": "private",
+    "requests_per_worker": 1,
+    "b_oltp_ratio": 0.0,
+    "think": null,
+    "price": "ladder"
+  },
+  "reasoning_seconds": 0.0,
+  "llm": {
+    "backend": "real",
+    "model": "gpt-4o",
+    "temperature": 0.0,
+    "json_mode": true,
+    "extra_body": {},
+    "timeout": 120.0,
+    "max_retries": 3,
+    "prompt_sha256": "805ca0d165e4759326b4bccea7648dc014e2ec8c32e60b722c8aacdccc553870"
+  },
+  "deadline_seconds": 5400.0,
+  "cells": [
+    {
+      "agent": "workflow",
+      "line": "C0",
+      "position": 8,
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "injection": [
+        "after_search",
+        "price_change"
+      ]
+    },
+    {
+      "agent": "workflow",
+      "line": "C1",
+      "position": 8,
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "injection": [
+        "after_search",
+        "price_change"
+      ]
+    },
+    {
+      "agent": "react",
+      "line": "C1",
+      "position": 8,
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "injection": [
+        "after_search",
+        "seat_hold"
+      ]
+    },
+    {
+      "agent": "react",
+      "line": "C2",
+      "position": 8,
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "injection": [
+        "after_search",
+        "seat_hold"
+      ]
+    },
+    {
+      "agent": "workflow",
+      "line": "C1",
+      "position": 8,
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "injection": [
+        "after_search",
+        "seat_hold"
+      ]
+    },
+    {
+      "agent": "workflow",
+      "line": "C2",
+      "position": 8,
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "injection": [
+        "after_search",
+        "seat_hold"
+      ]
+    },
+    {
+      "agent": "react",
+      "line": "C2",
+      "position": 8,
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "injection": [
+        "after_review_3",
+        "price_change"
+      ]
+    },
+    {
+      "agent": "react",
+      "line": "C3",
+      "position": 8,
+      "seeds": [
+        0,
+        1,
+        2
+      ],
+      "injection": [
+        "after_review_3",
+        "price_change"
+      ]
+    }
+  ],
+  "order": [
+    "workflow w1-priv-d0-a8-C0-xs-fare-real-s0",
+    "workflow w1-priv-d0-a8-C1-xs-fare-real-s0",
+    "react w1-priv-d0-a8-C1-xs-hold-real-s0",
+    "react w1-priv-d0-a8-C2-xs-hold-real-s0",
+    "workflow w1-priv-d0-a8-C1-xs-hold-real-s0",
+    "workflow w1-priv-d0-a8-C2-xs-hold-real-s0",
+    "react w1-priv-d0-a8-C2-xr3-fare-real-s0",
+    "react w1-priv-d0-a8-C3-xr3-fare-real-s0",
+    "workflow w1-priv-d0-a8-C1-xs-fare-real-s1",
+    "workflow w1-priv-d0-a8-C0-xs-fare-real-s1",
+    "react w1-priv-d0-a8-C2-xs-hold-real-s1",
+    "react w1-priv-d0-a8-C1-xs-hold-real-s1",
+    "workflow w1-priv-d0-a8-C2-xs-hold-real-s1",
+    "workflow w1-priv-d0-a8-C1-xs-hold-real-s1",
+    "react w1-priv-d0-a8-C3-xr3-fare-real-s1",
+    "react w1-priv-d0-a8-C2-xr3-fare-real-s1",
+    "workflow w1-priv-d0-a8-C0-xs-fare-real-s2",
+    "workflow w1-priv-d0-a8-C1-xs-fare-real-s2",
+    "react w1-priv-d0-a8-C1-xs-hold-real-s2",
+    "react w1-priv-d0-a8-C2-xs-hold-real-s2",
+    "workflow w1-priv-d0-a8-C1-xs-hold-real-s2",
+    "workflow w1-priv-d0-a8-C2-xs-hold-real-s2",
+    "react w1-priv-d0-a8-C2-xr3-fare-real-s2",
+    "react w1-priv-d0-a8-C3-xr3-fare-real-s2"
+  ],
+  "history": 7,
+  "prompt_sha256": {
+    "raw": "02cc95ff0f8d0eca4521b7cf1385cbb3956b2f17243712c2da28cf4428bfc0f0",
+    "predicate": "6ca748ba18fdb9ef159a5035f05da870e3c0ed62f85bfdbf2cecc7acef29982e"
+  },
+  "server": {
+    "server_version": "16.9",
+    "deadlock_timeout": "1000ms",
+    "default_transaction_isolation": "read committed",
+    "max_connections": "200",
+    "max_pred_locks_per_page": "2",
+    "max_pred_locks_per_relation": "-2",
+    "max_pred_locks_per_transaction": "64",
+    "shared_buffers": "163848kB",
+    "synchronous_commit": "on"
+  },
+  "versions": {
+    "dbos": "3.3.0a9+dory",
+    "dory": "0.1.0",
+    "sqlalchemy": "2.1.6",
+    "psycopg": "3.3.6",
+    "commit": "33e25ca"
+  },
+  "pool_size": 53
+}
