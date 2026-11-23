@@ -67,6 +67,14 @@ class ChatReply:
     tool_calls: tuple[ToolCallReply, ...] = ()
 
 
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+    # Clients that connect at the same moment wait in the listen queue. With
+    # http.server's 5, some of a few dozen such connections are dropped and
+    # their first requests end in connection errors.
+    request_queue_size = 1024
+
+
 class FakeLLMServer:
     """A local server that answers chat completions with respond(request).
 
@@ -93,8 +101,7 @@ class FakeLLMServer:
         self._lock = threading.Lock()
         self._failures: list[int] = []
         self._requests: list[ChatRequest] = []
-        self._server = ThreadingHTTPServer((host, port), _handler(self))
-        self._server.daemon_threads = True
+        self._server = _Server((host, port), _handler(self))
         self._thread: Optional[threading.Thread] = None
 
     @property
