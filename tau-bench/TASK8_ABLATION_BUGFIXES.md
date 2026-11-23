@@ -4,6 +4,7 @@ Bugs found while implementing the ablation (the plan: the Claude Doc "Dory Optim
 
 | ID | Date | Introduced in | Found in | Fixed in | Where | Summary | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| B10 | 2026-11-23 | not known (early validation, C3) | step 13 (the sweep) | not yet | early checks and the booking step outside V, ReAct at a = 2 | ReAct C3 at a = 2 ran 86% slower than C2, its bookings outside V failing with 40001 | open: one run; not known to be a bug |
 | B9 | 2026-11-23 | step 12 (the `--max-calls` cap, not yet committed) | step 12 | step 12, before its commit | `task8_ablation_compare.MAX_CALLS_PER_TASK`, `capped` | the cap's bound of 100 calls per task is too low for step 13's base lines | fixed: the bound is the deadline over the shortest call |
 | B8 | 2026-11-23 | before the ablation (the history family's `confirm_booking` prompt, used unchanged) | step 12 | not yet | `confirm_booking`'s answer | gpt-4o charged a certificate's whole amount, not the total, once | open: 1 in 890 `confirm_booking` calls; kept as an outcome unless it recurs |
 | B7 | 2026-11-23 | step 6 (e9a5ca9; narrowed in step 8, 615f547) | step 12 | step 12, before its commit (not verified) | `task8_ablation.flight_rule`, `check_start` | gpt-4o still took HAT139 for the flight to book, in 7 of 890 `confirm_booking` calls | fix made; a replay did not reproduce the bug, so step 13's stop on agent errors is the check; the model check books 16 of 16 with it |
@@ -17,6 +18,14 @@ Bugs found while implementing the ablation (the plan: the Claude Doc "Dory Optim
 Introduced in: the step whose code had the bug (with its commit when the bug was committed). Found in and fixed in: the step during which it was found and fixed; "before its commit" means the bug never reached the repository.
 
 B1 and B2 are in the injection seam: the piece that commits one outside write, a fare change or a two-seat hold, at a chosen point in a request (`TASK8_ABLATION_INJECT`). The mechanism tests use it.
+
+## B10: ReAct C3 at a = 2 was slower than C2 (open)
+
+- **Steps:** introduced in: not known (the early validation that C3 adds); found in step 13 (the sweep, seed 0); not fixed.
+- **Symptom:** in the sweep, ReAct C3 at a = 2 averaged 37.9 s a task against C2's 20.4 s, with the same LLM calls (12.2 and 12.1 a task) and every task booked. Its slowest tasks took 70 to 75 s: their `book_reservation` steps took 6 to 11 s (C2: 0.03 s), with 5 to 7 serialization failures (40001) and up to one lock timeout (55P03) outside V each, and 6 to 8 repairs. Over the run: 2.16 40001s a task against 0.06 for C2. No other C3 point shows it: ReAct C3 at a = 4, 6, 8 had 0.09 to 0.22 a task and was faster than C2, and the workflow agent's C3 at a = 2 had 0.19.
+- **Cause:** not known. A guess, not checked: at a = 2 the search comes right before the booking, and the requests reach it at about the same time; C3's early checks re-read the hot row in SERIALIZABLE transactions while other requests' booking steps outside V write it, so SSI fails the bookings, and the attempt's waits after each failure (0.2 s doubling to 4 s) add up. One run on one seed; it may not recur.
+- **What was done:** nothing yet. The point stays in the sweep as measured.
+- **Status:** open.
 
 ## B9: the cap's bound of 100 calls per task is too low
 
