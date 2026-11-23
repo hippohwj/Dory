@@ -17,24 +17,21 @@ last, 8: first). The data are a summary's sweep.csv
 directory), at the sweep's condition (w16-h0.9-d0-r1-k28-pf: h = 0.9,
 16 workers, b_oltp at ratio 1 and think 28 s, the fine fare grid),
 without injected writes. Latency is the average over every task, a
-timed-out one with its latency (about the deadline, 300 s). A point
-where some tasks timed out is drawn hollow: its latency and calls are
-lower bounds (the legend says so when one is). Every line is drawn
-where it ran (the design's sweep left out ReAct C1 at a = 6 and 8; step
-13 runs it there).
-With --control naming the no-conflict control's summary, a dashed grey
-level marks its C2 at a = 8 (each agent's own).
+timed-out one with its latency (about the deadline, 300 s); the CSV
+gives the timed-out tasks. Every line is drawn where it ran (the design's
+sweep left out ReAct C1 at a = 6 and 8; step 13 runs it there).
 
-Each agent keeps the paper's hue: ReAct is the paper's Dory-Full-History
-(green), the workflow agent its Dory (blue); the lines go from light
-(C0) to dark (C3), each with a marker of its own. From tau-bench/ (needs
-numpy and matplotlib):
+Each agent keeps the paper's hue: ReAct teal (the paper's
+Dory-Full-History), the workflow agent blue (its Dory). The lines are
+opaque shades of that hue from light (C0) to dark (C3), each with a
+marker of its own (the user's choice, 2026-11-23: depth of colour, not
+transparency or pastel tints). From tau-bench/ (needs numpy and
+matplotlib):
 
-    python plots/task8/plot_task8_ablation.py --results task8-ablation \\
-        [--control task8-ablation-control-private] [--out DIR]
+    python plots/task8/plot_task8_ablation.py --results task8-ablation [--out DIR]
 
---results and --control are directories under tau-bench/results/ (or
-paths); the figures go to plots/task8/figures/ unless --out says where.
+--results is a directory under tau-bench/results/ (or a path); the
+figures go to plots/task8/figures/ unless --out says where.
 """
 
 from __future__ import annotations
@@ -47,7 +44,6 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import plot_task8_paper as paper  # noqa: E402
-import stylelib  # noqa: E402
 
 plt = paper.plt
 
@@ -55,11 +51,13 @@ AGENTS = ["react", "workflow"]
 LINES = ["C0", "C1", "C2", "C3"]
 POSITIONS = [2, 4, 6, 8]
 CONDITION = "w16-h0.9-d0-r1-k28-pf"
-CONTROL = "w16-priv-d0"
 LABEL = {"C0": "C0 base", "C1": "C1 +lineage", "C2": "C2 +predicate", "C3": "C3 +early check"}
 MARKER = {"C0": "o", "C1": "^", "C2": "D", "C3": "s"}
-RAMP = {"react": stylelib.GREENS, "workflow": stylelib.BLUES}  # the paper's dory and dory-facts hues
-SHADE = {"C0": 2, "C1": 3, "C2": 4, "C3": 5}
+# Per agent, C0 to C3: opaque shades of one hue, light to dark, each step about 0.13 of OKLab lightness.
+COLORS = {
+    "react": {"C0": "#6dcdb8", "C1": "#2fa58c", "C2": "#17786a", "C3": "#0b4a42"},     # teal
+    "workflow": {"C0": "#6baed6", "C1": "#3182bd", "C2": "#08519c", "C3": "#08306b"},  # blue
+}
 XLABEL = "LLM Calls after the Search (a)"
 
 
@@ -81,18 +79,14 @@ def rows_of(directory: Path, condition: str) -> list[dict]:
     return rows
 
 
-def drawn(rows: list[dict], agent: str, line: str, y) -> tuple[list[int], list[float], list[bool]]:
-    """One line's points by a, and whether some of a point's tasks timed out."""
+def drawn(rows: list[dict], agent: str, line: str, y) -> tuple[list[int], list[float]]:
+    """One line's points by a."""
 
     points = sorted(
-        (int(r["position"]), y(r), timed_out(r)) for r in rows
+        (int(r["position"]), y(r)) for r in rows
         if r["agent"] == agent and r["line"] == line and y(r) is not None
     )
-    return [a for a, _, _ in points], [v for _, v, _ in points], [t for _, _, t in points]
-
-
-def timed_out(r: dict) -> bool:
-    return float(r.get("timed_out") or 0) > 0
+    return [a for a, _ in points], [v for _, v in points]
 
 
 def number(name: str):
@@ -105,28 +99,14 @@ latency = number("latency_all_mean_s")
 calls = number("reasoning_per_request")
 
 
-def figure(rows: list[dict], agent: str, y, name: str, ylabel: str, refs=()) -> None:
+def figure(rows: list[dict], agent: str, y, name: str, ylabel: str) -> None:
     fig, ax = plt.subplots(figsize=(10, 8))
-    hollow = False
     for line in LINES:
-        xs, ys, capped = drawn(rows, agent, line, y)
+        xs, ys = drawn(rows, agent, line, y)
         if xs:
-            color = RAMP[agent][SHADE[line]]
-            ax.plot(xs, ys, color=color, marker=MARKER[line], markersize=paper.ms, linewidth=paper.line_width,
-                    markeredgecolor="black", markeredgewidth=0.8, label=LABEL[line],
-                    markevery=[i for i, c in enumerate(capped) if not c])
-            for x, v, c in zip(xs, ys, capped):
-                if c:  # some tasks hit the deadline: a lower bound
-                    hollow = True
-                    ax.plot([x], [v], linestyle="none", marker=MARKER[line], markersize=paper.ms,
-                            markerfacecolor="white", markeredgecolor="black", markeredgewidth=1.5)
-    if hollow:
-        ax.plot([], [], linestyle="none", marker="o", markersize=paper.ms, markerfacecolor="white",
-                markeredgecolor="black", markeredgewidth=1.5, label="hollow: some tasks timed out")
+            ax.plot(xs, ys, color=COLORS[agent][line], marker=MARKER[line], markersize=paper.ms,
+                    linewidth=paper.line_width, markeredgecolor="black", markeredgewidth=0.8, label=LABEL[line])
     ax.set_yscale("log")
-    for value, text in refs:  # reference levels, dashed grey, labelled at the right
-        ax.axhline(value, color="grey", linestyle="--", linewidth=2, zorder=0)
-        ax.text(POSITIONS[-1], value * 0.92, text, fontsize=paper.ticksize - 3, ha="right", va="top", color="dimgrey")
     low, high = ax.get_ylim()
     ax.set_ylim(low * 0.8, high * 1.1)
     paper.log_ticks(ax)
@@ -136,17 +116,6 @@ def figure(rows: list[dict], agent: str, y, name: str, ylabel: str, refs=()) -> 
     paper.finish(ax, XLABEL, ylabel)
     paper.legend_above(ax, ncol=2)
     paper.save(fig, name)
-
-
-def no_conflict_level(control: Path | None, agent: str) -> list[tuple[float, str]]:
-    """The no-conflict control's C2 at a = 8 for the agent, as a reference level."""
-
-    if control is None:
-        return []
-    for r in rows_of(control, CONTROL):
-        if r["agent"] == agent and r["line"] == "C2" and r["position"] == "8" and latency(r) is not None:
-            return [(latency(r), f"no conflicts, {latency(r):.1f} s")]
-    return []
 
 
 FIELDS = [
@@ -180,7 +149,6 @@ def table(rows: list[dict], name: str) -> None:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     parser.add_argument("--results", required=True, help="the summary directory whose sweep.csv to draw")
-    parser.add_argument("--control", help="the no-conflict control's summary directory (its C2 at a = 8)")
     parser.add_argument("--condition", default=CONDITION, help=f"the condition to draw (default {CONDITION})")
     parser.add_argument("--out", type=Path, help="where the figures go (default plots/task8/figures)")
     args = parser.parse_args(argv)
@@ -188,10 +156,8 @@ def main(argv: list[str] | None = None) -> None:
         paper.OUT = args.out
     paper.OUT.mkdir(parents=True, exist_ok=True)
     rows = rows_of(resolved(args.results), args.condition)
-    control = resolved(args.control) if args.control else None
     for agent in AGENTS:
-        figure(rows, agent, latency, f"task8-ablation-{agent}-latency", "Avg Latency (s)",
-               refs=no_conflict_level(control, agent))
+        figure(rows, agent, latency, f"task8-ablation-{agent}-latency", "Avg Latency (s)")
         figure(rows, agent, calls, f"task8-ablation-{agent}-llm-calls", "LLM Calls per Task")
     table(rows, "task8-ablation")
 

@@ -1025,15 +1025,13 @@ def test_the_figure(tmp_path):
 
     pytest.importorskip("matplotlib")
     sweep = tmp_path / "sweep"
-    control = tmp_path / "control"
     sweep.mkdir()
-    control.mkdir()
     fields = ["condition", "injection", "agent", "line", "position", "latency_all_mean_s", "reasoning_per_request",
               "timed_out"]
     rows = [
         {"condition": "w16-h0.9-d0-r1-k28-pf", "injection": "", "agent": agent, "line": line, "position": a,
          "latency_all_mean_s": 10.0 * (i + 1) * a, "reasoning_per_request": 10 + a,
-         "timed_out": 5 if line == "C0" and a >= 6 else 0}  # C0's points where tasks timed out are drawn hollow
+         "timed_out": 5 if line == "C0" and a >= 6 else 0}
         for agent in ("react", "workflow") for i, line in enumerate(("C0", "C1", "C2", "C3", "C2-observe"))
         for a in (2, 4, 6, 8)
     ]
@@ -1043,15 +1041,10 @@ def test_the_figure(tmp_path):
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
-    with open(control / "sweep.csv", "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=fields)
-        writer.writeheader()
-        writer.writerow({**rows[0], "condition": "w16-priv-d0", "line": "C2", "position": 8,
-                         "latency_all_mean_s": 14.5})
     figures = tmp_path / "figures"
     script = TAU_BENCH / "plots" / "task8" / "plot_task8_ablation.py"
     done = subprocess.run(
-        [sys.executable, str(script), "--results", str(sweep), "--control", str(control), "--out", str(figures)],
+        [sys.executable, str(script), "--results", str(sweep), "--out", str(figures)],
         capture_output=True, text=True, timeout=300,
     )
     assert done.returncode == 0, done.stderr[-3000:]
