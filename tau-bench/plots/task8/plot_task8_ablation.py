@@ -19,8 +19,9 @@ directory), at the sweep's condition (w16-h0.9-d0-r1-k28-pf: h = 0.9,
 without injected writes. Latency is the average over every task, a
 timed-out one with its latency (about the deadline, 300 s). A point
 where some tasks timed out is drawn hollow: its latency and calls are
-lower bounds (the legend says so when one is). ReAct C1 is drawn at
-a = 2 and 4 only: at 6 and 8 it is not run, and C0 stands for it.
+lower bounds (the legend says so when one is). Every line is drawn
+where it ran (the design's sweep left out ReAct C1 at a = 6 and 8; step
+13 runs it there).
 With --control naming the no-conflict control's summary, a dashed grey
 level marks its C2 at a = 8 (each agent's own).
 
@@ -81,15 +82,11 @@ def rows_of(directory: Path, condition: str) -> list[dict]:
 
 
 def drawn(rows: list[dict], agent: str, line: str, y) -> tuple[list[int], list[float], list[bool]]:
-    """
-    One line's points by a, and whether some of a point's tasks timed out;
-    ReAct C1 only at a = 2 and 4, where it ran (C0 stands for it at 6 and 8).
-    """
+    """One line's points by a, and whether some of a point's tasks timed out."""
 
     points = sorted(
         (int(r["position"]), y(r), timed_out(r)) for r in rows
         if r["agent"] == agent and r["line"] == line and y(r) is not None
-        and not (agent == "react" and line == "C1" and int(r["position"]) >= 6)
     )
     return [a for a, _, _ in points], [v for _, v, _ in points], [t for _, _, t in points]
 
@@ -166,10 +163,7 @@ FIELDS = [
 def table(rows: list[dict], name: str) -> None:
     """The numbers behind the figures, drawn points only, as CSV and as a markdown table."""
 
-    shown = [
-        r for r in rows
-        if not (r["agent"] == "react" and r["line"] == "C1" and int(r["position"]) >= 6)
-    ]
+    shown = list(rows)
     shown.sort(key=lambda r: (AGENTS.index(r["agent"]), LINES.index(r["line"]), int(r["position"])))
     with open(paper.OUT / f"{name}.csv", "w", newline="") as f:
         writer = csv.writer(f)

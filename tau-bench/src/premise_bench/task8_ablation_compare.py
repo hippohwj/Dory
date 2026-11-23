@@ -13,9 +13,10 @@ No task 8 file changes.
 The stages (the design's Runs and cost table; all but the mechanism
 tests at 16 workers with 2 tasks each, gpt-4o, d 0, deadline 300 s):
 
-- ablation-sweep: both agents, C0 to C3 at a = 2, 4, 6, 8, seed 0; no
-  ReAct C1 at a = 6 and 8 (30 runs). hotspot:0.9, b_oltp at ratio 1,
-  think 28 s, the fine price grid.
+- ablation-sweep: both agents, C0 to C3 at a = 2, 4, 6, 8, seed 0 (32
+  runs; the design left out ReAct C1 at a = 6 and 8, with C0 standing for
+  it, and the user put them back on 2026-11-23). hotspot:0.9, b_oltp at
+  ratio 1, think 28 s, the fine price grid.
 - ablation-repeats-ev: ReAct C2 and C3 at a = 6 and 8, seeds 1-9; a
   C2-observe run in the pairs of seeds 1-3; workflow C2 and C3, seeds 1-4
   (58 runs). The sweep's condition.
@@ -32,6 +33,14 @@ tests at 16 workers with 2 tasks each, gpt-4o, d 0, deadline 300 s):
   write injected; the four pairs of MECHANISM, seeds 0-2 (24 runs).
 - ablation-pilot: ReAct C2 and C3 at a = 8, seeds 0-1; C2-observe and
   workflow C1 at a = 8, seed 0 (6 runs). The sweep's condition.
+
+Step 13 as the user decided it after the pilot (2026-11-23; the design
+doc's tab "Implementation: plan and effort"): the sweep, its most
+expensive run first (ReAct C0 at a = 8) to measure its cost, then the
+other 31; and four runs of the private control (C0 and C3 at a = 8, seed
+0). The early-check repeats (ReAct C2 and C3 at a = 6 and 8, seeds 1-4,
+then 5-9 at a = 6 if needed) are future work; the other stages stay
+defined here but are not run.
 
 Runs on one manifest (a seed of a condition) go back to back: each group
 of lines of an agent, a position and an injected write, its paired lines
@@ -61,10 +70,13 @@ runs; summarize re-aggregates directories. --max-calls N stops before any
 run that could take the LLM calls made in the output directory (kept runs
 included, HTTP retries counted) past N, bounding a task by its deadline
 over the shortest call (0.43 s: about 700 calls at 300 s). The runner
-also stops once the output directory's agent errors are 3 or more and
-more than 1 in 2,000 of its LLM calls (--agent-error-rate; the pilot's,
-before B7's fix: 8 in 6,761). Where it stops, what ran is summarized and
-the exit status is not 0.
+also stops when the last 4 runs in the output directory (kept runs
+included) have 3 or more agent errors and more than 1 in 2,000 of their
+LLM calls (--agent-error-rate; the pilot's, before B7's fix: 8 in 6,761),
+and after a run of this invocation that is not valid or had more than 5%
+of its LLM calls retried. Where it stops, what ran is summarized and the
+exit status is not 0. After an agent-error stop, --resume stops again at
+once unless --agent-error-rate is raised.
 
 The deadline is 300 s, not the design's 5,400 s (the user's choice,
 2026-11-23): the optimized lines never come near it (the pilot's slowest
@@ -112,11 +124,17 @@ DEADLINE = 300.0  # seconds per task, every stage
 # the hybrid series' bound at its 100 s deadline, is below what a base-line
 # task makes at 300 s (about 160 at a = 8, in the design's event model).
 SHORTEST_CALL_SECONDS = 0.43
-# The agent errors the runner stops at: at least ERRORS_TO_STOP, and more than
-# this share of the LLM calls made (per call, not per task: a base-line task
-# makes 10 to 16 times the calls of an optimized one).
+# The agent errors the runner stops at: at least ERRORS_TO_STOP in the last
+# ERROR_WINDOW runs, and more than this share of their LLM calls (per call, not
+# per task: a base-line task makes 10 to 16 times the calls of an optimized one;
+# a window, not the whole stage, so that the big base-line runs do not dilute
+# errors confined to a few lines).
 AGENT_ERROR_RATE = 1 / 2000
 ERRORS_TO_STOP = 3
+ERROR_WINDOW = 4
+# A run of this invocation with more than this share of its LLM calls retried
+# (429s, 5xx, lost connections) stops the runner, as does an invalid one.
+RETRIED_SHARE = 0.05
 
 MODEL_CALL_FIELDS = (*compare.MODEL_CALL_FIELDS, "cached_tokens", "rate_limited", "retry_wait_seconds")
 
@@ -246,10 +264,7 @@ def expected_mechanism(agent: str, line: str, injection: tuple[str, str] | None)
 STAGES: dict[str, dict[str, Any]] = {
     "ablation-sweep": {
         "condition": SWEEP,
-        "cells": [
-            c for c in cells(BOTH, ("C0", "C1", "C2", "C3"), ablation.POSITIONS, (0,))
-            if not (c.agent == "react" and c.line == "C1" and c.position in (6, 8))
-        ],
+        "cells": cells(BOTH, ("C0", "C1", "C2", "C3"), ablation.POSITIONS, (0,)),
     },
     "ablation-repeats-ev": {
         "condition": SWEEP,
@@ -646,10 +661,12 @@ def run(args: argparse.Namespace) -> None:
     files = {name: open(output / name, "w") for name in ("runs.jsonl", "requests.jsonl", "model_calls.jsonl")}
     try:
         made = errors = 0
+        recent: list[tuple[int, int]] = []  # (agent errors, LLM calls) of each run, in order, kept runs first
         for line in kept:
             result = compare.load_result(output, line)
             made += calls_made(result)
             errors += agent_errors(result)
+            recent.append((agent_errors(result), calls_made(result)))
             write_run(files, line, result, output)
         lines = list(kept)
         timeout = (condition.requests_per_worker + 1) * deadline + 600
@@ -658,7 +675,7 @@ def run(args: argparse.Namespace) -> None:
             key = run_key(condition, cell, d, backend)
             if (cell.agent, key, seed) in done:
                 continue
-            stopped = capped(made, condition, args.max_calls, deadline) or erring(errors, made, args.agent_error_rate)
+            stopped = capped(made, condition, args.max_calls, deadline) or erring(recent, args.agent_error_rate)
             if stopped:
                 break
             if seed not in manifests:
@@ -679,9 +696,13 @@ def run(args: argparse.Namespace) -> None:
             line = run_line(args.stage, cell, seed, key, condition, d, run_id, manifest, ran, llm, output)
             made += calls_made(ran["result"])
             errors += agent_errors(ran["result"])
+            recent.append((agent_errors(ran["result"]), calls_made(ran["result"])))
             write_run(files, line, ran["result"], output)
             lines.append(line)
             print("  " + compare.run_report(line), flush=True)
+            stopped = broken(line, ran["result"]) or erring(recent, args.agent_error_rate)
+            if stopped:
+                break
     finally:
         for f in files.values():
             f.close()
@@ -689,7 +710,7 @@ def run(args: argparse.Namespace) -> None:
         print(write_summary(lines, read_requests([output]), read_calls([output]), output))
     print(f"{made} LLM calls and {errors} agent errors in {output}", flush=True)
     if stopped:
-        raise SystemExit(f"stopped before the next run: {stopped}")
+        raise SystemExit(f"stopped: {stopped}")
 
 
 def calls_made(result: dict[str, Any] | None) -> int:
@@ -730,12 +751,39 @@ def capped(made: int, condition: Condition, cap: int | None, deadline: float) ->
     return None
 
 
-def erring(errors: int, made: int, rate: float) -> str | None:
-    """Why the next run may not start for agent errors (None: it may): ERRORS_TO_STOP or more, above the rate."""
+def erring(recent: list[tuple[int, int]], rate: float) -> str | None:
+    """
+    Why the next run may not start for agent errors (None: it may): in the
+    last ERROR_WINDOW runs' (agent errors, LLM calls), ERRORS_TO_STOP or
+    more errors, and more than the rate of the calls.
+    """
 
+    window = recent[-ERROR_WINDOW:]
+    errors, made = sum(e for e, _ in window), sum(c for _, c in window)
     if errors >= ERRORS_TO_STOP and errors > rate * made:
-        return (f"{errors} agent errors in {made} LLM calls, more than {rate:g} of them "
-                "(see the requests' detail)")
+        return (f"{errors} agent errors in {made} LLM calls of the last {len(window)} runs, more than {rate:g} "
+                "of them (see the requests' detail; --resume with a higher --agent-error-rate goes on)")
+    return None
+
+
+def retried_share(result: dict[str, Any] | None) -> float:
+    """The share of a run's LLM calls (reasoning executions) that needed an HTTP retry."""
+
+    if result is None:
+        return 0.0
+    calls = [e for record in result["records"] for e in record["trace"] if e["kind"] == "reason"]
+    return sum(1 for e in calls if e.get("retries", 0) > 0) / len(calls) if calls else 0.0
+
+
+def broken(line: dict[str, Any], result: dict[str, Any] | None) -> str | None:
+    """Why a run just made stops the runner (None: it does not): it is not valid, or too many calls retried."""
+
+    name = f"{line['agent']} {line['config']} seed {line['seed']}"
+    if not line["valid"]:
+        return f"{name} is not valid: {'; '.join(line['problems'])}"
+    share = retried_share(result)
+    if share > RETRIED_SHARE:
+        return f"{name} retried {share:.1%} of its LLM calls, more than {RETRIED_SHARE:.0%}"
     return None
 
 
@@ -869,8 +917,8 @@ def metrics(runs: list[dict[str, Any]], requests: list[dict[str, Any]], calls: l
     return row
 
 
-# The steps of the stack a pair measures, and the one that stands in for
-# ReAct's C1 -> C2 at a = 6 and 8, where C1 is not run.
+# The steps of the stack a pair measures, and C0 -> C2, which stands in for
+# C1's two steps where C1 is not run (ReAct C1 at a = 6 and 8 in the design).
 STEPS = (("C0", "C1"), ("C1", "C2"), ("C2", "C3"), ("C0", "C2"), ("C2", OBSERVE))
 PAIR_METRICS = ("latency_all_mean_s", "latency_booked_mean_s", "llm_executions_per_task")
 
@@ -1080,14 +1128,17 @@ def write_summary(
             ),
             "",
         ]
-    proxy = [
-        r for r in rows
-        if r["agent"] == "react" and r["line"] in ("C0", "C1") and r["position"] in (2, 4) and not r["injection"]
-    ]
+    react = [r for r in rows if r["agent"] == "react" and r["line"] in ("C0", "C1") and not r["injection"]]
+    ran = {line: {(r["condition"], r["position"]) for r in react if r["line"] == line} for line in ("C0", "C1")}
+    proxy = [r for r in react if (r["condition"], r["position"]) in ran["C0"] & ran["C1"]]
+    missing = sorted({a for _, a in ran["C0"] - ran["C1"]})
     if proxy:
+        head = "ReAct C0 against C1, lineage on an agent whose every call sees the whole history (with C1's reuses):"
+        if missing:
+            head = (f"ReAct C1 at a = {', '.join(map(str, missing))} is not run: C0 stands for it there. Its support, "
+                    "C0 against C1 where both ran (with C1's reuses):")
         lines += [
-            "ReAct C1 at a = 6 and 8 is not run: C0 stands for it there. Its support, C0 against C1 at "
-            "a = 2 and 4 (with C1's reuses):", "",
+            head, "",
             "| condition | a | line | y all s | LLM executions | reused |",
             "|---|---|---|---|---|---|",
             *(
@@ -1163,8 +1214,8 @@ def main() -> None:
     )
     run_parser.add_argument(
         "--agent-error-rate", type=float, default=AGENT_ERROR_RATE,
-        help=f"stop once --output's agent errors are {ERRORS_TO_STOP} or more and more than this share of "
-             f"its LLM calls (default {AGENT_ERROR_RATE:g}; 1 never stops)",
+        help=f"stop once the last {ERROR_WINDOW} runs' agent errors are {ERRORS_TO_STOP} or more and more than "
+             f"this share of their LLM calls (default {AGENT_ERROR_RATE:g}; 1 never stops)",
     )
 
     summarize_parser = commands.add_parser("summarize", help="summarize earlier runs")

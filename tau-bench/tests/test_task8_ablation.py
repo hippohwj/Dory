@@ -617,14 +617,14 @@ def stage_runs(name: str) -> list[tuple[rc.Cell, int]]:
 def test_the_stages_are_the_designs():
     sizes = {name: len(stage_runs(name)) for name in rc.STAGES}
     assert sizes == {
-        "ablation-sweep": 30, "ablation-repeats-ev": 58, "ablation-repeats-large": 12,
+        "ablation-sweep": 32, "ablation-repeats-ev": 58, "ablation-repeats-large": 12,
         "ablation-control-private": 26, "ablation-control-ladder": 16, "ablation-control-3a": 6,
         "ablation-mechanism": 24, "ablation-pilot": 6,
     }
-    assert sum(n for name, n in sizes.items() if name != "ablation-pilot") == 172
+    assert sum(n for name, n in sizes.items() if name != "ablation-pilot") == 174
     sweep = {(c.agent, c.line, c.position) for c, _ in stage_runs("ablation-sweep")}
-    assert ("react", "C1", 6) not in sweep and ("react", "C1", 8) not in sweep and ("react", "C1", 4) in sweep
-    assert ("workflow", "C1", 8) in sweep
+    assert sweep == {(agent, line, a) for agent in ("react", "workflow") for line in ("C0", "C1", "C2", "C3")
+                     for a in (2, 4, 6, 8)}  # ReAct C1 at a = 6 and 8 too (step 13)
     # The diagnostic run goes with 3 ReAct pairs at a = 6 and 8, on their manifests.
     observe = [(c.agent, c.position, s) for c, s in stage_runs("ablation-repeats-ev") if c.line == rc.OBSERVE]
     assert sorted(observe) == [("react", a, s) for a in (6, 8) for s in (1, 2, 3)]
@@ -670,7 +670,7 @@ def test_the_runs_on_a_manifest_go_back_to_back_alternating():
     ]
     sweep = [(c.agent, c.position, c.line) for c, _ in stage_runs("ablation-sweep")]
     assert sweep[:4] == [("react", 2, line) for line in ("C0", "C1", "C2", "C3")]
-    assert sweep[11:15] == [("react", 8, "C0"), ("react", 8, "C2"), ("react", 8, "C3"), ("workflow", 2, "C0")]
+    assert sweep[12:17] == [("react", 8, line) for line in ("C0", "C1", "C2", "C3")] + [("workflow", 2, "C0")]
     seeds = [s for _, s in stage_runs("ablation-repeats-ev")]
     assert seeds == sorted(seeds)  # the first pairs at a = 8 come first, so they can set the count
 
@@ -732,12 +732,36 @@ def test_the_cap_on_calls():
 
 def test_the_stop_on_agent_errors():
     rate = rc.AGENT_ERROR_RATE
-    assert rc.erring(2, 100, rate) is None  # fewer than 3 never stop
-    assert rc.erring(3, 6000, rate) is None  # 3 in 6,000: 1 in 2,000, not more
-    assert rc.erring(3, 5999, rate) == "3 agent errors in 5999 LLM calls, more than 0.0005 of them (see the requests' detail)"
-    assert rc.erring(8, 6761, rate)  # the pilot before B7's fix
-    assert rc.erring(20, 140000, rate) is None  # step 13 at B8's rate (1 in 6,761 calls)
-    assert rc.erring(50, 60, 1.0) is None  # --agent-error-rate 1 never stops
+    assert rc.erring([], rate) is None
+    assert rc.erring([(2, 100)], rate) is None  # fewer than 3 never stop
+    assert rc.erring([(1, 1500), (1, 1500), (1, 3000)], rate) is None  # 3 in 6,000: 1 in 2,000, not more
+    assert rc.erring([(1, 1500), (1, 1500), (1, 2999)], rate) == (
+        "3 agent errors in 5999 LLM calls of the last 3 runs, more than 0.0005 of them "
+        "(see the requests' detail; --resume with a higher --agent-error-rate goes on)")
+    pilot = [(2, 1300), (1, 1170), (1, 760), (0, 1000), (2, 1030), (2, 1500)]
+    assert rc.erring(pilot, rate)  # the pilot before B7's fix
+    # Only the last 4 runs count. The sweep's ReAct runs in order (C0, C1, C2, C3 at a = 2, 4, 6, 8, the
+    # event model's calls): 8 errors in its C2 and C3 at a = 8 stop it, as 8 > 12,989 / 2,000 in the window ...
+    sweep = [(0, 1403), (0, 1403), (0, 356), (0, 342), (1, 3139), (0, 3139), (0, 470), (0, 393),
+             (1, 4457), (0, 4457), (0, 658), (0, 558), (0, 5325), (0, 5325), (4, 1477), (4, 862)]
+    assert rc.erring(sweep, rate) and rc.erring(sweep[:-1], rate) is None
+    assert 10 < rate * sum(c for _, c in sweep)  # ... where the whole stage (33,764 calls, 10 errors) would not
+    # ... and errors long past do not stop the runs after them.
+    assert rc.erring([(5, 1000), (0, 1000), (0, 1000), (0, 1000), (0, 1000)], rate) is None
+    assert rc.erring([(50, 60)], 1.0) is None  # --agent-error-rate 1 never stops
+
+
+def test_the_stop_after_a_broken_run():
+    line = {"agent": "react", "config": "w16-h0.9-d0-r1-k28-pf-a8-C0-real", "seed": 0, "valid": True, "problems": []}
+    calls = [{"kind": "reason", "retries": 1 if i < 5 else 0} for i in range(100)] + [{"kind": "tool"}]
+    assert rc.retried_share({"records": [{"trace": calls}]}) == 0.05 and rc.retried_share(None) == 0.0
+    assert rc.broken(line, {"records": [{"trace": calls}]}) is None  # 5% retried: not more than 5%
+    calls[5]["retries"] = 3
+    assert rc.broken(line, {"records": [{"trace": calls}]}) == (
+        "react w16-h0.9-d0-r1-k28-pf-a8-C0-real seed 0 retried 6.0% of its LLM calls, more than 5%")
+    invalid = {**line, "valid": False, "problems": ["2 inconsistent bookings", "b_oltp_check failed"]}
+    assert rc.broken(invalid, None) == (
+        "react w16-h0.9-d0-r1-k28-pf-a8-C0-real seed 0 is not valid: 2 inconsistent bookings; b_oltp_check failed")
 
 
 # ============================================================
@@ -995,8 +1019,8 @@ def test_the_mechanism_stage_through_the_runner(database, tmp_path):
 def test_the_figure(tmp_path):
     """
     The figure script on a made-up sweep.csv: every agent's C0 to C3 at
-    a = 2-8 but ReAct C1 at 6 and 8 (drawn nowhere even when present),
-    no C2-observe, no injected write, only the sweep's condition.
+    a = 2-8 (ReAct C1 too, as step 13 runs it), no C2-observe, no injected
+    write, only the sweep's condition.
     """
 
     pytest.importorskip("matplotlib")
@@ -1009,7 +1033,7 @@ def test_the_figure(tmp_path):
     rows = [
         {"condition": "w16-h0.9-d0-r1-k28-pf", "injection": "", "agent": agent, "line": line, "position": a,
          "latency_all_mean_s": 10.0 * (i + 1) * a, "reasoning_per_request": 10 + a,
-         "timed_out": 5 if line == "C0" and a >= 6 else 0}  # C0's capped points are drawn hollow
+         "timed_out": 5 if line == "C0" and a >= 6 else 0}  # C0's points where tasks timed out are drawn hollow
         for agent in ("react", "workflow") for i, line in enumerate(("C0", "C1", "C2", "C3", "C2-observe"))
         for a in (2, 4, 6, 8)
     ]
@@ -1036,9 +1060,9 @@ def test_the_figure(tmp_path):
             for suffix in ("pdf", "png"):
                 assert (figures / f"task8-ablation-{agent}-{kind}.{suffix}").stat().st_size > 0
     drawn = list(csv.DictReader(open(figures / "task8-ablation.csv")))
-    assert len(drawn) == 2 * 4 * 4 - 2
+    assert len(drawn) == 2 * 4 * 4
     assert {(r["agent"], r["line"], r["a"]) for r in drawn if r["line"] == "C1" and r["agent"] == "react"} == {
-        ("react", "C1", "2"), ("react", "C1", "4")}
+        ("react", "C1", str(a)) for a in (2, 4, 6, 8)}
     assert not [r for r in drawn if r["line"] == "C2-observe"]
     assert [r["latency_all_mean_s"] for r in drawn if (r["agent"], r["line"], r["a"]) == ("react", "C0", "2")] == ["20.0"]
     assert [r["timed_out"] for r in drawn if (r["agent"], r["line"]) == ("react", "C0")] == ["0", "0", "5", "5"]
