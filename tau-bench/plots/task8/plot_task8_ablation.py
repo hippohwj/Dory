@@ -17,8 +17,10 @@ last, 8: first). The data are a summary's sweep.csv
 directory), at the sweep's condition (w16-h0.9-d0-r1-k28-pf: h = 0.9,
 16 workers, b_oltp at ratio 1 and think 28 s, the fine fare grid),
 without injected writes. Latency is the average over every task, a
-timed-out one with its latency (about the deadline). ReAct C1 is drawn
-at a = 2 and 4 only: at 6 and 8 it is not run, and C0 stands for it.
+timed-out one with its latency (about the deadline, 300 s). A point
+where some tasks timed out is drawn hollow: its latency and calls are
+lower bounds (the legend says so when one is). ReAct C1 is drawn at
+a = 2 and 4 only: at 6 and 8 it is not run, and C0 stands for it.
 With --control naming the no-conflict control's summary, a dashed grey
 level marks its C2 at a = 8 (each agent's own).
 
@@ -78,15 +80,22 @@ def rows_of(directory: Path, condition: str) -> list[dict]:
     return rows
 
 
-def drawn(rows: list[dict], agent: str, line: str, y) -> tuple[list[int], list[float]]:
-    """One line's points by a; ReAct C1 only at a = 2 and 4, where it ran (C0 stands for it at 6 and 8)."""
+def drawn(rows: list[dict], agent: str, line: str, y) -> tuple[list[int], list[float], list[bool]]:
+    """
+    One line's points by a, and whether some of a point's tasks timed out;
+    ReAct C1 only at a = 2 and 4, where it ran (C0 stands for it at 6 and 8).
+    """
 
     points = sorted(
-        (int(r["position"]), y(r)) for r in rows
+        (int(r["position"]), y(r), timed_out(r)) for r in rows
         if r["agent"] == agent and r["line"] == line and y(r) is not None
         and not (agent == "react" and line == "C1" and int(r["position"]) >= 6)
     )
-    return [a for a, _ in points], [v for _, v in points]
+    return [a for a, _, _ in points], [v for _, v, _ in points], [t for _, _, t in points]
+
+
+def timed_out(r: dict) -> bool:
+    return float(r.get("timed_out") or 0) > 0
 
 
 def number(name: str):
@@ -101,11 +110,22 @@ calls = number("reasoning_per_request")
 
 def figure(rows: list[dict], agent: str, y, name: str, ylabel: str, refs=()) -> None:
     fig, ax = plt.subplots(figsize=(10, 8))
+    hollow = False
     for line in LINES:
-        xs, ys = drawn(rows, agent, line, y)
+        xs, ys, capped = drawn(rows, agent, line, y)
         if xs:
-            ax.plot(xs, ys, color=RAMP[agent][SHADE[line]], marker=MARKER[line], markersize=paper.ms,
-                    linewidth=paper.line_width, markeredgecolor="black", markeredgewidth=0.8, label=LABEL[line])
+            color = RAMP[agent][SHADE[line]]
+            ax.plot(xs, ys, color=color, marker=MARKER[line], markersize=paper.ms, linewidth=paper.line_width,
+                    markeredgecolor="black", markeredgewidth=0.8, label=LABEL[line],
+                    markevery=[i for i, c in enumerate(capped) if not c])
+            for x, v, c in zip(xs, ys, capped):
+                if c:  # some tasks hit the deadline: a lower bound
+                    hollow = True
+                    ax.plot([x], [v], linestyle="none", marker=MARKER[line], markersize=paper.ms,
+                            markerfacecolor="white", markeredgecolor="black", markeredgewidth=1.5)
+    if hollow:
+        ax.plot([], [], linestyle="none", marker="o", markersize=paper.ms, markerfacecolor="white",
+                markeredgecolor="black", markeredgewidth=1.5, label="hollow: some tasks timed out")
     ax.set_yscale("log")
     for value, text in refs:  # reference levels, dashed grey, labelled at the right
         ax.axhline(value, color="grey", linestyle="--", linewidth=2, zorder=0)

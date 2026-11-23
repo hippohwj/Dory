@@ -1,0 +1,7 @@
+condition,llm,agent,position,step,metric,pairs,seeds,mean_first,mean_second,mean_difference,sd_difference,min_difference,max_difference,note
+w16-h0.9-d0-r1-k28-pf,gpt-4o,react,8,C2 -> C3,latency_all_mean_s,2,"0,1",70.04,46.23,-23.81,18.01,-36.54,-11.07,
+w16-h0.9-d0-r1-k28-pf,gpt-4o,react,8,C2 -> C3,latency_booked_mean_s,2,"0,1",72.52,46.67,-25.85,17.57,-38.28,-13.43,
+w16-h0.9-d0-r1-k28-pf,gpt-4o,react,8,C2 -> C3,llm_executions_per_task,2,"0,1",43.83,31.7,-12.12,9.55,-18.88,-5.38,
+w16-h0.9-d0-r1-k28-pf,gpt-4o,react,8,C2 -> C2-observe,latency_all_mean_s,1,0,78.34,55.42,-22.91,,-22.91,-22.91,
+w16-h0.9-d0-r1-k28-pf,gpt-4o,react,8,C2 -> C2-observe,latency_booked_mean_s,1,0,80.07,56.83,-23.24,,-23.24,-23.24,
+w16-h0.9-d0-r1-k28-pf,gpt-4o,react,8,C2 -> C2-observe,llm_executions_per_task,1,0,47.38,36.56,-10.81,,-10.81,-10.81,

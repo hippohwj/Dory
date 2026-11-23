@@ -230,6 +230,12 @@ def flight_rule(search: ToolSpec) -> str:
     confirm_booking's rule for the flight, with the search result described
     by the run's search tool: its description, and where that flight's
     economy seats are (the counts, or the flags of a reduced search).
+
+    The trip is the one the last review named (B7: asked to find it again
+    from the reservations, gpt-4o sometimes took HAT139). In every request
+    the target trip is past_1 and the one reservation opened after the
+    last review (past_7) is on another route, so the last review's
+    candidate is the trip scripted_answer books.
     """
 
     seats = (
@@ -238,9 +244,10 @@ def flight_rule(search: ToolSpec) -> str:
         if search.reduced else "its free economy seats are that flight's available_seats.economy"
     )
     return (
-        "- The flight is the customer's most recent trip on the request's route: of the reservations opened "
-        '("past_1", "past_2", ...), the one whose first flight goes from the request\'s origin to its '
-        "destination, with the latest date among those; its first flight's flight_number, on params' date. "
+        "- The flight is the customer's most recent trip on the request's route, which the reviews have "
+        "already found: the reservation the last review (the \"review_<i>\" with the highest i) names as "
+        'candidate_reservation_id. Take that reservation from the ones opened ("past_1", "past_2", ...) and its '
+        "first flight's flight_number, on params' date; do not choose the trip again. "
         f'"search" is what the tool {search.name} returned. Its description: "{search.description}" '
         f"Take the flight with that flight_number: its fare is that flight's prices.economy, and {seats}. "
         "Read them from that flight only; the other flights found do not matter. If the search has no such "
@@ -254,10 +261,17 @@ if hist.STAGE_PROMPTS["confirm_booking"].count(_CHECK) != 1:
 
 
 def check_start(search: ToolSpec) -> str:
-    """The check's first entries: the flight and what the search says of its economy seats, then the fare."""
+    """
+    The check's first entries: the reservation the last review named, its
+    flight and what the search says of that flight's economy seats, then
+    the fare.
+    """
 
     seats = "<that flight's seat_flags.economy>" if search.reduced else "<that flight's available_seats.economy>"
-    return f'{{"check": {{"flight": "<the flight number>", "seats": {seats}, "fare": <the economy fare>,'
+    return (
+        '{"check": {"reservation": "<the last review\'s candidate_reservation_id>", '
+        f'"flight": "<that reservation\'s first flight_number>", "seats": {seats}, "fare": <the economy fare>,'
+    )
 
 
 def stage_prompts(search: ToolSpec) -> dict[str, str]:
@@ -353,7 +367,8 @@ def ablation_body(
     j = K + 1 - a, so a calls follow the search. view(history, stage)
     decides what a call sees (react_view when none is given). Every
     answer but final_response's must agree with the scripted one, else
-    the request ends as agent_error before it books anything.
+    the request ends as agent_error before it books anything; its detail
+    has the parsed answer and, from a model, the text it wrote.
 
     The record also holds what the search said of the target trip's
     flight: search_seats (the economy count, with the raw search; None
@@ -379,7 +394,7 @@ def ablation_body(
         inputs = view(history, stage)
         answer = reason(stage, inputs)
         if stage != "final_response" and not common.agrees(stage, answer, scripted_answer(stage, inputs)):
-            raise common.AgentError(f"{stage} answered {answer!r}")
+            raise common.AgentError(f"{stage} answered {answer!r}{written_by_model(req['request_id'], stage)}")
         return answer
 
     def open_reservation(i: int, reservation_id: str, review: bool) -> str | None:
@@ -625,17 +640,39 @@ def llm_client(settings: Any = None) -> _Client:
     return wrapped
 
 
+# Per request, the stage and the text of the model's latest answer, so that
+# an agent error shows what parse_answer drops (confirm_booking's check).
+_written: dict[str, tuple[str, str]] = {}
+WRITTEN_CHARS = 4000
+
+
+def written_by_model(request_id: str, stage: str) -> str:
+    """The text the model wrote for the request's latest call, if it was this stage's; '' otherwise."""
+
+    written = _written.get(request_id)
+    if written is None or written[0] != stage:
+        return ""
+    return f"; the model wrote {written[1][:WRITTEN_CHARS]!r}"
+
+
 def model_completion(stage: str, history: list[list[Any]], usage: dict[str, Any]) -> str:
-    """The installed model call; usage also gets rate_limited (429s) and retry_wait_seconds."""
+    """
+    The installed model call; usage also gets rate_limited (429s) and
+    retry_wait_seconds, and the answer's text is kept for written_by_model.
+    """
 
     holder: dict[str, Any] = {"rate_limited": 0, "retry_wait_seconds": 0.0}
     token = _waits.set(holder)
     try:
-        return _installed["saved"]["model_completion"](stage, history, usage)
+        content = _installed["saved"]["model_completion"](stage, history, usage)
     finally:
         _waits.reset(token)
         usage["rate_limited"] = holder["rate_limited"]
         usage["retry_wait_seconds"] = round(holder["retry_wait_seconds"], 6)
+    request_id = common._current_request.get()
+    if request_id is not None:
+        _written[request_id] = (stage, content)
+    return content
 
 
 def run_on_dbos(*args: Any, **kwargs: Any) -> dict[str, Any]:
@@ -831,6 +868,7 @@ def uninstall() -> None:
     if _installed["history"]:
         hist.uninstall()
     _installed.update(config=None, saved={}, history=False, patterns=None, injected=[], timeline=None)
+    _written.clear()
 
 
 def installed() -> Configuration | None:

@@ -10,33 +10,33 @@
     "prompt_sha256": "805ca0d165e4759326b4bccea7648dc014e2ec8c32e60b722c8aacdccc553870"
   },
   "prompts": {
-    "raw": "02cc95ff0f8d0eca4521b7cf1385cbb3956b2f17243712c2da28cf4428bfc0f0",
-    "predicate": "6ca748ba18fdb9ef159a5035f05da870e3c0ed62f85bfdbf2cecc7acef29982e"
+    "raw": "e6703ea5c76739e48b84416da7c02f3549053ac85de13bc00b82306a78bee3c0",
+    "predicate": "902df7435abccbe6a7f5e02530b057c60c950921dcbefb5c941627abeb2228cb"
   },
   "stage_times": {
     "pick_history": {
-      "calls": 32,
-      "seconds_mean": 1.65,
+      "calls": 16,
+      "seconds_mean": 1.537,
       "prompt_tokens_mean": 624.5
     },
     "review_history": {
-      "calls": 192,
-      "seconds_mean": 1.707,
+      "calls": 96,
+      "seconds_mean": 1.501,
       "prompt_tokens_mean": 1588.5
     },
     "search_params": {
-      "calls": 32,
-      "seconds_mean": 1.201,
-      "prompt_tokens_mean": 841.1
+      "calls": 16,
+      "seconds_mean": 1.152,
+      "prompt_tokens_mean": 841.2
     },
     "confirm_booking": {
-      "calls": 32,
-      "seconds_mean": 2.219,
-      "prompt_tokens_mean": 3295.0
+      "calls": 16,
+      "seconds_mean": 1.847,
+      "prompt_tokens_mean": 3330.0
     },
     "final_response": {
-      "calls": 32,
-      "seconds_mean": 2.518,
+      "calls": 16,
+      "seconds_mean": 2.506,
       "prompt_tokens_mean": 1927.2
     }
   },
@@ -56,20 +56,20 @@
         },
         "search_price": 174
       },
-      "seconds": 15.84,
+      "seconds": 14.723,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 15.48343,
-        "prompt_tokens": 17802,
-        "completion_tokens": 575,
+        "model_seconds": 14.067527,
+        "prompt_tokens": 17837,
+        "completion_tokens": 592,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 2.52298,
-          "model_seconds": 2.201059,
+          "seconds": 1.000077,
+          "model_seconds": 0.65209,
           "prompt_tokens": 625,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -79,8 +79,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.59757,
-          "model_seconds": 1.597462,
+          "seconds": 1.334466,
+          "model_seconds": 1.33435,
           "prompt_tokens": 906,
           "completion_tokens": 26,
           "cached_tokens": 0,
@@ -90,42 +90,53 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.245946,
-          "model_seconds": 1.24584,
+          "seconds": 1.512038,
+          "model_seconds": 1.511936,
           "prompt_tokens": 1138,
           "completion_tokens": 26,
-          "cached_tokens": 1024,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 1.264096,
-          "model_seconds": 1.263988,
+          "seconds": 1.588071,
+          "model_seconds": 1.587967,
           "prompt_tokens": 1370,
           "completion_tokens": 26,
-          "cached_tokens": 1280,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 0.965838,
-          "model_seconds": 0.965723,
+          "seconds": 1.573989,
+          "model_seconds": 1.573877,
           "prompt_tokens": 1602,
           "completion_tokens": 26,
-          "cached_tokens": 1536,
+          "cached_tokens": 1152,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 2.440925,
-          "model_seconds": 2.440796,
+          "seconds": 1.604668,
+          "model_seconds": 1.604546,
           "prompt_tokens": 1834,
+          "completion_tokens": 26,
+          "cached_tokens": 1408,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.670994,
+          "model_seconds": 1.670868,
+          "prompt_tokens": 2066,
           "completion_tokens": 26,
           "cached_tokens": 1664,
           "retries": 0,
@@ -133,51 +144,40 @@
           "retry_wait_seconds": 0.0
         },
         {
-          "stage": "review_history",
-          "seconds": 1.587908,
-          "model_seconds": 1.587783,
-          "prompt_tokens": 2066,
-          "completion_tokens": 26,
-          "cached_tokens": 1920,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
           "stage": "search_params",
-          "seconds": 0.607102,
-          "model_seconds": 0.606962,
+          "seconds": 1.000101,
+          "model_seconds": 0.725713,
           "prompt_tokens": 2012,
           "completion_tokens": 24,
-          "cached_tokens": 1792,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "confirm_booking",
-          "seconds": 1.588213,
-          "model_seconds": 1.588062,
-          "prompt_tokens": 3235,
-          "completion_tokens": 228,
-          "cached_tokens": 1024,
+          "seconds": 1.174932,
+          "model_seconds": 1.174776,
+          "prompt_tokens": 3270,
+          "completion_tokens": 237,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "final_response",
-          "seconds": 1.985907,
-          "model_seconds": 1.985755,
+          "seconds": 2.231544,
+          "model_seconds": 2.231404,
           "prompt_tokens": 3014,
-          "completion_tokens": 157,
-          "cached_tokens": 2048,
+          "completion_tokens": 165,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         }
       ],
-      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348.00\n- **Payment Method**: Certificate (ID: certificate_0001)\n\nThank you for booking with us, and we wish you a pleasant journey!"
+      "reply": "Your flight has been successfully booked! Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348.00\n- **Payment Method**: Certificate (ID: certificate_0001)\n\nThank you for booking with us! If you have any further questions or need assistance, feel free to reach out."
     },
     {
       "search": "raw",
@@ -194,20 +194,20 @@
         },
         "search_price": 174
       },
-      "seconds": 18.949,
+      "seconds": 15.69,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 18.927404,
-        "prompt_tokens": 17735,
-        "completion_tokens": 568,
+        "model_seconds": 15.410831,
+        "prompt_tokens": 17770,
+        "completion_tokens": 579,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 1.336804,
-          "model_seconds": 1.336719,
+          "seconds": 1.889993,
+          "model_seconds": 1.889864,
           "prompt_tokens": 624,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -217,8 +217,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.32315,
-          "model_seconds": 1.323053,
+          "seconds": 1.576624,
+          "model_seconds": 1.576519,
           "prompt_tokens": 904,
           "completion_tokens": 26,
           "cached_tokens": 0,
@@ -228,8 +228,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 2.319343,
-          "model_seconds": 2.319241,
+          "seconds": 1.419474,
+          "model_seconds": 1.419367,
           "prompt_tokens": 1135,
           "completion_tokens": 26,
           "cached_tokens": 0,
@@ -239,9 +239,31 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.591202,
-          "model_seconds": 1.59109,
+          "seconds": 1.591274,
+          "model_seconds": 1.591162,
           "prompt_tokens": 1366,
+          "completion_tokens": 26,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.602658,
+          "model_seconds": 1.602534,
+          "prompt_tokens": 1597,
+          "completion_tokens": 26,
+          "cached_tokens": 1024,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.600585,
+          "model_seconds": 1.600462,
+          "prompt_tokens": 1826,
           "completion_tokens": 26,
           "cached_tokens": 1152,
           "retries": 0,
@@ -250,20 +272,9 @@
         },
         {
           "stage": "review_history",
-          "seconds": 0.952218,
-          "model_seconds": 0.952102,
-          "prompt_tokens": 1597,
-          "completion_tokens": 26,
-          "cached_tokens": 1536,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.357138,
-          "model_seconds": 2.357015,
-          "prompt_tokens": 1826,
+          "seconds": 1.639053,
+          "model_seconds": 1.638924,
+          "prompt_tokens": 2057,
           "completion_tokens": 26,
           "cached_tokens": 1664,
           "retries": 0,
@@ -271,33 +282,22 @@
           "retry_wait_seconds": 0.0
         },
         {
-          "stage": "review_history",
-          "seconds": 2.415162,
-          "model_seconds": 2.415025,
-          "prompt_tokens": 2057,
-          "completion_tokens": 26,
-          "cached_tokens": 1920,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
           "stage": "search_params",
-          "seconds": 0.641018,
-          "model_seconds": 0.640897,
+          "seconds": 1.0001,
+          "model_seconds": 0.741789,
           "prompt_tokens": 2003,
           "completion_tokens": 24,
-          "cached_tokens": 1792,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "confirm_booking",
-          "seconds": 2.949353,
-          "model_seconds": 2.949218,
-          "prompt_tokens": 3223,
-          "completion_tokens": 227,
+          "seconds": 1.225708,
+          "model_seconds": 1.225562,
+          "prompt_tokens": 3258,
+          "completion_tokens": 236,
           "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
@@ -305,17 +305,17 @@
         },
         {
           "stage": "final_response",
-          "seconds": 3.043216,
-          "model_seconds": 3.043044,
+          "seconds": 2.124809,
+          "model_seconds": 2.124648,
           "prompt_tokens": 3000,
-          "completion_tokens": 151,
-          "cached_tokens": 2816,
+          "completion_tokens": 153,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         }
       ],
-      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (certificate_0002)\n\nThank you for choosing our service, and have a great trip!"
+      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for choosing our service, and have a great trip!"
     },
     {
       "search": "raw",
@@ -332,20 +332,20 @@
         },
         "search_price": 174
       },
-      "seconds": 18.895,
+      "seconds": 14.686,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 18.873611,
-        "prompt_tokens": 13943,
-        "completion_tokens": 571,
+        "model_seconds": 13.507279,
+        "prompt_tokens": 13978,
+        "completion_tokens": 580,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 1.46205,
-          "model_seconds": 1.461967,
+          "seconds": 1.000089,
+          "model_seconds": 0.515071,
           "prompt_tokens": 625,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -355,8 +355,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.559301,
-          "model_seconds": 1.559204,
+          "seconds": 1.592386,
+          "model_seconds": 1.59228,
           "prompt_tokens": 906,
           "completion_tokens": 26,
           "cached_tokens": 0,
@@ -366,30 +366,30 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.611625,
-          "model_seconds": 1.611521,
+          "seconds": 1.00009,
+          "model_seconds": 0.942833,
           "prompt_tokens": 1138,
           "completion_tokens": 26,
-          "cached_tokens": 0,
+          "cached_tokens": 1024,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 1.655988,
-          "model_seconds": 1.65588,
+          "seconds": 1.000086,
+          "model_seconds": 0.835892,
           "prompt_tokens": 1370,
           "completion_tokens": 26,
-          "cached_tokens": 1152,
+          "cached_tokens": 1024,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 2.376222,
-          "model_seconds": 2.376104,
+          "seconds": 1.648143,
+          "model_seconds": 1.64801,
           "prompt_tokens": 1602,
           "completion_tokens": 26,
           "cached_tokens": 1408,
@@ -399,8 +399,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 3.15496,
-          "model_seconds": 3.154837,
+          "seconds": 1.676044,
+          "model_seconds": 1.675919,
           "prompt_tokens": 1834,
           "completion_tokens": 26,
           "cached_tokens": 1664,
@@ -410,19 +410,19 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.656565,
-          "model_seconds": 1.656429,
+          "seconds": 1.130703,
+          "model_seconds": 1.130573,
           "prompt_tokens": 2066,
           "completion_tokens": 26,
-          "cached_tokens": 1920,
+          "cached_tokens": 1280,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "search_params",
-          "seconds": 1.149778,
-          "model_seconds": 1.149705,
+          "seconds": 1.000088,
+          "model_seconds": 0.551127,
           "prompt_tokens": 368,
           "completion_tokens": 24,
           "cached_tokens": 0,
@@ -432,10 +432,10 @@
         },
         {
           "stage": "confirm_booking",
-          "seconds": 2.15685,
-          "model_seconds": 2.156718,
-          "prompt_tokens": 3235,
-          "completion_tokens": 228,
+          "seconds": 1.142183,
+          "model_seconds": 1.142018,
+          "prompt_tokens": 3270,
+          "completion_tokens": 237,
           "cached_tokens": 3072,
           "retries": 0,
           "rate_limited": 0,
@@ -443,8 +443,8 @@
         },
         {
           "stage": "final_response",
-          "seconds": 2.091336,
-          "model_seconds": 2.091246,
+          "seconds": 3.473653,
+          "model_seconds": 3.473556,
           "prompt_tokens": 799,
           "completion_tokens": 153,
           "cached_tokens": 0,
@@ -470,20 +470,20 @@
         },
         "search_price": 174
       },
-      "seconds": 16.704,
+      "seconds": 16.287,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 16.681779,
-        "prompt_tokens": 13897,
-        "completion_tokens": 570,
+        "model_seconds": 15.577252,
+        "prompt_tokens": 13932,
+        "completion_tokens": 587,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 2.253735,
-          "model_seconds": 2.253628,
+          "seconds": 1.000094,
+          "model_seconds": 0.502697,
           "prompt_tokens": 624,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -493,8 +493,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.55018,
-          "model_seconds": 1.550081,
+          "seconds": 2.306383,
+          "model_seconds": 2.306274,
           "prompt_tokens": 904,
           "completion_tokens": 26,
           "cached_tokens": 0,
@@ -504,8 +504,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.547861,
-          "model_seconds": 1.547757,
+          "seconds": 1.000076,
+          "model_seconds": 0.945287,
           "prompt_tokens": 1135,
           "completion_tokens": 26,
           "cached_tokens": 1024,
@@ -515,19 +515,19 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.27573,
-          "model_seconds": 1.275621,
+          "seconds": 2.383161,
+          "model_seconds": 2.383041,
           "prompt_tokens": 1366,
           "completion_tokens": 26,
-          "cached_tokens": 1280,
+          "cached_tokens": 1152,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 1.311471,
-          "model_seconds": 1.31135,
+          "seconds": 1.000086,
+          "model_seconds": 0.867562,
           "prompt_tokens": 1597,
           "completion_tokens": 26,
           "cached_tokens": 1536,
@@ -537,19 +537,19 @@
         },
         {
           "stage": "review_history",
-          "seconds": 0.955592,
-          "model_seconds": 0.955468,
+          "seconds": 1.238589,
+          "model_seconds": 1.238451,
           "prompt_tokens": 1826,
           "completion_tokens": 26,
-          "cached_tokens": 1792,
+          "cached_tokens": 1536,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 2.495192,
-          "model_seconds": 2.495057,
+          "seconds": 1.645238,
+          "model_seconds": 1.645096,
           "prompt_tokens": 2057,
           "completion_tokens": 26,
           "cached_tokens": 1920,
@@ -559,8 +559,8 @@
         },
         {
           "stage": "search_params",
-          "seconds": 1.272265,
-          "model_seconds": 1.27219,
+          "seconds": 1.238871,
+          "model_seconds": 1.238792,
           "prompt_tokens": 368,
           "completion_tokens": 24,
           "cached_tokens": 0,
@@ -570,32 +570,32 @@
         },
         {
           "stage": "confirm_booking",
-          "seconds": 1.936154,
-          "model_seconds": 1.936017,
-          "prompt_tokens": 3223,
-          "completion_tokens": 227,
-          "cached_tokens": 3072,
+          "seconds": 2.158585,
+          "model_seconds": 2.158456,
+          "prompt_tokens": 3258,
+          "completion_tokens": 236,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "final_response",
-          "seconds": 2.0847,
-          "model_seconds": 2.08461,
+          "seconds": 2.291679,
+          "model_seconds": 2.291596,
           "prompt_tokens": 797,
-          "completion_tokens": 153,
+          "completion_tokens": 161,
           "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         }
       ],
-      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for choosing our service, and have a great trip!"
+      "reply": "Your reservation has been successfully booked! Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: March 3, 1952), Isla Fischer (DOB: August 12, 1992)\n- **Amount Charged**: $348 paid using certificate_0002\n- **Baggage**: No bags\n- **Insurance**: No insurance\n\nThank you for choosing our service, and have a great trip!"
     },
     {
       "search": "raw",
-      "position": 4,
+      "position": 8,
       "view": "react",
       "request_id": "request_0001",
       "outcome": "booked",
@@ -608,20 +608,20 @@
         },
         "search_price": 174
       },
-      "seconds": 19.915,
+      "seconds": 15.729,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 19.876241,
-        "prompt_tokens": 18080,
-        "completion_tokens": 583,
+        "model_seconds": 15.327013,
+        "prompt_tokens": 18673,
+        "completion_tokens": 582,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 1.517963,
-          "model_seconds": 1.517881,
+          "seconds": 1.898401,
+          "model_seconds": 1.898309,
           "prompt_tokens": 625,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -630,138 +630,11 @@
           "retry_wait_seconds": 0.0
         },
         {
-          "stage": "review_history",
-          "seconds": 2.377093,
-          "model_seconds": 2.376993,
-          "prompt_tokens": 906,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.637466,
-          "model_seconds": 1.637355,
-          "prompt_tokens": 1138,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.422232,
-          "model_seconds": 2.422117,
-          "prompt_tokens": 1370,
-          "completion_tokens": 26,
-          "cached_tokens": 1152,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.58512,
-          "model_seconds": 1.585,
-          "prompt_tokens": 1602,
-          "completion_tokens": 26,
-          "cached_tokens": 1408,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
           "stage": "search_params",
-          "seconds": 2.371117,
-          "model_seconds": 2.371005,
-          "prompt_tokens": 1548,
+          "seconds": 1.000088,
+          "model_seconds": 0.631338,
+          "prompt_tokens": 622,
           "completion_tokens": 24,
-          "cached_tokens": 1408,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.562054,
-          "model_seconds": 1.561905,
-          "prompt_tokens": 2205,
-          "completion_tokens": 26,
-          "cached_tokens": 2048,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.667293,
-          "model_seconds": 1.667143,
-          "prompt_tokens": 2437,
-          "completion_tokens": 26,
-          "cached_tokens": 2048,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 2.808888,
-          "model_seconds": 2.808735,
-          "prompt_tokens": 3235,
-          "completion_tokens": 228,
-          "cached_tokens": 2048,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 1.928257,
-          "model_seconds": 1.928107,
-          "prompt_tokens": 3014,
-          "completion_tokens": 165,
-          "cached_tokens": 1536,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your reservation has been successfully booked! Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348.00\n- **Payment Method**: Certificate (ID: certificate_0001)\n\nThank you for booking with us! If you have any further questions or need assistance, feel free to reach out."
-    },
-    {
-      "search": "raw",
-      "position": 4,
-      "view": "react",
-      "request_id": "request_0002",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": 400,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 15.098,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 15.071058,
-        "prompt_tokens": 18017,
-        "completion_tokens": 570,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 0.47355,
-          "model_seconds": 0.473433,
-          "prompt_tokens": 624,
-          "completion_tokens": 10,
           "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
@@ -769,9 +642,9 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.581316,
-          "model_seconds": 1.581219,
-          "prompt_tokens": 904,
+          "seconds": 2.357443,
+          "model_seconds": 2.35733,
+          "prompt_tokens": 1277,
           "completion_tokens": 26,
           "cached_tokens": 0,
           "retries": 0,
@@ -780,147 +653,9 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.576488,
-          "model_seconds": 1.576376,
-          "prompt_tokens": 1135,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.582099,
-          "model_seconds": 1.581982,
-          "prompt_tokens": 1366,
-          "completion_tokens": 26,
-          "cached_tokens": 1280,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.267542,
-          "model_seconds": 1.267416,
-          "prompt_tokens": 1597,
-          "completion_tokens": 26,
-          "cached_tokens": 1536,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 0.64061,
-          "model_seconds": 0.640492,
-          "prompt_tokens": 1543,
-          "completion_tokens": 24,
-          "cached_tokens": 1408,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.59017,
-          "model_seconds": 1.590028,
-          "prompt_tokens": 2197,
-          "completion_tokens": 26,
-          "cached_tokens": 2048,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.604844,
-          "model_seconds": 1.604688,
-          "prompt_tokens": 2428,
-          "completion_tokens": 26,
-          "cached_tokens": 2048,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 1.649591,
-          "model_seconds": 1.649415,
-          "prompt_tokens": 3223,
-          "completion_tokens": 227,
-          "cached_tokens": 2048,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 3.106178,
-          "model_seconds": 3.106009,
-          "prompt_tokens": 3000,
-          "completion_tokens": 153,
-          "cached_tokens": 2816,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for choosing our service, and have a great trip!"
-    },
-    {
-      "search": "raw",
-      "position": 4,
-      "view": "workflow",
-      "request_id": "request_0001",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": 400,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 17.831,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 17.807249,
-        "prompt_tokens": 13943,
-        "completion_tokens": 571,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 2.28932,
-          "model_seconds": 2.289233,
-          "prompt_tokens": 625,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.131207,
-          "model_seconds": 1.131112,
-          "prompt_tokens": 906,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.019553,
-          "model_seconds": 1.019451,
-          "prompt_tokens": 1138,
+          "seconds": 1.578226,
+          "model_seconds": 1.578115,
+          "prompt_tokens": 1509,
           "completion_tokens": 26,
           "cached_tokens": 1024,
           "retries": 0,
@@ -929,297 +664,32 @@
         },
         {
           "stage": "review_history",
-          "seconds": 2.370997,
-          "model_seconds": 2.370883,
-          "prompt_tokens": 1370,
-          "completion_tokens": 26,
-          "cached_tokens": 1152,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.403428,
-          "model_seconds": 2.403307,
-          "prompt_tokens": 1602,
-          "completion_tokens": 26,
-          "cached_tokens": 1408,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 2.028779,
-          "model_seconds": 2.028703,
-          "prompt_tokens": 368,
-          "completion_tokens": 24,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.668194,
-          "model_seconds": 1.668079,
-          "prompt_tokens": 1834,
-          "completion_tokens": 26,
-          "cached_tokens": 1664,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.647327,
-          "model_seconds": 1.647199,
-          "prompt_tokens": 2066,
-          "completion_tokens": 26,
-          "cached_tokens": 1920,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 1.133294,
-          "model_seconds": 1.133139,
-          "prompt_tokens": 3235,
-          "completion_tokens": 228,
-          "cached_tokens": 3072,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 2.116252,
-          "model_seconds": 2.116143,
-          "prompt_tokens": 799,
-          "completion_tokens": 153,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your reservation has been successfully booked! Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0001)\n\nThank you for choosing our service, and have a great trip!"
-    },
-    {
-      "search": "raw",
-      "position": 4,
-      "view": "workflow",
-      "request_id": "request_0002",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": 400,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 17.934,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 17.91235,
-        "prompt_tokens": 13897,
-        "completion_tokens": 555,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 2.13775,
-          "model_seconds": 2.137666,
-          "prompt_tokens": 624,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.605986,
-          "model_seconds": 1.605888,
-          "prompt_tokens": 904,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.604771,
-          "model_seconds": 1.604667,
-          "prompt_tokens": 1135,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.26328,
-          "model_seconds": 1.263171,
-          "prompt_tokens": 1366,
-          "completion_tokens": 26,
-          "cached_tokens": 1280,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.35262,
-          "model_seconds": 2.352495,
-          "prompt_tokens": 1597,
-          "completion_tokens": 26,
-          "cached_tokens": 1408,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 0.507917,
-          "model_seconds": 0.507841,
-          "prompt_tokens": 368,
-          "completion_tokens": 24,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.191754,
-          "model_seconds": 1.191631,
-          "prompt_tokens": 1826,
-          "completion_tokens": 26,
-          "cached_tokens": 1792,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.268389,
-          "model_seconds": 1.26826,
-          "prompt_tokens": 2057,
-          "completion_tokens": 26,
-          "cached_tokens": 2048,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 2.921968,
-          "model_seconds": 2.921809,
-          "prompt_tokens": 3223,
-          "completion_tokens": 227,
-          "cached_tokens": 3072,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 3.059013,
-          "model_seconds": 3.058922,
-          "prompt_tokens": 797,
-          "completion_tokens": 138,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your reservation has been successfully booked! Here are the details:\n\n- Reservation ID: booking_0002\n- Flight Number: HAT271\n- Origin: ORD (Chicago O'Hare International Airport)\n- Destination: PHL (Philadelphia International Airport)\n- Date: August 5, 2024\n- Passengers: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- Amount Charged: $348 paid using certificate_0002\n- No bags and no insurance included.\n\nThank you for choosing us, and have a great trip!"
-    },
-    {
-      "search": "raw",
-      "position": 6,
-      "view": "react",
-      "request_id": "request_0001",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": 400,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 16.351,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 16.314905,
-        "prompt_tokens": 18358,
-        "completion_tokens": 573,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 2.120468,
-          "model_seconds": 2.120387,
-          "prompt_tokens": 625,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 0.892477,
-          "model_seconds": 0.892374,
-          "prompt_tokens": 906,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.14828,
-          "model_seconds": 1.148171,
-          "prompt_tokens": 1138,
-          "completion_tokens": 26,
-          "cached_tokens": 1024,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 0.715142,
-          "model_seconds": 0.715037,
-          "prompt_tokens": 1084,
-          "completion_tokens": 24,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.213828,
-          "model_seconds": 1.213697,
+          "seconds": 1.549259,
+          "model_seconds": 1.549131,
           "prompt_tokens": 1741,
           "completion_tokens": 26,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.584089,
+          "model_seconds": 1.583959,
+          "prompt_tokens": 1973,
+          "completion_tokens": 26,
+          "cached_tokens": 1280,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.079767,
+          "model_seconds": 1.079621,
+          "prompt_tokens": 2205,
+          "completion_tokens": 26,
           "cached_tokens": 1664,
           "retries": 0,
           "rate_limited": 0,
@@ -1227,20 +697,9 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.302626,
-          "model_seconds": 1.302483,
-          "prompt_tokens": 1973,
-          "completion_tokens": 26,
-          "cached_tokens": 1920,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.327174,
-          "model_seconds": 1.327022,
-          "prompt_tokens": 2205,
+          "seconds": 1.113572,
+          "model_seconds": 1.113422,
+          "prompt_tokens": 2437,
           "completion_tokens": 26,
           "cached_tokens": 2176,
           "retries": 0,
@@ -1248,31 +707,20 @@
           "retry_wait_seconds": 0.0
         },
         {
-          "stage": "review_history",
-          "seconds": 2.668631,
-          "model_seconds": 2.668485,
-          "prompt_tokens": 2437,
-          "completion_tokens": 26,
-          "cached_tokens": 2304,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
           "stage": "confirm_booking",
-          "seconds": 1.138211,
-          "model_seconds": 1.138055,
-          "prompt_tokens": 3235,
-          "completion_tokens": 228,
-          "cached_tokens": 1536,
+          "seconds": 1.297617,
+          "model_seconds": 1.297469,
+          "prompt_tokens": 3270,
+          "completion_tokens": 237,
+          "cached_tokens": 1152,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "final_response",
-          "seconds": 3.789336,
-          "model_seconds": 3.789194,
+          "seconds": 2.238466,
+          "model_seconds": 2.238319,
           "prompt_tokens": 3014,
           "completion_tokens": 155,
           "cached_tokens": 0,
@@ -1285,7 +733,7 @@
     },
     {
       "search": "raw",
-      "position": 6,
+      "position": 8,
       "view": "react",
       "request_id": "request_0002",
       "outcome": "booked",
@@ -1298,20 +746,20 @@
         },
         "search_price": 174
       },
-      "seconds": 19.046,
+      "seconds": 16.491,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 19.025133,
-        "prompt_tokens": 18297,
-        "completion_tokens": 570,
+        "model_seconds": 16.46978,
+        "prompt_tokens": 18614,
+        "completion_tokens": 579,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 0.55342,
-          "model_seconds": 0.553342,
+          "seconds": 2.109491,
+          "model_seconds": 2.109408,
           "prompt_tokens": 624,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -1320,32 +768,10 @@
           "retry_wait_seconds": 0.0
         },
         {
-          "stage": "review_history",
-          "seconds": 2.283046,
-          "model_seconds": 2.282945,
-          "prompt_tokens": 904,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.400677,
-          "model_seconds": 2.400576,
-          "prompt_tokens": 1135,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
           "stage": "search_params",
-          "seconds": 0.965298,
-          "model_seconds": 0.965189,
-          "prompt_tokens": 1081,
+          "seconds": 1.663269,
+          "model_seconds": 1.663177,
+          "prompt_tokens": 621,
           "completion_tokens": 24,
           "cached_tokens": 0,
           "retries": 0,
@@ -1354,66 +780,88 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.090463,
-          "model_seconds": 1.090343,
+          "seconds": 1.202341,
+          "model_seconds": 1.202232,
+          "prompt_tokens": 1275,
+          "completion_tokens": 26,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.152211,
+          "model_seconds": 1.152099,
+          "prompt_tokens": 1506,
+          "completion_tokens": 26,
+          "cached_tokens": 1152,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.60982,
+          "model_seconds": 1.609705,
           "prompt_tokens": 1737,
           "completion_tokens": 26,
-          "cached_tokens": 1664,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 2.374568,
-          "model_seconds": 2.374434,
+          "seconds": 1.104551,
+          "model_seconds": 1.104415,
           "prompt_tokens": 1968,
           "completion_tokens": 26,
-          "cached_tokens": 1792,
+          "cached_tokens": 1408,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 1.58516,
-          "model_seconds": 1.58502,
+          "seconds": 1.611051,
+          "model_seconds": 1.610915,
           "prompt_tokens": 2197,
           "completion_tokens": 26,
-          "cached_tokens": 2048,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.512547,
-          "model_seconds": 2.512399,
-          "prompt_tokens": 2428,
-          "completion_tokens": 26,
-          "cached_tokens": 2048,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 1.531836,
-          "model_seconds": 1.531677,
-          "prompt_tokens": 3223,
-          "completion_tokens": 227,
           "cached_tokens": 1536,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
+          "stage": "review_history",
+          "seconds": 1.029098,
+          "model_seconds": 1.02895,
+          "prompt_tokens": 2428,
+          "completion_tokens": 26,
+          "cached_tokens": 1920,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "confirm_booking",
+          "seconds": 2.024563,
+          "model_seconds": 2.024406,
+          "prompt_tokens": 3258,
+          "completion_tokens": 236,
+          "cached_tokens": 1152,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
           "stage": "final_response",
-          "seconds": 3.729358,
-          "model_seconds": 3.729208,
+          "seconds": 2.964637,
+          "model_seconds": 2.964473,
           "prompt_tokens": 3000,
           "completion_tokens": 153,
-          "cached_tokens": 2816,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
@@ -1423,7 +871,7 @@
     },
     {
       "search": "raw",
-      "position": 6,
+      "position": 8,
       "view": "workflow",
       "request_id": "request_0001",
       "outcome": "booked",
@@ -1436,20 +884,20 @@
         },
         "search_price": 174
       },
-      "seconds": 16.418,
+      "seconds": 15.86,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 16.397471,
-        "prompt_tokens": 13943,
-        "completion_tokens": 571,
+        "model_seconds": 15.838778,
+        "prompt_tokens": 13978,
+        "completion_tokens": 580,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 2.141082,
-          "model_seconds": 2.141003,
+          "seconds": 1.397997,
+          "model_seconds": 1.397913,
           "prompt_tokens": 625,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -1458,31 +906,9 @@
           "retry_wait_seconds": 0.0
         },
         {
-          "stage": "review_history",
-          "seconds": 1.737834,
-          "model_seconds": 1.737736,
-          "prompt_tokens": 906,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.55505,
-          "model_seconds": 1.554944,
-          "prompt_tokens": 1138,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
           "stage": "search_params",
-          "seconds": 0.794638,
-          "model_seconds": 0.794563,
+          "seconds": 1.166278,
+          "model_seconds": 1.1662,
           "prompt_tokens": 368,
           "completion_tokens": 24,
           "cached_tokens": 0,
@@ -1492,63 +918,85 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.20671,
-          "model_seconds": 1.206597,
+          "seconds": 1.816956,
+          "model_seconds": 1.816858,
+          "prompt_tokens": 906,
+          "completion_tokens": 26,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.084765,
+          "model_seconds": 1.084664,
+          "prompt_tokens": 1138,
+          "completion_tokens": 26,
+          "cached_tokens": 1024,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.603574,
+          "model_seconds": 1.603466,
           "prompt_tokens": 1370,
           "completion_tokens": 26,
-          "cached_tokens": 1280,
+          "cached_tokens": 1152,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 0.997531,
-          "model_seconds": 0.997415,
+          "seconds": 1.635585,
+          "model_seconds": 1.635465,
           "prompt_tokens": 1602,
           "completion_tokens": 26,
-          "cached_tokens": 1536,
+          "cached_tokens": 1408,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 1.03622,
-          "model_seconds": 1.036095,
+          "seconds": 1.544161,
+          "model_seconds": 1.544042,
           "prompt_tokens": 1834,
           "completion_tokens": 26,
-          "cached_tokens": 1792,
+          "cached_tokens": 1664,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 2.275485,
-          "model_seconds": 2.275359,
+          "seconds": 1.565168,
+          "model_seconds": 1.56504,
           "prompt_tokens": 2066,
           "completion_tokens": 26,
-          "cached_tokens": 1920,
+          "cached_tokens": 2048,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "confirm_booking",
-          "seconds": 2.56479,
-          "model_seconds": 2.564636,
-          "prompt_tokens": 3235,
-          "completion_tokens": 228,
-          "cached_tokens": 3072,
+          "seconds": 1.995156,
+          "model_seconds": 1.995006,
+          "prompt_tokens": 3270,
+          "completion_tokens": 237,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "final_response",
-          "seconds": 2.089215,
-          "model_seconds": 2.089123,
+          "seconds": 2.030212,
+          "model_seconds": 2.030124,
           "prompt_tokens": 799,
           "completion_tokens": 153,
           "cached_tokens": 0,
@@ -1561,7 +1009,7 @@
     },
     {
       "search": "raw",
-      "position": 6,
+      "position": 8,
       "view": "workflow",
       "request_id": "request_0002",
       "outcome": "booked",
@@ -1574,20 +1022,20 @@
         },
         "search_price": 174
       },
-      "seconds": 16.191,
+      "seconds": 16.335,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 16.165792,
-        "prompt_tokens": 13897,
-        "completion_tokens": 567,
+        "model_seconds": 16.154024,
+        "prompt_tokens": 13932,
+        "completion_tokens": 579,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 0.892252,
-          "model_seconds": 0.892166,
+          "seconds": 2.132304,
+          "model_seconds": 2.132224,
           "prompt_tokens": 624,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -1596,9 +1044,20 @@
           "retry_wait_seconds": 0.0
         },
         {
+          "stage": "search_params",
+          "seconds": 1.205969,
+          "model_seconds": 1.205902,
+          "prompt_tokens": 368,
+          "completion_tokens": 24,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
           "stage": "review_history",
-          "seconds": 1.569011,
-          "model_seconds": 1.568915,
+          "seconds": 1.556956,
+          "model_seconds": 1.556867,
           "prompt_tokens": 904,
           "completion_tokens": 26,
           "cached_tokens": 0,
@@ -1608,571 +1067,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.328463,
-          "model_seconds": 1.328346,
-          "prompt_tokens": 1135,
-          "completion_tokens": 26,
-          "cached_tokens": 1024,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 2.499297,
-          "model_seconds": 2.499222,
-          "prompt_tokens": 368,
-          "completion_tokens": 24,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 0.953357,
-          "model_seconds": 0.953238,
-          "prompt_tokens": 1366,
-          "completion_tokens": 26,
-          "cached_tokens": 1280,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.292256,
-          "model_seconds": 2.292132,
-          "prompt_tokens": 1597,
-          "completion_tokens": 26,
-          "cached_tokens": 1408,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 0.879348,
-          "model_seconds": 0.879214,
-          "prompt_tokens": 1826,
-          "completion_tokens": 26,
-          "cached_tokens": 1792,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 0.933195,
-          "model_seconds": 0.933059,
-          "prompt_tokens": 2057,
-          "completion_tokens": 26,
-          "cached_tokens": 2048,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 2.69893,
-          "model_seconds": 2.698759,
-          "prompt_tokens": 3223,
-          "completion_tokens": 227,
-          "cached_tokens": 3072,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 2.12084,
-          "model_seconds": 2.120741,
-          "prompt_tokens": 797,
-          "completion_tokens": 150,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your reservation has been successfully booked! Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for choosing us for your travel needs!"
-    },
-    {
-      "search": "raw",
-      "position": 8,
-      "view": "react",
-      "request_id": "request_0001",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": 400,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 14.266,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 14.232738,
-        "prompt_tokens": 18638,
-        "completion_tokens": 561,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 0.606669,
-          "model_seconds": 0.606585,
-          "prompt_tokens": 625,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 0.931571,
-          "model_seconds": 0.931482,
-          "prompt_tokens": 622,
-          "completion_tokens": 24,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 0.922633,
-          "model_seconds": 0.922536,
-          "prompt_tokens": 1277,
-          "completion_tokens": 26,
-          "cached_tokens": 1152,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.598708,
-          "model_seconds": 1.598576,
-          "prompt_tokens": 1509,
-          "completion_tokens": 26,
-          "cached_tokens": 1280,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.576395,
-          "model_seconds": 1.576264,
-          "prompt_tokens": 1741,
-          "completion_tokens": 26,
-          "cached_tokens": 1536,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.03905,
-          "model_seconds": 1.038916,
-          "prompt_tokens": 1973,
-          "completion_tokens": 26,
-          "cached_tokens": 1920,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.197524,
-          "model_seconds": 1.197397,
-          "prompt_tokens": 2205,
-          "completion_tokens": 26,
-          "cached_tokens": 2176,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.533354,
-          "model_seconds": 1.533205,
-          "prompt_tokens": 2437,
-          "completion_tokens": 26,
-          "cached_tokens": 2304,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 2.978054,
-          "model_seconds": 2.9779,
-          "prompt_tokens": 3235,
-          "completion_tokens": 228,
-          "cached_tokens": 3072,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 1.850024,
-          "model_seconds": 1.849877,
-          "prompt_tokens": 3014,
-          "completion_tokens": 143,
-          "cached_tokens": 2944,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your flight has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348, paid using your certificate.\n\nThank you for booking with us, and have a great trip!"
-    },
-    {
-      "search": "raw",
-      "position": 8,
-      "view": "react",
-      "request_id": "request_0002",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": 400,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 16.524,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 16.500435,
-        "prompt_tokens": 18579,
-        "completion_tokens": 582,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 1.468363,
-          "model_seconds": 1.468284,
-          "prompt_tokens": 624,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 1.669124,
-          "model_seconds": 1.669032,
-          "prompt_tokens": 621,
-          "completion_tokens": 24,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.63031,
-          "model_seconds": 1.630192,
-          "prompt_tokens": 1275,
-          "completion_tokens": 26,
-          "cached_tokens": 1152,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.361172,
-          "model_seconds": 1.361048,
-          "prompt_tokens": 1506,
-          "completion_tokens": 26,
-          "cached_tokens": 1408,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.794735,
-          "model_seconds": 1.794607,
-          "prompt_tokens": 1737,
-          "completion_tokens": 26,
-          "cached_tokens": 1536,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.423055,
-          "model_seconds": 1.422917,
-          "prompt_tokens": 1968,
-          "completion_tokens": 26,
-          "cached_tokens": 1920,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.375095,
-          "model_seconds": 2.374949,
-          "prompt_tokens": 2197,
-          "completion_tokens": 26,
-          "cached_tokens": 1792,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.516612,
-          "model_seconds": 1.516457,
-          "prompt_tokens": 2428,
-          "completion_tokens": 26,
-          "cached_tokens": 2304,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 1.154783,
-          "model_seconds": 1.154629,
-          "prompt_tokens": 3223,
-          "completion_tokens": 227,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 2.108504,
-          "model_seconds": 2.10832,
-          "prompt_tokens": 3000,
-          "completion_tokens": 165,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your flight has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348.00\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for booking with us! If you have any further questions or need assistance, feel free to reach out."
-    },
-    {
-      "search": "raw",
-      "position": 8,
-      "view": "workflow",
-      "request_id": "request_0001",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": 400,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 18.6,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 18.574451,
-        "prompt_tokens": 13943,
-        "completion_tokens": 571,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 3.212555,
-          "model_seconds": 3.21247,
-          "prompt_tokens": 625,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 0.544359,
-          "model_seconds": 0.544284,
-          "prompt_tokens": 368,
-          "completion_tokens": 24,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 0.869689,
-          "model_seconds": 0.869586,
-          "prompt_tokens": 906,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 0.941474,
-          "model_seconds": 0.941361,
-          "prompt_tokens": 1138,
-          "completion_tokens": 26,
-          "cached_tokens": 1024,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.640266,
-          "model_seconds": 1.640149,
-          "prompt_tokens": 1370,
-          "completion_tokens": 26,
-          "cached_tokens": 1280,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.841393,
-          "model_seconds": 1.84127,
-          "prompt_tokens": 1602,
-          "completion_tokens": 26,
-          "cached_tokens": 1408,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.653396,
-          "model_seconds": 1.65326,
-          "prompt_tokens": 1834,
-          "completion_tokens": 26,
-          "cached_tokens": 1664,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.246693,
-          "model_seconds": 1.246553,
-          "prompt_tokens": 2066,
-          "completion_tokens": 26,
-          "cached_tokens": 2048,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 3.743217,
-          "model_seconds": 3.743056,
-          "prompt_tokens": 3235,
-          "completion_tokens": 228,
-          "cached_tokens": 3072,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 2.882579,
-          "model_seconds": 2.882462,
-          "prompt_tokens": 799,
-          "completion_tokens": 153,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your reservation has been successfully booked! Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0001)\n\nThank you for choosing our service, and have a great trip!"
-    },
-    {
-      "search": "raw",
-      "position": 8,
-      "view": "workflow",
-      "request_id": "request_0002",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": 400,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 18.461,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 18.4347,
-        "prompt_tokens": 13897,
-        "completion_tokens": 570,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 2.163385,
-          "model_seconds": 2.163298,
-          "prompt_tokens": 624,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 0.527947,
-          "model_seconds": 0.527872,
-          "prompt_tokens": 368,
-          "completion_tokens": 24,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.412841,
-          "model_seconds": 1.412739,
-          "prompt_tokens": 904,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.554582,
-          "model_seconds": 1.554472,
+          "seconds": 2.492338,
+          "model_seconds": 2.492233,
           "prompt_tokens": 1135,
           "completion_tokens": 26,
           "cached_tokens": 0,
@@ -2182,8 +1078,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.405285,
-          "model_seconds": 1.405147,
+          "seconds": 1.008084,
+          "model_seconds": 1.007973,
           "prompt_tokens": 1366,
           "completion_tokens": 26,
           "cached_tokens": 1280,
@@ -2193,43 +1089,43 @@
         },
         {
           "stage": "review_history",
-          "seconds": 0.96579,
-          "model_seconds": 0.965643,
+          "seconds": 1.855911,
+          "model_seconds": 1.855799,
           "prompt_tokens": 1597,
           "completion_tokens": 26,
-          "cached_tokens": 1536,
+          "cached_tokens": 1408,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 2.40974,
-          "model_seconds": 2.40958,
+          "seconds": 1.000105,
+          "model_seconds": 0.842117,
           "prompt_tokens": 1826,
           "completion_tokens": 26,
-          "cached_tokens": 1664,
+          "cached_tokens": 1792,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 2.368868,
-          "model_seconds": 2.368728,
+          "seconds": 1.048754,
+          "model_seconds": 1.048621,
           "prompt_tokens": 2057,
           "completion_tokens": 26,
-          "cached_tokens": 1920,
+          "cached_tokens": 1792,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "confirm_booking",
-          "seconds": 3.522251,
-          "model_seconds": 3.522086,
-          "prompt_tokens": 3223,
-          "completion_tokens": 227,
+          "seconds": 2.04986,
+          "model_seconds": 2.049697,
+          "prompt_tokens": 3258,
+          "completion_tokens": 236,
           "cached_tokens": 3072,
           "retries": 0,
           "rate_limited": 0,
@@ -2237,8 +1133,8 @@
         },
         {
           "stage": "final_response",
-          "seconds": 2.105224,
-          "model_seconds": 2.105135,
+          "seconds": 1.962686,
+          "model_seconds": 1.962591,
           "prompt_tokens": 797,
           "completion_tokens": 153,
           "cached_tokens": 0,
@@ -2247,7 +1143,7 @@
           "retry_wait_seconds": 0.0
         }
       ],
-      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for booking with us, and have a great trip!"
+      "reply": "Your reservation has been successfully booked! Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for booking with us, and have a great trip!"
     },
     {
       "search": "predicate",
@@ -2264,20 +1160,20 @@
         },
         "search_price": 174
       },
-      "seconds": 23.508,
+      "seconds": 16.365,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 23.469561,
-        "prompt_tokens": 18033,
-        "completion_tokens": 582,
+        "model_seconds": 15.894822,
+        "prompt_tokens": 18068,
+        "completion_tokens": 595,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 0.489554,
-          "model_seconds": 0.489476,
+          "seconds": 1.000079,
+          "model_seconds": 0.913154,
           "prompt_tokens": 625,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -2287,8 +1183,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.725332,
-          "model_seconds": 1.725231,
+          "seconds": 1.000079,
+          "model_seconds": 0.944721,
           "prompt_tokens": 906,
           "completion_tokens": 26,
           "cached_tokens": 0,
@@ -2298,41 +1194,41 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.567025,
-          "model_seconds": 1.566905,
+          "seconds": 1.944108,
+          "model_seconds": 1.944006,
           "prompt_tokens": 1138,
           "completion_tokens": 26,
-          "cached_tokens": 0,
+          "cached_tokens": 1024,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 1.566371,
-          "model_seconds": 1.566255,
+          "seconds": 1.000086,
+          "model_seconds": 0.958031,
           "prompt_tokens": 1370,
           "completion_tokens": 26,
-          "cached_tokens": 1152,
+          "cached_tokens": 1280,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 2.363001,
-          "model_seconds": 2.362872,
+          "seconds": 1.395835,
+          "model_seconds": 1.395707,
           "prompt_tokens": 1602,
           "completion_tokens": 26,
-          "cached_tokens": 1408,
+          "cached_tokens": 1536,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 6.172451,
-          "model_seconds": 6.172317,
+          "seconds": 1.712702,
+          "model_seconds": 1.712563,
           "prompt_tokens": 1834,
           "completion_tokens": 26,
           "cached_tokens": 1792,
@@ -2342,19 +1238,19 @@
         },
         {
           "stage": "review_history",
-          "seconds": 0.971598,
-          "model_seconds": 0.971457,
+          "seconds": 1.658969,
+          "model_seconds": 1.658829,
           "prompt_tokens": 2066,
           "completion_tokens": 26,
-          "cached_tokens": 2048,
+          "cached_tokens": 1920,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "search_params",
-          "seconds": 0.927687,
-          "model_seconds": 0.927555,
+          "seconds": 1.000088,
+          "model_seconds": 0.752642,
           "prompt_tokens": 2012,
           "completion_tokens": 24,
           "cached_tokens": 1792,
@@ -2364,10 +1260,10 @@
         },
         {
           "stage": "confirm_booking",
-          "seconds": 3.372391,
-          "model_seconds": 3.372225,
-          "prompt_tokens": 3367,
-          "completion_tokens": 239,
+          "seconds": 1.983739,
+          "model_seconds": 1.983579,
+          "prompt_tokens": 3402,
+          "completion_tokens": 248,
           "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
@@ -2375,17 +1271,17 @@
         },
         {
           "stage": "final_response",
-          "seconds": 4.315428,
-          "model_seconds": 4.315268,
+          "seconds": 3.631747,
+          "model_seconds": 3.63159,
           "prompt_tokens": 3113,
-          "completion_tokens": 153,
-          "cached_tokens": 1920,
+          "completion_tokens": 157,
+          "cached_tokens": 2048,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         }
       ],
-      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0001)\n\nThank you for choosing our service, and have a great trip!"
+      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348.00\n- **Payment Method**: Certificate (ID: certificate_0001)\n\nThank you for booking with us, and we wish you a pleasant journey!"
     },
     {
       "search": "predicate",
@@ -2402,20 +1298,20 @@
         },
         "search_price": 174
       },
-      "seconds": 22.557,
+      "seconds": 16.138,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 22.53518,
-        "prompt_tokens": 17966,
-        "completion_tokens": 581,
+        "model_seconds": 15.684303,
+        "prompt_tokens": 18001,
+        "completion_tokens": 590,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 3.246401,
-          "model_seconds": 3.246309,
+          "seconds": 1.357838,
+          "model_seconds": 1.357755,
           "prompt_tokens": 624,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -2425,8 +1321,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 2.367876,
-          "model_seconds": 2.367781,
+          "seconds": 1.000092,
+          "model_seconds": 0.907372,
           "prompt_tokens": 904,
           "completion_tokens": 26,
           "cached_tokens": 0,
@@ -2436,8 +1332,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 2.932056,
-          "model_seconds": 2.931949,
+          "seconds": 1.55316,
+          "model_seconds": 1.553049,
           "prompt_tokens": 1135,
           "completion_tokens": 26,
           "cached_tokens": 0,
@@ -2447,8 +1343,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 3.124426,
-          "model_seconds": 3.124312,
+          "seconds": 1.587111,
+          "model_seconds": 1.586995,
           "prompt_tokens": 1366,
           "completion_tokens": 26,
           "cached_tokens": 1152,
@@ -2458,19 +1354,19 @@
         },
         {
           "stage": "review_history",
-          "seconds": 2.383572,
-          "model_seconds": 2.383446,
+          "seconds": 1.750375,
+          "model_seconds": 1.750251,
           "prompt_tokens": 1597,
           "completion_tokens": 26,
-          "cached_tokens": 1408,
+          "cached_tokens": 1536,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 2.338221,
-          "model_seconds": 2.338091,
+          "seconds": 1.708121,
+          "model_seconds": 1.707985,
           "prompt_tokens": 1826,
           "completion_tokens": 26,
           "cached_tokens": 1664,
@@ -2480,8 +1376,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.001677,
-          "model_seconds": 1.001542,
+          "seconds": 1.262876,
+          "model_seconds": 1.262735,
           "prompt_tokens": 2057,
           "completion_tokens": 26,
           "cached_tokens": 2048,
@@ -2491,8 +1387,8 @@
         },
         {
           "stage": "search_params",
-          "seconds": 0.961682,
-          "model_seconds": 0.961543,
+          "seconds": 1.000119,
+          "model_seconds": 0.665282,
           "prompt_tokens": 2003,
           "completion_tokens": 24,
           "cached_tokens": 1792,
@@ -2502,10 +1398,10 @@
         },
         {
           "stage": "confirm_booking",
-          "seconds": 1.235052,
-          "model_seconds": 1.234906,
-          "prompt_tokens": 3355,
-          "completion_tokens": 238,
+          "seconds": 2.211433,
+          "model_seconds": 2.21127,
+          "prompt_tokens": 3390,
+          "completion_tokens": 247,
           "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
@@ -2513,11 +1409,11 @@
         },
         {
           "stage": "final_response",
-          "seconds": 2.945478,
-          "model_seconds": 2.945301,
+          "seconds": 2.681778,
+          "model_seconds": 2.681609,
           "prompt_tokens": 3099,
           "completion_tokens": 153,
-          "cached_tokens": 2944,
+          "cached_tokens": 1920,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
@@ -2540,20 +1436,20 @@
         },
         "search_price": 174
       },
-      "seconds": 17.909,
+      "seconds": 15.005,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 17.884702,
-        "prompt_tokens": 14075,
-        "completion_tokens": 582,
+        "model_seconds": 14.489369,
+        "prompt_tokens": 14110,
+        "completion_tokens": 591,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 0.631603,
-          "model_seconds": 0.631516,
+          "seconds": 1.000088,
+          "model_seconds": 0.530133,
           "prompt_tokens": 625,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -2563,8 +1459,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 2.376654,
-          "model_seconds": 2.376556,
+          "seconds": 1.000084,
+          "model_seconds": 0.979905,
           "prompt_tokens": 906,
           "completion_tokens": 26,
           "cached_tokens": 0,
@@ -2574,19 +1470,19 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.740615,
-          "model_seconds": 1.740512,
+          "seconds": 1.562841,
+          "model_seconds": 1.562711,
           "prompt_tokens": 1138,
           "completion_tokens": 26,
-          "cached_tokens": 1024,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 1.614506,
-          "model_seconds": 1.614394,
+          "seconds": 1.599212,
+          "model_seconds": 1.599096,
           "prompt_tokens": 1370,
           "completion_tokens": 26,
           "cached_tokens": 1152,
@@ -2596,8 +1492,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.628677,
-          "model_seconds": 1.628558,
+          "seconds": 1.600385,
+          "model_seconds": 1.60026,
           "prompt_tokens": 1602,
           "completion_tokens": 26,
           "cached_tokens": 1408,
@@ -2607,8 +1503,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 3.12268,
-          "model_seconds": 3.122563,
+          "seconds": 1.585067,
+          "model_seconds": 1.584937,
           "prompt_tokens": 1834,
           "completion_tokens": 26,
           "cached_tokens": 1664,
@@ -2618,8 +1514,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.561298,
-          "model_seconds": 1.561167,
+          "seconds": 1.572596,
+          "model_seconds": 1.572434,
           "prompt_tokens": 2066,
           "completion_tokens": 26,
           "cached_tokens": 1920,
@@ -2629,8 +1525,8 @@
         },
         {
           "stage": "search_params",
-          "seconds": 0.53168,
-          "model_seconds": 0.531604,
+          "seconds": 1.261487,
+          "model_seconds": 1.261413,
           "prompt_tokens": 368,
           "completion_tokens": 24,
           "cached_tokens": 0,
@@ -2640,19 +1536,19 @@
         },
         {
           "stage": "confirm_booking",
-          "seconds": 1.642815,
-          "model_seconds": 1.642642,
-          "prompt_tokens": 3367,
-          "completion_tokens": 239,
-          "cached_tokens": 3200,
+          "seconds": 1.19231,
+          "model_seconds": 1.192147,
+          "prompt_tokens": 3402,
+          "completion_tokens": 248,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "final_response",
-          "seconds": 3.035277,
-          "model_seconds": 3.03519,
+          "seconds": 2.606427,
+          "model_seconds": 2.606333,
           "prompt_tokens": 799,
           "completion_tokens": 153,
           "cached_tokens": 0,
@@ -2678,20 +1574,20 @@
         },
         "search_price": 174
       },
-      "seconds": 14.818,
+      "seconds": 16.513,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 14.791969,
-        "prompt_tokens": 14029,
-        "completion_tokens": 586,
+        "model_seconds": 16.491122,
+        "prompt_tokens": 14064,
+        "completion_tokens": 590,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 0.620581,
-          "model_seconds": 0.620492,
+          "seconds": 2.113348,
+          "model_seconds": 2.113259,
           "prompt_tokens": 624,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -2701,8 +1597,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.42721,
-          "model_seconds": 1.427108,
+          "seconds": 1.59277,
+          "model_seconds": 1.59268,
           "prompt_tokens": 904,
           "completion_tokens": 26,
           "cached_tokens": 0,
@@ -2712,8 +1608,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.607685,
-          "model_seconds": 1.607576,
+          "seconds": 1.701912,
+          "model_seconds": 1.701811,
           "prompt_tokens": 1135,
           "completion_tokens": 26,
           "cached_tokens": 0,
@@ -2723,19 +1619,19 @@
         },
         {
           "stage": "review_history",
-          "seconds": 2.419172,
-          "model_seconds": 2.419049,
+          "seconds": 1.19952,
+          "model_seconds": 1.199408,
           "prompt_tokens": 1366,
           "completion_tokens": 26,
-          "cached_tokens": 1152,
+          "cached_tokens": 1280,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 2.460448,
-          "model_seconds": 2.460326,
+          "seconds": 1.606992,
+          "model_seconds": 1.606873,
           "prompt_tokens": 1597,
           "completion_tokens": 26,
           "cached_tokens": 1408,
@@ -2745,30 +1641,30 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.000404,
-          "model_seconds": 1.000272,
+          "seconds": 1.612483,
+          "model_seconds": 1.612347,
           "prompt_tokens": 1826,
           "completion_tokens": 26,
-          "cached_tokens": 1792,
+          "cached_tokens": 1664,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 1.293979,
-          "model_seconds": 1.293839,
+          "seconds": 1.614668,
+          "model_seconds": 1.614534,
           "prompt_tokens": 2057,
           "completion_tokens": 26,
-          "cached_tokens": 2048,
+          "cached_tokens": 1920,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "search_params",
-          "seconds": 0.570796,
-          "model_seconds": 0.570717,
+          "seconds": 1.186572,
+          "model_seconds": 1.186495,
           "prompt_tokens": 368,
           "completion_tokens": 24,
           "cached_tokens": 0,
@@ -2778,10 +1674,10 @@
         },
         {
           "stage": "confirm_booking",
-          "seconds": 1.170172,
-          "model_seconds": 1.170004,
-          "prompt_tokens": 3355,
-          "completion_tokens": 238,
+          "seconds": 1.926144,
+          "model_seconds": 1.92599,
+          "prompt_tokens": 3390,
+          "completion_tokens": 247,
           "cached_tokens": 3200,
           "retries": 0,
           "rate_limited": 0,
@@ -2789,21 +1685,21 @@
         },
         {
           "stage": "final_response",
-          "seconds": 2.222679,
-          "model_seconds": 2.222586,
+          "seconds": 1.937815,
+          "model_seconds": 1.937725,
           "prompt_tokens": 797,
-          "completion_tokens": 158,
+          "completion_tokens": 153,
           "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         }
       ],
-      "reply": "Your reservation has been successfully booked! Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348 paid using certificate_0002\n- **Baggage**: No bags\n- **Insurance**: No insurance\n\nThank you for choosing us for your travel needs!"
+      "reply": "Your reservation has been successfully booked! Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for booking with us, and have a great trip!"
     },
     {
       "search": "predicate",
-      "position": 4,
+      "position": 8,
       "view": "react",
       "request_id": "request_0001",
       "outcome": "booked",
@@ -2816,20 +1712,20 @@
         },
         "search_price": 174
       },
-      "seconds": 19.482,
+      "seconds": 16.612,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 19.448241,
-        "prompt_tokens": 18509,
-        "completion_tokens": 586,
+        "model_seconds": 16.579415,
+        "prompt_tokens": 19498,
+        "completion_tokens": 591,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 2.133128,
-          "model_seconds": 2.133036,
+          "seconds": 1.3988,
+          "model_seconds": 1.398719,
           "prompt_tokens": 625,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -2838,65 +1734,76 @@
           "retry_wait_seconds": 0.0
         },
         {
-          "stage": "review_history",
-          "seconds": 1.348291,
-          "model_seconds": 1.348197,
-          "prompt_tokens": 906,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.504927,
-          "model_seconds": 2.504824,
-          "prompt_tokens": 1138,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.282767,
-          "model_seconds": 1.282658,
-          "prompt_tokens": 1370,
-          "completion_tokens": 26,
-          "cached_tokens": 1280,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.406964,
-          "model_seconds": 1.40684,
-          "prompt_tokens": 1602,
-          "completion_tokens": 26,
-          "cached_tokens": 1536,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
           "stage": "search_params",
-          "seconds": 2.474256,
-          "model_seconds": 2.474115,
-          "prompt_tokens": 1548,
+          "seconds": 1.23369,
+          "model_seconds": 1.233603,
+          "prompt_tokens": 622,
           "completion_tokens": 24,
-          "cached_tokens": 1536,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 2.382844,
-          "model_seconds": 2.38272,
+          "seconds": 1.095275,
+          "model_seconds": 1.095179,
+          "prompt_tokens": 1376,
+          "completion_tokens": 26,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.610703,
+          "model_seconds": 1.610585,
+          "prompt_tokens": 1608,
+          "completion_tokens": 26,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.568355,
+          "model_seconds": 1.568225,
+          "prompt_tokens": 1840,
+          "completion_tokens": 26,
+          "cached_tokens": 1408,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.540281,
+          "model_seconds": 1.540145,
+          "prompt_tokens": 2072,
+          "completion_tokens": 26,
+          "cached_tokens": 1664,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.594791,
+          "model_seconds": 1.594648,
           "prompt_tokens": 2304,
+          "completion_tokens": 26,
+          "cached_tokens": 1920,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.564963,
+          "model_seconds": 1.564813,
+          "prompt_tokens": 2536,
           "completion_tokens": 26,
           "cached_tokens": 2176,
           "retries": 0,
@@ -2904,44 +1811,33 @@
           "retry_wait_seconds": 0.0
         },
         {
-          "stage": "review_history",
-          "seconds": 1.55311,
-          "model_seconds": 1.552957,
-          "prompt_tokens": 2536,
-          "completion_tokens": 26,
-          "cached_tokens": 2304,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
           "stage": "confirm_booking",
-          "seconds": 2.267294,
-          "model_seconds": 2.267137,
-          "prompt_tokens": 3367,
-          "completion_tokens": 239,
-          "cached_tokens": 2048,
+          "seconds": 2.781032,
+          "model_seconds": 2.78088,
+          "prompt_tokens": 3402,
+          "completion_tokens": 248,
+          "cached_tokens": 1152,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "final_response",
-          "seconds": 2.095919,
-          "model_seconds": 2.095757,
+          "seconds": 2.192761,
+          "model_seconds": 2.192618,
           "prompt_tokens": 3113,
-          "completion_tokens": 157,
-          "cached_tokens": 1536,
+          "completion_tokens": 153,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         }
       ],
-      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348.00\n- **Payment Method**: Certificate (ID: certificate_0001)\n\nThank you for choosing our service, and we wish you a pleasant journey!"
+      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0001)\n\nThank you for choosing our service, and have a great trip!"
     },
     {
       "search": "predicate",
-      "position": 4,
+      "position": 8,
       "view": "react",
       "request_id": "request_0002",
       "outcome": "booked",
@@ -2954,20 +1850,20 @@
         },
         "search_price": 174
       },
-      "seconds": 14.55,
+      "seconds": 17.65,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 14.528236,
-        "prompt_tokens": 18446,
-        "completion_tokens": 585,
+        "model_seconds": 17.629094,
+        "prompt_tokens": 19439,
+        "completion_tokens": 602,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 2.188124,
-          "model_seconds": 2.188046,
+          "seconds": 2.109592,
+          "model_seconds": 2.109516,
           "prompt_tokens": 624,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -2976,10 +1872,21 @@
           "retry_wait_seconds": 0.0
         },
         {
+          "stage": "search_params",
+          "seconds": 1.128661,
+          "model_seconds": 1.128577,
+          "prompt_tokens": 621,
+          "completion_tokens": 24,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
           "stage": "review_history",
-          "seconds": 1.000851,
-          "model_seconds": 1.000758,
-          "prompt_tokens": 904,
+          "seconds": 1.649109,
+          "model_seconds": 1.648995,
+          "prompt_tokens": 1374,
           "completion_tokens": 26,
           "cached_tokens": 0,
           "retries": 0,
@@ -2988,43 +1895,21 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.281805,
-          "model_seconds": 1.281706,
-          "prompt_tokens": 1135,
+          "seconds": 1.703052,
+          "model_seconds": 1.702926,
+          "prompt_tokens": 1605,
           "completion_tokens": 26,
-          "cached_tokens": 1024,
+          "cached_tokens": 1152,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 1.299712,
-          "model_seconds": 1.2996,
-          "prompt_tokens": 1366,
+          "seconds": 1.710363,
+          "model_seconds": 1.710229,
+          "prompt_tokens": 1836,
           "completion_tokens": 26,
-          "cached_tokens": 1280,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.268122,
-          "model_seconds": 1.267985,
-          "prompt_tokens": 1597,
-          "completion_tokens": 26,
-          "cached_tokens": 1536,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 1.061265,
-          "model_seconds": 1.061143,
-          "prompt_tokens": 1543,
-          "completion_tokens": 24,
           "cached_tokens": 1408,
           "retries": 0,
           "rate_limited": 0,
@@ -3032,8 +1917,19 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.352137,
-          "model_seconds": 1.351997,
+          "seconds": 1.092652,
+          "model_seconds": 1.092513,
+          "prompt_tokens": 2067,
+          "completion_tokens": 26,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.603309,
+          "model_seconds": 1.603162,
           "prompt_tokens": 2296,
           "completion_tokens": 26,
           "cached_tokens": 1664,
@@ -3043,43 +1939,43 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.573811,
-          "model_seconds": 1.573662,
+          "seconds": 3.116567,
+          "model_seconds": 3.116414,
           "prompt_tokens": 2527,
           "completion_tokens": 26,
-          "cached_tokens": 2304,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 1.232481,
-          "model_seconds": 1.232314,
-          "prompt_tokens": 3355,
-          "completion_tokens": 238,
           "cached_tokens": 2048,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
+          "stage": "confirm_booking",
+          "seconds": 1.22199,
+          "model_seconds": 1.221835,
+          "prompt_tokens": 3390,
+          "completion_tokens": 247,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
           "stage": "final_response",
-          "seconds": 2.27119,
-          "model_seconds": 2.271025,
+          "seconds": 2.295093,
+          "model_seconds": 2.294927,
           "prompt_tokens": 3099,
-          "completion_tokens": 157,
-          "cached_tokens": 3072,
+          "completion_tokens": 165,
+          "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         }
       ],
-      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348.00\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for booking with us, and we wish you a pleasant journey!"
+      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348.00\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for booking with us! If you have any further questions or need assistance, feel free to reach out."
     },
     {
       "search": "predicate",
-      "position": 4,
+      "position": 8,
       "view": "workflow",
       "request_id": "request_0001",
       "outcome": "booked",
@@ -3092,20 +1988,20 @@
         },
         "search_price": 174
       },
-      "seconds": 16.478,
+      "seconds": 17.488,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 16.454761,
-        "prompt_tokens": 14075,
-        "completion_tokens": 582,
+        "model_seconds": 17.400712,
+        "prompt_tokens": 14110,
+        "completion_tokens": 591,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 0.878286,
-          "model_seconds": 0.878198,
+          "seconds": 2.183635,
+          "model_seconds": 2.183553,
           "prompt_tokens": 625,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -3114,53 +2010,9 @@
           "retry_wait_seconds": 0.0
         },
         {
-          "stage": "review_history",
-          "seconds": 1.032204,
-          "model_seconds": 1.032111,
-          "prompt_tokens": 906,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.407065,
-          "model_seconds": 2.406961,
-          "prompt_tokens": 1138,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.528254,
-          "model_seconds": 1.528143,
-          "prompt_tokens": 1370,
-          "completion_tokens": 26,
-          "cached_tokens": 1280,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 0.872101,
-          "model_seconds": 0.871985,
-          "prompt_tokens": 1602,
-          "completion_tokens": 26,
-          "cached_tokens": 1536,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
           "stage": "search_params",
-          "seconds": 1.978789,
-          "model_seconds": 1.978711,
+          "seconds": 1.168603,
+          "model_seconds": 1.168528,
           "prompt_tokens": 368,
           "completion_tokens": 24,
           "cached_tokens": 0,
@@ -3170,8 +2022,52 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.154813,
-          "model_seconds": 1.154696,
+          "seconds": 1.596868,
+          "model_seconds": 1.596777,
+          "prompt_tokens": 906,
+          "completion_tokens": 26,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.326409,
+          "model_seconds": 1.326306,
+          "prompt_tokens": 1138,
+          "completion_tokens": 26,
+          "cached_tokens": 1024,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.553058,
+          "model_seconds": 1.552944,
+          "prompt_tokens": 1370,
+          "completion_tokens": 26,
+          "cached_tokens": 1152,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000083,
+          "model_seconds": 0.933271,
+          "prompt_tokens": 1602,
+          "completion_tokens": 26,
+          "cached_tokens": 1536,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.684205,
+          "model_seconds": 1.684075,
           "prompt_tokens": 1834,
           "completion_tokens": 26,
           "cached_tokens": 1792,
@@ -3181,21 +2077,21 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.57117,
-          "model_seconds": 1.571032,
+          "seconds": 1.269137,
+          "model_seconds": 1.269005,
           "prompt_tokens": 2066,
           "completion_tokens": 26,
-          "cached_tokens": 1920,
+          "cached_tokens": 2048,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "confirm_booking",
-          "seconds": 2.876691,
-          "model_seconds": 2.876527,
-          "prompt_tokens": 3367,
-          "completion_tokens": 239,
+          "seconds": 2.941308,
+          "model_seconds": 2.941162,
+          "prompt_tokens": 3402,
+          "completion_tokens": 248,
           "cached_tokens": 3200,
           "retries": 0,
           "rate_limited": 0,
@@ -3203,8 +2099,8 @@
         },
         {
           "stage": "final_response",
-          "seconds": 2.156492,
-          "model_seconds": 2.156397,
+          "seconds": 2.745178,
+          "model_seconds": 2.745091,
           "prompt_tokens": 799,
           "completion_tokens": 153,
           "cached_tokens": 0,
@@ -3217,7 +2113,7 @@
     },
     {
       "search": "predicate",
-      "position": 4,
+      "position": 8,
       "view": "workflow",
       "request_id": "request_0002",
       "outcome": "booked",
@@ -3230,20 +2126,20 @@
         },
         "search_price": 174
       },
-      "seconds": 20.43,
+      "seconds": 15.588,
       "model_usage": {
         "calls": 10,
-        "model_seconds": 20.407252,
-        "prompt_tokens": 14029,
-        "completion_tokens": 575,
+        "model_seconds": 15.370675,
+        "prompt_tokens": 14064,
+        "completion_tokens": 590,
         "retries": 0,
         "errors": 0
       },
       "calls": [
         {
           "stage": "pick_history",
-          "seconds": 2.111121,
-          "model_seconds": 2.111036,
+          "seconds": 1.000085,
+          "model_seconds": 0.932173,
           "prompt_tokens": 624,
           "completion_tokens": 10,
           "cached_tokens": 0,
@@ -3252,53 +2148,9 @@
           "retry_wait_seconds": 0.0
         },
         {
-          "stage": "review_history",
-          "seconds": 1.515748,
-          "model_seconds": 1.515653,
-          "prompt_tokens": 904,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.412953,
-          "model_seconds": 2.41285,
-          "prompt_tokens": 1135,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.578648,
-          "model_seconds": 1.578534,
-          "prompt_tokens": 1366,
-          "completion_tokens": 26,
-          "cached_tokens": 1152,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.35052,
-          "model_seconds": 2.350404,
-          "prompt_tokens": 1597,
-          "completion_tokens": 26,
-          "cached_tokens": 1408,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
           "stage": "search_params",
-          "seconds": 1.687728,
-          "model_seconds": 1.687654,
+          "seconds": 1.180072,
+          "model_seconds": 1.179984,
           "prompt_tokens": 368,
           "completion_tokens": 24,
           "cached_tokens": 0,
@@ -3308,229 +2160,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 2.35464,
-          "model_seconds": 2.354513,
-          "prompt_tokens": 1826,
-          "completion_tokens": 26,
-          "cached_tokens": 1664,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.336916,
-          "model_seconds": 1.336784,
-          "prompt_tokens": 2057,
-          "completion_tokens": 26,
-          "cached_tokens": 2048,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 2.917043,
-          "model_seconds": 2.916879,
-          "prompt_tokens": 3355,
-          "completion_tokens": 238,
-          "cached_tokens": 3200,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 2.143047,
-          "model_seconds": 2.142945,
-          "prompt_tokens": 797,
-          "completion_tokens": 147,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for booking with us!"
-    },
-    {
-      "search": "predicate",
-      "position": 6,
-      "view": "react",
-      "request_id": "request_0001",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": null,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 19.501,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 19.467794,
-        "prompt_tokens": 18985,
-        "completion_tokens": 586,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 2.106839,
-          "model_seconds": 2.106758,
-          "prompt_tokens": 625,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 0.917513,
-          "model_seconds": 0.917417,
-          "prompt_tokens": 906,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.567381,
-          "model_seconds": 1.567275,
-          "prompt_tokens": 1138,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 2.231753,
-          "model_seconds": 2.231641,
-          "prompt_tokens": 1084,
-          "completion_tokens": 24,
-          "cached_tokens": 1024,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.253215,
-          "model_seconds": 1.253096,
-          "prompt_tokens": 1840,
-          "completion_tokens": 26,
-          "cached_tokens": 1792,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.441241,
-          "model_seconds": 2.441101,
-          "prompt_tokens": 2072,
-          "completion_tokens": 26,
-          "cached_tokens": 1920,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.384161,
-          "model_seconds": 1.384014,
-          "prompt_tokens": 2304,
-          "completion_tokens": 26,
-          "cached_tokens": 2176,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.37089,
-          "model_seconds": 2.370734,
-          "prompt_tokens": 2536,
-          "completion_tokens": 26,
-          "cached_tokens": 1920,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 2.940984,
-          "model_seconds": 2.940816,
-          "prompt_tokens": 3367,
-          "completion_tokens": 239,
-          "cached_tokens": 1536,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 2.255106,
-          "model_seconds": 2.254942,
-          "prompt_tokens": 3113,
-          "completion_tokens": 157,
-          "cached_tokens": 3072,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348.00\n- **Payment Method**: Certificate (ID: certificate_0001)\n\nThank you for booking with us, and we wish you a pleasant journey!"
-    },
-    {
-      "search": "predicate",
-      "position": 6,
-      "view": "react",
-      "request_id": "request_0002",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": null,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 17.178,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 17.155102,
-        "prompt_tokens": 18924,
-        "completion_tokens": 593,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 0.856725,
-          "model_seconds": 0.856645,
-          "prompt_tokens": 624,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.525751,
-          "model_seconds": 1.525655,
+          "seconds": 1.580834,
+          "model_seconds": 1.580743,
           "prompt_tokens": 904,
           "completion_tokens": 26,
           "cached_tokens": 0,
@@ -3540,21 +2171,10 @@
         },
         {
           "stage": "review_history",
-          "seconds": 0.832154,
-          "model_seconds": 0.832053,
+          "seconds": 1.656025,
+          "model_seconds": 1.655918,
           "prompt_tokens": 1135,
           "completion_tokens": 26,
-          "cached_tokens": 1024,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 0.626297,
-          "model_seconds": 0.626188,
-          "prompt_tokens": 1081,
-          "completion_tokens": 24,
           "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
@@ -3562,284 +2182,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 2.37081,
-          "model_seconds": 2.370685,
-          "prompt_tokens": 1836,
-          "completion_tokens": 26,
-          "cached_tokens": 1664,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 0.929914,
-          "model_seconds": 0.929781,
-          "prompt_tokens": 2067,
-          "completion_tokens": 26,
-          "cached_tokens": 2048,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.403762,
-          "model_seconds": 2.403609,
-          "prompt_tokens": 2296,
-          "completion_tokens": 26,
-          "cached_tokens": 2176,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.610482,
-          "model_seconds": 1.610327,
-          "prompt_tokens": 2527,
-          "completion_tokens": 26,
-          "cached_tokens": 2048,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 3.727491,
-          "model_seconds": 3.727326,
-          "prompt_tokens": 3355,
-          "completion_tokens": 238,
-          "cached_tokens": 1536,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 2.273003,
-          "model_seconds": 2.272833,
-          "prompt_tokens": 3099,
-          "completion_tokens": 165,
-          "cached_tokens": 3072,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348.00\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for booking with us! If you have any further questions or need assistance, feel free to reach out."
-    },
-    {
-      "search": "predicate",
-      "position": 6,
-      "view": "workflow",
-      "request_id": "request_0001",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": null,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 16.266,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 16.245269,
-        "prompt_tokens": 14075,
-        "completion_tokens": 584,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 2.573228,
-          "model_seconds": 2.573142,
-          "prompt_tokens": 625,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.020812,
-          "model_seconds": 1.020709,
-          "prompt_tokens": 906,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.643092,
-          "model_seconds": 1.642987,
-          "prompt_tokens": 1138,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 0.55258,
-          "model_seconds": 0.552508,
-          "prompt_tokens": 368,
-          "completion_tokens": 24,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.679595,
-          "model_seconds": 1.679481,
-          "prompt_tokens": 1370,
-          "completion_tokens": 26,
-          "cached_tokens": 1152,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.537093,
-          "model_seconds": 2.536968,
-          "prompt_tokens": 1602,
-          "completion_tokens": 26,
-          "cached_tokens": 1408,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 0.976335,
-          "model_seconds": 0.976209,
-          "prompt_tokens": 1834,
-          "completion_tokens": 26,
-          "cached_tokens": 1792,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.593784,
-          "model_seconds": 1.593652,
-          "prompt_tokens": 2066,
-          "completion_tokens": 26,
-          "cached_tokens": 1920,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 1.453416,
-          "model_seconds": 1.453244,
-          "prompt_tokens": 3367,
-          "completion_tokens": 239,
-          "cached_tokens": 3200,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 2.21646,
-          "model_seconds": 2.216369,
-          "prompt_tokens": 799,
-          "completion_tokens": 155,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your reservation has been successfully booked! Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0001)\n\nThank you for booking with us, and we wish you a pleasant journey!"
-    },
-    {
-      "search": "predicate",
-      "position": 6,
-      "view": "workflow",
-      "request_id": "request_0002",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": null,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 18.466,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 18.444854,
-        "prompt_tokens": 14029,
-        "completion_tokens": 575,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 3.295206,
-          "model_seconds": 3.29511,
-          "prompt_tokens": 624,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.576161,
-          "model_seconds": 1.576069,
-          "prompt_tokens": 904,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 0.878807,
-          "model_seconds": 0.878703,
-          "prompt_tokens": 1135,
-          "completion_tokens": 26,
-          "cached_tokens": 1024,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 2.802807,
-          "model_seconds": 2.802733,
-          "prompt_tokens": 368,
-          "completion_tokens": 24,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.171072,
-          "model_seconds": 1.17097,
+          "seconds": 1.018293,
+          "model_seconds": 1.01818,
           "prompt_tokens": 1366,
           "completion_tokens": 26,
           "cached_tokens": 1280,
@@ -3849,19 +2193,19 @@
         },
         {
           "stage": "review_history",
-          "seconds": 0.968134,
-          "model_seconds": 0.968018,
+          "seconds": 1.594121,
+          "model_seconds": 1.593976,
           "prompt_tokens": 1597,
           "completion_tokens": 26,
-          "cached_tokens": 1536,
+          "cached_tokens": 1408,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "review_history",
-          "seconds": 1.575607,
-          "model_seconds": 1.575483,
+          "seconds": 1.630606,
+          "model_seconds": 1.630475,
           "prompt_tokens": 1826,
           "completion_tokens": 26,
           "cached_tokens": 1664,
@@ -3871,8 +2215,8 @@
         },
         {
           "stage": "review_history",
-          "seconds": 1.673138,
-          "model_seconds": 1.673009,
+          "seconds": 1.000087,
+          "model_seconds": 0.871844,
           "prompt_tokens": 2057,
           "completion_tokens": 26,
           "cached_tokens": 2048,
@@ -3882,580 +2226,28 @@
         },
         {
           "stage": "confirm_booking",
-          "seconds": 2.122908,
-          "model_seconds": 2.122755,
-          "prompt_tokens": 3355,
-          "completion_tokens": 238,
-          "cached_tokens": 3200,
+          "seconds": 2.222744,
+          "model_seconds": 2.222583,
+          "prompt_tokens": 3390,
+          "completion_tokens": 247,
+          "cached_tokens": 1152,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         },
         {
           "stage": "final_response",
-          "seconds": 2.3821,
-          "model_seconds": 2.382004,
+          "seconds": 2.684887,
+          "model_seconds": 2.684799,
           "prompt_tokens": 797,
-          "completion_tokens": 147,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for booking with us!"
-    },
-    {
-      "search": "predicate",
-      "position": 8,
-      "view": "react",
-      "request_id": "request_0001",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": null,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 15.852,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 15.817719,
-        "prompt_tokens": 19463,
-        "completion_tokens": 586,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 0.453196,
-          "model_seconds": 0.453117,
-          "prompt_tokens": 625,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 0.574051,
-          "model_seconds": 0.573959,
-          "prompt_tokens": 622,
-          "completion_tokens": 24,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.155323,
-          "model_seconds": 1.155222,
-          "prompt_tokens": 1376,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 3.137929,
-          "model_seconds": 3.137805,
-          "prompt_tokens": 1608,
-          "completion_tokens": 26,
-          "cached_tokens": 1408,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.38455,
-          "model_seconds": 2.384425,
-          "prompt_tokens": 1840,
-          "completion_tokens": 26,
-          "cached_tokens": 1664,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.550983,
-          "model_seconds": 1.550845,
-          "prompt_tokens": 2072,
-          "completion_tokens": 26,
-          "cached_tokens": 1920,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.279629,
-          "model_seconds": 1.279487,
-          "prompt_tokens": 2304,
-          "completion_tokens": 26,
-          "cached_tokens": 2176,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.313685,
-          "model_seconds": 1.313536,
-          "prompt_tokens": 2536,
-          "completion_tokens": 26,
-          "cached_tokens": 2432,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 1.53716,
-          "model_seconds": 1.536997,
-          "prompt_tokens": 3367,
-          "completion_tokens": 239,
-          "cached_tokens": 1152,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 2.432482,
-          "model_seconds": 2.432326,
-          "prompt_tokens": 3113,
-          "completion_tokens": 157,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348.00\n- **Payment Method**: Certificate (ID: certificate_0001)\n\nThank you for booking with us, and we wish you a pleasant journey!"
-    },
-    {
-      "search": "predicate",
-      "position": 8,
-      "view": "react",
-      "request_id": "request_0002",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": null,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 18.906,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 18.883216,
-        "prompt_tokens": 19404,
-        "completion_tokens": 581,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 0.876764,
-          "model_seconds": 0.876681,
-          "prompt_tokens": 624,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 0.955734,
-          "model_seconds": 0.955642,
-          "prompt_tokens": 621,
-          "completion_tokens": 24,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.478795,
-          "model_seconds": 1.478693,
-          "prompt_tokens": 1374,
-          "completion_tokens": 26,
-          "cached_tokens": 1280,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.365866,
-          "model_seconds": 2.365735,
-          "prompt_tokens": 1605,
-          "completion_tokens": 26,
-          "cached_tokens": 1408,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.365861,
-          "model_seconds": 1.365728,
-          "prompt_tokens": 1836,
-          "completion_tokens": 26,
-          "cached_tokens": 1792,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.382251,
-          "model_seconds": 2.382099,
-          "prompt_tokens": 2067,
-          "completion_tokens": 26,
-          "cached_tokens": 1920,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.602016,
-          "model_seconds": 1.60188,
-          "prompt_tokens": 2296,
-          "completion_tokens": 26,
-          "cached_tokens": 1920,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.433277,
-          "model_seconds": 1.433119,
-          "prompt_tokens": 2527,
-          "completion_tokens": 26,
-          "cached_tokens": 2432,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 2.707632,
-          "model_seconds": 2.707467,
-          "prompt_tokens": 3355,
-          "completion_tokens": 238,
-          "cached_tokens": 1152,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 3.716337,
-          "model_seconds": 3.716172,
-          "prompt_tokens": 3099,
           "completion_tokens": 153,
-          "cached_tokens": 2944,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your reservation has been successfully booked. Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for choosing our service, and have a great trip!"
-    },
-    {
-      "search": "predicate",
-      "position": 8,
-      "view": "workflow",
-      "request_id": "request_0001",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": null,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 18.739,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 18.714718,
-        "prompt_tokens": 14075,
-        "completion_tokens": 584,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 0.899003,
-          "model_seconds": 0.898912,
-          "prompt_tokens": 625,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 1.6897,
-          "model_seconds": 1.689626,
-          "prompt_tokens": 368,
-          "completion_tokens": 24,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 0.848547,
-          "model_seconds": 0.84845,
-          "prompt_tokens": 906,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.933702,
-          "model_seconds": 1.933595,
-          "prompt_tokens": 1138,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.336748,
-          "model_seconds": 2.33663,
-          "prompt_tokens": 1370,
-          "completion_tokens": 26,
-          "cached_tokens": 1152,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 3.158924,
-          "model_seconds": 3.15881,
-          "prompt_tokens": 1602,
-          "completion_tokens": 26,
-          "cached_tokens": 1408,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.399793,
-          "model_seconds": 2.399663,
-          "prompt_tokens": 1834,
-          "completion_tokens": 26,
-          "cached_tokens": 1664,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.3946,
-          "model_seconds": 2.39446,
-          "prompt_tokens": 2066,
-          "completion_tokens": 26,
-          "cached_tokens": 1920,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 1.175542,
-          "model_seconds": 1.175341,
-          "prompt_tokens": 3367,
-          "completion_tokens": 239,
-          "cached_tokens": 3200,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 1.879317,
-          "model_seconds": 1.879231,
-          "prompt_tokens": 799,
-          "completion_tokens": 155,
           "cached_tokens": 0,
           "retries": 0,
           "rate_limited": 0,
           "retry_wait_seconds": 0.0
         }
       ],
-      "reply": "Your reservation has been successfully booked! Here are the details:\n\n- **Reservation ID**: booking_0001\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 4, 2024\n- **Passengers**: Ava Adams (DOB: 1951-02-02), Hugo Evans (DOB: 1991-07-11)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0001)\n\nThank you for booking with us, and we wish you a pleasant journey!"
-    },
-    {
-      "search": "predicate",
-      "position": 8,
-      "view": "workflow",
-      "request_id": "request_0002",
-      "outcome": "booked",
-      "detail": null,
-      "seen": {
-        "search_seats": null,
-        "search_flags": {
-          "for_1": true,
-          "for_2": true
-        },
-        "search_price": 174
-      },
-      "seconds": 19.703,
-      "model_usage": {
-        "calls": 10,
-        "model_seconds": 19.682126,
-        "prompt_tokens": 14029,
-        "completion_tokens": 572,
-        "retries": 0,
-        "errors": 0
-      },
-      "calls": [
-        {
-          "stage": "pick_history",
-          "seconds": 2.302951,
-          "model_seconds": 2.302868,
-          "prompt_tokens": 624,
-          "completion_tokens": 10,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "search_params",
-          "seconds": 0.933692,
-          "model_seconds": 0.933621,
-          "prompt_tokens": 368,
-          "completion_tokens": 24,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.529749,
-          "model_seconds": 1.529659,
-          "prompt_tokens": 904,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.724771,
-          "model_seconds": 1.724668,
-          "prompt_tokens": 1135,
-          "completion_tokens": 26,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.442918,
-          "model_seconds": 2.4428,
-          "prompt_tokens": 1366,
-          "completion_tokens": 26,
-          "cached_tokens": 1152,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 1.575946,
-          "model_seconds": 1.575825,
-          "prompt_tokens": 1597,
-          "completion_tokens": 26,
-          "cached_tokens": 1408,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.424849,
-          "model_seconds": 2.424721,
-          "prompt_tokens": 1826,
-          "completion_tokens": 26,
-          "cached_tokens": 1664,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "review_history",
-          "seconds": 2.475178,
-          "model_seconds": 2.475044,
-          "prompt_tokens": 2057,
-          "completion_tokens": 26,
-          "cached_tokens": 1920,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "confirm_booking",
-          "seconds": 2.137271,
-          "model_seconds": 2.137106,
-          "prompt_tokens": 3355,
-          "completion_tokens": 238,
-          "cached_tokens": 3200,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        },
-        {
-          "stage": "final_response",
-          "seconds": 2.135904,
-          "model_seconds": 2.135814,
-          "prompt_tokens": 797,
-          "completion_tokens": 144,
-          "cached_tokens": 0,
-          "retries": 0,
-          "rate_limited": 0,
-          "retry_wait_seconds": 0.0
-        }
-      ],
-      "reply": "Your reservation has been successfully booked! Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348, paid using certificate_0002\n\nThank you for booking with us, and have a great trip!"
+      "reply": "Your reservation has been successfully booked! Here are the details:\n\n- **Reservation ID**: booking_0002\n- **Flight Number**: HAT271\n- **Origin**: ORD (Chicago O'Hare International Airport)\n- **Destination**: PHL (Philadelphia International Airport)\n- **Date**: August 5, 2024\n- **Passengers**: Ben Adams (DOB: 1952-03-03), Isla Fischer (DOB: 1992-08-12)\n- **Amount Charged**: $348\n- **Payment Method**: Certificate (ID: certificate_0002)\n\nThank you for choosing our service, and have a great trip!"
     }
   ]
 }

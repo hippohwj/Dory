@@ -280,6 +280,11 @@ def test_the_prompts_differ_only_in_the_search_sentence():
     assert "available_seats" not in predicate["confirm_booking"] and "seat_flags" in predicate["confirm_booking"]
     assert "flight_number" not in raw["search_params"]
     assert raw["review_history"] == hist.STAGE_PROMPTS["review_history"]
+    # B7: the trip is the last review's candidate, and the check starts with it.
+    for prompts in (raw, predicate):
+        assert "the last review" in prompts["confirm_booking"] and "candidate_reservation_id" in prompts["confirm_booking"]
+        assert prompts["confirm_booking"].count('{"check": {"reservation": ') == 1
+        assert "with the latest date among those" not in prompts["confirm_booking"]
     assert ab.prompt_sha256("raw") != ab.prompt_sha256("predicate")
     assert "the search may come before" in ab.SYSTEM_PROMPT
 
@@ -408,6 +413,82 @@ def test_the_body_at_every_position_with_both_agents(database, monkeypatch, sear
             assert seen["search_price"] == t8.TARGET_PRICE
             assert seen["search_flags"] == {"for_1": True, "for_2": True}
             assert seen["search_seats"] == (t8.TARGET_SEATS if search == "raw" else None)
+
+
+def test_the_last_review_names_the_trip_the_scripted_answer_books():
+    """
+    B7's fix has confirm_booking take the trip from the last review. In every
+    request's layout the target trip (past_1) is the most recent on the route
+    both among the six reservations reviewed and among all seven: the one
+    opened after the last review is on another route.
+    """
+
+    on_route = ["HAT139", "HAT271", "HAT289"]
+    others = [("HAT500", "ORD", "LAX"), ("HAT600", "PHL", "ORD"), ("HAT700", "ORD", "SFO")]
+    route = (t8.ORIGIN, t8.DESTINATION)
+    for n in range(1, 97):
+        target = {"reservation_id": t8.fixture_ids(n)["historical_reservation_id"], "flights": [
+            {"flight_number": "HAT271", "origin": t8.ORIGIN, "destination": t8.DESTINATION, "date": t8.PAST_DATE}]}
+        opened = [target] + [
+            {"reservation_id": r["reservation_id"], "flights": [
+                {k: r[k] for k in ("flight_number", "origin", "destination", "date")}]}
+            for r in hist.other_reservations(n, ab.HISTORY, on_route, others)
+        ]
+        assert len(opened) == ab.HISTORY
+        assert (opened[-1]["flights"][0]["origin"], opened[-1]["flights"][0]["destination"]) != route
+        assert hist.most_recent_on_route(opened[:-1], route) is target
+        assert hist.most_recent_on_route(opened, route) is target
+        assert sorted(r["reservation_id"] for r in opened)[0] == target["reservation_id"]
+
+
+@needs_database
+def test_confirm_booking_sees_the_trip_in_the_last_review_and_an_error_keeps_the_text(database, monkeypatch):
+    """
+    Through the body with the workflow view: the last review confirm_booking
+    sees names the trip it should book, and when the model's answer
+    disagrees, the request's detail has the text it wrote (the check too).
+    """
+
+    monkeypatch.setattr(t8, "REASONING_SECONDS", 0.0)
+    text = ('{"check": {"reservation": "history_0001_02", "flight": "HAT139", "seats": {"for_1": true, '
+            '"for_2": false}}, "action": "none", "reason": "not enough seats on HAT139"}')
+    results, seen = [], []
+    ab.install(ab.Configuration(8, search="predicate"), environ={})
+    try:
+        monkeypatch.setitem(ab._installed["saved"], "model_completion", lambda stage, history, usage: text)
+        manifest = hist.make_manifest(ab.HISTORY, 4, "private", seed=0, requests_per_worker=1)
+        t8.prepare_business_database(manifest)
+        engine = sa.create_engine(t8.database_url(t8.TASK8_DATABASE))
+        try:
+            with Session(engine) as session:
+                def db(tool: str, **args):
+                    return t8.TOOLS[tool](session, **args)
+
+                def reason(stage: str, inputs: list[list]) -> dict:
+                    if stage != "confirm_booking":
+                        return ab.scripted_answer(stage, inputs)
+                    seen.append(dict(inputs))
+                    return ab.parse_answer(stage, ab.model_completion(stage, inputs, {}))
+
+                for req in manifest["requests"]:
+                    with t8.request_deadline(), t8.request_context(req["request_id"]):
+                        results.append(ab.ablation_body(req, db, reason, ab.VIEWS["workflow"]))
+                session.rollback()
+        finally:
+            engine.dispose()
+    finally:
+        ab.uninstall()
+    assert len(results) == len(seen) == 4
+    for result, inputs in zip(results, seen):
+        last = max((k for k in inputs if k.startswith("review_")), key=lambda k: int(k.split("_")[1]))
+        assert last == "review_6" and "past_7" in inputs
+        trip = ab.target_trip(inputs)
+        assert inputs[last]["candidate_reservation_id"] == trip["reservation_id"] == inputs["past_1"]["reservation_id"]
+        assert trip["flights"][0]["flight_number"] == "HAT271"
+        assert result["outcome"] == "agent_error"
+        assert result["detail"].startswith("confirm_booking answered {'action': 'none'")
+        assert result["detail"].endswith(f"; the model wrote {text!r}")
+    assert ab.written_by_model("request_0001", "confirm_booking") == ""  # uninstall forgets the texts
 
 
 def booked(req: dict, **seen) -> dict:
@@ -632,6 +713,33 @@ def test_a_runs_environment():
     assert rc.expected_mechanism("react", "C3", None) is None
 
 
+def test_the_cap_on_calls():
+    sweep = rc.STAGES["ablation-sweep"]["condition"]
+    assert rc.DEADLINE == 300.0 and rc.calls_per_task(300) == 698 and rc.calls_per_task(100) == 233
+    assert rc.capped(0, sweep, None, 300) is None
+    assert rc.capped(0, sweep, 32 * 698, 300) is None  # 32 tasks x 698 calls fit exactly
+    assert rc.capped(1, sweep, 32 * 698, 300) == (
+        "--max-calls 22336: 1 calls made, and the next run could make 22336 "
+        "(32 tasks x 698, a 300 s deadline over 0.43 s a call)")
+    assert rc.capped(1, sweep, 32 * 698, 299.5) is None  # a shorter deadline, a smaller bound
+    assert rc.capped(7664, sweep, 30000, 300) is None and rc.capped(7665, sweep, 30000, 300)
+    trace = [{"kind": "reason", "retries": 0}, {"kind": "reason", "retries": 2}, {"kind": "tool"}]
+    assert rc.calls_made({"records": [{"trace": trace}, {"trace": trace[:1]}]}) == 5
+    assert rc.calls_made(None) == 0
+    records = [{"outcome": "booked"}, {"outcome": "agent_error"}, {"outcome": "timed_out"}, {"outcome": "agent_error"}]
+    assert rc.agent_errors({"records": records}) == 2 and rc.agent_errors(None) == 0
+
+
+def test_the_stop_on_agent_errors():
+    rate = rc.AGENT_ERROR_RATE
+    assert rc.erring(2, 100, rate) is None  # fewer than 3 never stop
+    assert rc.erring(3, 6000, rate) is None  # 3 in 6,000: 1 in 2,000, not more
+    assert rc.erring(3, 5999, rate) == "3 agent errors in 5999 LLM calls, more than 0.0005 of them (see the requests' detail)"
+    assert rc.erring(8, 6761, rate)  # the pilot before B7's fix
+    assert rc.erring(20, 140000, rate) is None  # step 13 at B8's rate (1 in 6,761 calls)
+    assert rc.erring(50, 60, 1.0) is None  # --agent-error-rate 1 never stops
+
+
 # ============================================================
 # The runner: windows, run lines and pairs, without a database
 # ============================================================
@@ -834,6 +942,13 @@ def test_a_small_stage_on_the_fake_model(database, tmp_path):
     assert all(r["valid"] for r in again), [r["problems"] for r in again]
     refused = run_runner("run", *SMALL[:-4], "--llm", "scripted", "--deadline", "300", "--output", str(out), "--resume")
     assert refused.returncode != 0 and "was run with llm" in refused.stderr, refused.stderr[-2000:]
+    # The cap counts the kept runs' calls: the next run (2 tasks x 698 calls at 300 s) cannot start one call short.
+    made = sum(1 for _ in open(out / "model_calls.jsonl"))
+    capped = run_runner("run", *SMALL, "--seeds", "1,2,3,4", "--output", str(out), "--resume",
+                        "--max-calls", str(made + 1395))
+    assert capped.returncode != 0, capped.stdout[-2000:]
+    assert f"--max-calls {made + 1395}: {made} calls made, and the next run could make 1396" in capped.stderr
+    assert jsonl(out / "runs.jsonl") == again
 
     # summarize reproduces the run's summaries, also from runs/ alone.
     copy_dir = tmp_path / "copy"
@@ -889,10 +1004,12 @@ def test_the_figure(tmp_path):
     control = tmp_path / "control"
     sweep.mkdir()
     control.mkdir()
-    fields = ["condition", "injection", "agent", "line", "position", "latency_all_mean_s", "reasoning_per_request"]
+    fields = ["condition", "injection", "agent", "line", "position", "latency_all_mean_s", "reasoning_per_request",
+              "timed_out"]
     rows = [
         {"condition": "w16-h0.9-d0-r1-k28-pf", "injection": "", "agent": agent, "line": line, "position": a,
-         "latency_all_mean_s": 10.0 * (i + 1) * a, "reasoning_per_request": 10 + a}
+         "latency_all_mean_s": 10.0 * (i + 1) * a, "reasoning_per_request": 10 + a,
+         "timed_out": 5 if line == "C0" and a >= 6 else 0}  # C0's capped points are drawn hollow
         for agent in ("react", "workflow") for i, line in enumerate(("C0", "C1", "C2", "C3", "C2-observe"))
         for a in (2, 4, 6, 8)
     ]
@@ -924,6 +1041,7 @@ def test_the_figure(tmp_path):
         ("react", "C1", "2"), ("react", "C1", "4")}
     assert not [r for r in drawn if r["line"] == "C2-observe"]
     assert [r["latency_all_mean_s"] for r in drawn if (r["agent"], r["line"], r["a"]) == ("react", "C0", "2")] == ["20.0"]
+    assert [r["timed_out"] for r in drawn if (r["agent"], r["line"]) == ("react", "C0")] == ["0", "0", "5", "5"]
     missing = subprocess.run(
         [sys.executable, str(script), "--results", str(sweep), "--condition", "w16-h0.5-d0", "--out", str(figures)],
         capture_output=True, text=True, timeout=300,

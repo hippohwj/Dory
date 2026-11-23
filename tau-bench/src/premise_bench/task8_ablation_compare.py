@@ -11,7 +11,7 @@ settings and search) and, in the mechanism stage, TASK8_ABLATION_INJECT.
 No task 8 file changes.
 
 The stages (the design's Runs and cost table; all but the mechanism
-tests at 16 workers with 2 tasks each, gpt-4o, d 0, deadline 5,400 s):
+tests at 16 workers with 2 tasks each, gpt-4o, d 0, deadline 300 s):
 
 - ablation-sweep: both agents, C0 to C3 at a = 2, 4, 6, 8, seed 0; no
   ReAct C1 at a = 6 and 8 (30 runs). hotspot:0.9, b_oltp at ratio 1,
@@ -57,7 +57,21 @@ is valid when task8_compare's checks pass (agent errors and timed-out
 tasks are outcomes, not reasons) and it ran with K = 7, its line's
 settings and its search's prompt digest, its bookings were consistent,
 and it injected exactly the write asked for. --resume keeps the complete
-runs; summarize re-aggregates directories.
+runs; summarize re-aggregates directories. --max-calls N stops before any
+run that could take the LLM calls made in the output directory (kept runs
+included, HTTP retries counted) past N, bounding a task by its deadline
+over the shortest call (0.43 s: about 700 calls at 300 s). The runner
+also stops once the output directory's agent errors are 3 or more and
+more than 1 in 2,000 of its LLM calls (--agent-error-rate; the pilot's,
+before B7's fix: 8 in 6,761). Where it stops, what ran is summarized and
+the exit status is not 0.
+
+The deadline is 300 s, not the design's 5,400 s (the user's choice,
+2026-11-23): the optimized lines never come near it (the pilot's slowest
+task, ReAct C2 at a = 8, took 156 s), and the base lines (C0, and ReAct
+C1) at a = 6 and 8 then time out in part, so their latency and calls are
+lower bounds, shown with the timed-out share; the design's event model
+puts the saving at about 42,000 calls and 2.4 hours.
 """
 
 from __future__ import annotations
@@ -69,6 +83,7 @@ import dataclasses
 import datetime as dt
 import gzip
 import json
+import math
 import re
 import statistics
 from collections import Counter
@@ -90,7 +105,18 @@ METHODS: dict[str, tuple[str, list[str]]] = {
     agent: ("premise_bench.task8_ablation_method", ["--method", agent]) for agent in AGENTS
 }
 
-DEADLINE = 5400.0  # seconds per task, every stage
+DEADLINE = 300.0  # seconds per task, every stage
+# --max-calls bounds the next run by its tasks x the calls a task can make
+# before its deadline, one call taking at least this long (the pilot's
+# shortest of 6,761 gpt-4o calls: 0.429 s). B9: a fixed 100 calls per task,
+# the hybrid series' bound at its 100 s deadline, is below what a base-line
+# task makes at 300 s (about 160 at a = 8, in the design's event model).
+SHORTEST_CALL_SECONDS = 0.43
+# The agent errors the runner stops at: at least ERRORS_TO_STOP, and more than
+# this share of the LLM calls made (per call, not per task: a base-line task
+# makes 10 to 16 times the calls of an optimized one).
+AGENT_ERROR_RATE = 1 / 2000
+ERRORS_TO_STOP = 3
 
 MODEL_CALL_FIELDS = (*compare.MODEL_CALL_FIELDS, "cached_tokens", "rate_limited", "retry_wait_seconds")
 
@@ -616,10 +642,15 @@ def run(args: argparse.Namespace) -> None:
     kept = compare.kept_runs(output) if args.resume else []
     # A key names the condition and the cell but not the agent, as task 8's keys leave out the method.
     done = {(l["agent"], l["config"], l["seed"]) for l in kept}
+    stopped = None
     files = {name: open(output / name, "w") for name in ("runs.jsonl", "requests.jsonl", "model_calls.jsonl")}
     try:
+        made = errors = 0
         for line in kept:
-            write_run(files, line, compare.load_result(output, line), output)
+            result = compare.load_result(output, line)
+            made += calls_made(result)
+            errors += agent_errors(result)
+            write_run(files, line, result, output)
         lines = list(kept)
         timeout = (condition.requests_per_worker + 1) * deadline + 600
         manifests: dict[int, tuple[Path, dict[str, Any]]] = {}
@@ -627,6 +658,9 @@ def run(args: argparse.Namespace) -> None:
             key = run_key(condition, cell, d, backend)
             if (cell.agent, key, seed) in done:
                 continue
+            stopped = capped(made, condition, args.max_calls, deadline) or erring(errors, made, args.agent_error_rate)
+            if stopped:
+                break
             if seed not in manifests:
                 manifest = history.make_manifest(
                     ablation.HISTORY, condition.workers, condition.policy, seed, condition.requests_per_worker
@@ -643,13 +677,66 @@ def run(args: argparse.Namespace) -> None:
                     cell.agent, path, run_id, d, output, timeout, deadline, 4, run_environment(llm_env, cell), spec
                 )
             line = run_line(args.stage, cell, seed, key, condition, d, run_id, manifest, ran, llm, output)
+            made += calls_made(ran["result"])
+            errors += agent_errors(ran["result"])
             write_run(files, line, ran["result"], output)
             lines.append(line)
             print("  " + compare.run_report(line), flush=True)
     finally:
         for f in files.values():
             f.close()
-    print(write_summary(lines, read_requests([output]), read_calls([output]), output))
+    if lines:
+        print(write_summary(lines, read_requests([output]), read_calls([output]), output))
+    print(f"{made} LLM calls and {errors} agent errors in {output}", flush=True)
+    if stopped:
+        raise SystemExit(f"stopped before the next run: {stopped}")
+
+
+def calls_made(result: dict[str, Any] | None) -> int:
+    """The model requests a run made: every reasoning execution and every HTTP retry of one."""
+
+    if result is None:
+        return 0
+    return sum(
+        1 + e.get("retries", 0)
+        for record in result["records"] for e in record["trace"] if e["kind"] == "reason"
+    )
+
+
+def agent_errors(result: dict[str, Any] | None) -> int:
+    """The run's tasks that ended as agent_error."""
+
+    if result is None:
+        return 0
+    return sum(record["outcome"] == "agent_error" for record in result["records"])
+
+
+def calls_per_task(deadline: float) -> int:
+    """The most LLM calls one task can make before its deadline."""
+
+    return math.ceil(deadline / SHORTEST_CALL_SECONDS)
+
+
+def capped(made: int, condition: Condition, cap: int | None, deadline: float) -> str | None:
+    """Why the next run may not start under --max-calls (None: it may): its bound would pass the cap."""
+
+    if cap is None:
+        return None
+    tasks = condition.workers * condition.requests_per_worker
+    per_task = calls_per_task(deadline)
+    if made + tasks * per_task > cap:
+        return (f"--max-calls {cap}: {made} calls made, and the next run could make {tasks * per_task} "
+                f"({tasks} tasks x {per_task}, a {deadline:g} s deadline over {SHORTEST_CALL_SECONDS} s a call)")
+    return None
+
+
+def erring(errors: int, made: int, rate: float) -> str | None:
+    """Why the next run may not start for agent errors (None: it may): ERRORS_TO_STOP or more, above the rate."""
+
+    if errors >= ERRORS_TO_STOP and errors > rate * made:
+        return (f"{errors} agent errors in {made} LLM calls, more than {rate:g} of them "
+                "(see the requests' detail)")
+    return None
 
 
 def write_run(files: dict[str, Any], line: dict[str, Any], result: dict[str, Any] | None, output: Path) -> None:
@@ -1062,13 +1149,23 @@ def main() -> None:
     run_parser.add_argument("--llm", choices=common.LLM_BACKENDS, help="scripted, fake or real (default real)")
     run_parser.add_argument("--llm-model", help="the model's name (default gpt-4o with real)")
     run_parser.add_argument("--llm-base-url", help="a real model's API base URL (TASK8_LLM_BASE_URL)")
-    run_parser.add_argument("--deadline", type=float, help="each task's deadline in seconds (default 5400)")
+    run_parser.add_argument("--deadline", type=float, help=f"each task's deadline in seconds (default {DEADLINE:g})")
     run_parser.add_argument(
         "--output",
         type=Path,
         default=Path("results") / f"task8-ablation-{dt.datetime.now(dt.timezone.utc):%Y%m%dT%H%M%SZ}",
     )
     run_parser.add_argument("--resume", action="store_true", help="keep the complete runs already in --output")
+    run_parser.add_argument(
+        "--max-calls", type=int,
+        help="stop before a run whose bound (its tasks x the deadline over "
+             f"{SHORTEST_CALL_SECONDS} s a call) could take the calls made in --output, kept runs included, past this",
+    )
+    run_parser.add_argument(
+        "--agent-error-rate", type=float, default=AGENT_ERROR_RATE,
+        help=f"stop once --output's agent errors are {ERRORS_TO_STOP} or more and more than this share of "
+             f"its LLM calls (default {AGENT_ERROR_RATE:g}; 1 never stops)",
+    )
 
     summarize_parser = commands.add_parser("summarize", help="summarize earlier runs")
     summarize_parser.add_argument("directories", type=Path, nargs="+")
