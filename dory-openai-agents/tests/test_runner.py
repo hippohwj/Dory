@@ -247,12 +247,6 @@ def test_what_a_dory_run_refuses(
     assert "inner: plain_tool" in refused(Agent(name="a", model=fake.model, handoffs=[inner]))
     assert len(fake.server.requests) == 0  # refused before anything ran
 
-    with pytest.raises(DoryError, match="a db tool is a sync function"):
-
-        @db_tool
-        async def later() -> str:
-            return "x"
-
     with pytest.raises(DoryError, match="outside a db tool"):
         sql_session()
 

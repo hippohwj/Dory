@@ -12,9 +12,13 @@ nothing of DBOS or LangGraph is used.
         a new UUID for every run                → execution_id
     a model call (Model.get_response)           → run_compute_step; its input is
                                                   the whole request
-    a function tool made with db_tool           → run_db_step; its SQL goes
-                                                  through sql_session()
-    a function tool made with compute_tool      → run_compute_step
+    a function tool made with db_tool, or       → run_db_step; its SQL goes
+        named to install() as a db tool           through sql_session() or a
+                                                  session of sessionmaker()
+    a function tool made with compute_tool, or  → run_compute_step
+        named to install() as a compute tool
+    a root Runner.run of an agent named to      → DoryRunner.run
+        install()
     ModelSettings.retry                         → the model call's RetryPolicy;
                                                   the SDK does not retry it
     the steps that wrote the conversation       → parents
@@ -40,11 +44,12 @@ them again, and they may not use the database. The tool calls of one turn
 run one at a time, in the order the model gave them, so every run numbers
 the steps alike.
 
-A db tool is a sync function. The run loop runs on the event loop of the
-caller of run, where a step call must come from, so the adapter calls the
-function itself instead of leaving it to the SDK, which would move a sync
-tool to another thread: on the event loop's thread in prepare and repair,
-and on the attempt's thread when validate replays it in V.
+A db step is one synchronous call. The run loop runs on the event loop of
+the caller of run, where a step call must come from, so the adapter calls
+the function itself instead of leaving it to the SDK, which would move a
+sync tool to another thread: on the event loop's thread in prepare and
+repair, and on the attempt's thread when validate replays it in V. An async
+db tool is run the same way, and may not wait for anything.
 
 The SDK passes data through the conversation, not through return values, so
 a step's parents (Dory design §3.1) are the steps that wrote the items it
@@ -69,6 +74,8 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Callable, Optional, Union
 
 import pydantic
+import sqlalchemy as sa
+import sqlalchemy.orm
 from agents import (
     Agent,
     FunctionTool,
@@ -93,6 +100,7 @@ from agents.run_state import RunState
 from agents.tool import default_tool_error_function
 from agents.tool_context import ToolContext
 from dory import _runtime as dory
+from dory._binding import is_retryable_sqlstate, sqlstate_of
 from dory._errors import ComputeStepError, DoryError, Reason, StepError
 from dory._origins import plain
 from dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy, StepKey, WorkflowStatus
@@ -118,6 +126,10 @@ _session: contextvars.ContextVar[Optional[Session]] = contextvars.ContextVar(
 _inside: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
     "dory_openai_agents_inside", default=None
 )
+# The sessions sessionmaker() gave the db tool running in this context.
+_opened: contextvars.ContextVar[Optional[list[Any]]] = contextvars.ContextVar(
+    "dory_openai_agents_opened", default=None
+)
 
 
 def sql_session() -> Session:
@@ -138,6 +150,214 @@ def workflow_id() -> str:
     return dory.current_workflow_id()
 
 
+# --- the application's own sessions ----------------------------------------------
+
+
+class sessionmaker:  # noqa: N801 (named as SQLAlchemy's)
+    """sqlalchemy.orm.sessionmaker for an application that runs with and
+    without Dory: make it once, in place of SQLAlchemy's, and write the
+    tools' database code as for SQLAlchemy.
+
+        SessionLocal = dory_openai_agents.sessionmaker(engine)
+
+        with SessionLocal.begin() as session:      # or: with SessionLocal() as session, session.begin():
+            session.execute(...)
+
+    Outside a Dory run it is SQLAlchemy's sessionmaker. In a db tool of a
+    Dory run its sessions are the step's session (sql_session()), and the
+    application's transaction is a savepoint in the step: begin sets it,
+    commit releases it and rollback returns to it, so a tool that catches a
+    business error and returns it as its result works as it does on its
+    own transaction. Only Dory commits. A conflict or timing error of the
+    database goes past the application's handlers to Dory (_Conflict), which
+    tries the step or the validation again as for any db step; a retry loop
+    of the application has nothing to do there.
+
+    The engine must be on the database the runtime runs (its database_url):
+    in a db tool the SQL runs on Dory's connection, not the engine's. Where
+    the database has no savepoints (SQL Server's memory-optimized tables),
+    begin, commit and rollback do nothing, and an error in a tool fails the
+    run."""
+
+    def __init__(self, bind: Any = None, **options: Any) -> None:
+        self._bind = bind
+        self._plain = sa.orm.sessionmaker(bind, **options)
+
+    def __call__(self, **options: Any) -> Any:
+        own = self._in_step()
+        return own if own is not None else self._plain(**options)
+
+    def begin(self) -> Any:
+        own = self._in_step()
+        return _Begun(own) if own is not None else self._plain.begin()
+
+    def _in_step(self) -> Optional[_StepSession]:
+        session = _session.get()
+        if session is None:
+            if dory.in_attempt():
+                dory.refuse("a database session outside a db tool")
+            return None
+        run = _run.get()
+        if run is not None and not _same_database(self._bind, run.call.runtime.config.database_url):
+            dory.refuse("a session on another database than the one Dory runs (database_url)")
+        own = _StepSession(session)
+        opened = _opened.get()
+        if opened is not None:
+            opened.append(own)
+        return own
+
+
+_LOCAL = frozenset({None, "", "localhost", "127.0.0.1", "::1"})
+
+
+def _same_database(bind: Any, database_url: str) -> bool:
+    url = getattr(bind, "url", None)
+    if url is None:  # no engine to compare
+        return True
+    want = sa.make_url(database_url)
+    if url.get_backend_name() != want.get_backend_name() or url.database != want.database:
+        return False
+    if url.host != want.host and not (url.host in _LOCAL and want.host in _LOCAL):
+        return False
+    return url.port == want.port or url.port is None or want.port is None
+
+
+class _Conflict(BaseException):
+    """A conflict or timing error of the database in a session of
+    sessionmaker(), on its way to Dory. Not an Exception, so that the
+    application's code, which would try its own transaction again, does not
+    catch it; the db step's function raises the database's error again."""
+
+    def __init__(self, error: BaseException) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
+def _pass_conflict(error: Optional[BaseException]) -> None:
+    if error is None or isinstance(error, _Conflict) or not isinstance(error, Exception):
+        return
+    code = sqlstate_of(error)
+    if code is not None and is_retryable_sqlstate(code):
+        raise _Conflict(error) from error
+
+
+class _StepSession:
+    """A session of sessionmaker() in a db tool of a Dory run: the step's
+    session, with the application's transaction as a savepoint in it."""
+
+    def __init__(self, session: Session) -> None:
+        self._dory_session = session
+        self._dory_savepoints = session.join_transaction_mode == "create_savepoint"
+        self._dory_savepoint: Any = None
+
+    def _dory_start(self) -> None:
+        if self._dory_savepoints and self._dory_savepoint is None:
+            self._dory_savepoint = self._dory_session.begin_nested()
+
+    def _dory_end(self) -> None:
+        """Undo what the application's transaction has not committed."""
+        savepoint, self._dory_savepoint = self._dory_savepoint, None
+        try:
+            if savepoint is not None and savepoint.is_active:
+                savepoint.rollback()
+        except Exception:
+            pass  # the transaction is lost: the step's own error says so
+
+    def begin(self, nested: bool = False) -> Any:
+        if nested:
+            self._dory_start()
+            return self._dory_session.begin_nested()
+        self._dory_start()
+        return _Transaction(self)
+
+    def begin_nested(self) -> Any:
+        return self.begin(nested=True)
+
+    def commit(self) -> None:
+        savepoint, self._dory_savepoint = self._dory_savepoint, None
+        try:
+            if savepoint is not None:
+                savepoint.commit()
+            else:
+                self._dory_session.flush()
+        except Exception as error:
+            _pass_conflict(error)
+            raise
+
+    def rollback(self) -> None:
+        self._dory_end()
+
+    def close(self) -> None:
+        self._dory_end()
+        self._dory_session.close()
+
+    def in_transaction(self) -> bool:
+        return True
+
+    def __enter__(self) -> _StepSession:
+        return self
+
+    def __exit__(self, kind: Any, error: Optional[BaseException], traceback: Any) -> None:
+        self.close()
+        _pass_conflict(error)
+
+    def __getattr__(self, name: str) -> Any:
+        value = getattr(self._dory_session, name)
+        if not callable(value):
+            return value
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            self._dory_start()
+            try:
+                return value(*args, **kwargs)
+            except Exception as error:
+                _pass_conflict(error)
+                raise
+
+        return call
+
+
+class _Transaction:
+    """What a session of sessionmaker() gives for begin() in a db tool."""
+
+    def __init__(self, own: _StepSession) -> None:
+        self._own = own
+
+    def commit(self) -> None:
+        self._own.commit()
+
+    def rollback(self) -> None:
+        self._own.rollback()
+
+    def __enter__(self) -> _Transaction:
+        return self
+
+    def __exit__(self, kind: Any, error: Optional[BaseException], traceback: Any) -> None:
+        if error is None:
+            self._own.commit()
+        else:
+            self._own.rollback()
+            _pass_conflict(error)
+
+
+class _Begun:
+    """sessionmaker().begin() in a db tool: the session, in a transaction
+    that ends with the block."""
+
+    def __init__(self, own: _StepSession) -> None:
+        self._own = own
+
+    def __enter__(self) -> _StepSession:
+        self._own._dory_start()
+        return self._own
+
+    def __exit__(self, kind: Any, error: Optional[BaseException], traceback: Any) -> None:
+        if error is None:
+            self._own.commit()
+        self._own.close()
+        _pass_conflict(error)
+
+
 # --- marking tools ---------------------------------------------------------------
 
 
@@ -155,9 +375,10 @@ class _Mark:
 
 def db_tool(func: Any = None, **options: Any) -> Any:
     """A function tool that is a db step of the Dory workflow. Use it in
-    place of @function_tool, with the same arguments, on a sync function
-    whose SQL goes through sql_session(); or give it a FunctionTool that
-    @function_tool made."""
+    place of @function_tool, with the same arguments, on a function whose
+    SQL goes through sql_session() or a session of sessionmaker(); or give
+    it a FunctionTool that @function_tool made. The function may be async
+    as long as it waits for nothing (see _finish)."""
     if func is None:
         return lambda f: _marked(DB, f, None, options)
     return _marked(DB, func, None, options)
@@ -200,8 +421,6 @@ def _marked(kind: str, target: Any, version: Optional[str], options: dict[str, A
             raise DoryError(
                 Reason.UNSUPPORTED, f"{tool.name}: a db tool is made from a Python function"
             )
-        if inspect.iscoroutinefunction(function):
-            raise DoryError(Reason.UNSUPPORTED, f"{tool.name}: a db tool is a sync function")
     schema = None
     if function is not None:
         schema = function_schema(function, strict_json_schema=tool.strict_json_schema)
@@ -224,21 +443,57 @@ def _wrapped(tool: FunctionTool) -> Optional[Callable[..., Any]]:
 # --- the result of a run ---------------------------------------------------------
 
 
+_ITEM_TYPES = {
+    "message": "message_output_item",
+    "function_call": "tool_call_item",
+    "function_call_output": "tool_call_output_item",
+    "reasoning": "reasoning_item",
+}
+
+
+class RunItemData(dict):  # type: ignore[type-arg]
+    """An item a run added to the conversation: the input item (a dict),
+    which also answers what code written for the SDK's run items asks:
+    to_input_item(), raw_item and type."""
+
+    def to_input_item(self) -> dict[str, Any]:
+        return copy.deepcopy(dict(self))
+
+    @property
+    def raw_item(self) -> dict[str, Any]:
+        return self
+
+    @property
+    def type(self) -> str:
+        kind = self.get("type") or ("message" if "role" in self else "")
+        return _ITEM_TYPES.get(kind, kind)
+
+
 @dataclasses.dataclass
 class DoryRunResult:
-    """The committed outcome of one run. A run tried again under the same
-    workflow ID returns the same."""
+    """The committed outcome of one run, read like the SDK's RunResult
+    (final_output, new_items, last_agent, to_input_list). A run tried again
+    under the same workflow ID returns the same."""
 
     input: Union[str, list[Any]]
     final_output: Any  # as the last agent's output_type, where the adapter can rebuild it
-    new_items: list[Any]  # the items the run added to the conversation, as input items
+    new_items: list[Any]  # the items the run added to the conversation, as input items (RunItemData)
     last_agent: Optional[Agent[Any]]  # None when a handoff made it at run time
     last_agent_name: str
     workflow_id: str
 
     def to_input_list(self) -> list[Any]:
         """The input and the new items: the input of a next turn."""
-        return [*ItemHelpers.input_to_new_input_list(self.input), *copy.deepcopy(self.new_items)]
+        return [
+            *ItemHelpers.input_to_new_input_list(self.input),
+            *(copy.deepcopy(dict(item)) for item in self.new_items),
+        ]
+
+    def final_output_as(self, cls: type[Any], raise_if_incorrect_type: bool = False) -> Any:
+        """final_output, as the SDK's RunResult gives it."""
+        if raise_if_incorrect_type and not isinstance(self.final_output, cls):
+            raise TypeError(f"Final output is not of type {cls.__name__}")
+        return self.final_output
 
 
 # --- one run: one Dory workflow ----------------------------------------------------
@@ -309,7 +564,7 @@ class DoryRunner:
         return DoryRunResult(
             input=input,
             final_output=_output(last, outcome["output"]),
-            new_items=outcome["new_items"],
+            new_items=[RunItemData(item) for item in outcome["new_items"]],
             last_agent=last,
             last_agent_name=outcome["agent"],
             workflow_id=wid,
@@ -497,13 +752,20 @@ class _Call:
         if tool.needs_approval is not False:
             _refuse(f"{name}: a tool that needs approval")
         mark: Optional[_Mark] = getattr(tool, "_dory", None)
+        if mark is None:
+            mark = _registered(tool)
         clone = copy.copy(tool)
         if mark is not None:
             clone.on_invoke_tool = self._step_tool(tool, mark)
         elif getattr(tool, "_is_agent_tool", False):
             clone.on_invoke_tool = _agent_tool(tool)
         else:
-            _refuse(f"{name}: a function tool that is not made with db_tool or compute_tool")
+            # Dory cannot tell a tool whose effects are all in the database
+            # from one that acts elsewhere, and it runs a tool more than once.
+            _refuse(
+                f"{name}: a function tool that is not made with db_tool or compute_tool"
+                " and not named to install() as a db tool or a compute tool"
+            )
         return clone
 
     def _step_tool(self, tool: FunctionTool, mark: _Mark) -> Callable[..., Any]:
@@ -529,12 +791,23 @@ class _Call:
                 if mark.kind == DB:
 
                     def invoke(session: Session, a: tuple[Any, ...], kw: dict[str, Any]) -> Any:
-                        tokens = _session.set(session), _inside.set(DB)
+                        opened: list[_StepSession] = []
+                        tokens = _session.set(session), _inside.set(DB), _opened.set(opened)
                         try:
-                            return _call_function(mark, context, a[0])
+                            value = _call_function(mark, context, a[0])
+                            if inspect.iscoroutine(value):
+                                value = _finish(name, value)
+                            return value
+                        except _Conflict as conflict:
+                            # The application's code could not catch it; Dory gets
+                            # the database's error as from any db step.
+                            raise conflict.error from None
                         finally:
+                            for own in opened:  # what the tool did not commit is undone
+                                own._dory_end()
                             _session.reset(tokens[0])
                             _inside.reset(tokens[1])
+                            _opened.reset(tokens[2])
 
                     result = dory.run_db_step(name, invoke, (arguments,), {}, database_url, parents)
                 else:
@@ -591,6 +864,19 @@ def _call_arguments(schema: FuncSchema, arguments: dict[str, Any]) -> tuple[list
     return schema.to_call_args(parsed)
 
 
+def _finish(name: str, coroutine: Any) -> Any:
+    """An async db tool's result. A db step is one synchronous call on the
+    thread that runs it, so the coroutine must end without waiting for
+    anything: a tool written async whose SQL is synchronous does. One that
+    waits (a real await) is refused."""
+    try:
+        coroutine.send(None)
+    except StopIteration as done:
+        return done.value
+    coroutine.close()
+    raise DoryError(Reason.UNSUPPORTED, f"{name}: an async db tool that waits for something (await) in a Dory run")
+
+
 def _call_function(mark: _Mark, context: ToolContext[Any], arguments: dict[str, Any]) -> Any:
     """Call the tool's function, on this thread; for an async function this
     returns its coroutine."""
@@ -624,13 +910,36 @@ def _refuse(what: str) -> None:
 
 def _fresh(context: Any) -> Any:
     """The run's context for one run of the run loop: a copy, so that what
-    a run wrote into it does not reach the next."""
+    a run wrote into it does not reach the next. A context that cannot be
+    copied whole (it holds an engine, a client) is copied part by part: of
+    a dataclass, a pydantic model, a dict or a list the parts that can be
+    copied are, and the others are shared by all runs, as is any other
+    object that cannot be copied."""
     try:
         return copy.deepcopy(context)
-    except Exception as exc:
-        raise DoryError(
-            Reason.UNSUPPORTED, f"the context of a Dory run cannot be copied ({type(exc).__name__}: {exc})"
-        ) from exc
+    except Exception:
+        return _copied_in_parts(context)
+
+
+def _copied_in_parts(value: Any) -> Any:
+    def part(item: Any) -> Any:
+        try:
+            return copy.deepcopy(item)
+        except Exception:
+            return item
+
+    if isinstance(value, dict):
+        return type(value)((key, part(item)) for key, item in value.items())
+    if isinstance(value, (list, tuple)) and type(value) in (list, tuple):
+        return type(value)(part(item) for item in value)
+    if isinstance(value, pydantic.BaseModel):
+        return value.model_copy(update={name: part(item) for name, item in dict(value).items()})
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        clone = copy.copy(value)
+        for field in dataclasses.fields(value):
+            object.__setattr__(clone, field.name, part(getattr(value, field.name)))
+        return clone
+    return value
 
 
 def _jsonable(value: Any) -> Any:
@@ -964,6 +1273,103 @@ class _SessionCopy(SessionABC):
         return self._items[self._base :]
 
 
+# --- Dory for the agents of an application, set once ------------------------------------
+
+
+_registry_lock = threading.Lock()
+# What install() named: the agents whose runs are Dory workflows, by
+# identity or by name, each with its runner; and the tools' kinds.
+_agents: list[tuple[Any, DoryRunner]] = []
+_tools: dict[int, tuple[FunctionTool, _Mark]] = {}
+
+
+def install(
+    runtime: DoryRuntime,
+    *,
+    agents: Sequence[Any],
+    db_tools: Sequence[FunctionTool] = (),
+    compute_tools: Sequence[FunctionTool] = (),
+    name: Optional[str] = None,
+    business_errors: Sequence[type[BaseException]] = (),
+) -> DoryRunner:
+    """Run these agents as Dory workflows, wherever the application runs
+    them with the SDK's Runner: call it once at startup, and the
+    application's code is the SDK's (Agent, @function_tool, Runner.run and
+    Runner.run_sync).
+
+        agents          Agent objects, or names for agents made later; a
+                        root Runner.run of one of them is a DoryRunner.run
+                        and returns a DoryRunResult. Other agents run as
+                        the SDK runs them.
+        db_tools        the function tools whose effects are all in the
+                        database, through sql_session() or a session of
+                        sessionmaker(): db steps
+        compute_tools   the function tools that use no database and whose
+                        result depends only on their arguments: compute
+                        steps
+
+    A tool of such an agent that is neither named here nor made with
+    db_tool or compute_tool is refused when the run starts, as is what a
+    Dory run cannot do (a streamed run, a conversation kept on the server):
+    an agent named here is never run without Dory. Returns the runner of
+    these agents (its cancel)."""
+    runner = DoryRunner(runtime, name=name, business_errors=business_errors)
+    named = list(agents)
+    for agent in named:
+        if not isinstance(agent, (Agent, str)):
+            raise TypeError(f"install(agents=...) takes Agent objects and names, not {type(agent).__name__}")
+    marks: list[tuple[FunctionTool, _Mark]] = []
+    for kind, tools in ((DB, db_tools), (COMPUTE, compute_tools)):
+        for tool in tools:
+            if not isinstance(tool, FunctionTool):
+                raise TypeError(
+                    f"install({kind}_tools=...) takes the tools @function_tool made, not {type(tool).__name__}"
+                )
+            marks.append((tool, _marked(kind, tool, None, {})._dory))  # type: ignore[attr-defined]
+    with _registry_lock:
+        _agents.extend((agent, runner) for agent in named)
+        for tool, mark in marks:
+            _tools[id(tool)] = (tool, mark)
+    return runner
+
+
+def uninstall() -> None:
+    """Forget what install() named: every agent runs as the SDK runs it."""
+    with _registry_lock:
+        _agents.clear()
+        _tools.clear()
+
+
+def _registered(tool: Any) -> Optional[_Mark]:
+    found = _tools.get(id(tool))
+    return found[1] if found is not None and found[0] is tool else None
+
+
+def _runner_of(agent: Any) -> Optional[DoryRunner]:
+    """The runner of an agent install() named, by identity or by name."""
+    for named, runner in _agents:
+        if named is agent or (isinstance(named, str) and named == getattr(agent, "name", None)):
+            return runner
+    return None
+
+
+_RUN_ARGUMENTS = frozenset({"context", "max_turns", "hooks", "run_config", "session", "error_handlers"})
+
+
+def _root_arguments(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Runner.run's arguments for DoryRunner.run; what a Dory run cannot
+    take is refused, not left out."""
+    if kwargs.get("previous_response_id") is not None or kwargs.get("conversation_id") is not None:
+        _refuse("a conversation kept on the server (previous_response_id, conversation_id)")
+    if kwargs.get("auto_previous_response_id"):
+        _refuse("a conversation kept on the server (auto_previous_response_id)")
+    known = _RUN_ARGUMENTS | {"previous_response_id", "conversation_id", "auto_previous_response_id"}
+    other = sorted(key for key, value in kwargs.items() if key not in known and value is not None)
+    if other:
+        _refuse(f"Runner.run({', '.join(other)}=...)")
+    return {key: value for key, value in kwargs.items() if key in _RUN_ARGUMENTS}
+
+
 # --- Runner.run inside a Dory run ------------------------------------------------------
 
 
@@ -971,7 +1377,8 @@ class _HookRunner(AgentRunner):
     """The SDK's default runner while this package is in use. Inside a Dory
     run, a run the run loop starts (agent.as_tool, an agent run by a
     guardrail or a hook) is part of the same workflow: its model calls and
-    tools are steps too. Anywhere else it is the runner it replaced."""
+    tools are steps too. Outside one, a run of an agent install() named is
+    a Dory run. Anywhere else it is the runner it replaced."""
 
     def __init__(self, outer: AgentRunner) -> None:
         self.outer = outer
@@ -979,6 +1386,9 @@ class _HookRunner(AgentRunner):
     async def run(self, starting_agent: Any, input: Any, **kwargs: Any) -> Any:
         run = _run.get()
         if run is None or not dory.in_attempt():
+            runner = _runner_of(starting_agent)
+            if runner is not None:
+                return await runner.run(starting_agent, input, **_root_arguments(kwargs))
             return await self.outer.run(starting_agent, input, **kwargs)
         inside = _inside.get()
         if inside == COMPUTE:  # part of that compute step, like the rest of its function
@@ -1005,11 +1415,16 @@ class _HookRunner(AgentRunner):
     def run_sync(self, starting_agent: Any, input: Any, **kwargs: Any) -> Any:
         if _run.get() is not None and dory.in_attempt():
             dory.refuse("Runner.run_sync")
+        runner = _runner_of(starting_agent)
+        if runner is not None:
+            return runner.run_sync(starting_agent, input, **_root_arguments(kwargs))
         return self.outer.run_sync(starting_agent, input, **kwargs)
 
     def run_streamed(self, starting_agent: Any, input: Any, **kwargs: Any) -> Any:
         if _run.get() is not None and dory.in_attempt() and _inside.get() != COMPUTE:
             dory.refuse("a streamed run (Runner.run_streamed)")
+        if _run.get() is None and _runner_of(starting_agent) is not None:
+            _refuse("a streamed run (Runner.run_streamed)")
         return self.outer.run_streamed(starting_agent, input, **kwargs)
 
 
