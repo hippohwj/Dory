@@ -1,0 +1,95 @@
+{
+  "stage": null,
+  "methods": [
+    "plain",
+    "long-ssi",
+    "dory",
+    "dory-facts"
+  ],
+  "workers": [
+    30
+  ],
+  "policies": [
+    "hotspot:0",
+    "hotspot:0.25",
+    "hotspot:0.5",
+    "hotspot:0.75",
+    "hotspot:0.9",
+    "hotspot:1"
+  ],
+  "reasoning_seconds": [
+    5.0
+  ],
+  "seeds": [
+    0
+  ],
+  "requests_per_worker": 3,
+  "llm": {
+    "backend": "fake",
+    "model": "task8-fake",
+    "temperature": 0.0,
+    "json_mode": true,
+    "extra_body": {},
+    "timeout": 120.0,
+    "max_retries": 3,
+    "prompt_sha256": "805ca0d165e4759326b4bccea7648dc014e2ec8c32e60b722c8aacdccc553870"
+  },
+  "deadline_seconds": 5400.0,
+  "orders": {
+    "w30-h0-d5-fake-s0": [
+      "dory-facts",
+      "dory",
+      "long-ssi",
+      "plain"
+    ],
+    "w30-h0.25-d5-fake-s0": [
+      "long-ssi",
+      "dory-facts",
+      "dory",
+      "plain"
+    ],
+    "w30-h0.5-d5-fake-s0": [
+      "plain",
+      "dory",
+      "long-ssi",
+      "dory-facts"
+    ],
+    "w30-h0.75-d5-fake-s0": [
+      "long-ssi",
+      "dory-facts",
+      "dory",
+      "plain"
+    ],
+    "w30-h0.9-d5-fake-s0": [
+      "plain",
+      "dory",
+      "dory-facts",
+      "long-ssi"
+    ],
+    "w30-h1-d5-fake-s0": [
+      "dory-facts",
+      "dory",
+      "plain",
+      "long-ssi"
+    ]
+  },
+  "server": {
+    "server_version": "16.11",
+    "deadlock_timeout": "1000ms",
+    "default_transaction_isolation": "read committed",
+    "max_connections": "200",
+    "max_pred_locks_per_page": "2",
+    "max_pred_locks_per_relation": "-2",
+    "max_pred_locks_per_transaction": "64",
+    "shared_buffers": "163848kB",
+    "synchronous_commit": "on"
+  },
+  "versions": {
+    "dbos": "3.3.0a9+dory",
+    "dory": "0.1.0",
+    "sqlalchemy": "2.1.6",
+    "psycopg": "3.3.6",
+    "commit": null
+  },
+  "pool_size": 53
+}
