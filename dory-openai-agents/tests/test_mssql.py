@@ -16,14 +16,14 @@ import time
 from typing import Any
 
 import pytest
-from agents import Agent, OpenAIChatCompletionsModel
+from agents import Agent, OpenAIChatCompletionsModel, Runner, function_tool
 from openai import AsyncOpenAI
 from sqlalchemy import text
+from sqlalchemy.orm import sessionmaker
 
 import dory
-from conftest import Business, Events, tool_results
-from dory import DoryError, DoryRuntime, Reason
-from dory_openai_agents import DoryRunner, db_tool, sql_session
+from conftest import Business, Events, WithDory, tool_results
+from dory import DoryError, Reason
 
 pytestmark = pytest.mark.parametrize("business", ["mssql"], indirect=True)
 
@@ -35,15 +35,18 @@ def model_on(server: dory.FakeLLMServer) -> OpenAIChatCompletionsModel:
 
 
 def test_a_result_that_changes_with_nothing_committed_is_not_deterministic(
-    business: Business, runtime: DoryRuntime
+    business: Business, with_dory: WithDory
 ) -> None:
     """NEWID() differs between prepare and validate while nobody commits:
     the progress rule tells that from contention, as on PostgreSQL."""
 
-    @db_tool
+    sessions = sessionmaker(business.engine)
+
+    @function_tool
     def draw() -> str:
         """A token."""
-        return str(sql_session().execute(text("SELECT CAST(NEWID() AS NVARCHAR(36))")).scalar_one())
+        with sessions.begin() as session:
+            return str(session.execute(text("SELECT CAST(NEWID() AS NVARCHAR(36))")).scalar_one())
 
     def script(request: dory.ChatRequest) -> Any:
         results = tool_results(request)
@@ -52,12 +55,12 @@ def test_a_result_that_changes_with_nothing_committed_is_not_deterministic(
     with dory.FakeLLMServer(script, latency_seconds=(0.0, 0.01)) as server:
         agent = Agent(name="a", instructions="Draw.", model=model_on(server), tools=[draw])
         with pytest.raises(DoryError) as failed:
-            DoryRunner(runtime).run_sync(agent, "go")
+            Runner.run_sync(agent, "go", run_config=with_dory(db_tools=[draw]))
     assert failed.value.reason is Reason.NONDETERMINISTIC_STEP
 
 
 def test_runs_that_update_one_row_at_once_all_commit(
-    business: Business, runtime: DoryRuntime, events: Events
+    business: Business, with_dory: WithDory, events: Events
 ) -> None:
     """Four runs each add one to the same row. Their Vs read the row and
     then write it, so under SQL Server's locks two of them can deadlock; the
@@ -67,17 +70,21 @@ def test_runs_that_update_one_row_at_once_all_commit(
     with business.engine.begin() as conn:
         conn.exec_driver_sql(f"INSERT INTO {table} VALUES ('a', 1)")
 
-    @db_tool
+    sessions = sessionmaker(business.engine)
+
+    @function_tool
     def read() -> int:
         """The counter."""
-        n = sql_session().execute(text(f"SELECT n FROM {table} WHERE name = 'a'")).scalar_one()
-        time.sleep(0.05)  # hold the read lock a little, so that the Vs overlap
-        return int(n)
+        with sessions.begin() as session:
+            n = session.execute(text(f"SELECT n FROM {table} WHERE name = 'a'")).scalar_one()
+            time.sleep(0.05)  # hold the read lock a little, so that the Vs overlap
+            return int(n)
 
-    @db_tool
+    @function_tool
     def write(n: int) -> str:
         """Set the counter."""
-        sql_session().execute(text(f"UPDATE {table} SET n = :n WHERE name = 'a'"), {"n": n})
+        with sessions.begin() as session:
+            session.execute(text(f"UPDATE {table} SET n = :n WHERE name = 'a'"), {"n": n})
         return "ok"
 
     def script(request: dory.ChatRequest) -> Any:
@@ -91,13 +98,14 @@ def test_runs_that_update_one_row_at_once_all_commit(
     workers = 4
     barrier = threading.Barrier(workers)
     results: list[Any] = []
-    runner = DoryRunner(runtime, name="add")
 
     def run(who: int) -> None:
+        # Each thread makes its own agent and its own run_config.
         agent = Agent(name="add", instructions="Add one.", model=model_on(server), tools=[read, write])
+        config = with_dory(db_tools=[read, write])
         barrier.wait()
         try:
-            results.append(runner.run_sync(agent, f"add one for {who}").final_output)
+            results.append(Runner.run_sync(agent, f"add one for {who}", run_config=config).final_output)
         except BaseException as exc:
             results.append(exc)
 

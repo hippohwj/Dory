@@ -4,7 +4,7 @@ a concurrent refund that makes validate miss and repair run.
 The script runs in new Python processes at DORY_LOG_LEVEL=DEBUG, on a SQLite
 file in the test's directory or on a new PostgreSQL database (with
 DORY_TEST_DATABASE_URL; the role must be allowed to create databases, as
-the script's tenant and workflow ID are fixed). Its agent calls the fake
+the script's tenant and request ID are fixed). Its agent calls the fake
 model server it starts, with a short latency.
 """
 
@@ -23,8 +23,8 @@ import pytest
 import sqlalchemy as sa
 
 import dory
+import dory_openai_agents
 from conftest import DATABASE_URL, Business, Events, FakeModel, in_order
-from dory import DoryRuntime
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = Path(dory.__file__).resolve().parents[1]  # where the dory package was imported from
@@ -105,22 +105,22 @@ def test_refund_agent(example: Example) -> None:
     printed, log = example.run()
     assert printed == "{'amount_cents': 40000}"
     [wid] = taken(log)
-    assert wid.startswith("refund-session-1/0/")
+    assert wid == "refund-0001"  # the request's ID is the workflow's
     assert f'Dory {wid} a1 PREPARE run outside V 4:create_refund: {{"amount_cents":40000}}' in log
     assert f"Dory {wid} committed SUCCESS in attempt 1" in log
-    assert example.query("SELECT workflow_id, amount_cents FROM refunds") == [(wid, 40000)]
+    assert example.query("SELECT request_id, amount_cents FROM refunds") == [(wid, 40000)]
     if example.backend == "postgresql":
         [status] = example.query(
             "SELECT status, attempts_used, step_executions_used FROM dory_meta.workflow_status"
         )
         assert tuple(status) == ("SUCCESS", 1, 3)
-        # Run again, in a new process with an empty session: the same session,
-        # start and input give the same workflow ID, and Dory returns its outcome.
+        # Run again, in a new process: the same request has the same workflow
+        # ID, and Dory returns its outcome.
         printed, log = example.run()
         assert printed == "{'amount_cents': 40000}"
         assert taken(log) == []
         assert f"Dory {wid} is SUCCESS already: return the recorded outcome" in log
-        assert example.query("SELECT workflow_id, amount_cents FROM refunds") == [(wid, 40000)]
+        assert example.query("SELECT request_id, amount_cents FROM refunds") == [(wid, 40000)]
 
 
 @pytest.fixture
@@ -142,14 +142,13 @@ def test_a_concurrent_refund_makes_repair_run(
     of 30000 for the same customer. validate misses at read_refund_total,
     repair claims steps 0 and 1 and runs from step 2 on: the model lowers the
     refund to 20000, and create_refund writes it."""
-    from agents import SQLiteSession
-    from dory_openai_agents import DoryRunner
+    from agents import Runner
 
     if business.backend == "mssql":
         pytest.skip("the example makes its tables as PostgreSQL does; test_runner.py has this case on SQL Server")
     agent_module, model = refund_agent
-    agent_module.create_schema(business.scoped_url)
     engine = sa.create_engine(business.scoped_url)
+    agent_module.create_schema(engine)
     totals: list[int] = []
 
     def answer(request: dory.ChatRequest) -> Any:
@@ -162,22 +161,22 @@ def test_a_concurrent_refund_makes_repair_run(
         return model.answer(request)
 
     fake = fake_model(answer)
-    runtime = DoryRuntime({"database_url": business.scoped_url, "tenant_id": f"shop-{uuid.uuid4().hex[:8]}"})
-    runtime.migrate()
+    # The program as its script runs it, with a tenant of this test's own.
+    agent = agent_module.build(fake.model, engine)
+    request = agent_module.RefundRequest(request_id="refund-0001")
+    config = agent_module.dory_run(agent, engine, request, tenant_id=f"shop-{uuid.uuid4().hex[:8]}")
     try:
-        result = DoryRunner(runtime).run_sync(
-            agent_module.build(fake.model),
-            "Refund order o-42 of customer c-17.",
-            session=SQLiteSession("refund-session-1"),
-        )
+        result = Runner.run_sync(agent, "Refund order o-42 of customer c-17.", context=request, run_config=config)
     finally:
-        runtime.destroy()
+        dory_openai_agents.close()
+        engine.dispose()
     assert result.final_output == agent_module.Refund(amount_cents=20000)
     assert totals == [0, 30000]  # the amount was decided twice
     assert len(fake.server.requests) == 5  # the first call was asked once, the two others twice
     [wid] = events.workflows()
+    assert wid == "refund-0001"
     with engine.connect() as conn:
-        rows = conn.exec_driver_sql("SELECT workflow_id, amount_cents FROM refunds ORDER BY amount_cents")
+        rows = conn.exec_driver_sql("SELECT request_id, amount_cents FROM refunds ORDER BY amount_cents")
         assert rows.all() == [(wid, 20000), ("other", 30000)]
     engine.dispose()
     story = events.of(wid)

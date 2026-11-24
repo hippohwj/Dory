@@ -1,16 +1,21 @@
-"""The refund agent of design §5 as an agent of the OpenAI Agents SDK that
+"""The refund agent of design §5 as a program of the OpenAI Agents SDK that
 Dory runs: each run commits once, like one database transaction, or not at
 all.
 
-The SDK hosts Dory here beside DBOS and LangGraph, not through them;
-dory-dbos and dory-langgraph have the same case written for them. Compared
-with a plain SDK program, three things differ: the function tools that use
-the database are made with db_tool instead of function_tool and run their
-SQL through dory_openai_agents.sql_session(), a tool that only computes
-would be made with compute_tool, and the agent is run by DoryRunner instead
-of Runner. In Dory's terms each model call is a compute step and each call
-of a db tool a db step. Dory finds each step's parents itself: the steps
-that wrote the conversation items it reads.
+The program is written for the SDK alone: an agent, three @function_tool
+tools that each run their SQL in a transaction of their own, on SQLAlchemy
+sessions, and Runner.run. The SDK hosts Dory here beside DBOS and
+LangGraph, not through them; dory-dbos and dory-langgraph have the same
+case written for them. What makes a run of the agent one Dory workflow is
+its run_config (dory_run): dory_openai_agents.RunConfig, the SDK's
+RunConfig with the business database's engine, the three tools named as db
+tools and the request's ID as the workflow's. Nothing else in the program
+knows Dory, and it makes no Dory runtime: in such a run the tools' sessions
+are in Dory's transaction, their own transactions savepoints in it. Without
+that argument the same program runs on the SDK alone, each tool committing
+by itself. In Dory's terms each model call is a compute step and each tool
+call a db step. Dory finds each step's parents itself: the steps that wrote
+the conversation items it reads.
 
 The agent calls a chat model over any OpenAI-compatible API. With neither
 DORY_LLM_BASE_URL nor an API key set, the script starts a fake model server
@@ -30,15 +35,25 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import dataclass
 from typing import Any
 
 import dory
+import dory_openai_agents
 import refund_model
-from agents import Agent, Model, OpenAIChatCompletionsModel, SQLiteSession, set_tracing_disabled
-from dory_openai_agents import DoryRunner, db_tool, sql_session, workflow_id
+from agents import (
+    Agent,
+    Model,
+    OpenAIChatCompletionsModel,
+    RunContextWrapper,
+    Runner,
+    function_tool,
+    set_tracing_disabled,
+)
 from openai import AsyncOpenAI
 from pydantic import BaseModel
-from sqlalchemy import create_engine, text
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.orm import sessionmaker
 
 CAP_CENTS = 50_000
 # The business database: by default refund_demo, on the server and as the user
@@ -67,47 +82,93 @@ class Refund(BaseModel):
     amount_cents: int
 
 
-@db_tool
-def read_order(order_id: str) -> dict[str, Any]:
-    """The order's customer and its amount in cents."""
-    row = sql_session().execute(
-        text("SELECT customer_id, amount_cents FROM orders WHERE id = :id"), {"id": order_id}
-    ).one()
-    return row._asdict()
+@dataclass
+class RefundRequest:
+    """One request, as the caller made it: the run's context. Its ID is the
+    key the refund is recorded under."""
+
+    request_id: str
 
 
-@db_tool
-def read_refund_total(customer_id: str) -> int:
-    """The customer's refunds so far, in cents."""
-    total = sql_session().execute(
-        text("SELECT COALESCE(SUM(amount_cents), 0) FROM refunds WHERE customer_id = :c"),
-        {"c": customer_id},
+def build(model: Model, engine: Engine) -> Agent[RefundRequest]:
+    """The agent: the model reads, decides and refunds with three tools,
+    each a transaction of its own on the business database."""
+    Session = sessionmaker(engine)
+
+    @function_tool
+    def read_order(order_id: str) -> dict[str, Any]:
+        """The order's customer and its amount in cents."""
+        with Session.begin() as session:
+            row = session.execute(
+                text("SELECT customer_id, amount_cents FROM orders WHERE id = :id"), {"id": order_id}
+            ).one()
+            return row._asdict()
+
+    @function_tool
+    def read_refund_total(customer_id: str) -> int:
+        """The customer's refunds so far, in cents."""
+        with Session.begin() as session:
+            total = session.execute(
+                text("SELECT COALESCE(SUM(amount_cents), 0) FROM refunds WHERE customer_id = :c"),
+                {"c": customer_id},
+            )
+            return int(total.scalar_one())
+
+    # The cap is a business rule: the code enforces it, whatever amount the
+    # model asked for.
+    @function_tool
+    def create_refund(
+        request: RunContextWrapper[RefundRequest], customer_id: str, amount_cents: int
+    ) -> dict[str, int]:
+        """Refund the customer this amount in cents, lowered if their refunds
+        would pass the cap. Returns the amount refunded."""
+        with Session.begin() as session:
+            total = session.execute(
+                text("SELECT COALESCE(SUM(amount_cents), 0) FROM refunds WHERE customer_id = :c"),
+                {"c": customer_id},
+            ).scalar_one()
+            amount = max(0, min(amount_cents, CAP_CENTS - int(total)))
+            session.execute(
+                text("INSERT INTO refunds (request_id, customer_id, amount_cents) VALUES (:r, :c, :a)"),
+                {"r": request.context.request_id, "c": customer_id, "a": amount},
+            )
+        return {"amount_cents": amount}
+
+    return Agent(
+        name="refund_agent",
+        instructions=INSTRUCTIONS,
+        model=model,
+        tools=[read_order, read_refund_total, create_refund],
+        output_type=Refund,
     )
-    return int(total.scalar_one())
 
 
-# The cap is a business rule: the code enforces it, whatever amount the model
-# asked for.
-@db_tool
-def create_refund(customer_id: str, amount_cents: int) -> dict[str, int]:
-    """Refund the customer this amount in cents, lowered if their refunds
-    would pass the cap. Returns the amount refunded."""
-    session = sql_session()
-    total = session.execute(
-        text("SELECT COALESCE(SUM(amount_cents), 0) FROM refunds WHERE customer_id = :c"),
-        {"c": customer_id},
-    ).scalar_one()
-    amount = max(0, min(amount_cents, CAP_CENTS - int(total)))
-    session.execute(
-        text("INSERT INTO refunds (workflow_id, customer_id, amount_cents) VALUES (:w, :c, :a)"),
-        {"w": workflow_id(), "c": customer_id, "a": amount},
+def dory_run(
+    agent: Agent[RefundRequest], engine: Engine, request: RefundRequest, tenant_id: str = "shop"
+) -> dory_openai_agents.RunConfig:
+    """What makes a run of the agent a Dory workflow: its run_config, the
+    one place that knows Dory. The agent's three tools use only the business
+    database, so they are db tools, and the run's workflow ID is its
+    request's ID: the same request again returns the committed outcome and
+    refunds nothing. Dory's own tables (dory_meta) are made at the first
+    run."""
+    return dory_openai_agents.RunConfig(
+        engine=engine,
+        db_tools=agent.tools,
+        workflow_id=request.request_id,
+        dory_settings={
+            "tenant_id": tenant_id,
+            "max_attempts": 3,
+            # Every model call is retried this way unless the agent's model
+            # settings say otherwise; each try counts against Dory's step budget.
+            "compute_retry": {"max_attempts": 3, "interval_seconds": 1.0},
+        },
     )
-    return {"amount_cents": amount}
 
 
 def chat_model() -> Model:
     """The model the agent calls. Retries are left to Dory (compute_retry
-    below), so the client itself does not retry."""
+    above), so the client itself does not retry."""
     base_url, api_key = LLM_BASE_URL, LLM_API_KEY
     if base_url is None and api_key is None:
         low, high = (float(s) for s in FAKE_LLM_LATENCY.split(","))
@@ -118,63 +179,38 @@ def chat_model() -> Model:
     return OpenAIChatCompletionsModel(model=LLM_MODEL, openai_client=client)
 
 
-def build(model: Model) -> Agent[Any]:
-    """The agent: the model reads, decides and refunds with three db tools.
-    Each of its calls is a compute step, each tool call a db step."""
-    return Agent(
-        name="refund_agent",
-        instructions=INSTRUCTIONS,
-        model=model,
-        tools=[read_order, read_refund_total, create_refund],
-        output_type=Refund,
-    )
-
-
-def create_schema(database_url: str) -> None:
+def create_schema(engine: Engine) -> None:
     """Create the tables and the order once. A second run keeps the refunds,
-    so it shows that the workflow ID returns the recorded outcome."""
-    engine = create_engine(database_url)
-    try:
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    "CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY,"
-                    " customer_id TEXT NOT NULL, amount_cents INTEGER NOT NULL)"
-                )
+    so it shows that the same request returns the recorded outcome."""
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY,"
+                " customer_id TEXT NOT NULL, amount_cents INTEGER NOT NULL)"
             )
-            conn.execute(
-                text(
-                    "CREATE TABLE IF NOT EXISTS refunds (workflow_id TEXT PRIMARY KEY,"
-                    " customer_id TEXT NOT NULL, amount_cents INTEGER NOT NULL)"
-                )
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS refunds (request_id TEXT PRIMARY KEY,"
+                " customer_id TEXT NOT NULL, amount_cents INTEGER NOT NULL)"
             )
-            conn.execute(
-                text("INSERT INTO orders VALUES ('o-42', 'c-17', 40000) ON CONFLICT DO NOTHING")
-            )
-    finally:
-        engine.dispose()
+        )
+        conn.execute(text("INSERT INTO orders VALUES ('o-42', 'c-17', 40000) ON CONFLICT DO NOTHING"))
 
 
 if __name__ == "__main__":
     logging.basicConfig(format="%(message)s")
     logging.getLogger("dory").setLevel(LOG_LEVEL)
-    runtime = dory.DoryRuntime(
-        {
-            "database_url": DSN,
-            "tenant_id": "shop",
-            "max_attempts": 3,
-            # Every model call and compute tool is retried this way unless the
-            # agent's model settings say otherwise; each try counts against
-            # Dory's step budget.
-            "compute_retry": {"max_attempts": 3, "interval_seconds": 1.0},
-        }
-    )
-    runtime.migrate()  # dory_meta, on PostgreSQL
-    create_schema(DSN)
-    result = DoryRunner(runtime).run_sync(
-        build(chat_model()),
+    engine = create_engine(DSN)
+    create_schema(engine)
+    agent = build(chat_model(), engine)
+    request = RefundRequest(request_id="refund-0001")
+    result = Runner.run_sync(
+        agent,
         "Refund order o-42 of customer c-17.",
-        session=SQLiteSession("refund-session-1"),
+        context=request,
+        run_config=dory_run(agent, engine, request),  # without this argument the program runs on the SDK alone
     )
     print({"amount_cents": result.final_output.amount_cents})
-    runtime.destroy()
+    dory_openai_agents.close()
+    engine.dispose()
