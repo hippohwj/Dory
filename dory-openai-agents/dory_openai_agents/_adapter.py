@@ -15,9 +15,13 @@ RunConfig is the SDK's with those fields added. The application makes no
 Dory runtime: the adapter keeps one for each database and settings, made
 when a run first needs it.
 
-The two cuts. Such a run is the SDK's own but for its database work. It
-starts as the SDK's: the run loop runs by itself, and the adapter only
-keeps, in memory, what the models and the tools returned. The first call of
+The two cuts. Such a run is the SDK's own but for its database work: Dory
+takes over its database operations, not its control flow. What the run does
+next (which model to call, which tool, a handoff, when to end) is the SDK's
+run loop's to decide throughout, and when the database work is done the run
+goes on in the SDK. It starts as the SDK's: the run loop runs by itself,
+and the adapter only keeps, in memory, what the models and the tools
+returned. The first call of
 a db tool is where Dory comes in: the SDK's own run of the loop ends there
 (_EnterDory), and the run's database work from there on is one Dory
 workflow. Dory runs the run loop again from the start, as it does in every
