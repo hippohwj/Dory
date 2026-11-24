@@ -3,7 +3,9 @@
 Task 8 on the OpenAI Agents SDK: the two sweeps' figures, in the style of
 the Dory paper's task 8 figures. The style, the methods' names, colors and
 markers, and the figure helpers are plot_task8_paper.py's, imported
-unchanged:
+unchanged; the methods are the benchmark's three (plain, long-ssi, dory:
+no dory-facts there), so rows of another method in a result directory are
+left out:
 
     task8-agents-concurrency-latency  average latency per task, h = 0.9, d = 5 s,
                                       1-48 workers (grouped bars, like F1)
@@ -13,7 +15,7 @@ unchanged:
 
 The data are the two result directories' sweep.csv (task8_agents_compare's
 summary): task8-agents-d5-concurrency and task8-agents-d5-skew. A point is
-drawn only when all four methods have a row for it, so a sweep that is still
+drawn only when all three methods have a row for it, so a sweep that is still
 running is drawn as far as it has got. From tau-bench/ (needs numpy and
 matplotlib):
 
@@ -36,15 +38,18 @@ import plot_task8_paper as paper  # noqa: E402
 
 CONCURRENCY = "task8-agents-d5-concurrency"
 SKEW = "task8-agents-d5-skew"
+METHODS = ["plain", "long-ssi", "dory"]
+STYLE = dict(methods=METHODS, legend_columns=3)
 
 
 def complete(rows: list[dict], x) -> list[dict]:
-    """The rows of the points every method has."""
+    """The three methods' rows of the points every one of them has."""
 
+    rows = [r for r in rows if r["method"] in METHODS]
     methods_at: dict[float, set[str]] = {}
     for r in rows:
         methods_at.setdefault(x(r), set()).add(r["method"])
-    return [r for r in rows if methods_at[x(r)] >= set(paper.METHODS)]
+    return [r for r in rows if methods_at[x(r)] >= set(METHODS)]
 
 
 def table(sets: list[tuple[str, str, list[dict], object]], name: str) -> None:
@@ -55,7 +60,7 @@ def table(sets: list[tuple[str, str, list[dict], object]], name: str) -> None:
         writer.writerow(fields)
         for sweep, _, rows, x in sets:
             for point in sorted({x(r) for r in rows}):
-                for m in paper.METHODS:
+                for m in METHODS:
                     r = next(r for r in rows if x(r) == point and r["method"] == m)
                     writer.writerow([sweep, f"{point:g}", paper.LABEL[m], r["latency_mean_s"], r["latency_p95_s"],
                                      r["reasoning_per_request"], r["batch_s"], r["consistent_share"]])
@@ -74,12 +79,12 @@ def main() -> None:
     conc = complete(paper.sweep(CONCURRENCY), wx)
     workers = sorted({wx(r) for r in conc})
     paper.bar_figure(conc, workers, wx, paper.latency, "task8-agents-concurrency-latency",
-                     "Number of Workers", "Avg Latency (s)")
+                     "Number of Workers", "Avg Latency (s)", **STYLE)
 
     skew = complete(paper.sweep(SKEW), paper.h_of)
     hs = sorted({paper.h_of(r) for r in skew})
     paper.line_figure(skew, paper.h_of, paper.latency, "task8-agents-skew-latency", "Skewness (h)",
-                      "Avg Latency (s)", xticks=hs)
+                      "Avg Latency (s)", xticks=hs, **STYLE)
 
     table([("concurrency", "workers", conc, wx), ("skew", "h", skew, paper.h_of)], "task8-agents")
 

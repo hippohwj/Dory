@@ -1,6 +1,7 @@
 """
-Task 8 on the OpenAI Agents SDK: the four methods of the task 8 benchmark,
-with each request an SDK agent whose model chooses the tools it calls.
+Task 8 on the OpenAI Agents SDK: plain, long-ssi and dory of the task 8
+benchmark, with each request an SDK agent whose model chooses the tools it
+calls.
 
 The data, the four database tools' SQL, the deadline, both checks and the
 records are task8_common's, unchanged. What differs from the DBOS versions
@@ -28,18 +29,24 @@ Methods (--variant):
                 (Long-2PL on SQL Server), open through the model calls; a
                 serialization failure rolls it back and the whole run
                 starts again.
-    dory        DoryRunner.run (dory-openai-agents): each model call is a
-                compute step, each tool call a db step (db_tool).
-    dory-facts  dory, with RunConfig.call_model_input_filter: the model
-                calls after the search see the search result as
-                {flight_number, price, seats_for_2, seats_for_1}, so their
-                input does not change with the seat count. The search
-                tool's own result stays whole, for consistency_check.
+    dory        plain's program as it is (the same agent, the same tools
+                with their own transactions, the same Runner.run), with
+                another run_config: dory-openai-agents' RunConfig, which
+                names the database's engine and the tools as db tools.
+                Each run is then one Dory workflow, each model call a
+                compute step and each tool call a db step. The model is
+                sent what the tools returned, unchanged.
+
+The program is written for the SDK alone (Program): no method's name is in
+it, its sessions are SQLAlchemy's own, and it makes no Dory runtime. With
+Dory the sessions of its tools run in Dory's transaction, with nothing
+changed in the program but the run_config its runs are given.
 
 Both baselines wait before a retry as DBOS does (RETRY_*: 1 ms, times 1.5,
-up to 2 s, no jitter) and start each tool call with enforce_deadline(); Dory
-has the request's deadline as its deadline_seconds, and the other limits of
-task8_dory.
+up to 2 s, no jitter) and begin each tool transaction with the request's
+deadline (plain on its engine, with_deadline; long-ssi with
+enforce_deadline()); Dory has the request's deadline as its
+deadline_seconds, and the other limits of task8_dory.
 
 The model: TASK8_LLM real asks the model of TASK8_LLM_* ; anything else
 starts dory.FakeLLMServer in this process, which answers from the
@@ -67,6 +74,7 @@ import functools
 import importlib.metadata
 import json
 import logging
+import math
 import threading
 import time
 from collections import Counter
@@ -84,18 +92,17 @@ from agents import (
     function_tool,
     set_tracing_disabled,
 )
-from agents.run_config import CallModelData, ModelInputData
 import openai
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 import dory
-from dory_openai_agents import DoryRunner, db_tool, sql_session
+import dory_openai_agents
+from dory._config import DoryConfig
 from premise_bench import task8_common as common
 from premise_bench.task7_dory_common import DoryEvents
 
-VARIANTS = ("plain", "long-ssi", "dory", "dory-facts")
-DORY_VARIANTS = ("dory", "dory-facts")
+VARIANTS = ("plain", "long-ssi", "dory")
 
 # A request's model calls, by how many tool results the model has been sent.
 STAGES = ("lookup_user", *common.STAGES)
@@ -260,8 +267,7 @@ def fake_answer(request: dory.ChatRequest) -> str | dory.ChatReply:
     """
     dory.FakeLLMServer's answer: it reads the conversation, as a model
     would, and answers what task8_common's scripted answers say, as the
-    next tool call or as the reply. In dory-facts the search result it is
-    sent is the projection, which the scripted answers take as well.
+    next tool call or as the reply.
     """
 
     said = request.last("user")
@@ -418,37 +424,6 @@ class Models:
             self.server.stop()
 
 
-def facts_filter(data: CallModelData[Any]) -> ModelInputData:
-    """
-    dory-facts: what the model is sent, with the search's result reduced
-    to task8_common.search_facts for the flight of the earlier trip. Workflow
-    code: the items of the run keep the whole result.
-    """
-
-    names: dict[str, str] = {}
-    wanted = None
-    items = list(data.model_data.input)
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        if item.get("type") == "function_call":
-            names[item["call_id"]] = item["name"]
-        elif item.get("type") == "function_call_output":
-            if names.get(item["call_id"]) == "get_reservation_details":
-                wanted = json.loads(item["output"])["flights"][0]["flight_number"]
-    seen = []
-    for item in items:
-        if (
-            isinstance(item, dict)
-            and item.get("type") == "function_call_output"
-            and names.get(item["call_id"]) == "search_direct_flight"
-        ):
-            facts = common.search_facts(json.loads(item["output"]), wanted)
-            item = {**item, "output": dump(facts)}
-        seen.append(item)
-    return ModelInputData(input=seen, instructions=data.model_data.instructions)
-
-
 # ============================================================
 # A request's result, from the items of its run
 # ============================================================
@@ -520,26 +495,36 @@ def backoff(delay: float) -> float:
 
 
 # ============================================================
-# plain: each tool call a transaction of its own
+# The program: each tool call a transaction of its own
 # ============================================================
 
-class Plain:
+class Program:
+    """
+    The application, written for the SDK alone: the agent, its four tools,
+    each a SERIALIZABLE transaction of its own that it runs again on a
+    serialization failure, and Runner.run. plain runs it as it is. dory
+    runs it as it is too, with another run_config: what makes a run a Dory
+    workflow is said there (run), not here.
+    """
+
     def __init__(self, engine: sa.Engine, models: Models) -> None:
-        self.engine, self.models = engine, models
+        self.models = models
+        self.sessions = sessionmaker(engine)
+        # A run's run_config, from its request and the SDK's own fields: the SDK's.
+        self.run_config: Callable[..., RunConfig] = lambda req, **fields: RunConfig(**fields)
         tools = [function_tool(on_this_thread(f), failure_error_function=None) for f in tool_functions(self.call)]
         self.agent = Agent(name="task8", instructions=INSTRUCTIONS, tools=tools)
 
     def call(self, name: str, **arguments: Any) -> Any:
-        """One tool call: a SERIALIZABLE transaction, run again alone on a serialization failure."""
+        """One tool call: a transaction, run again alone on a serialization failure."""
 
         delay = RETRY_INITIAL_SECONDS
         while True:
             common.count_tool_attempt(name)
             try:
-                with Session(self.engine) as session, session.begin():
-                    common.enforce_deadline(session)
+                with self.sessions.begin() as session:
                     return common.TOOLS[name](session, **arguments)
-            except common.BookingRejected as e:
+            except common.BookingRejected as e:  # raised before the booking writes anything
                 return {"error": str(e)}
             except Exception as e:
                 if common.sqlstate(e) not in common.RETRYABLE:
@@ -550,11 +535,37 @@ class Plain:
         try:
             run = Runner.run_sync(
                 self.agent, request_input(req), context=req, hooks=HOOKS,
-                run_config=RunConfig(model=self.models.model()),
+                run_config=self.run_config(req, model=self.models.model()),
             )
         except Exception as e:
             raise database_error(e) or e
         return result_of(req, [item.to_input_item() for item in run.new_items], run.final_output)
+
+
+def with_deadline(engine: sa.Engine) -> sa.Engine:
+    """
+    The program's engine for plain: every transaction on it begins as
+    task8_common.enforce_deadline begins a tool transaction of the DBOS
+    versions (DeadlineExceeded when no time is left; else its statements
+    are cancelled, 57014, at the request's deadline). The deadline is the
+    benchmark's, not the program's, so it is set here and not in the tools.
+    With Dory the tools' SQL runs on Dory's connections, not on this engine,
+    and Dory holds the deadline itself (deadline_seconds).
+    """
+
+    @sa.event.listens_for(engine, "begin")
+    def begin(conn: sa.Connection) -> None:
+        left = common.time_remaining()
+        if left is not None and left <= 0:
+            raise common.DeadlineExceeded(f"request deadline passed {-left:.3f} s ago")
+        if common.MSSQL:
+            # The driver's query timeout, which stays on the pooled
+            # connection: set for every transaction, also to none.
+            conn.connection.dbapi_connection.timeout = 0 if left is None else max(1, math.ceil(left))
+        elif left is not None:
+            conn.exec_driver_sql(f"SET LOCAL statement_timeout = {max(1, math.ceil(left * 1000))}")
+
+    return engine
 
 
 # ============================================================
@@ -605,14 +616,13 @@ class Long:
 
 
 # ============================================================
-# dory and dory-facts
+# dory
 # ============================================================
 
 def dory_settings(deadline: float) -> dict[str, Any]:
-    """The Dory runtime's settings for a run, as task8_dory's: limits that never end a request before its deadline."""
+    """Dory's settings for a run, as task8_dory's: limits that never end a request before its deadline."""
 
     return {
-        "database_url": common.database_url(common.TASK8_DATABASE),
         "tenant_id": "task8",
         "engine_kwargs": {"pool_size": common.POOL_SIZE, "max_overflow": 0},
         "deadline_seconds": deadline,
@@ -625,15 +635,6 @@ def dory_settings(deadline: float) -> dict[str, Any]:
             if common.MSSQL_MEMORY else {}
         ),
     }
-
-
-def booking_rejected(context: Any, error: Exception) -> str:
-    """A db tool's error as the model gets it: a rejected booking is a result, anything else fails the run."""
-
-    canonical = getattr(error, "error", None)
-    if getattr(canonical, "category", None) == "BookingRejected":
-        return dump({"error": canonical.message})
-    raise error
 
 
 class AgentDoryEvents(DoryEvents):
@@ -681,32 +682,6 @@ class AgentDoryEvents(DoryEvents):
                     break
         counts["conflicts_unchanged"] = unchanged
         return counts
-
-
-class WithDory:
-    def __init__(self, runtime: dory.DoryRuntime, models: Models, variant: str, run_id: str) -> None:
-        self.models, self.variant, self.run_id = models, variant, run_id
-        self.runner = DoryRunner(runtime, name=f"task8-{variant}")
-        tools = [db_tool(f, failure_error_function=booking_rejected) for f in tool_functions(self.call)]
-        self.agent = Agent(name="task8", instructions=INSTRUCTIONS, tools=tools)
-        self.filter = facts_filter if variant == "dory-facts" else None
-
-    def call(self, name: str, **arguments: Any) -> Any:
-        """One tool call, inside its db step: on the session Dory gives it."""
-
-        common.count_tool_attempt(name)
-        return common.TOOLS[name](sql_session(), **arguments)
-
-    def workflow_id(self, req: dict[str, Any]) -> str:
-        return f"task8-{self.variant}-{self.run_id}-{req['request_id']}"
-
-    def execute(self, req: dict[str, Any]) -> dict[str, Any]:
-        config = RunConfig(model=self.models.model(), call_model_input_filter=self.filter)
-        run = self.runner.run_sync(
-            self.agent, request_input(req), context=req, hooks=HOOKS, run_config=config,
-            workflow_id=self.workflow_id(req),
-        )
-        return result_of(req, run.new_items, run.final_output)
 
 
 def workflow_budgets() -> dict[str, dict[str, Any]]:
@@ -770,40 +745,63 @@ def run(
     url = common.database_url(common.TASK8_DATABASE)
     requests = {req["request_id"]: req for req in manifest["requests"]}
     models = Models(manifest["workers"])
-    engine: sa.Engine | None = None
-    runtime: dory.DoryRuntime | None = None
+    engine = sa.create_engine(url, pool_size=common.POOL_SIZE, max_overflow=0, isolation_level=ISOLATION)
     launch: dict[str, Any] = {}
+
+    def workflow_id(req: dict[str, Any]) -> str:
+        return f"task8-{variant}-{run_id}-{req['request_id']}"
+
     try:
-        if variant in DORY_VARIANTS:
+        if variant == "long-ssi":
+            method: Any = Long(engine, models)
+            retry_units: str | None = "attempts"
+        else:
+            method = Program(with_deadline(engine), models)  # plain and dory: the same program
+            retry_units = "tools"
+        if variant == "dory":
             if common.MSSQL:
                 from premise_bench import task8_mssql
 
                 # Dory's progress rule reads Change Tracking on SQL Server.
                 task8_mssql.enable_change_tracking(common.TASK8_DATABASE)
-            runtime = dory.DoryRuntime(dory_settings(deadline))  # type: ignore[arg-type]
-            runtime.migrate()
+            settings = dory_settings(deadline)
             events = dory_events()
-            method: Any = WithDory(runtime, models, variant, run_id)
-            limits = dataclasses.asdict(runtime.config)
+
+            # What makes a run of the program a Dory workflow: its
+            # run_config, which names the engine of the tools' database,
+            # what kind the tools are (all four act only in the database)
+            # and the request's ID as the workflow's.
+            def dory_run(req: dict[str, Any], **fields: Any) -> RunConfig:
+                return dory_openai_agents.RunConfig(
+                    engine=engine,
+                    db_tools=method.agent.tools,
+                    workflow_id=workflow_id(req),
+                    workflow_name=f"task8-{variant}",
+                    dory_settings=settings,
+                    **fields,
+                )
+
+            method.run_config = dory_run
+            resolved = DoryConfig.from_settings({**settings, "database_url": url})  # type: ignore[typeddict-item]
+            limits = dataclasses.asdict(resolved)
             limits.pop("database_url", None)
             limits.pop("engine_kwargs", None)
             launch = {"dory_limits": limits}
             retry_units = None
-        else:
-            engine = sa.create_engine(
-                url, pool_size=common.POOL_SIZE, max_overflow=0, isolation_level=ISOLATION
-            )
-            method = Plain(engine, models) if variant == "plain" else Long(engine, models)
-            retry_units = "tools" if variant == "plain" else "attempts"
         outcome = common.run_workers(manifest, method.execute, deadline, retry_units, b_oltp=b_oltp)
         if launch:
             outcome["launch"] = launch
         records = outcome["records"]
-        if variant in DORY_VARIANTS:
-            budgets = workflow_budgets()
-            expected = {method.workflow_id(req) for req in requests.values()}
+        if variant == "dory":
+            # A run is a Dory workflow from its first db tool call on, and
+            # all four tools are db tools: a request whose model asked for no
+            # tool has no workflow, and none is expected of it. Dory makes
+            # its tables at the first workflow, so without one there are none.
+            called = {r["request_id"] for r in records if any(r["tool_attempts"].values())}
+            expected = {workflow_id(req) for request_id, req in requests.items() if request_id in called}
+            budgets = workflow_budgets() if called else {}
             for record in records:
-                wid = method.workflow_id(requests[record["request_id"]])
+                wid = workflow_id(requests[record["request_id"]])
                 budget = budgets.get(wid, {})
                 record["dory"] = {
                     **events.of(wid),
@@ -813,8 +811,13 @@ def run(
                     "step_executions": budget.get("step_executions_used"),
                     "max_step_executions": budget.get("max_step_executions"),
                 }
+            ended = {r["request_id"]: r["outcome"] for r in records}
             outcome["workflows"] = {
-                request_id: budgets.get(method.workflow_id(req), {}).get("status")
+                # Dory's status of the request's workflow; without database
+                # work, how the request ended here, as for the baselines.
+                request_id: budgets.get(workflow_id(req), {}).get("status") if request_id in called
+                else None if ended.get(request_id) is None
+                else "ERROR" if ended[request_id] in ("failed", "timed_out") else "SUCCESS"
                 for request_id, req in requests.items()
             }
             found = set(budgets)
@@ -828,7 +831,7 @@ def run(
             }
             expected = found = set(ended)
         outcome["system_database"] = {
-            "expected": len(requests),
+            "expected": len(expected),
             "found": len(found),
             "missing": sorted(expected - found)[:10],
             "unexpected": sorted(found - expected)[:10],
@@ -840,10 +843,8 @@ def run(
             record["model_usage"] = common.model_usage(record["trace"])
     finally:
         models.stop()
-        if runtime is not None:
-            runtime.destroy()
-        if engine is not None:
-            engine.dispose()
+        dory_openai_agents.close()  # the connections Dory kept, if it ran
+        engine.dispose()
     return {
         "method": variant,
         "framework": "openai-agents",

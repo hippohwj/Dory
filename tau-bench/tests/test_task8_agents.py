@@ -1,14 +1,13 @@
 """
-Task 8 on the OpenAI Agents SDK (task8_agents): the four methods, each
-request an agent run of five model calls and four tool calls, with the
+Task 8 on the OpenAI Agents SDK (task8_agents): plain, long-ssi and dory,
+each request an agent run of five model calls and four tool calls, with the
 fake model.
 
 - one worker's requests end to end: every booking effect, both checks;
 - private inventory, 4 workers x 2 requests: every method ends with the
   same business tables;
 - a booking committed right after a request's search: plain reruns no model
-  call, long-ssi the four before the booking, dory the two after the search,
-  dory-facts none;
+  call, long-ssi the four before the booking, dory the two after the search;
 - a small contended run, 4 workers x 2 requests, h = 1: every request
   completes, the protected methods are consistent and plain is not;
 - capacity, 3 seats and 4 two-passenger requests on group 0: exactly one
@@ -36,6 +35,7 @@ import subprocess
 import sys
 import uuid
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 os.environ.setdefault("TASK8_DATABASE", "tau2_task8_agents_test")
@@ -54,7 +54,7 @@ from sqlalchemy.orm import Session
 from premise_bench import task8_common as t8
 
 TAU_BENCH = Path(__file__).resolve().parents[1]
-PROTECTED = ("long-ssi", "dory", "dory-facts")
+PROTECTED = ("long-ssi", "dory")
 
 # d for these tests: five model calls take 0.5 s.
 D = 0.1
@@ -81,7 +81,7 @@ def fresh_counters(monkeypatch):
     monkeypatch.setattr(t8, "INJECTIONS", {})
 
 
-VARIANTS = ("plain", "long-ssi", "dory", "dory-facts")
+VARIANTS = ("plain", "long-ssi", "dory")
 
 
 def run_id() -> str:
@@ -93,7 +93,10 @@ def once_each(agents) -> dict[str, int]:
 
 
 def book_directly(req: dict) -> None:
-    """Request req's booking, committed in a transaction of its own (no agent)."""
+    """Request req's booking, committed in a transaction of its own (no
+    agent), on a thread of its own: it stands for another process, and the
+    tests call it from a hook of the request's run, where a Dory run takes
+    no database session."""
 
     n = int(req["request_id"].split("_")[1])
     ids = t8.fixture_ids(n)
@@ -110,13 +113,18 @@ def book_directly(req: dict) -> None:
         "nonfree_baggages": 0,
         "insurance": "no",
     }
-    engine = sa.create_engine(t8.database_url(t8.TASK8_DATABASE))
-    try:
-        with Session(engine) as session, session.begin():
-            session.connection(execution_options={"isolation_level": "SERIALIZABLE"})
-            t8.book_reservation(session, args, req["request_id"], req["new_booking_id"])
-    finally:
-        engine.dispose()
+
+    def book() -> None:
+        engine = sa.create_engine(t8.database_url(t8.TASK8_DATABASE))
+        try:
+            with Session(engine) as session, session.begin():
+                session.connection(execution_options={"isolation_level": "SERIALIZABLE"})
+                t8.book_reservation(session, args, req["request_id"], req["new_booking_id"])
+        finally:
+            engine.dispose()
+
+    with ThreadPoolExecutor(max_workers=1) as other:
+        other.submit(book).result()
 
 
 @pytest.mark.parametrize("variant", VARIANTS)
@@ -136,7 +144,7 @@ def test_one_worker_books_every_request(agents, variant):
         assert r["search_seats"] == t8.TARGET_SEATS and len(r["booking"]["passengers"]) == 2
         assert r["reply"].startswith("Your one-way economy reservation")
         tools = {tool: r["tool_attempts"][tool] for tool in t8.TOOLS}
-        if variant in ("dory", "dory-facts"):
+        if variant == "dory":
             # Each db step outside V re-executes the ones before it, and validate replays all four.
             assert tools == {
                 "get_user_details": 5, "get_reservation_details": 4,
@@ -150,6 +158,23 @@ def test_one_worker_books_every_request(agents, variant):
             assert r["tool_attempts"]["attempt"] == 1
     assert t8.business_check(t8.TASK8_DATABASE, manifest, records) == []
     assert t8.consistency_check(t8.TASK8_DATABASE, records) == []
+
+
+@pytest.mark.parametrize("variant", ("plain", "dory"))
+def test_a_request_whose_model_asks_for_no_tool(agents, monkeypatch, variant):
+    """A model may answer at once (a real one sometimes does). With Dory
+    such a request never calls a db tool, so it has no workflow, and the
+    run does not expect one of it."""
+    monkeypatch.setattr(agents, "fake_answer", lambda request: "I cannot help with that.")
+    manifest = t8.make_manifest(1, "private", seed=0, requests_per_worker=1)
+    outcome = agents.run(manifest, run_id(), variant=variant)
+    [record] = outcome["records"]
+
+    assert record["outcome"] == "agent_error" and record["reply"] == "I cannot help with that."
+    assert not any(record["tool_attempts"].values())
+    assert set(outcome["workflows"].values()) == {"SUCCESS"}
+    expected = 0 if variant == "dory" else 1  # the baselines count how each request ended
+    assert outcome["system_database"] == {"expected": expected, "found": expected, "missing": [], "unexpected": []}
 
 
 def test_private_inventory_ends_with_the_same_tables(agents, monkeypatch):
@@ -177,9 +202,8 @@ def test_a_booking_after_the_search(agents, variant):
     that saw 400, and reruns nothing. long-ssi's booking meets the
     serialization failure, and the whole run starts again: the four model
     calls before the booking. Dory's validate finds the search changed and
-    repair runs it again: dory calls the two model calls after the search
-    again, since their inputs hold the exact seats; dory-facts reuses
-    both, since the projection did not change."""
+    repair runs it again, and with it the two model calls after the search,
+    since their inputs hold the exact seats."""
 
     if MSSQL and variant == "long-ssi":
         pytest.skip("under SQL Server's locks the other booking waits for the long transaction")
@@ -212,10 +236,6 @@ def test_a_booking_after_the_search(agents, variant):
     if variant == "dory":
         assert record["dory"]["deviations"] >= 1 and record["dory"]["repairs"] >= 1
         assert record["reasoning"] == {**once, "confirm_booking": 2, "final_response": 2}
-    if variant == "dory-facts":
-        assert record["dory"]["deviations"] >= 1 and record["dory"]["repairs"] >= 1
-        assert record["reasoning"] == once
-        assert record["dory"]["reasoning_reused"] == 2
     assert t8.business_check(
         t8.TASK8_DATABASE,
         {"requests": manifest["requests"] + [extra]},
@@ -244,14 +264,12 @@ def test_a_contended_run(agents, monkeypatch, variant):
         assert inconsistent == []
     if variant == "long-ssi" and not MSSQL:
         assert any(r["tool_attempts"]["attempt"] > 1 for r in records)
-    if variant in ("dory", "dory-facts"):
+    if variant == "dory":
         for r in records:
             # The calls before the search are never redone.
             first = [r["reasoning"][s] for s in ("lookup_user", "pick_history", "search_params")]
             assert first == [1, 1, 1], r["reasoning"]
-            if variant == "dory-facts":
-                assert r["reasoning"] == once_each(agents)
-            elif MSSQL:
+            if MSSQL:
                 # A run that gives up a lock wait at the booking ends there, before the reply.
                 assert r["reasoning"]["confirm_booking"] >= r["reasoning"]["final_response"] >= 1
             else:

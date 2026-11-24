@@ -1,14 +1,15 @@
 """
-Task 8's comparison with the four methods on the OpenAI Agents SDK.
+Task 8's comparison with the methods on the OpenAI Agents SDK.
 
 task8_compare, unchanged, with its methods replaced in this process by
-task8_agents' (plain, long-ssi, dory, dory-facts under the same names): the
-same matrix, stages, manifests, validity rules and outputs (config.json,
+task8_agents' (plain, long-ssi and dory, under the same names): the same
+matrix, stages, manifests, validity rules and outputs (config.json,
 manifests/, runs/, logs/, runs.jsonl, requests.jsonl, model_calls.jsonl,
 summary.md, sweep.csv). A request there is an agent run of five model calls,
 not task8_body's four reasoning calls, so the three-call variant (--calls 3)
 has no counterpart, and times and call counts are not to be read against a
-DBOS result set's without that in mind.
+DBOS result set's without that in mind. dory-facts has no counterpart
+either: the model is sent what the tools returned.
 
 Two defaults differ: the model is the fake one (--llm fake: the agents
 always call a model over HTTP), and the output directory is
