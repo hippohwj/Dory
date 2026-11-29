@@ -370,7 +370,7 @@ def run_line(
     if b_oltp:
         if oltp is None:
             problems.append("the run had no b_oltp")
-        elif oltp["spec"] != {k: b_oltp[k] for k in ("threads", "think", "mix")}:
+        elif oltp["spec"] != {k: b_oltp[k] for k in ("threads", "think", "mix", "price") if k in b_oltp}:
             problems.append(f"the run's b_oltp ({oltp['spec']}) is not the one asked for")
         if result.get("b_oltp_check"):
             problems.append(f"{len(result['b_oltp_check'])} b_oltp problems")

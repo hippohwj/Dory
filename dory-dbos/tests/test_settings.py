@@ -1,5 +1,5 @@
-"""Dory settings (design §2.2): unknown keys, and the engine Dory opens on
-the business database.
+"""Dory settings (design §2.2): unknown keys, the values of repair_mode and
+early_validation, and the engine Dory opens on the business database.
 
 On PostgreSQL the engine's pool and connection settings default to those of
 DBOS's system database engine, with the application name "dory".
@@ -65,6 +65,23 @@ def test_unknown_settings_are_refused() -> None:
         DoryConfig.from_settings(
             {"database_url": "sqlite://", "tenant_id": "t", "compute_retry": {"retries": 3}}  # type: ignore[typeddict-unknown-key]
         )
+
+
+def test_repair_mode_is_lineage_or_prefix() -> None:
+    base = {"database_url": "postgresql://", "tenant_id": "t"}
+    assert DoryConfig.from_settings(base).repair_mode == "lineage"  # type: ignore[arg-type]
+    assert DoryConfig.from_settings({**base, "repair_mode": "prefix"}).repair_mode == "prefix"  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="repair_mode must be one of lineage, prefix, not 'partial'"):
+        DoryConfig.from_settings({**base, "repair_mode": "partial"})  # type: ignore[arg-type]
+
+
+def test_early_validation_is_off_observe_or_repair() -> None:
+    base = {"database_url": "postgresql://", "tenant_id": "t"}
+    assert DoryConfig.from_settings(base).early_validation == "off"  # type: ignore[arg-type]
+    for mode in ("observe", "repair"):
+        assert DoryConfig.from_settings({**base, "early_validation": mode}).early_validation == mode  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="early_validation must be one of off, observe, repair, not 'on'"):
+        DoryConfig.from_settings({**base, "early_validation": "on"})  # type: ignore[arg-type]
 
 
 def test_postgresql_defaults(pg_dbos: None) -> None:

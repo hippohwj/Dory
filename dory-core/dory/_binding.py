@@ -36,7 +36,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Callable, NoReturn, Optional
+from typing import Any, Callable, NamedTuple, NoReturn, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine, NestedTransaction, Transaction
@@ -394,6 +394,16 @@ class ControlledTransaction:
             self._session._dory_refuse(f"{what} on the db step's own savepoint")
 
 
+class OutsideV(NamedTuple):
+    """What a transaction outside V did (run_outside_v): the call's result,
+    None when it stopped before the call; the snapshot it read on; and the
+    results of the earlier db steps it re-executed, in order."""
+
+    result: Optional[StepResult]
+    snapshot: Optional[str]
+    earlier: list[StepResult]
+
+
 class DatabaseBinding:
     """FAKE on SQLite: no isolation levels (SQLite transactions are
     serializable anyway; V uses BEGIN IMMEDIATE for writer exclusion), no
@@ -532,18 +542,26 @@ class DatabaseBinding:
         prior: Sequence[StepCall],
         call: StepCall,
         runner_for: Callable[[StepCall], StepRunner],
-    ) -> tuple[StepResult, Optional[str]]:
+        stop: Optional[Callable[[int, StepResult], bool]] = None,
+    ) -> OutsideV:
         """Run a db step of prepare or repair outside V (§4.5): in a new
         SERIALIZABLE transaction, re-execute this run's earlier db steps in
         order so that their writes are visible, run the call, then roll
-        everything back. The re-executed results are not used; validate
-        checks the memo. Returns the call's result and the snapshot it read
-        on. Conflict and timing errors raise RetryableDbError."""
+        everything back. Returns the call's result, the snapshot it read on
+        and the re-executed results, which early validation compares with
+        the memo; validate checks the memo in any case. stop, when given,
+        sees each re-executed result with its index in prior as it comes;
+        when it says so the transaction is rolled back without running the
+        call, and the result is None. Conflict and timing errors raise
+        RetryableDbError."""
         tx = self.begin(outside_v=True)
         try:
-            for earlier in prior:
-                self.run_in_savepoint(tx, earlier, runner_for(earlier))
-            return self.run_in_savepoint(tx, call, runner_for(call)), tx.snapshot
+            earlier: list[StepResult] = []
+            for i, step in enumerate(prior):
+                earlier.append(self.run_in_savepoint(tx, step, runner_for(step)))
+                if stop is not None and stop(i, earlier[-1]):
+                    return OutsideV(None, tx.snapshot, earlier)
+            return OutsideV(self.run_in_savepoint(tx, call, runner_for(call)), tx.snapshot, earlier)
         finally:
             self.rollback(tx)
 

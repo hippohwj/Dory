@@ -1,0 +1,91 @@
+{
+  "stage": "ablation-control-private",
+  "condition": {
+    "workers": 16,
+    "policy": "private",
+    "requests_per_worker": 2,
+    "b_oltp_ratio": 0.0,
+    "think": null,
+    "price": "ladder"
+  },
+  "reasoning_seconds": 0.0,
+  "llm": {
+    "backend": "real",
+    "model": "gpt-4o",
+    "temperature": 0.0,
+    "json_mode": true,
+    "extra_body": {},
+    "timeout": 120.0,
+    "max_retries": 3,
+    "prompt_sha256": "805ca0d165e4759326b4bccea7648dc014e2ec8c32e60b722c8aacdccc553870"
+  },
+  "deadline_seconds": 300.0,
+  "cells": [
+    {
+      "agent": "react",
+      "line": "C0",
+      "position": 8,
+      "seeds": [
+        0
+      ],
+      "injection": null
+    },
+    {
+      "agent": "workflow",
+      "line": "C0",
+      "position": 8,
+      "seeds": [
+        0
+      ],
+      "injection": null
+    },
+    {
+      "agent": "react",
+      "line": "C3",
+      "position": 8,
+      "seeds": [
+        0
+      ],
+      "injection": null
+    },
+    {
+      "agent": "workflow",
+      "line": "C3",
+      "position": 8,
+      "seeds": [
+        0
+      ],
+      "injection": null
+    }
+  ],
+  "order": [
+    "react w16-priv-d0-a8-C0-real-s0",
+    "react w16-priv-d0-a8-C3-real-s0",
+    "workflow w16-priv-d0-a8-C0-real-s0",
+    "workflow w16-priv-d0-a8-C3-real-s0"
+  ],
+  "history": 7,
+  "prompt_sha256": {
+    "raw": "e6703ea5c76739e48b84416da7c02f3549053ac85de13bc00b82306a78bee3c0",
+    "predicate": "902df7435abccbe6a7f5e02530b057c60c950921dcbefb5c941627abeb2228cb"
+  },
+  "server": {
+    "server_version": "16.9",
+    "deadlock_timeout": "1000ms",
+    "default_transaction_isolation": "read committed",
+    "max_connections": "200",
+    "max_pred_locks_per_page": "2",
+    "max_pred_locks_per_relation": "-2",
+    "max_pred_locks_per_transaction": "64",
+    "shared_buffers": "163848kB",
+    "synchronous_commit": "on"
+  },
+  "versions": {
+    "dbos": "3.3.0a9+dory",
+    "dory": "0.1.0",
+    "sqlalchemy": "2.1.6",
+    "psycopg": "3.3.6",
+    "commit": "e06af5b"
+  },
+  "pool_size": 53
+}

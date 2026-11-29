@@ -1,0 +1,941 @@
+{
+  "llm": {
+    "backend": "real",
+    "model": "gpt-4o-mini",
+    "temperature": 0.0,
+    "json_mode": true,
+    "extra_body": {},
+    "timeout": 120.0,
+    "max_retries": 3,
+    "prompt_sha256": "805ca0d165e4759326b4bccea7648dc014e2ec8c32e60b722c8aacdccc553870"
+  },
+  "prompts": {
+    "raw": "e6703ea5c76739e48b84416da7c02f3549053ac85de13bc00b82306a78bee3c0",
+    "predicate": "902df7435abccbe6a7f5e02530b057c60c950921dcbefb5c941627abeb2228cb"
+  },
+  "stage_times": {
+    "pick_history": {
+      "calls": 16,
+      "seconds_mean": 1.003,
+      "prompt_tokens_mean": 624.5
+    },
+    "review_history": {
+      "calls": 22,
+      "seconds_mean": 1.022,
+      "prompt_tokens_mean": 1180.1
+    },
+    "search_params": {
+      "calls": 8,
+      "seconds_mean": 1.0,
+      "prompt_tokens_mean": 494.8
+    }
+  },
+  "lines": [
+    {
+      "search": "raw",
+      "position": 2,
+      "view": "react",
+      "request_id": "request_0001",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': None, 'next_reservation_id': 'history_0001_02'}; the model wrote '{\"candidate_reservation_id\": null, \"next_reservation_id\": \"history_0001_02\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 2.065,
+      "model_usage": {
+        "calls": 2,
+        "model_seconds": 1.620095,
+        "prompt_tokens": 1531,
+        "completion_tokens": 32,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.050149,
+          "model_seconds": 0.732083,
+          "prompt_tokens": 625,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000094,
+          "model_seconds": 0.888012,
+          "prompt_tokens": 906,
+          "completion_tokens": 22,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "raw",
+      "position": 2,
+      "view": "react",
+      "request_id": "request_0002",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': None, 'next_reservation_id': 'history_0002_02'}; the model wrote '{\"candidate_reservation_id\": null, \"next_reservation_id\": \"history_0002_02\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 2.005,
+      "model_usage": {
+        "calls": 2,
+        "model_seconds": 1.047698,
+        "prompt_tokens": 1528,
+        "completion_tokens": 32,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000095,
+          "model_seconds": 0.394565,
+          "prompt_tokens": 624,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000092,
+          "model_seconds": 0.653133,
+          "prompt_tokens": 904,
+          "completion_tokens": 22,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "raw",
+      "position": 2,
+      "view": "workflow",
+      "request_id": "request_0001",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': None, 'next_reservation_id': 'history_0001_02'}; the model wrote '{\"candidate_reservation_id\": null, \"next_reservation_id\": \"history_0001_02\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 2.004,
+      "model_usage": {
+        "calls": 2,
+        "model_seconds": 1.135359,
+        "prompt_tokens": 1531,
+        "completion_tokens": 32,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000092,
+          "model_seconds": 0.442263,
+          "prompt_tokens": 625,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000093,
+          "model_seconds": 0.693096,
+          "prompt_tokens": 906,
+          "completion_tokens": 22,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "raw",
+      "position": 2,
+      "view": "workflow",
+      "request_id": "request_0002",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': None, 'next_reservation_id': 'history_0002_02'}; the model wrote '{\"candidate_reservation_id\": null, \"next_reservation_id\": \"history_0002_02\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 2.004,
+      "model_usage": {
+        "calls": 2,
+        "model_seconds": 1.545631,
+        "prompt_tokens": 1528,
+        "completion_tokens": 32,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000096,
+          "model_seconds": 0.60354,
+          "prompt_tokens": 624,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000071,
+          "model_seconds": 0.942091,
+          "prompt_tokens": 904,
+          "completion_tokens": 22,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "raw",
+      "position": 8,
+      "view": "react",
+      "request_id": "request_0001",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': 'history_0001_02', 'next_reservation_id': 'history_0001_03'}; the model wrote '{\"candidate_reservation_id\":\"history_0001_02\",\"next_reservation_id\":\"history_0001_03\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 4.019,
+      "model_usage": {
+        "calls": 4,
+        "model_seconds": 2.545795,
+        "prompt_tokens": 4033,
+        "completion_tokens": 85,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000089,
+          "model_seconds": 0.453579,
+          "prompt_tokens": 625,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "search_params",
+          "seconds": 1.000091,
+          "model_seconds": 0.657065,
+          "prompt_tokens": 622,
+          "completion_tokens": 24,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000087,
+          "model_seconds": 0.614226,
+          "prompt_tokens": 1277,
+          "completion_tokens": 26,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.00011,
+          "model_seconds": 0.820925,
+          "prompt_tokens": 1509,
+          "completion_tokens": 25,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "raw",
+      "position": 8,
+      "view": "react",
+      "request_id": "request_0002",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': 'history_0002', 'next_reservation_id': 'history_0002_03'}; the model wrote '{\"candidate_reservation_id\":\"history_0002\",\"next_reservation_id\":\"history_0002_03\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 5.01,
+      "model_usage": {
+        "calls": 5,
+        "model_seconds": 3.331804,
+        "prompt_tokens": 5763,
+        "completion_tokens": 103,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000095,
+          "model_seconds": 0.331248,
+          "prompt_tokens": 624,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "search_params",
+          "seconds": 1.000084,
+          "model_seconds": 0.810457,
+          "prompt_tokens": 621,
+          "completion_tokens": 24,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000089,
+          "model_seconds": 0.789917,
+          "prompt_tokens": 1275,
+          "completion_tokens": 23,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000096,
+          "model_seconds": 0.6058,
+          "prompt_tokens": 1506,
+          "completion_tokens": 23,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000089,
+          "model_seconds": 0.794382,
+          "prompt_tokens": 1737,
+          "completion_tokens": 23,
+          "cached_tokens": 1152,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "raw",
+      "position": 8,
+      "view": "workflow",
+      "request_id": "request_0001",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': None, 'next_reservation_id': 'history_0001_02'}; the model wrote '{\"candidate_reservation_id\": null, \"next_reservation_id\": \"history_0001_02\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 3.005,
+      "model_usage": {
+        "calls": 3,
+        "model_seconds": 1.965403,
+        "prompt_tokens": 1899,
+        "completion_tokens": 56,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000102,
+          "model_seconds": 0.557321,
+          "prompt_tokens": 625,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "search_params",
+          "seconds": 1.000092,
+          "model_seconds": 0.577804,
+          "prompt_tokens": 368,
+          "completion_tokens": 24,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000096,
+          "model_seconds": 0.830278,
+          "prompt_tokens": 906,
+          "completion_tokens": 22,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "raw",
+      "position": 8,
+      "view": "workflow",
+      "request_id": "request_0002",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': None, 'next_reservation_id': 'history_0002_02'}; the model wrote '{\"candidate_reservation_id\": null, \"next_reservation_id\": \"history_0002_02\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 3.005,
+      "model_usage": {
+        "calls": 3,
+        "model_seconds": 1.48782,
+        "prompt_tokens": 1896,
+        "completion_tokens": 56,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000094,
+          "model_seconds": 0.458371,
+          "prompt_tokens": 624,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "search_params",
+          "seconds": 1.000092,
+          "model_seconds": 0.490424,
+          "prompt_tokens": 368,
+          "completion_tokens": 24,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000092,
+          "model_seconds": 0.539025,
+          "prompt_tokens": 904,
+          "completion_tokens": 22,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "predicate",
+      "position": 2,
+      "view": "react",
+      "request_id": "request_0001",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': None, 'next_reservation_id': 'history_0001_02'}; the model wrote '{\"candidate_reservation_id\": null, \"next_reservation_id\": \"history_0001_02\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 2.017,
+      "model_usage": {
+        "calls": 2,
+        "model_seconds": 1.044746,
+        "prompt_tokens": 1531,
+        "completion_tokens": 32,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000094,
+          "model_seconds": 0.470526,
+          "prompt_tokens": 625,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000104,
+          "model_seconds": 0.57422,
+          "prompt_tokens": 906,
+          "completion_tokens": 22,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "predicate",
+      "position": 2,
+      "view": "react",
+      "request_id": "request_0002",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': None, 'next_reservation_id': 'history_0002_02'}; the model wrote '{\"candidate_reservation_id\": null, \"next_reservation_id\": \"history_0002_02\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 2.005,
+      "model_usage": {
+        "calls": 2,
+        "model_seconds": 1.115118,
+        "prompt_tokens": 1528,
+        "completion_tokens": 32,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000092,
+          "model_seconds": 0.46509,
+          "prompt_tokens": 624,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000092,
+          "model_seconds": 0.650028,
+          "prompt_tokens": 904,
+          "completion_tokens": 22,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "predicate",
+      "position": 2,
+      "view": "workflow",
+      "request_id": "request_0001",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': None, 'next_reservation_id': 'history_0001_02'}; the model wrote '{\"candidate_reservation_id\": null, \"next_reservation_id\": \"history_0001_02\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 2.005,
+      "model_usage": {
+        "calls": 2,
+        "model_seconds": 1.388956,
+        "prompt_tokens": 1531,
+        "completion_tokens": 32,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000091,
+          "model_seconds": 0.400153,
+          "prompt_tokens": 625,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000074,
+          "model_seconds": 0.988803,
+          "prompt_tokens": 906,
+          "completion_tokens": 22,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "predicate",
+      "position": 2,
+      "view": "workflow",
+      "request_id": "request_0002",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': None, 'next_reservation_id': 'history_0002_02'}; the model wrote '{\"candidate_reservation_id\": null, \"next_reservation_id\": \"history_0002_02\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 2.005,
+      "model_usage": {
+        "calls": 2,
+        "model_seconds": 1.317907,
+        "prompt_tokens": 1528,
+        "completion_tokens": 32,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000088,
+          "model_seconds": 0.465903,
+          "prompt_tokens": 624,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000085,
+          "model_seconds": 0.852004,
+          "prompt_tokens": 904,
+          "completion_tokens": 22,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "predicate",
+      "position": 8,
+      "view": "react",
+      "request_id": "request_0001",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': 'history_0001_02', 'next_reservation_id': 'history_0001_03'}; the model wrote '{\"candidate_reservation_id\": \"history_0001_02\", \"next_reservation_id\": \"history_0001_03\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 4.016,
+      "model_usage": {
+        "calls": 4,
+        "model_seconds": 2.144452,
+        "prompt_tokens": 4231,
+        "completion_tokens": 88,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000089,
+          "model_seconds": 0.342077,
+          "prompt_tokens": 625,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "search_params",
+          "seconds": 1.000091,
+          "model_seconds": 0.552889,
+          "prompt_tokens": 622,
+          "completion_tokens": 24,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.00009,
+          "model_seconds": 0.639184,
+          "prompt_tokens": 1376,
+          "completion_tokens": 26,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000092,
+          "model_seconds": 0.610302,
+          "prompt_tokens": 1608,
+          "completion_tokens": 28,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "predicate",
+      "position": 8,
+      "view": "react",
+      "request_id": "request_0002",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': 'history_0002', 'next_reservation_id': 'history_0002_03'}; the model wrote '{\"candidate_reservation_id\":\"history_0002\",\"next_reservation_id\":\"history_0002_03\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 5.501,
+      "model_usage": {
+        "calls": 5,
+        "model_seconds": 4.015744,
+        "prompt_tokens": 6060,
+        "completion_tokens": 101,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000095,
+          "model_seconds": 0.487247,
+          "prompt_tokens": 624,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "search_params",
+          "seconds": 1.000092,
+          "model_seconds": 0.742504,
+          "prompt_tokens": 621,
+          "completion_tokens": 19,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.492279,
+          "model_seconds": 1.492166,
+          "prompt_tokens": 1374,
+          "completion_tokens": 26,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000091,
+          "model_seconds": 0.693127,
+          "prompt_tokens": 1605,
+          "completion_tokens": 23,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000087,
+          "model_seconds": 0.6007,
+          "prompt_tokens": 1836,
+          "completion_tokens": 23,
+          "cached_tokens": 1536,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "predicate",
+      "position": 8,
+      "view": "workflow",
+      "request_id": "request_0001",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': None, 'next_reservation_id': 'history_0001_02'}; the model wrote '{\"candidate_reservation_id\": null, \"next_reservation_id\": \"history_0001_02\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 3.005,
+      "model_usage": {
+        "calls": 3,
+        "model_seconds": 1.961978,
+        "prompt_tokens": 1899,
+        "completion_tokens": 56,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000093,
+          "model_seconds": 0.329532,
+          "prompt_tokens": 625,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "search_params",
+          "seconds": 1.000086,
+          "model_seconds": 0.937714,
+          "prompt_tokens": 368,
+          "completion_tokens": 24,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.00009,
+          "model_seconds": 0.694732,
+          "prompt_tokens": 906,
+          "completion_tokens": 22,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    },
+    {
+      "search": "predicate",
+      "position": 8,
+      "view": "workflow",
+      "request_id": "request_0002",
+      "outcome": "agent_error",
+      "detail": "review_history answered {'candidate_reservation_id': None, 'next_reservation_id': 'history_0002_02'}; the model wrote '{\"candidate_reservation_id\": null, \"next_reservation_id\": \"history_0002_02\"}'",
+      "seen": {
+        "search_seats": null,
+        "search_flags": null,
+        "search_price": null
+      },
+      "seconds": 3.005,
+      "model_usage": {
+        "calls": 3,
+        "model_seconds": 1.79139,
+        "prompt_tokens": 1896,
+        "completion_tokens": 56,
+        "retries": 0,
+        "errors": 0
+      },
+      "calls": [
+        {
+          "stage": "pick_history",
+          "seconds": 1.000109,
+          "model_seconds": 0.510257,
+          "prompt_tokens": 624,
+          "completion_tokens": 10,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "search_params",
+          "seconds": 1.00016,
+          "model_seconds": 0.572077,
+          "prompt_tokens": 368,
+          "completion_tokens": 24,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        },
+        {
+          "stage": "review_history",
+          "seconds": 1.000089,
+          "model_seconds": 0.709056,
+          "prompt_tokens": 904,
+          "completion_tokens": 22,
+          "cached_tokens": 0,
+          "retries": 0,
+          "rate_limited": 0,
+          "retry_wait_seconds": 0.0
+        }
+      ],
+      "reply": null
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 """
 Task 8's b_oltp (premise_bench.b_oltp, premise_bench.task8_b_oltp): the
-three transactions' SQL, seat_hold's limits and price_change's ladder;
+three transactions' SQL, seat_hold's limits, price_change's ladder and its
+fine grid (the same draws as the ladder's, and as the committed runs');
 the framework (the same transactions per thread under the same seed, the
 stop, one b_oltp transaction per row at a time, retries after 40001); the
 checks with b_oltp; task8_compare's b_oltp stages, options and keys;
@@ -150,8 +151,8 @@ def target(engine, date: str = DATE) -> dict:
         ).mappings().one())
 
 
-def workload(engine) -> tb.Task8Workload:
-    w = tb.Task8Workload(MANIFEST)
+def workload(engine, price: str = "ladder") -> tb.Task8Workload:
+    w = tb.Task8Workload(MANIFEST, price)
     with engine.connect() as conn:
         w.prepare(conn)
     return w
@@ -230,6 +231,58 @@ def test_price_change_moves_one_step_and_bounces(fresh):
 
 
 @needs_database
+def test_fine_price_change_moves_within_the_range(fresh):
+    w = workload(fresh, "fine")
+    assert run(fresh, w, "price_change", direction="up", step=5).fields == {"price_from": 174, "price_to": 179}
+    assert run(fresh, w, "price_change", direction="down", step=2).fields == {"price_from": 179, "price_to": 177}
+
+    def set_price(price: int) -> None:
+        with fresh.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE flight_dates SET price_economy = :p WHERE flight_number = :f AND date = :d"),
+                {"p": price, "f": t8.TARGET_FLIGHT, "d": DATE},
+            )
+
+    set_price(233)
+    assert run(fresh, w, "price_change", direction="up", step=5).fields == {"price_from": 233, "price_to": 228}
+    set_price(240)  # outside the range: an error, not a transaction
+    with fresh.connect() as conn, pytest.raises(RuntimeError, match=r"price 240 is not in its range \[157, 235\]"):
+        b_oltp.transaction(conn, lambda c: w.execute(c, "price_change", DATE, {"direction": "up", "step": 1}))
+
+
+@needs_database
+def test_a_fine_run_is_marked_and_checked(fresh):
+    manifest = t8.make_manifest(4, "hotspot:0.9", seed=0, requests_per_worker=2)
+    mix = {"seat_hold": 0, "price_change": 100, "ops_retime": 0}
+    runner = tb.prepare(manifest, {"threads": 4, "think": 0.01, "mix": mix, "price": "fine"})
+    runner.start()
+    time.sleep(1.0)
+    runner.stop()
+    result = tb.summary(runner, 0.5)
+    runner.engine.dispose()
+
+    assert result["spec"] == {"threads": 4, "think": 0.01, "mix": mix, "price": "fine"}
+    moves = [e for e in runner.events if e["outcome"] == "committed"]
+    assert len(moves) >= 20
+    assert all(1 <= abs(e["price_to"] - e["price_from"]) <= 5 for e in moves)
+    assert all(157 <= e["price_to"] <= 235 for e in moves)
+    assert tb.check(t8.TASK8_DATABASE, manifest, result) == []
+
+    date = result["hottest"]["date"]
+    for price, ok in ((180, True), (240, False)):  # off the ladder is fine; out of the range is not
+        with fresh.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE flight_dates SET price_economy = :p WHERE flight_number = :f AND date = :d"),
+                {"p": price, "f": t8.TARGET_FLIGHT, "d": date},
+            )
+        problems = tb.check(t8.TASK8_DATABASE, manifest, result)
+        if ok:
+            assert problems == []
+        else:
+            assert problems == [f"{t8.TARGET_FLIGHT} on {date}: price 240 is not in its range [157, 235]"]
+
+
+@needs_database
 def test_ops_retime_sets_only_the_estimated_times(fresh):
     w = workload(fresh)
     before = target(fresh)
@@ -261,6 +314,83 @@ def test_draws_follow_the_design():
     assert {w.draw("price_change", rng, rng)[2]["direction"] for _ in range(50)} == {"up", "down"}
 
 
+def test_fine_price_moves_one_to_five_dollars_and_turns_back_at_the_ends():
+    assert tb.fine_price(174, True, 5, 157, 235) == 179
+    assert tb.fine_price(174, False, 1, 157, 235) == 173
+    assert tb.fine_price(233, True, 5, 157, 235) == 228  # 238 is past 235: down instead
+    assert tb.fine_price(159, False, 5, 157, 235) == 164  # 154 is below 157: up instead
+    assert tb.fine_price(234, True, 1, 157, 235) == 235
+    assert tb.fine_price(235, True, 1, 157, 235) == 234
+    with pytest.raises(ValueError, match="price 'coarse': one of ladder, fine"):
+        tb.Task8Workload(MANIFEST, "coarse")
+    with pytest.raises(ValueError, match="price 'coarse'"):
+        tb.prepare(MANIFEST, {"threads": 0, "price": "coarse"})
+
+
+def thread_draws(w: tb.Task8Workload, seed: int, thread: int, n: int) -> list[tuple]:
+    """A b_oltp thread's first n draws, made as the framework makes them."""
+
+    rng = {name: random.Random(f"b_oltp:{seed}:{thread}:{name}") for name in b_oltp.STREAMS}
+    weights = [tb.DEFAULT_MIX[k] for k in tb.KINDS]
+    draws = []
+    for _ in range(n):
+        think = rng["think"].expovariate(1.0 / 15.0)
+        kind = rng["kind"].choices(tb.KINDS, weights=weights)[0]
+        row, fields, params = w.draw(kind, rng["row"], rng["params"], rng["step"])
+        draws.append((think, kind, row, fields, params))
+    return draws
+
+
+def test_the_fine_grid_draws_what_the_ladder_draws():
+    """Its steps come from a sequence of their own: the kinds, rows,
+    directions and think times are the ladder's, so the runs pair."""
+
+    steps = set()
+    for thread in range(4):
+        ladder = thread_draws(tb.Task8Workload(MANIFEST), 0, thread, 300)
+        fine = thread_draws(tb.Task8Workload(MANIFEST, "fine"), 0, thread, 300)
+        for a, b in zip(ladder, fine):
+            assert a[:4] == b[:4]
+            assert "step" not in a[4]
+            if b[1] == "price_change":
+                assert {k: v for k, v in b[4].items() if k != "step"} == a[4]
+                steps.add(b[4]["step"])
+            else:
+                assert b[4] == a[4]
+    assert steps == {1, 2, 3, 4, 5}
+
+
+K15_PRIVATE = __import__("pathlib").Path(__file__).resolve().parents[1] / "results" / "task8-b_oltp-k15-private"
+COMMITTED_EVENTS = sorted((K15_PRIVATE / "runs").glob("*.b_oltp_events.jsonl.gz"))
+
+
+@pytest.mark.parametrize("events", COMMITTED_EVENTS, ids=[p.name.split(".")[0] for p in COMMITTED_EVENTS])
+def test_ladder_runs_draw_what_the_committed_runs_drew(events):
+    """With the fifth sequence added, every transaction of a committed
+    ladder run is drawn again as it was: kind, row and parameters."""
+
+    import gzip
+    import json
+
+    config = events.name.split(".")[0]
+    for method in ("dory-facts", "long-ssi", "plain", "dory"):
+        if config.startswith(method + "-"):
+            config = config[len(method) + 1:]
+            break
+    manifest = json.loads((events.parents[1] / "manifests" / f"{config.rsplit('-', 1)[0]}.json").read_text())
+    by_thread: dict[int, list[dict]] = {}
+    with gzip.open(events, "rt") as file:
+        for line in file:
+            e = json.loads(line)
+            by_thread.setdefault(e["thread"], []).append(e)
+    assert by_thread
+    w = tb.Task8Workload(manifest)
+    for thread, recorded in by_thread.items():
+        recorded.sort(key=lambda e: e["sequence"])
+        drawn = thread_draws(w, manifest["seed"], thread, len(recorded))
+        assert [(e["kind"], e["row"], e["params"]) for e in recorded] == [d[1:3] + (d[4],) for d in drawn]
+
+
 # ============================================================
 # The framework
 # ============================================================
@@ -280,7 +410,7 @@ class Probe:
     def rows(self):
         return list(self._rows)
 
-    def draw(self, kind, row_rng, params_rng):
+    def draw(self, kind, row_rng, params_rng, step_rng):
         return row_rng.choice(self._rows), {}, {"x": params_rng.randrange(1000)}
 
     def execute(self, conn, kind, row, params):

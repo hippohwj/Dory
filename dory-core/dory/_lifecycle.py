@@ -3,7 +3,10 @@ recorded outcome (design §2.4, §4, §8).
 
     init_workflow                        # take the workflow for this execution
     attempt 1: prepare
-               validate → commit, or repair → validate → ...  (while others commit)
+               validate → commit, or repair → validate → ...  (while others commit,
+                                                               up to the deadline)
+               (early_validation = "repair": a run that found an earlier db step
+                changed ends there, and repair runs at once, before any validate)
     attempt 2: prepare again ...                                (max_attempts)
 
 The controller works at the level of the workflow: it records the running
@@ -27,6 +30,7 @@ from ._attempt import Attempt, Committed, DeviationTracker
 from ._binding import DatabaseBinding
 from ._codec import Canonicalizer
 from ._config import DoryConfig
+from ._memo import Memo
 from ._errors import DoryError, Nondeterminism, Reason, ValidationConflict
 from ._status import BudgetKind, InitResult, WorkflowStatusManager
 from ._types import Outcome, WorkflowExecution, WorkflowSpec, WorkflowStatus
@@ -161,8 +165,9 @@ class LifecycleController:
 
     def _run_attempt(self, attempt: Attempt) -> Optional[Committed]:
         """prepare, then validate and repair in turn, for as long as others
-        commit while validate fails (_progress.py). None when validate failed
-        max_validations times, if that is set (on SQLite, 5 times)."""
+        commit while validate fails (_progress.py) and the deadline has not
+        passed. None when validate failed max_validations times, if that is
+        set (on SQLite, 5 times)."""
         limit = self._validation_limit()
         name = f"a{attempt.attempt}"
         workflow_id = attempt.execution.workflow_id
@@ -173,6 +178,11 @@ class LifecycleController:
             for n in itertools.count(1):
                 if limit is not None and n > limit:
                     break
+                if self._repair_early(attempt, memo):
+                    progressed_at = time.monotonic()
+                # A round that claims or reuses every compute step reserves
+                # no budget, so nothing else would check the deadline.
+                self._status.check_deadline(attempt.execution)
                 try:
                     result = attempt.validate(memo)
                 except ValidationConflict as exc:
@@ -190,6 +200,21 @@ class LifecycleController:
                     attempt.repair(memo, result.deviations)  # runs again what the deviations affect
             _event(workflow_id, f"{name} validate failed {limit} times: the attempt ends")
             return None
+
+    def _repair_early(self, attempt: Attempt, memo: Memo) -> bool:
+        """Early repair (early_validation = "repair", §4.5): while the last
+        run ended because a transaction outside V found an earlier db step
+        changed, repair from that step at once, without V, after checking
+        the deadline. Early repairs are not validates: max_validations does
+        not count them. Returns whether one of them proved progress: others
+        had committed since the step read (or that cannot be told)."""
+        progressed = False
+        while attempt.early_deviation is not None:
+            if attempt.early_progressed is not False:
+                progressed = True
+            self._status.check_deadline(attempt.execution)
+            attempt.repair(memo, (attempt.early_deviation,))
+        return progressed
 
     def _progress(
         self, attempt: Attempt, progressed_at: float, since: Optional[str]

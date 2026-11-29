@@ -128,3 +128,8 @@ class Memo:
         re-executes them first (§4.5). These are always this run's earlier
         db steps, executed or claimed."""
         return [e.call for e in self._entries if e.call.kind is StepKind.DB]
+
+    def db_entries(self) -> list[MemoEntry]:
+        """The db step entries of db_steps, with the results the run took:
+        what early validation compares the re-executed steps with (§4.5)."""
+        return [e for e in self._entries if e.call.kind is StepKind.DB]
