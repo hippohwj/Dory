@@ -211,7 +211,9 @@ _inside: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
 # The engine must be on the database the runtime runs (its database_url). A
 # database without savepoints (SQL Server's memory-optimized tables) leaves
 # a commit of the application nothing to do and cannot take its rollback:
-# that is refused, so an error inside a transaction of a tool fails the run.
+# that is refused, so a business error inside a transaction of a tool fails
+# the run. The rollback that follows a conflict is not refused: the conflict
+# goes to Dory there as on any database.
 
 
 @dataclasses.dataclass(eq=False)
@@ -314,14 +316,28 @@ def _on_error(context: Any) -> Optional[BaseException]:
     return _Conflict(str(step.conflict))
 
 
-def _on_end(connection: Any) -> None:
-    """commit and rollback on Dory's engine: of the whole transaction, not
-    of a savepoint."""
+_WHOLE_TRANSACTION = (
+    "a commit or rollback of the whole transaction in a db tool (on the session's connection,"
+    " or a rollback on a database without savepoints)"
+)
+
+
+def _on_commit(connection: Any) -> None:
+    """commit on Dory's engine: of the whole transaction, not of a savepoint."""
     if _step.get() is not None:
-        dory.refuse(
-            "a commit or rollback of the whole transaction in a db tool (on the session's connection,"
-            " or a rollback on a database without savepoints)"
-        )
+        dory.refuse(_WHOLE_TRANSACTION)
+
+
+def _on_rollback(connection: Any) -> None:
+    """rollback on Dory's engine: of the whole transaction, not of a
+    savepoint. After a conflict it is not refused: on a database without
+    savepoints the application's transaction is the step's own, and its
+    code rolls it back on its way out. The database has ended that
+    transaction already, or Dory ends it, and Dory tries the step or the
+    validation again."""
+    step = _step.get()
+    if step is not None and step.conflict is None:
+        dory.refuse(_WHOLE_TRANSACTION)
 
 
 def _on_options(connection: Any, options: dict[str, Any]) -> None:
@@ -348,8 +364,8 @@ def _guard(engine: sa.engine.Engine) -> None:
     with _guard_lock:
         if engine not in _guarded:
             sa.event.listen(engine, "handle_error", _on_error)
-            sa.event.listen(engine, "commit", _on_end)
-            sa.event.listen(engine, "rollback", _on_end)
+            sa.event.listen(engine, "commit", _on_commit)
+            sa.event.listen(engine, "rollback", _on_rollback)
             sa.event.listen(engine, "set_connection_execution_options", _on_options)
             _guarded.add(engine)
 
