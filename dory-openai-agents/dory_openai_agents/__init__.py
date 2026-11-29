@@ -1,19 +1,17 @@
-"""Dory in the OpenAI Agents SDK: the database work of an agent run commits
-once, like one database transaction, or not at all.
+"""Dory in the OpenAI Agents SDK: an agent run commits once, like one
+database transaction, or not at all.
 
-The SDK hosts Dory directly, beside DBOS and LangGraph. The application is
-written for the SDK and stays as it is: its agents, its @function_tool
-tools, their SQLAlchemy sessions and Runner.run. A run says that its
-database work is Dory's with its run_config, this package's RunConfig in
-place of the SDK's: it names the database's engine and the tools that use
-it. Dory takes over that run's database operations, not its control flow:
-what the run does next is the SDK's run loop's to decide, as without Dory.
-From the run's first call of a db tool until the model asks for no other,
-its database work is one Dory workflow, every model call in it a compute
-step, and the sessions of a db tool run in Dory's transaction. Dory commits
-there, and the run goes on in the SDK. _adapter.py has the mapping.
+The SDK hosts Dory directly, beside DBOS and LangGraph, the way DBOS's own
+dbos-openai-agents hosts DBOS. An application makes a DoryRunner for its
+business database and runs its agents with it in place of the SDK's Runner,
+and marks the tools that use that database @db_step, under @function_tool.
+The rest stays the SDK's: Agent, @function_tool, RunConfig, RunResult, and
+SQLAlchemy's own sessions in the tools. One run is one Dory workflow: every
+model call is a compute step, a call of a marked tool a db step whose
+sessions run in Dory's transaction, and any other tool call a compute step
+the SDK runs. _adapter.py has the mapping.
 """
 
-from ._adapter import RunConfig, close
+from ._adapter import DoryRunner, db_step
 
-__all__ = ["RunConfig", "close"]
+__all__ = ["DoryRunner", "db_step"]

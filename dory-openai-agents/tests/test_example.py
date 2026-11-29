@@ -23,7 +23,6 @@ import pytest
 import sqlalchemy as sa
 
 import dory
-import dory_openai_agents
 from conftest import DATABASE_URL, Business, Events, FakeModel, in_order
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -142,8 +141,6 @@ def test_a_concurrent_refund_makes_repair_run(
     of 30000 for the same customer. validate misses at read_refund_total,
     repair claims steps 0 and 1 and runs from step 2 on: the model lowers the
     refund to 20000, and create_refund writes it."""
-    from agents import Runner
-
     if business.backend == "mssql":
         pytest.skip("the example makes its tables as PostgreSQL does; test_runner.py has this case on SQL Server")
     agent_module, model = refund_agent
@@ -164,11 +161,13 @@ def test_a_concurrent_refund_makes_repair_run(
     # The program as its script runs it, with a tenant of this test's own.
     agent = agent_module.build(fake.model, engine)
     request = agent_module.RefundRequest(request_id="refund-0001")
-    config = agent_module.dory_run(agent, engine, request, tenant_id=f"shop-{uuid.uuid4().hex[:8]}")
+    runner = agent_module.dory_runner(engine, tenant_id=f"shop-{uuid.uuid4().hex[:8]}")
     try:
-        result = Runner.run_sync(agent, "Refund order o-42 of customer c-17.", context=request, run_config=config)
+        result = runner.run_sync(
+            agent, "Refund order o-42 of customer c-17.", context=request, workflow_id=request.request_id
+        )
     finally:
-        dory_openai_agents.close()
+        runner.close()
         engine.dispose()
     assert result.final_output == agent_module.Refund(amount_cents=20000)
     assert totals == [0, 30000]  # the amount was decided twice

@@ -16,14 +16,15 @@ import time
 from typing import Any
 
 import pytest
-from agents import Agent, OpenAIChatCompletionsModel, Runner, function_tool
+from agents import Agent, OpenAIChatCompletionsModel, function_tool
 from openai import AsyncOpenAI
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
 import dory
-from conftest import Business, Events, WithDory, tool_results
+from conftest import Business, Events, Runners, tool_results
 from dory import DoryError, Reason
+from dory_openai_agents import db_step
 
 pytestmark = pytest.mark.parametrize("business", ["mssql"], indirect=True)
 
@@ -35,7 +36,7 @@ def model_on(server: dory.FakeLLMServer) -> OpenAIChatCompletionsModel:
 
 
 def test_a_result_that_changes_with_nothing_committed_is_not_deterministic(
-    business: Business, with_dory: WithDory
+    business: Business, dory_runner: Runners
 ) -> None:
     """NEWID() differs between prepare and validate while nobody commits:
     the progress rule tells that from contention, as on PostgreSQL."""
@@ -43,6 +44,7 @@ def test_a_result_that_changes_with_nothing_committed_is_not_deterministic(
     sessions = sessionmaker(business.engine)
 
     @function_tool
+    @db_step
     def draw() -> str:
         """A token."""
         with sessions.begin() as session:
@@ -55,12 +57,12 @@ def test_a_result_that_changes_with_nothing_committed_is_not_deterministic(
     with dory.FakeLLMServer(script, latency_seconds=(0.0, 0.01)) as server:
         agent = Agent(name="a", instructions="Draw.", model=model_on(server), tools=[draw])
         with pytest.raises(DoryError) as failed:
-            Runner.run_sync(agent, "go", run_config=with_dory(db_tools=[draw]))
+            dory_runner().run_sync(agent, "go")
     assert failed.value.reason is Reason.NONDETERMINISTIC_STEP
 
 
 def test_runs_that_update_one_row_at_once_all_commit(
-    business: Business, with_dory: WithDory, events: Events
+    business: Business, dory_runner: Runners, events: Events
 ) -> None:
     """Four runs each add one to the same row. Their Vs read the row and
     then write it, so under SQL Server's locks two of them can deadlock; the
@@ -73,6 +75,7 @@ def test_runs_that_update_one_row_at_once_all_commit(
     sessions = sessionmaker(business.engine)
 
     @function_tool
+    @db_step
     def read() -> int:
         """The counter."""
         with sessions.begin() as session:
@@ -81,6 +84,7 @@ def test_runs_that_update_one_row_at_once_all_commit(
             return int(n)
 
     @function_tool
+    @db_step
     def write(n: int) -> str:
         """Set the counter."""
         with sessions.begin() as session:
@@ -99,13 +103,14 @@ def test_runs_that_update_one_row_at_once_all_commit(
     barrier = threading.Barrier(workers)
     results: list[Any] = []
 
+    runner = dory_runner()  # the application's one runner, for every thread
+
     def run(who: int) -> None:
-        # Each thread makes its own agent and its own run_config.
+        # Each thread makes its own agent, on a model client of its own.
         agent = Agent(name="add", instructions="Add one.", model=model_on(server), tools=[read, write])
-        config = with_dory(db_tools=[read, write])
         barrier.wait()
         try:
-            results.append(Runner.run_sync(agent, f"add one for {who}", run_config=config).final_output)
+            results.append(runner.run_sync(agent, f"add one for {who}").final_output)
         except BaseException as exc:
             results.append(exc)
 

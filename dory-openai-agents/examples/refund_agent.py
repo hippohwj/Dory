@@ -2,17 +2,17 @@
 Dory runs: each run commits once, like one database transaction, or not at
 all.
 
-The program is written for the SDK alone: an agent, three @function_tool
-tools that each run their SQL in a transaction of their own, on SQLAlchemy
-sessions, and Runner.run. The SDK hosts Dory here beside DBOS and
-LangGraph, not through them; dory-dbos and dory-langgraph have the same
-case written for them. What makes a run of the agent one Dory workflow is
-its run_config (dory_run): dory_openai_agents.RunConfig, the SDK's
-RunConfig with the business database's engine, the three tools named as db
-tools and the request's ID as the workflow's. Nothing else in the program
-knows Dory, and it makes no Dory runtime: in such a run the tools' sessions
-are in Dory's transaction, their own transactions savepoints in it. Without
-that argument the same program runs on the SDK alone, each tool committing
+The program is the SDK's: an agent, three @function_tool tools that each run
+their SQL in a transaction of their own, on SQLAlchemy sessions, and a run
+of the agent. The SDK hosts Dory here beside DBOS and LangGraph, not through
+them; dory-dbos and dory-langgraph have the same case written for them. Two
+things make a run of the agent one Dory workflow: the three tools, which use
+the business database, are marked @db_step, and the agent is run with a
+DoryRunner (dory_runner) in place of the SDK's Runner, with the request's
+ID as the workflow's. Nothing else in the program knows Dory, and it makes
+no Dory runtime: in such a run the tools' sessions are in Dory's
+transaction, their own transactions savepoints in it. Run with the SDK's
+own Runner.run, the same program runs on the SDK alone, each tool committing
 by itself. In Dory's terms each model call is a compute step and each tool
 call a db step. Dory finds each step's parents itself: the steps that wrote
 the conversation items it reads.
@@ -39,17 +39,16 @@ from dataclasses import dataclass
 from typing import Any
 
 import dory
-import dory_openai_agents
 import refund_model
 from agents import (
     Agent,
     Model,
     OpenAIChatCompletionsModel,
     RunContextWrapper,
-    Runner,
     function_tool,
     set_tracing_disabled,
 )
+from dory_openai_agents import DoryRunner, db_step
 from openai import AsyncOpenAI
 from pydantic import BaseModel
 from sqlalchemy import Engine, create_engine, text
@@ -96,6 +95,7 @@ def build(model: Model, engine: Engine) -> Agent[RefundRequest]:
     Session = sessionmaker(engine)
 
     @function_tool
+    @db_step
     def read_order(order_id: str) -> dict[str, Any]:
         """The order's customer and its amount in cents."""
         with Session.begin() as session:
@@ -105,6 +105,7 @@ def build(model: Model, engine: Engine) -> Agent[RefundRequest]:
             return row._asdict()
 
     @function_tool
+    @db_step
     def read_refund_total(customer_id: str) -> int:
         """The customer's refunds so far, in cents."""
         with Session.begin() as session:
@@ -117,6 +118,7 @@ def build(model: Model, engine: Engine) -> Agent[RefundRequest]:
     # The cap is a business rule: the code enforces it, whatever amount the
     # model asked for.
     @function_tool
+    @db_step
     def create_refund(
         request: RunContextWrapper[RefundRequest], customer_id: str, amount_cents: int
     ) -> dict[str, int]:
@@ -143,26 +145,18 @@ def build(model: Model, engine: Engine) -> Agent[RefundRequest]:
     )
 
 
-def dory_run(
-    agent: Agent[RefundRequest], engine: Engine, request: RefundRequest, tenant_id: str = "shop"
-) -> dory_openai_agents.RunConfig:
-    """What makes a run of the agent a Dory workflow: its run_config, the
-    one place that knows Dory. The agent's three tools use only the business
-    database, so they are db tools, and the run's workflow ID is its
-    request's ID: the same request again returns the committed outcome and
-    refunds nothing. Dory's own tables (dory_meta) are made at the first
-    run."""
-    return dory_openai_agents.RunConfig(
-        engine=engine,
-        db_tools=agent.tools,
-        workflow_id=request.request_id,
-        dory_settings={
-            "tenant_id": tenant_id,
-            "max_attempts": 3,
-            # Every model call is retried this way unless the agent's model
-            # settings say otherwise; each try counts against Dory's step budget.
-            "compute_retry": {"max_attempts": 3, "interval_seconds": 1.0},
-        },
+def dory_runner(engine: Engine, tenant_id: str = "shop") -> DoryRunner:
+    """What runs the agent as a Dory workflow: its runner, made once for
+    the business database. With the @db_step marks of the three tools it is
+    all of the program that knows Dory. Dory's own tables (dory_meta) are
+    made at the first run."""
+    return DoryRunner(
+        engine,
+        tenant_id=tenant_id,
+        max_attempts=3,
+        # Every model call is retried this way unless the agent's model
+        # settings say otherwise; each try counts against Dory's step budget.
+        compute_retry={"max_attempts": 3, "interval_seconds": 1.0},
     )
 
 
@@ -205,12 +199,13 @@ if __name__ == "__main__":
     create_schema(engine)
     agent = build(chat_model(), engine)
     request = RefundRequest(request_id="refund-0001")
-    result = Runner.run_sync(
+    runner = dory_runner(engine)
+    result = runner.run_sync(
         agent,
         "Refund order o-42 of customer c-17.",
         context=request,
-        run_config=dory_run(agent, engine, request),  # without this argument the program runs on the SDK alone
+        workflow_id=request.request_id,  # the same request again returns the committed outcome
     )
     print({"amount_cents": result.final_output.amount_cents})
-    dory_openai_agents.close()
+    runner.close()
     engine.dispose()

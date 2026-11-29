@@ -1,10 +1,10 @@
 """Tests of Dory in the OpenAI Agents SDK.
 
 The applications in them are written for the SDK alone: agents, tools of
-@function_tool and Runner.run, with SQLAlchemy's own sessions in the tools'
-database code. A run that Dory runs says so with its run_config
-(dory_openai_agents.RunConfig, from the with_dory fixture); the tests make
-no Dory runtime.
+@function_tool and the SDK's results, with SQLAlchemy's own sessions in the
+tools' database code. The tools that use the database are marked @db_step,
+and a run that Dory runs is made with a DoryRunner (from the dory_runner
+fixture) in place of the SDK's Runner; the tests make no Dory runtime.
 
 Each test runs on PostgreSQL, on SQL Server and on SQLite. For PostgreSQL
 set DORY_TEST_DATABASE_URL to the SQLAlchemy URL of a disposable PostgreSQL
@@ -118,24 +118,29 @@ def _mssql() -> Iterator[Business]:
         engine.dispose()
 
 
-WithDory = Callable[..., "dory_openai_agents.RunConfig"]
+Runners = Callable[..., "DoryRunner"]
 
 
 @pytest.fixture
-def with_dory(business: Business) -> Iterator[WithDory]:
-    """Makes the run_config of a run that Dory runs: the SDK's RunConfig
-    with the test's database and what the test adds (the tools' kinds, a
-    workflow ID, the SDK's own fields), under a tenant of the test's own."""
+def dory_runner(business: Business) -> Iterator[Runners]:
+    """Makes the runner of the runs that Dory runs: a DoryRunner for the
+    test's database with what the test adds (business errors, Dory's
+    settings), under a tenant of the test's own. The same settings give the
+    same runner."""
     tenant = f"tenant-{uuid.uuid4().hex[:8]}"
+    made: dict[str, DoryRunner] = {}
 
-    def make(**fields: Any) -> dory_openai_agents.RunConfig:
-        settings = {"tenant_id": tenant, **fields.pop("dory_settings", {})}
-        return dory_openai_agents.RunConfig(engine=business.engine, dory_settings=settings, **fields)
+    def make(**settings: Any) -> DoryRunner:
+        key = repr(sorted(settings.items()))
+        if key not in made:
+            made[key] = DoryRunner(business.engine, **{"tenant_id": tenant, **settings})
+        return made[key]
 
     try:
         yield make
     finally:
-        dory_openai_agents.close()  # the connections of the runtimes the runs made
+        for runner in made.values():
+            runner.close()  # the connections Dory kept
 
 
 # --- Dory's DEBUG events --------------------------------------------------------
@@ -234,15 +239,15 @@ from agents import Agent, function_tool  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
-import dory_openai_agents  # noqa: E402
+from dory_openai_agents import DoryRunner, db_step  # noqa: E402
 
 
 @dataclass
 class Counters:
     """A counters table and an application's tools on it, as the SDK's
     function tools: read and write use the database, each in a transaction
-    of its own, and double only computes (the model asks for it in some
-    tests only). No Dory in them."""
+    of its own, and are marked @db_step; double only computes (the model
+    asks for it in some tests only)."""
 
     business: Business
     sessions: Any
@@ -257,11 +262,6 @@ class Counters:
             name=name, instructions="Double the counter.", model=model, tools=[self.read, self.double, self.write]
         )
 
-    @property
-    def kinds(self) -> dict[str, list[Any]]:
-        """What a run's RunConfig says of these tools: which use the database."""
-        return {"db_tools": [self.read, self.write]}
-
     def value(self, key: str) -> int:
         with self.business.engine.connect() as conn:
             return int(conn.exec_driver_sql(f"SELECT n FROM {self.table} WHERE name = '{key}'").scalar_one())
@@ -275,6 +275,7 @@ def counters(business: Business) -> Counters:
     doubled: list[int] = []
 
     @function_tool
+    @db_step
     def read(key: str) -> int:
         """The counter's value."""
         with sessions.begin() as session:
@@ -287,6 +288,7 @@ def counters(business: Business) -> Counters:
         return value * 2
 
     @function_tool
+    @db_step
     def write(key: str, value: int) -> str:
         """Set the counter."""
         with sessions() as session, session.begin():
@@ -298,9 +300,8 @@ def counters(business: Business) -> Counters:
 
 def counter_script(request: dory.ChatRequest, skip: int = 0) -> Any:
     """The model of the counter agent: read the counter, write twice its
-    value, then answer. Each turn before the answer asks for a db tool, so
-    the run's database work is one workflow. skip leaves out the first tool
-    results (a handoff's)."""
+    value, then answer. skip leaves out the first tool results (a
+    handoff's)."""
     key = request.last("user")
     results = tool_results(request)[skip:]
     if len(results) == 0:
@@ -313,8 +314,7 @@ def counter_script(request: dory.ChatRequest, skip: int = 0) -> Any:
 
 def doubling_script(request: dory.ChatRequest) -> Any:
     """The counter agent's model when it also asks for the tool that
-    computes: read, then double and write in one turn, then answer. That
-    turn asks for a db tool too, so double runs inside the workflow."""
+    computes: read, then double and write in one turn, then answer."""
     key = request.last("user")
     results = tool_results(request)
     if len(results) == 0:
