@@ -1,5 +1,5 @@
 """
-Task 8 on the OpenAI Agents SDK (task8_agents): plain, long-ssi and dory,
+Task 8 on the OpenAI Agents SDK (task8_openai_agents): plain, long-ssi and dory,
 each request an agent run of five model calls and four tool calls, with the
 fake model.
 
@@ -13,7 +13,7 @@ fake model.
 - capacity, 3 seats and 4 two-passenger requests on group 0: exactly one
   booking per method;
 - the deadline ends requests cleanly;
-- the runner (task8_agents_compare): a small matrix, every run valid.
+- the runner (task8_openai_agents_compare): a small matrix, every run valid.
 
 The methods run in this process (no DBOS, so several can). On PostgreSQL
 they need the database connect_db() uses (TAU2_POSTGRES_*); with
@@ -24,7 +24,7 @@ booking cannot commit while a long transaction has read its row, so that
 case is left out there. From tau-bench/:
 
     PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-dbos:../dory-core \\
-        python -m pytest -q tests/test_task8_agents.py
+        python -m pytest -q tests/test_task8_openai_agents.py
 """
 
 from __future__ import annotations
@@ -68,9 +68,9 @@ def agents():
         except RuntimeError as e:
             pytest.skip(str(e))
     t8.build_template()
-    from premise_bench import task8_agents
+    from premise_bench import task8_openai_agents
 
-    return task8_agents
+    return task8_openai_agents
 
 
 @pytest.fixture(autouse=True)
@@ -163,8 +163,7 @@ def test_one_worker_books_every_request(agents, variant):
 @pytest.mark.parametrize("variant", ("plain", "dory"))
 def test_a_request_whose_model_asks_for_no_tool(agents, monkeypatch, variant):
     """A model may answer at once (a real one sometimes does). With Dory
-    such a request never calls a db tool, so it has no workflow, and the
-    run does not expect one of it."""
+    such a request is a workflow too: its one model call is the only step."""
     monkeypatch.setattr(agents, "fake_answer", lambda request: "I cannot help with that.")
     manifest = t8.make_manifest(1, "private", seed=0, requests_per_worker=1)
     outcome = agents.run(manifest, run_id(), variant=variant)
@@ -173,8 +172,7 @@ def test_a_request_whose_model_asks_for_no_tool(agents, monkeypatch, variant):
     assert record["outcome"] == "agent_error" and record["reply"] == "I cannot help with that."
     assert not any(record["tool_attempts"].values())
     assert set(outcome["workflows"].values()) == {"SUCCESS"}
-    expected = 0 if variant == "dory" else 1  # the baselines count how each request ended
-    assert outcome["system_database"] == {"expected": expected, "found": expected, "missing": [], "unexpected": []}
+    assert outcome["system_database"] == {"expected": 1, "found": 1, "missing": [], "unexpected": []}
 
 
 def test_private_inventory_ends_with_the_same_tables(agents, monkeypatch):
@@ -374,11 +372,11 @@ def test_the_workers_first_calls_all_reach_the_model(agents, monkeypatch):
 
 
 def test_the_runner_runs_a_small_matrix(agents, tmp_path):
-    """task8_agents_compare, as it is run: each method in a process of its own, every run valid."""
+    """task8_openai_agents_compare, as it is run: each method in a process of its own, every run valid."""
 
     output = tmp_path / "out"
     done = subprocess.run(
-        [sys.executable, "-m", "premise_bench.task8_agents_compare", "run",
+        [sys.executable, "-m", "premise_bench.task8_openai_agents_compare", "run",
          "--workers", "2", "--policies", "hotspot:1", "--reasoning-seconds", "0.05",
          "--requests-per-worker", "1", "--seeds", "0", "--output", str(output)],
         cwd=TAU_BENCH,

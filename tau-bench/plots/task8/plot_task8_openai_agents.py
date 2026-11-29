@@ -13,13 +13,13 @@ left out:
                                       by h (lines, like F2)
     task8-agents.csv                  the numbers behind them, per sweep, point and method
 
-The data are the two result directories' sweep.csv (task8_agents_compare's
+The data are the two result directories' sweep.csv (task8_openai_agents_compare's
 summary): task8-agents-d5-concurrency and task8-agents-d5-skew. A point is
 drawn only when all three methods have a row for it, so a sweep that is still
 running is drawn as far as it has got. From tau-bench/ (needs numpy and
 matplotlib):
 
-    python plots/task8/plot_task8_agents.py [--results DIR] [--out DIR]
+    python plots/task8/plot_task8_openai_agents.py [--results DIR] [--out DIR]
 
 --results is the directory that holds the two result directories (default
 tau-bench/results), --out where the figures go (default plots/task8/figures).
