@@ -252,7 +252,7 @@ async def run_one_attempt(
     }
 
 
-BASE_BACKOFF_SECONDS = 0.25
+BASE_BACKOFF_SECONDS = 1
 MAX_BACKOFF_SECONDS = 8.0
 
 
