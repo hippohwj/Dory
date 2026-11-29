@@ -19,7 +19,8 @@ run_compute_step, and hands the function the plain value they return. Dory
 records which step each value came from (_origins.py): the steps the values
 in a later call's arguments came from are that call's parents. Each host does this in an adapter of its own (DBOS:
 dbos/_dory_adapter.py in dory-dbos; LangGraph: dory_langgraph/_adapter.py
-in dory-langgraph).
+in dory-langgraph; the OpenAI Agents SDK: dory_openai_agents/_adapter.py in
+dory-openai-agents).
 """
 
 from __future__ import annotations
