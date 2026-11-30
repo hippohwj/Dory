@@ -1,18 +1,20 @@
 """
 Task 8 on the OpenAI Agents SDK (task8_openai_agents): plain, long-ssi and dory,
-each request the program's read of the profile and an agent run of four
-model calls and three tool calls, with the fake model.
+each request an agent run of five model calls and four tool calls, with the
+fake model. The first call only asks for the profile and is not held to d.
+The program is written as dory-openai-agents' example is (build, dory_runner).
 
 - one worker's requests end to end: every booking effect, both checks;
 - private inventory, 4 workers x 2 requests: every method ends with the
   same business tables;
 - a booking committed right after a request's search: plain reruns no model
-  call, long-ssi the three before the booking, dory the two after the search;
+  call, long-ssi the four before the booking, dory the two after the search;
 - a small contended run, 4 workers x 2 requests, h = 1: every request
   completes, the protected methods are consistent and plain is not;
 - capacity, 3 seats and 4 two-passenger requests on group 0: exactly one
   booking per method;
 - the deadline ends requests cleanly;
+- the first call's own least time (TASK8_LOOKUP_SECONDS);
 - the runner (task8_openai_agents_compare): a small matrix, every run valid.
 
 The methods run in this process (no DBOS, so several can). On PostgreSQL
@@ -56,7 +58,7 @@ from premise_bench import task8_common as t8
 TAU_BENCH = Path(__file__).resolve().parents[1]
 PROTECTED = ("long-ssi", "dory")
 
-# d for these tests: four model calls take 0.4 s.
+# d for these tests: a request's four reasoning calls take 0.4 s.
 D = 0.1
 
 
@@ -138,20 +140,23 @@ def test_one_worker_books_every_request(agents, variant):
     assert set(outcome["workflows"].values()) == {"SUCCESS"}
     assert outcome["system_database"] == {"expected": 2, "found": 2, "missing": [], "unexpected": []}
     for r in records:
-        assert r["reasoning"] == once_each(agents)  # four model calls
-        assert r["model_usage"]["calls"] == 4
+        assert r["reasoning"] == once_each(agents)  # five model calls
+        assert r["model_usage"]["calls"] == 5
         assert r["latency"] >= 4 * D
+        # The first call only chooses the tool: it is not held to d, the four after it are.
+        seconds = {e["stage"]: e["seconds"] for e in r["trace"] if e["kind"] == "reason"}
+        assert all(seconds[stage] >= D for stage in t8.STAGES), seconds
+        assert seconds["lookup_user"] < min(seconds[stage] for stage in t8.STAGES), seconds
         assert r["search_seats"] == t8.TARGET_SEATS and len(r["booking"]["passengers"]) == 2
         assert r["reply"].startswith("Your one-way economy reservation")
         tools = {tool: r["tool_attempts"][tool] for tool in t8.TOOLS}
         if variant == "dory":
-            # The program reads the profile once, before the run. Each db step outside V
-            # re-executes the ones before it, and validate replays all three.
+            # Each db step outside V re-executes the ones before it, and validate replays all four.
             assert tools == {
-                "get_user_details": 1, "get_reservation_details": 4,
+                "get_user_details": 5, "get_reservation_details": 4,
                 "search_direct_flight": 3, "book_reservation": 2,
             }
-            assert (r["dory"]["validates"], r["dory"]["repairs"], r["dory"]["reasoning_runs"]) == (1, 0, 4)
+            assert (r["dory"]["validates"], r["dory"]["repairs"], r["dory"]["reasoning_runs"]) == (1, 0, 5)
             assert r["dory"]["status"] == "SUCCESS"
         else:
             assert tools == {tool: 1 for tool in t8.TOOLS}
@@ -163,16 +168,15 @@ def test_one_worker_books_every_request(agents, variant):
 
 @pytest.mark.parametrize("variant", ("plain", "dory"))
 def test_a_request_whose_model_asks_for_no_tool(agents, monkeypatch, variant):
-    """A model may answer at once (a real one sometimes does): the program
-    has read the profile, and no tool is called. With Dory such a request is
-    a workflow too: its one model call is the only step."""
+    """A model may answer at once (a real one sometimes does). With Dory
+    such a request is a workflow too: its one model call is the only step."""
     monkeypatch.setattr(agents, "fake_answer", lambda request: "I cannot help with that.")
     manifest = t8.make_manifest(1, "private", seed=0, requests_per_worker=1)
     outcome = agents.run(manifest, run_id(), variant=variant)
     [record] = outcome["records"]
 
     assert record["outcome"] == "agent_error" and record["reply"] == "I cannot help with that."
-    assert record["tool_attempts"] == {**{tool: 0 for tool in t8.TOOLS}, "get_user_details": 1}
+    assert not any(record["tool_attempts"].values())
     assert set(outcome["workflows"].values()) == {"SUCCESS"}
     assert outcome["system_database"] == {"expected": 1, "found": 1, "missing": [], "unexpected": []}
 
@@ -200,7 +204,7 @@ def test_a_booking_after_the_search(agents, variant):
     """Another booking on the same flight/date commits right after the
     request's search. plain books from the 398 seats left, on a search
     that saw 400, and reruns nothing. long-ssi's booking meets the
-    serialization failure, and the whole run starts again: the three model
+    serialization failure, and the whole run starts again: the four model
     calls before the booking. Dory's validate finds the search changed and
     repair runs it again, and with it the two model calls after the search,
     since their inputs hold the exact seats."""
@@ -267,8 +271,8 @@ def test_a_contended_run(agents, monkeypatch, variant):
     if variant == "dory":
         for r in records:
             # The calls before the search are never redone.
-            first = [r["reasoning"][s] for s in ("pick_history", "search_params")]
-            assert first == [1, 1], r["reasoning"]
+            first = [r["reasoning"][s] for s in ("lookup_user", "pick_history", "search_params")]
+            assert first == [1, 1, 1], r["reasoning"]
             if MSSQL:
                 # A run that gives up a lock wait at the booking ends there, before the reply.
                 assert r["reasoning"]["confirm_booking"] >= r["reasoning"]["final_response"] >= 1
@@ -307,8 +311,8 @@ def test_capacity(agents, monkeypatch, variant):
 
 @pytest.mark.parametrize("variant", VARIANTS)
 def test_the_deadline_ends_requests_cleanly(agents, monkeypatch, variant):
-    """With 0.3 s per request and 0.2 s per model call, every request
-    reaches its deadline in its second model call: timed_out, nothing
+    """With 0.3 s per request and 0.2 s per reasoning call, every request
+    reaches its deadline in its second reasoning call: timed_out, nothing
     written, no transaction left open."""
 
     manifest = t8.make_manifest(1, "private", seed=0, requests_per_worker=2)
@@ -336,10 +340,25 @@ def test_the_deadline_ends_requests_cleanly(agents, monkeypatch, variant):
 
 
 @pytest.mark.parametrize("variant", ("plain", "dory"))
+def test_the_first_call_has_a_least_time_of_its_own(agents, monkeypatch, variant):
+    """TASK8_LOOKUP_SECONDS: the least time of the call that asks for the profile."""
+    monkeypatch.setattr(t8, "REASONING_SECONDS", 0.05)
+    monkeypatch.setattr(agents, "LOOKUP_SECONDS", 0.5)
+    manifest = t8.make_manifest(1, "private", seed=0, requests_per_worker=1)
+    outcome = agents.run(manifest, run_id(), variant=variant)
+    (record,) = outcome["records"]
+
+    assert record["outcome"] == "booked", record
+    assert outcome["lookup_seconds"] == 0.5
+    seconds = {e["stage"]: e["seconds"] for e in record["trace"] if e["kind"] == "reason"}
+    assert seconds["lookup_user"] >= 0.5 and record["latency"] >= 0.5 + 4 * 0.05, seconds
+
+
+@pytest.mark.parametrize("variant", ("plain", "dory"))
 def test_a_model_error_is_tried_again(agents, monkeypatch, variant):
     """The model answers one call with 503: the call is made again a second
     later, counted once, and the request books. That call lasts the second
-    (more than d), the other three d each."""
+    (more than d), the other four d each."""
 
     class FailingOnce(agents.Models):
         def __init__(self, workers=0):
@@ -354,7 +373,7 @@ def test_a_model_error_is_tried_again(agents, monkeypatch, variant):
     assert record["outcome"] == "booked", record
     assert record["reasoning"] == once_each(agents)
     assert (record["model_usage"]["retries"], record["model_usage"]["errors"]) == (1, 0)
-    assert record["latency"] >= 1 + 3 * D
+    assert record["latency"] >= 1 + 4 * D
 
 
 def test_the_workers_first_calls_all_reach_the_model(agents, monkeypatch):

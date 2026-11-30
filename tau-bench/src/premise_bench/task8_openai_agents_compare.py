@@ -5,14 +5,13 @@ task8_compare, unchanged, with its methods replaced in this process by
 task8_openai_agents' (plain, long-ssi and dory, under the same names): the same
 matrix, stages, manifests, validity rules and outputs (config.json,
 manifests/, runs/, logs/, runs.jsonl, requests.jsonl, model_calls.jsonl,
-summary.md, sweep.csv). A request there is an agent run of task8_body's
-four reasoning calls, after the program has read the profile as task8_body
-does; the three-call variant (--calls 3) has no counterpart. In the result
-sets made before 2026-11-30 the model asked for the profile in a fifth call
-(lookup_user in their records' reasoning), so their times and call counts
-are not to be read against a DBOS result set's without that in mind.
-dory-facts has no counterpart either: the model is sent what the tools
-returned.
+summary.md, sweep.csv). A request there is an agent run of five model calls:
+task8_body's four reasoning calls and, before them, the call in which the
+model asks for the profile, which is not held to d (TASK8_LOOKUP_SECONDS).
+So a request takes about as long as a DBOS request and counts one model
+call more; in the result sets made before 2026-11-30 that call took d too.
+The three-call variant (--calls 3) has no counterpart, and neither has
+dory-facts: the model is sent what the tools returned.
 
 Two defaults differ: the model is the fake one (--llm fake: the agents
 always call a model over HTTP), and the output directory is

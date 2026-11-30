@@ -6,47 +6,55 @@ calls.
 The data, the four database tools' SQL, the deadline, both checks and the
 records are task8_common's, unchanged. What differs from the DBOS versions
 (task8_isos, task8_dbos_cc, task8_dory) is the request: not the fixed body
-task8_body, but an agent with three function tools, run by the SDK's run
-loop. As in task8_body, code reads the customer's profile first, and the
-agent is given it with the request. With the scripted model a request is
-then the DBOS versions' four model calls, and three tool calls, about 4d
-without conflicts:
+task8_body, but an agent with four function tools, run by the SDK's run
+loop. With the scripted model a request is five model calls and four tool
+calls, about 4d without conflicts:
 
-    code                     -> get_user_details
+    model (lookup_user)      -> get_user_details         no reasoning: not held to d
     model (pick_history)     -> get_reservation_details
     model (search_params)    -> search_direct_flight     the hot read
     model (confirm_booking)  -> book_reservation         the hot write
     model (final_response)   -> the reply
 
-A model that decides not to book replies in its third call. No DBOS runs
-here.
+The first model call is the one more than the DBOS versions make, where
+code reads the profile. Here every database read and write of a request is
+a tool the model calls, so that with Dory all of them are steps of the
+run's workflow. That call only chooses the tool, which a model answers
+fast, so it is not made to last d as the four reasoning calls are: a
+request takes about as long as a DBOS request, and counts one model call
+more. A model that decides not to book replies in its fourth call. No DBOS
+runs here.
 
 Methods (--variant):
 
-    plain       Runner.run; the profile read and each tool call are
-                SERIALIZABLE transactions of their own, committed, and run
+    plain       the program run by the SDK's Runner: each tool call is a
+                SERIALIZABLE transaction of its own, committed, and run
                 again alone on a serialization failure.
-    long-ssi    the profile read and the whole Runner.run inside one
-                SERIALIZABLE transaction (Long-2PL on SQL Server), open
-                through the model calls; a serialization failure rolls it
-                back and all of it starts again.
-    dory        plain's program as it is (the same profile read, the same
-                agent, the same tools with their own transactions), run
-                with dory-openai-agents' DoryRunner in place of the SDK's
-                Runner. Each run is then one Dory workflow, each model call
-                a compute step and each tool call a db step. The profile is
-                read before the run, as plain reads it, so it is no step of
-                the workflow and validate does not read it again; each
-                request has a customer of its own, whose profile no other
-                request changes. The model is sent what the tools returned,
-                unchanged.
+    long-ssi    the whole Runner.run inside one SERIALIZABLE transaction
+                (Long-2PL on SQL Server), open through the model calls,
+                with the tools' SQL in it; a serialization failure rolls
+                it back and the whole run starts again.
+    dory        the program as it is, run with dory-openai-agents'
+                DoryRunner in place of the SDK's Runner. Each run is then
+                one Dory workflow, each model call a compute step and each
+                tool call a db step. The model is sent what the tools
+                returned, unchanged.
 
-The program is written for the SDK (Program): no method's name is in it,
-its sessions are SQLAlchemy's own, and it makes no Dory runtime. It reads
-the profile, then runs the agent. The agent's tools use the database, so
-they are marked @db_step, which does nothing in a run of the SDK's own
-Runner. With Dory the sessions of its tools run in Dory's transaction, with
-nothing changed in the program but what runs its agent.
+The program is written as dory-openai-agents' example is
+(examples/refund_agent.py). build(model, engine) makes the agent: its four
+tools are each @function_tool and, since they use the database, @db_step,
+with their SQL in a transaction of a sessionmaker's, SQLAlchemy's own.
+dory_runner(engine, deadline) makes the DoryRunner for the business
+database. A request is then one line: Runner.run_sync(agent, input,
+context=request) for plain, and for dory runner.run_sync(agent, input,
+context=request, workflow_id=...). The marks do nothing in a run of the
+SDK's own Runner, and with Dory the tools' sessions run in Dory's
+transaction. Two things the tools have beside the example's: a retry
+(@retried), since the program run by the SDK's Runner must run a
+transaction again after a serialization failure, as DBOS does (with Dory a
+conflict goes to Dory and never reaches it); and they raise their errors
+(failure_error_function=None), where the SDK's default hands the model a
+message about them.
 
 Both baselines wait before a retry as DBOS does (RETRY_*: 1 ms, times 1.5,
 up to 2 s, no jitter) and begin each tool transaction with the request's
@@ -57,8 +65,10 @@ deadline_seconds, and the other limits of task8_dory.
 The model: TASK8_LLM real asks the model of TASK8_LLM_* ; anything else
 starts dory.FakeLLMServer in this process, which answers from the
 conversation alone (fake_answer: the scripted answers of task8_common, as
-tool calls). A model call takes at least d (TASK8_REASONING_SECONDS),
-within the request's deadline, and is counted and traced where the request
+tool calls). A reasoning call takes at least d (TASK8_REASONING_SECONDS),
+and the first call, which reasons about nothing, at least
+TASK8_LOOKUP_SECONDS (0 by default: what the model itself takes), within
+the request's deadline. Every call is counted and traced where the request
 is sent, so a call Dory reuses is not counted.
 
 A run (run()) resets the business database, runs the manifest in
@@ -81,17 +91,18 @@ import importlib.metadata
 import json
 import logging
 import math
+import os
 import threading
 import time
 from collections import Counter
-from typing import Any, Callable, TypedDict
+from typing import Any, Callable, TypedDict, TypeVar
 
 import sqlalchemy as sa
 from agents import (
     Agent,
+    FunctionTool,
     Model,
     OpenAIChatCompletionsModel,
-    RunConfig,
     RunContextWrapper,
     RunHooks,
     Runner,
@@ -99,6 +110,7 @@ from agents import (
     set_tracing_disabled,
 )
 import openai
+from agents.function_schema import function_schema
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -111,7 +123,12 @@ from premise_bench.task7_dory_common import DoryEvents
 VARIANTS = ("plain", "long-ssi", "dory")
 
 # A request's model calls, by how many tool results the model has been sent.
-STAGES = common.STAGES
+STAGES = ("lookup_user", *common.STAGES)
+
+# The least time of the first call, in which the model only asks for the
+# profile: there is nothing to reason about, and a model answers such a call
+# fast, so it is not held to d. 0: it takes what the model takes.
+LOOKUP_SECONDS = float(os.environ.get("TASK8_LOOKUP_SECONDS", "0"))
 
 # The baselines' wait before a retry: DBOS's (dbos/_datasource.py), no jitter.
 RETRY_INITIAL_SECONDS = 0.001
@@ -127,22 +144,23 @@ MSSQL_MEMORY_LIMIT = 1_000_000
 
 INSTRUCTIONS = """\
 You are an airline agent. The customer gives their user ID and asks for a \
-booking; their profile comes with the request. Call one tool at a time.
+booking. Call one tool at a time.
 
-1. When they ask for the same flight as an earlier trip, read that \
+1. Read the customer's profile with get_user_details.
+2. When they ask for the same flight as an earlier trip, read that \
 reservation with get_reservation_details.
-2. Search the direct flights of that route on the date they ask for with \
+3. Search the direct flights of that route on the date they ask for with \
 search_direct_flight.
-3. Book that same flight on that date with book_reservation: one-way, \
+4. Book that same flight on that date with book_reservation: one-way, \
 economy, the customer and the companion they name if two fares fit their \
 budget, otherwise only the customer; paid with exactly one certificate that \
 covers the total, charged the total; no bags and no insurance. If the flight \
 is not offered or has too few seats, do not book.
-4. Tell the customer what was booked, or why nothing was."""
+5. Tell the customer what was booked, or why nothing was."""
 
 
 # ============================================================
-# The tools
+# The agent and its tools
 # ============================================================
 
 class Flight(TypedDict):
@@ -167,25 +185,73 @@ def dump(value: Any) -> str:
     return json.dumps(value, sort_keys=True)
 
 
-def tool_functions(call: Callable[..., Any]) -> list[Callable[..., str]]:
+_F = TypeVar("_F", bound=Callable[..., str])
+
+
+def retried(function: _F) -> _F:
     """
-    The agent's three tools as Python functions. call(name, **arguments)
-    runs the database tool of task8_common the method's way and returns
-    its result.
+    The tool's transaction again, alone, after a serialization failure,
+    with DBOS's waits (RETRY_*): what the program does for itself when the
+    SDK's Runner runs it. Every try is counted. With Dory a conflict goes
+    to Dory and never reaches this loop.
     """
 
+    @functools.wraps(function)
+    def tool(*args: Any, **kwargs: Any) -> str:
+        delay = RETRY_INITIAL_SECONDS
+        while True:
+            common.count_tool_attempt(function.__name__)
+            try:
+                return function(*args, **kwargs)
+            except Exception as e:
+                if common.sqlstate(e) not in common.RETRYABLE:
+                    raise
+            delay = backoff(delay)
+
+    return tool  # type: ignore[return-value]
+
+
+def build(model: Model, engine: sa.Engine) -> Agent[dict[str, Any]]:
+    """
+    The agent: the model reads, searches and books with four tools, each a
+    transaction of its own on the business database (task8_common's SQL).
+    The run's context is the request.
+    """
+    Session = sessionmaker(engine)
+
+    # failure_error_function=None: a tool's error ends the run, where the
+    # SDK's default hands the model a message about it.
+    @function_tool(failure_error_function=None)
+    @db_step
+    @retried
+    def get_user_details(user_id: str) -> str:
+        """The customer's profile: name, date of birth, payment methods and reservation IDs."""
+        with Session.begin() as session:
+            return dump(common.TOOLS["get_user_details"](session, user_id=user_id))
+
+    @function_tool(failure_error_function=None)
+    @db_step
+    @retried
     def get_reservation_details(reservation_id: str) -> str:
         """A reservation: its flights, passengers and payment."""
+        with Session.begin() as session:
+            return dump(common.TOOLS["get_reservation_details"](session, reservation_id=reservation_id))
 
-        return dump(call("get_reservation_details", reservation_id=reservation_id))
-
+    @function_tool(failure_error_function=None)
+    @db_step
+    @retried
     def search_direct_flight(origin: str, destination: str, date: str) -> str:
         """The direct flights from origin to destination on a date (YYYY-MM-DD), with seats and prices."""
+        with Session.begin() as session:
+            return dump(
+                common.TOOLS["search_direct_flight"](session, origin=origin, destination=destination, date=date)
+            )
 
-        return dump(call("search_direct_flight", origin=origin, destination=destination, date=date))
-
+    @function_tool(failure_error_function=None)
+    @db_step
+    @retried
     def book_reservation(
-        wrapper: RunContextWrapper[dict[str, Any]],
+        request: RunContextWrapper[dict[str, Any]],
         user_id: str,
         origin: str,
         destination: str,
@@ -199,8 +265,6 @@ def tool_functions(call: Callable[..., Any]) -> list[Callable[..., str]]:
         insurance: str,
     ) -> str:
         """Book a reservation. Returns it, or {"error": ...} when it cannot be booked."""
-
-        req = wrapper.context
         args = {
             "user_id": user_id,
             "origin": origin,
@@ -214,26 +278,21 @@ def tool_functions(call: Callable[..., Any]) -> list[Callable[..., str]]:
             "nonfree_baggages": nonfree_baggages,
             "insurance": insurance,
         }
-        return dump(call(
-            "book_reservation", args=args,
-            request_id=req["request_id"], booking_id=req["new_booking_id"],
-        ))
+        try:
+            with Session.begin() as session:
+                return dump(common.TOOLS["book_reservation"](
+                    session, args=args,
+                    request_id=request.context["request_id"], booking_id=request.context["new_booking_id"],
+                ))
+        except common.BookingRejected as e:  # raised before the booking writes anything
+            return dump({"error": str(e)})
 
-    return [get_reservation_details, search_direct_flight, book_reservation]
-
-
-def on_this_thread(function: Callable[..., str]) -> Callable[..., Any]:
-    """
-    The function as an async one that runs it at once. The SDK moves a sync
-    tool to another thread; the baselines' tools stay on the worker's
-    thread, where its request's connection is.
-    """
-
-    @functools.wraps(function)
-    async def tool(*args: Any, **kwargs: Any) -> str:
-        return function(*args, **kwargs)
-
-    return tool
+    return Agent(
+        name="task8",
+        instructions=INSTRUCTIONS,
+        model=model,
+        tools=[get_user_details, get_reservation_details, search_direct_flight, book_reservation],
+    )
 
 
 class Hooks(RunHooks[Any]):
@@ -251,18 +310,10 @@ HOOKS = Hooks()
 # The model
 # ============================================================
 
-# Before the profile, in what the agent is given.
-PROFILE = "\n\nCustomer profile: "
+def request_input(req: dict[str, Any]) -> str:
+    """What the customer says: who they are, then task 8's request."""
 
-
-def request_input(req: dict[str, Any], profile: dict[str, Any]) -> str:
-    """
-    What the agent is given: what the customer says (who they are, then
-    task 8's request), and their profile, which the program has read
-    (get_user_details: name, date of birth, payment methods, reservation IDs).
-    """
-
-    return f"My user ID is {req['customer_id']}. {req['request_text']}{PROFILE}{dump(profile)}"
+    return f"My user ID is {req['customer_id']}. {req['request_text']}"
 
 
 def tool_results(items: list[Any]) -> int:
@@ -278,31 +329,34 @@ def fake_answer(request: dory.ChatRequest) -> str | dory.ChatReply:
     next tool call or as the reply.
     """
 
-    said, _, profile = request.last("user").partition(PROFILE)
-    text = said.removeprefix("My user ID is ").partition(". ")[2]
+    said = request.last("user")
+    user_id, _, text = said.removeprefix("My user ID is ").partition(". ")
     results = [str(m.get("content")) for m in request.messages if m.get("role") == "tool"]
 
     def call(name: str, arguments: dict[str, Any]) -> dory.ChatReply:
         return dory.ChatReply(tool_calls=(dory.ToolCallReply(name, arguments),))
 
-    history: list[list[Any]] = [["request", text], ["user", json.loads(profile)]]
+    history: list[list[Any]] = [["request", text]]
+    if not results:
+        return call("get_user_details", {"user_id": user_id})
+    history.append(["user", json.loads(results[0])])
     pick = common.scripted_answer("pick_history", history)
     history.append(["pick", pick])
-    if not results:
+    if len(results) == 1:
         return call("get_reservation_details", {"reservation_id": pick["reservation_id"]})
-    history.append(["past", json.loads(results[0])])
+    history.append(["past", json.loads(results[1])])
     params = common.scripted_answer("search_params", history)
     history.append(["params", params])
-    if len(results) == 1:
+    if len(results) == 2:
         return call("search_direct_flight", {k: params[k] for k in ("origin", "destination", "date")})
-    history.append(["search", json.loads(results[1])])
+    history.append(["search", json.loads(results[2])])
     proposal = common.scripted_answer("confirm_booking", history)
     history.append(["proposal", proposal])
-    if len(results) == 2:
+    if len(results) == 3:
         if proposal["action"] == "book":
             return call("book_reservation", proposal["args"])
         return str(common.scripted_answer("final_response", history)["text"])
-    booked = json.loads(results[2])
+    booked = json.loads(results[3])
     if isinstance(booked, dict) and "error" in booked:
         history.append(["booking_error", booked["error"]])
     else:
@@ -313,16 +367,19 @@ def fake_answer(request: dory.ChatRequest) -> str | dory.ChatReply:
 class TimedModel(Model):
     """
     The model as a request calls it: counted and traced per call (the
-    stage by the tool results it is sent), at least d long, and never past
-    the request's deadline. A connection error, 429 or 5xx is tried again
+    stage by the tool results it is sent), at least d long (the first call,
+    which only chooses the tool: LOOKUP_SECONDS), and never past the
+    request's deadline. A connection error, 429 or 5xx is tried again
     as task8_common's model_completion does: up to LLM.max_retries times,
     1, 2, 4 ... s apart (at most 30), within the deadline. Inside Dory's
-    model step, so a call Dory reuses does not come here.
+    model step, so a call Dory reuses does not come here. One object for
+    the agent, whatever worker thread calls it: each call goes to the
+    calling thread's own client (Models).
     """
 
-    def __init__(self, inner: Model) -> None:
-        self.inner = inner
-        self.model = getattr(inner, "model", None)
+    def __init__(self, models: Models) -> None:
+        self.models = models
+        self.model = models.name
 
     async def get_response(self, system_instructions: Any, input: Any, *args: Any, **kwargs: Any) -> Any:
         count = tool_results(input) if isinstance(input, list) else 0
@@ -338,7 +395,7 @@ class TimedModel(Model):
                 sent = time.monotonic()
                 try:
                     response = await asyncio.wait_for(
-                        self.inner.get_response(system_instructions, input, *args, **kwargs), left
+                        self.models.model().get_response(system_instructions, input, *args, **kwargs), left
                     )
                 except asyncio.TimeoutError:
                     raise common.DeadlineExceeded("request deadline reached while reasoning") from None
@@ -362,7 +419,8 @@ class TimedModel(Model):
                 prompt_tokens=response.usage.input_tokens,
                 completion_tokens=response.usage.output_tokens,
             )
-            rest = common.REASONING_SECONDS - (time.monotonic() - started)
+            least = LOOKUP_SECONDS if stage == "lookup_user" else common.REASONING_SECONDS
+            rest = least - (time.monotonic() - started)
             if rest > 0:
                 left = common.time_remaining()
                 if left is not None and left < rest:
@@ -380,15 +438,15 @@ class TimedModel(Model):
             )
 
     def stream_response(self, *args: Any, **kwargs: Any) -> Any:
-        return self.inner.stream_response(*args, **kwargs)
+        return self.models.model().stream_response(*args, **kwargs)
 
 
 class Models:
     """
-    The run's model: one client per worker thread, since a client lives on
-    one event loop. The clients of `workers` threads are made here, before
-    the workers are released, as task8_common makes its one client; a
-    thread takes one at its first call. The client itself never retries:
+    The run's model clients: one per worker thread, since a client lives
+    on one event loop. The clients of `workers` threads are made here,
+    before the workers are released, as task8_common makes its one client;
+    a thread takes one at its first call. The client itself never retries:
     TimedModel does, within the request's deadline.
     """
 
@@ -414,7 +472,7 @@ class Models:
                 base_url=common.LLM.base_url, api_key=common.LLM.api_key or "unused",
                 timeout=common.LLM.timeout, max_retries=0,
             )
-        return TimedModel(OpenAIChatCompletionsModel(model=self.name, openai_client=client))
+        return OpenAIChatCompletionsModel(model=self.name, openai_client=client)
 
     def model(self) -> Model:
         found = getattr(self._local, "model", None)
@@ -500,58 +558,66 @@ def backoff(delay: float) -> float:
 
 
 # ============================================================
-# The program: each tool call a transaction of its own
+# plain and dory: the program, run by the SDK's Runner or by a DoryRunner
 # ============================================================
 
 class Program:
     """
-    The application, written for the SDK: it reads the customer's
-    profile, then runs the agent with it. The profile read and the agent's
-    three tools are each a SERIALIZABLE transaction of its own that it runs
-    again on a serialization failure. The tools use the database, so they
-    are marked @db_step, which does nothing by itself. plain runs the agent
-    with the SDK's Runner. dory runs it with a DoryRunner in its place
-    (run), and nothing else changes: the profile is read before the run,
-    outside the workflow.
+    A request of the program: its agent (build), run by the SDK's Runner,
+    which is plain, or, given a DoryRunner (dory_runner), by that in its
+    place, with the request's ID as the workflow's, which is dory. Nothing
+    else differs between the two.
     """
 
-    def __init__(self, engine: sa.Engine, models: Models) -> None:
-        self.models = models
-        self.sessions = sessionmaker(engine)
-        # What runs the agent for a request: the SDK's Runner.run_sync.
-        self.runner: Callable[..., Any] = lambda req, *args, **kwargs: Runner.run_sync(*args, **kwargs)
-        tools = [
-            function_tool(db_step(on_this_thread(f)), failure_error_function=None)
-            for f in tool_functions(self.call)
-        ]
-        self.agent = Agent(name="task8", instructions=INSTRUCTIONS, tools=tools)
-
-    def call(self, name: str, **arguments: Any) -> Any:
-        """One database tool: a transaction, run again alone on a serialization failure."""
-
-        delay = RETRY_INITIAL_SECONDS
-        while True:
-            common.count_tool_attempt(name)
-            try:
-                with self.sessions.begin() as session:
-                    return common.TOOLS[name](session, **arguments)
-            except common.BookingRejected as e:  # raised before the booking writes anything
-                return {"error": str(e)}
-            except Exception as e:
-                if common.sqlstate(e) not in common.RETRYABLE:
-                    raise
-            delay = backoff(delay)
+    def __init__(
+        self,
+        agent: Agent[dict[str, Any]],
+        runner: DoryRunner | None = None,
+        workflow_id: Callable[[dict[str, Any]], str] | None = None,
+    ) -> None:
+        self.agent, self.runner, self.workflow_id = agent, runner, workflow_id
 
     def execute(self, req: dict[str, Any]) -> dict[str, Any]:
         try:
-            profile = self.call("get_user_details", user_id=req["customer_id"])
-            run = self.runner(
-                req, self.agent, request_input(req, profile), context=req, hooks=HOOKS,
-                run_config=RunConfig(model=self.models.model()),
-            )
+            if self.runner is None or self.workflow_id is None:
+                run = Runner.run_sync(self.agent, request_input(req), context=req, hooks=HOOKS)
+            else:
+                run = self.runner.run_sync(
+                    self.agent, request_input(req), context=req, hooks=HOOKS,
+                    workflow_id=self.workflow_id(req),
+                )
         except Exception as e:
             raise database_error(e) or e
         return result_of(req, [item.to_input_item() for item in run.new_items], run.final_output)
+
+
+def dory_settings(deadline: float) -> dict[str, Any]:
+    """Dory's settings for a run, as task8_dory's: limits that never end a request before its deadline."""
+
+    return {
+        "tenant_id": "task8",
+        "engine_kwargs": {"pool_size": common.POOL_SIZE, "max_overflow": 0},
+        "deadline_seconds": deadline,
+        "max_attempts": 1000,
+        "max_step_executions": 100_000,
+        "progress_stall_seconds": deadline,
+        **({"outside_v_lock_timeout_ms": MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS} if common.MSSQL else {}),
+        **(
+            {"max_validations": MSSQL_MEMORY_LIMIT, "max_step_deviations": MSSQL_MEMORY_LIMIT}
+            if common.MSSQL_MEMORY else {}
+        ),
+    }
+
+
+def dory_runner(engine: sa.Engine, deadline: float) -> DoryRunner:
+    """
+    What runs the agent as a Dory workflow: its runner, made once for the
+    business database. With the @db_step marks of the four tools it is all
+    of the program that knows Dory. Dory's own tables (dory_meta) are made
+    at the first run.
+    """
+
+    return DoryRunner(engine, **dory_settings(deadline))
 
 
 def with_deadline(engine: sa.Engine) -> sa.Engine:
@@ -562,8 +628,7 @@ def with_deadline(engine: sa.Engine) -> sa.Engine:
     are cancelled, 57014, at the request's deadline). The deadline is the
     benchmark's, not the program's, so it is set here and not in the tools.
     With Dory the tools' SQL runs on Dory's connections, not on this engine,
-    and Dory holds the deadline itself (deadline_seconds); the profile read,
-    before the run, is on this engine there too.
+    and Dory holds the deadline itself (deadline_seconds).
     """
 
     @sa.event.listens_for(engine, "begin")
@@ -586,22 +651,43 @@ def with_deadline(engine: sa.Engine) -> sa.Engine:
 # ============================================================
 
 class Long:
-    def __init__(self, engine: sa.Engine, models: Models) -> None:
-        self.engine, self.models = engine, models
+    """
+    long-ssi: the program's agent with each tool run in the attempt's
+    transaction, in place of a transaction of its own, and the whole run
+    inside that transaction.
+    """
+
+    def __init__(self, agent: Agent[dict[str, Any]], engine: sa.Engine) -> None:
+        self.engine = engine
         self.session: contextvars.ContextVar[Session] = contextvars.ContextVar("task8_openai_agents_attempt")
-        tools = [function_tool(on_this_thread(f), failure_error_function=None) for f in tool_functions(self.call)]
-        self.agent = Agent(name="task8", instructions=INSTRUCTIONS, tools=tools)
+        self.agent = agent.clone(tools=[self.in_the_attempt(tool) for tool in agent.tools])
 
-    def call(self, name: str, **arguments: Any) -> Any:
-        """One database tool, in the attempt's transaction."""
+    def in_the_attempt(self, tool: Any) -> FunctionTool:
+        """
+        The tool as the model knows it (its name, description and
+        parameters), running task8_common's SQL in the attempt's
+        transaction, on the worker's thread, where that transaction is.
+        The model's arguments become the values the tool's function gets
+        (function_schema: the SDK's own conversion), so both write the same.
+        """
 
-        session = self.session.get()
-        common.count_tool_attempt(name)
-        common.enforce_deadline(session)
-        try:
-            return common.TOOLS[name](session, **arguments)
-        except common.BookingRejected as e:  # raised before the booking writes anything
-            return {"error": str(e)}
+        schema = function_schema(tool.__wrapped__, strict_json_schema=bool(tool.strict_json_schema))
+
+        async def invoke(context: Any, arguments: str) -> str:
+            session = self.session.get()
+            common.count_tool_attempt(tool.name)
+            common.enforce_deadline(session)
+            parsed = schema.params_pydantic_model(**json.loads(arguments))
+            given = {name: getattr(parsed, name) for name in type(parsed).model_fields}
+            if tool.name == "book_reservation":
+                req = context.context
+                given = {"args": given, "request_id": req["request_id"], "booking_id": req["new_booking_id"]}
+            try:
+                return dump(common.TOOLS[tool.name](session, **given))
+            except common.BookingRejected as e:  # raised before the booking writes anything
+                return dump({"error": str(e)})
+
+        return dataclasses.replace(tool, on_invoke_tool=invoke)
 
     def execute(self, req: dict[str, Any]) -> dict[str, Any]:
         """Attempts until one commits: each the whole run, from the first read to the reply."""
@@ -614,11 +700,7 @@ class Long:
                     common.enforce_deadline(session)
                     token = self.session.set(session)
                     try:
-                        profile = self.call("get_user_details", user_id=req["customer_id"])
-                        run = Runner.run_sync(
-                            self.agent, request_input(req, profile), context=req, hooks=HOOKS,
-                            run_config=RunConfig(model=self.models.model()),
-                        )
+                        run = Runner.run_sync(self.agent, request_input(req), context=req, hooks=HOOKS)
                     finally:
                         self.session.reset(token)
                 return result_of(req, [item.to_input_item() for item in run.new_items], run.final_output)
@@ -630,26 +712,8 @@ class Long:
 
 
 # ============================================================
-# dory
+# dory: its events and its status table, for the records
 # ============================================================
-
-def dory_settings(deadline: float) -> dict[str, Any]:
-    """Dory's settings for a run, as task8_dory's: limits that never end a request before its deadline."""
-
-    return {
-        "tenant_id": "task8",
-        "engine_kwargs": {"pool_size": common.POOL_SIZE, "max_overflow": 0},
-        "deadline_seconds": deadline,
-        "max_attempts": 1000,
-        "max_step_executions": 100_000,
-        "progress_stall_seconds": deadline,
-        **({"outside_v_lock_timeout_ms": MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS} if common.MSSQL else {}),
-        **(
-            {"max_validations": MSSQL_MEMORY_LIMIT, "max_step_deviations": MSSQL_MEMORY_LIMIT}
-            if common.MSSQL_MEMORY else {}
-        ),
-    }
-
 
 class AgentDoryEvents(DoryEvents):
     """
@@ -767,33 +831,27 @@ def run(
         return f"task8-{variant}-{run_id}-{req['request_id']}"
 
     try:
+        model = TimedModel(models)  # the agent's model, for every worker thread
         if variant == "long-ssi":
-            method: Any = Long(engine, models)
+            method: Any = Long(build(model, engine), engine)
             retry_units: str | None = "attempts"
-        else:
-            method = Program(with_deadline(engine), models)  # plain and dory: the same program
+        elif variant == "plain":
+            method = Program(build(model, with_deadline(engine)))
             retry_units = "tools"
-        if variant == "dory":
+        else:
             if common.MSSQL:
                 from premise_bench import task8_mssql
 
                 # Dory's progress rule reads Change Tracking on SQL Server.
                 task8_mssql.enable_change_tracking(common.TASK8_DATABASE)
-            settings = dory_settings(deadline)
             events = dory_events()
-
-            # What makes a run of the program a Dory workflow: a DoryRunner
-            # for the tools' database runs the agent, in place of the SDK's
-            # Runner, with the request's ID as the workflow's. (The program
-            # marks its three tools @db_step: all act only in the database.)
-            runner = dory_runner = DoryRunner(engine, **settings)
-
-            def dory_run(req: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
-                config = dataclasses.replace(kwargs.pop("run_config"), workflow_name=f"task8-{variant}")
-                return dory_runner.run_sync(*args, workflow_id=workflow_id(req), run_config=config, **kwargs)
-
-            method.runner = dory_run
-            resolved = DoryConfig.from_settings({**settings, "database_url": url})  # type: ignore[typeddict-item]
+            # plain's program, with a DoryRunner for the tools' database in
+            # place of the SDK's Runner and the request's ID as the workflow's.
+            runner = dory_runner(engine, deadline)
+            method = Program(build(model, with_deadline(engine)), runner, workflow_id)
+            resolved = DoryConfig.from_settings(  # type: ignore[typeddict-item]
+                {**dory_settings(deadline), "database_url": url}
+            )
             limits = dataclasses.asdict(resolved)
             limits.pop("database_url", None)
             limits.pop("engine_kwargs", None)
@@ -843,6 +901,9 @@ def run(
             "unexpected": sorted(found - expected)[:10],
         }
         for record in records:
+            # All five model calls: task8_common counts its own four stages.
+            made = Counter(e["stage"] for e in record["trace"] if e["kind"] == "reason")
+            record["reasoning"] = {stage: made[stage] for stage in STAGES}
             record["model_usage"] = common.model_usage(record["trace"])
     finally:
         models.stop()
@@ -855,6 +916,7 @@ def run(
         "run_id": run_id,
         "manifest_sha256": manifest.get("sha256"),
         "reasoning_seconds": common.REASONING_SECONDS,
+        "lookup_seconds": LOOKUP_SECONDS,
         # As run_on_dbos: only a model other than the scripted one is recorded.
         **({"llm": common.llm_record()} if common.LLM.backend != "scripted" else {}),
         "deadline_seconds": deadline,
