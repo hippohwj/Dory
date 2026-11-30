@@ -7,7 +7,7 @@ from typing import Any
 
 from connect import connect_db
 import traceback
-
+import sys
 
 class NewOrderSQLError(RuntimeError):
     def __init__(self, operation, params):
