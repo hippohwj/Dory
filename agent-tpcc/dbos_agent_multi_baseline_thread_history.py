@@ -274,6 +274,7 @@ async def run_workflow_with_retry(
 
     metrics = {
         "llm_calls": 0,
+        "place_new_order_calls": 0,
     }
 
     for attempt in range(M + 1):
@@ -385,7 +386,7 @@ async def supply_chain_workflow(
 
     conn = connect_db(autocommit=False)
     conn.begin_serializable()
-
+    client = None
     try:
         ctx = TPCCContext(
             conn=conn,
@@ -436,7 +437,8 @@ async def supply_chain_workflow(
 
     finally:
         conn.close()
-        await client.close()
+        if client is not None:
+            await client.close()
 
 
 # ============================================================

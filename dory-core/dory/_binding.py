@@ -414,6 +414,7 @@ class DatabaseBinding:
         self._config = config
         self._sqlite = self.engine.dialect.name == "sqlite"
         self._mssql = self.engine.dialect.name == mssql.NAME
+        self._mysql = self.engine.dialect.name == "mysql"
         if self._mssql:
             mssql.listen(engine)
         self._tracking: Optional[bool] = None  # SQL Server: is Change Tracking on
@@ -452,6 +453,9 @@ class DatabaseBinding:
                     lock_timeout_ms=config.outside_v_lock_timeout_ms if outside_v else None,
                     statement_timeout_ms=config.outside_v_statement_timeout_ms if outside_v else None,
                 )
+            elif self._mysql:
+                trans = conn.begin()
+                conn.exec_driver_sql("START TRANSACTION")
             else:
                 if not conn.info.get(_GUARD_CREATED):  # once per physical connection
                     conn.exec_driver_sql(_CREATE_GUARD)
@@ -488,13 +492,13 @@ class DatabaseBinding:
             if self._tracking is None:
                 self._tracking = mssql.tracking_enabled(self.engine)
             return self._tracking
-        return not self._sqlite
+        return not (self._sqlite or self._mysql)
 
     def committed_since(self, snapshot: Optional[str]) -> Optional[bool]:
         """Whether any transaction but Dory's own bookkeeping in this process
         committed on the database since snapshot was taken (_progress.py).
         None when that cannot be told: on SQLite, or without a snapshot."""
-        if self._sqlite or snapshot is None:
+        if self._sqlite or self._mysql or snapshot is None:
             return None
         if self._mssql:
             return mssql.committed_since(self.engine, snapshot)
@@ -716,7 +720,7 @@ class DatabaseBinding:
             if self._mssql:
                 if self._lost(tx):  # never commit another transaction than V
                     raise DoryError(Reason.UNSUPPORTED, mssql.LOST)
-            elif not self._sqlite:
+            elif not (self._sqlite or self._mysql):
                 tx.connection.exec_driver_sql(_LIFT_GUARD)
             tx.transaction.commit()
         except DoryError:
@@ -749,7 +753,7 @@ class DatabaseBinding:
         its own. The commit guard is lifted for the check and armed again
         after it; that list includes it. SQLite checks deferred constraints
         only at COMMIT, and SQL Server has none."""
-        if self._sqlite or self._mssql:
+        if self._sqlite or self._mssql or self._mysql:
             return
         conn = tx.connection
         if tx.initially_deferred is None:
@@ -865,8 +869,10 @@ def business_engine(database_url: str, engine_kwargs: Mapping[str, Any]) -> Engi
 def migrate_engine(engine: Engine) -> None:
     """Create the dory_meta tables. FAKE: no versioned upgrades, grants or
     retention jobs yet (Appendix B)."""
-    if engine.dialect.name == "sqlite":
+    if engine.dialect.name in ("sqlite", "mysql"):
         return  # SQLite keeps the workflow status in memory and needs no tables
+    
+
     if engine.dialect.name == mssql.NAME:
         mssql.migrate(engine)
         return
