@@ -8,7 +8,15 @@ from connect import connect_db
 from primitives.order import new_order
 from tpcc_context import TPCCContext
 
+from sqlalchemy.pool import QueuePool
 
+NOCC_POOL = QueuePool(
+    creator=lambda: connect_db(autocommit=False),
+    pool_size=128,
+    max_overflow=0,
+    timeout=200,
+    reset_on_return="rollback",
+)
 # ============================================================
 # Debug Hooks
 # ============================================================
@@ -44,12 +52,7 @@ def query_all(conn, sql, params=()):
 
 
 def execute_read(query_fn, *args):
-    """
-    Execute a read in its own short-lived DB transaction.
-
-    No transaction is held across LLM calls.
-    """
-    conn = connect_db(autocommit=False)
+    conn = NOCC_POOL.connect()
 
     try:
         result = query_fn(conn, *args)
@@ -379,7 +382,7 @@ def place_new_order_step(
     PostgreSQL transaction, committed before returning.
     """
 
-    conn = connect_db(autocommit=False)
+    conn = NOCC_POOL.connect()
 
     try:
         result = new_order(
