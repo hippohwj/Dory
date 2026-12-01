@@ -375,6 +375,13 @@ def find_alternative_warehouses_step(
     ))
 
     if not candidate_ids:
+        print(
+            f"[EMPTY CANDIDATES] "
+            f"item={item_id} "
+            f"home={excluded_warehouse_id} "
+            f"requested={warehouse_ids}",
+            flush=True,
+        )
         return {"warehouses": []}
 
     rows = (

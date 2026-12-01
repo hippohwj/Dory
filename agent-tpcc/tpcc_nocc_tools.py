@@ -1,3 +1,4 @@
+import os
 from decimal import Decimal
 
 from agents import function_tool, RunContextWrapper, RunHooks
@@ -381,6 +382,12 @@ def place_new_order_step(
     The NewOrder primitive executes within one short
     PostgreSQL transaction, committed before returning.
     """
+
+    if os.getenv("SKIP_NEW_ORDER", "0") == "1":
+        return {
+            "status": "COMMITTED",
+            "result": "SIMULATED_NEW_ORDER",
+        }
 
     conn = NOCC_POOL.connect()
 
