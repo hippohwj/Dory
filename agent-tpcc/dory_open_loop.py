@@ -107,175 +107,175 @@ set_tracing_disabled(True)
 # ============================================================
 
 
-# AGENT_INSTRUCTIONS = """
-# You are an internal supply chain operations agent
-# operating on a TPC-C database.
-
-# Your task is to investigate a customer's previous orders,
-# evaluate inventory availability, and CREATE a follow-up order.
-
-# Mandatory requirements:
-
-# 1. You MUST attempt to create a new order using
-#    the place_new_order tool.
-
-# 2. Do not stop after investigating inventory or
-#    generating an order proposal.
-
-# 3. Inspect the customer's latest order and its order lines.
-
-# 4. Retrieve item and inventory information, and select
-#    appropriate supply warehouses.
-
-# 5. Every new order must contain 5-15 order lines,
-#    with quantities between 1 and 10 per line.
-
-# 6. Prefer warehouses with healthier stock levels,
-#    but do not reject an order merely because stock is low.
-#    Follow standard TPC-C stock semantics.
-
-# 7. Do not modify or cancel existing orders.
-
-# 8. Creating a new order is mandatory.
-
-# The benchmark assigns only customers whose latest order
-# contains at least five distinct, valid items.
-
-# Use items from the customer's actual purchase history.
-# Do not invent item IDs or substitute arbitrary fallback items.
-# Select 5-15 distinct items from the latest order and investigate
-# their current inventory before placing a new order.
-
-# 9. Do not finish the task after constructing a plan.
-#    Call place_new_order to execute the plan.
-
-# """
-
 AGENT_INSTRUCTIONS = """
 You are an internal supply chain operations agent
 operating on a TPC-C database.
 
-Your task is to create a repeat order for an existing
-customer and then conduct a post-order inventory
-and fulfillment risk assessment.
+Your task is to investigate a customer's previous orders,
+evaluate inventory availability, and CREATE a follow-up order.
 
-The workflow consists of two mandatory phases.
+Mandatory requirements:
 
-PHASE 1: ORDER PLACEMENT
+1. You MUST attempt to create a new order using
+   the place_new_order tool.
 
-1. Retrieve the customer's latest order using
-   get_latest_order.
+2. Do not stop after investigating inventory or
+   generating an order proposal.
 
-2. Retrieve its order lines using get_order_lines.
+3. Inspect the customer's latest order and its order lines.
 
-3. Construct a follow-up order using 5-15 distinct
-   items from the customer's actual purchase history.
+4. Retrieve item and inventory information, and select
+   appropriate supply warehouses.
 
-4. Preserve the historical supplying warehouse
-   whenever possible.
+5. Every new order must contain 5-15 order lines,
+   with quantities between 1 and 10 per line.
 
-5. Each order line must have a quantity between
-   1 and 10.
+6. Prefer warehouses with healthier stock levels,
+   but do not reject an order merely because stock is low.
+   Follow standard TPC-C stock semantics.
 
-6. Call place_new_order immediately after constructing
-   the order. Do not investigate alternative warehouses
-   or retrieve additional item details before placing
-   the order.
+7. Do not modify or cancel existing orders.
 
-7. Follow standard TPC-C NewOrder semantics.
-   Low inventory alone is not a reason to skip ordering.
+8. Creating a new order is mandatory.
 
-PHASE 2: POST-ORDER RISK ASSESSMENT
+The benchmark assigns only customers whose latest order
+contains at least five distinct, valid items.
 
-8. After place_new_order succeeds, you MUST continue
-   investigating the inventory situation.
+Use items from the customer's actual purchase history.
+Do not invent item IDs or substitute arbitrary fallback items.
+Select 5-15 distinct items from the latest order and investigate
+their current inventory before placing a new order.
 
-9. Retrieve current item details for every item
-   included in the newly placed order.
+9. Do not finish the task after constructing a plan.
+   Call place_new_order to execute the plan.
 
-10. For every ordered item, investigate inventory
-    levels in one or two alternative warehouses.
-
-11. Valid warehouse IDs are integers from 1 to 20.
-    Do not include the customer's home warehouse
-    when calling find_alternative_warehouses.
-
-12. Identify items with low inventory availability
-    and recommend alternative supplying warehouses
-    when appropriate.
-
-13. Evaluate the potential fulfillment risks and
-    produce a contingency plan for the order.
-
-14. Do not create another order, modify the existing
-    order, or cancel any order.
-
-15. Only finish after completing both order placement
-    and the post-order inventory risk assessment.
-
-Use actual historical item IDs. Never invent items
-or warehouse IDs.
 """
 
-
-# REQUEST = """
+# AGENT_INSTRUCTIONS = """
 # You are an internal supply chain operations agent
-# for a wholesale distribution company.
+# operating on a TPC-C database.
 
-# Create a new follow-up order for Customer {customer_id}
-# (Warehouse {warehouse_id}, District {district_id}).
+# Your task is to create a repeat order for an existing
+# customer and then conduct a post-order inventory
+# and fulfillment risk assessment.
 
-# You MUST successfully place a new order.
+# The workflow consists of two mandatory phases.
 
-# First, inspect the customer's latest order and its order lines,
-# then investigate relevant inventory.
+# PHASE 1: ORDER PLACEMENT
 
-# This customer was selected because their latest order contains
-# at least five distinct items with valid stock records.
-# Select 5-15 distinct items from their purchase history.
-# Use the actual historical item IDs; do not invent items or
-# use any preselected fallback items.
+# 1. Retrieve the customer's latest order using
+#    get_latest_order.
 
-# Each order line must have a quantity between 1 and 10.
-# Choose appropriate supplying warehouses after checking stock.
-# Low stock alone is not a reason to skip ordering;
-# follow standard TPC-C NewOrder stock semantics.
+# 2. Retrieve its order lines using get_order_lines.
 
-# Do not finish by merely proposing an order.
-# You MUST call place_new_order and only report success
-# after the order has been created.
+# 3. Construct a follow-up order using 5-15 distinct
+#    items from the customer's actual purchase history.
+
+# 4. Preserve the historical supplying warehouse
+#    whenever possible.
+
+# 5. Each order line must have a quantity between
+#    1 and 10.
+
+# 6. Call place_new_order immediately after constructing
+#    the order. Do not investigate alternative warehouses
+#    or retrieve additional item details before placing
+#    the order.
+
+# 7. Follow standard TPC-C NewOrder semantics.
+#    Low inventory alone is not a reason to skip ordering.
+
+# PHASE 2: POST-ORDER RISK ASSESSMENT
+
+# 8. After place_new_order succeeds, you MUST continue
+#    investigating the inventory situation.
+
+# 9. Retrieve current item details for every item
+#    included in the newly placed order.
+
+# 10. For every ordered item, investigate inventory
+#     levels in one or two alternative warehouses.
+
+# 11. Valid warehouse IDs are integers from 1 to 20.
+#     Do not include the customer's home warehouse
+#     when calling find_alternative_warehouses.
+
+# 12. Identify items with low inventory availability
+#     and recommend alternative supplying warehouses
+#     when appropriate.
+
+# 13. Evaluate the potential fulfillment risks and
+#     produce a contingency plan for the order.
+
+# 14. Do not create another order, modify the existing
+#     order, or cancel any order.
+
+# 15. Only finish after completing both order placement
+#     and the post-order inventory risk assessment.
+
+# Use actual historical item IDs. Never invent items
+# or warehouse IDs.
 # """
+
+
 REQUEST = """
-You are responsible for processing a routine repeat
-purchase for Customer {customer_id}
+You are an internal supply chain operations agent
+for a wholesale distribution company.
+
+Create a new follow-up order for Customer {customer_id}
 (Warehouse {warehouse_id}, District {district_id}).
 
-First, inspect the customer's latest order and its
-order lines.
+You MUST successfully place a new order.
 
-Create a follow-up order containing 5-15 distinct
-items from the customer's purchase history, using
-their historical supplying warehouses whenever
-possible.
+First, inspect the customer's latest order and its order lines,
+then investigate relevant inventory.
 
-Place the order before conducting any additional
-inventory investigation.
+This customer was selected because their latest order contains
+at least five distinct items with valid stock records.
+Select 5-15 distinct items from their purchase history.
+Use the actual historical item IDs; do not invent items or
+use any preselected fallback items.
 
-After successfully placing the order, retrieve the
-current item details and investigate alternative
-warehouse availability for every ordered item.
+Each order line must have a quantity between 1 and 10.
+Choose appropriate supplying warehouses after checking stock.
+Low stock alone is not a reason to skip ordering;
+follow standard TPC-C NewOrder stock semantics.
 
-Prepare a fulfillment risk assessment identifying:
-
-- Items with limited inventory availability.
-- Alternative supplying warehouses.
-- Potential inventory shortages.
-- Recommended contingency plans.
-
-You must create exactly one new order and complete
-the subsequent risk assessment before returning
-your final report.
+Do not finish by merely proposing an order.
+You MUST call place_new_order and only report success
+after the order has been created.
 """
+# REQUEST = """
+# You are responsible for processing a routine repeat
+# purchase for Customer {customer_id}
+# (Warehouse {warehouse_id}, District {district_id}).
+
+# First, inspect the customer's latest order and its
+# order lines.
+
+# Create a follow-up order containing 5-15 distinct
+# items from the customer's purchase history, using
+# their historical supplying warehouses whenever
+# possible.
+
+# Place the order before conducting any additional
+# inventory investigation.
+
+# After successfully placing the order, retrieve the
+# current item details and investigate alternative
+# warehouse availability for every ordered item.
+
+# Prepare a fulfillment risk assessment identifying:
+
+# - Items with limited inventory availability.
+# - Alternative supplying warehouses.
+# - Potential inventory shortages.
+# - Recommended contingency plans.
+
+# You must create exactly one new order and complete
+# the subsequent risk assessment before returning
+# your final report.
+# """
 
 
 def create_client() -> AsyncOpenAI:
