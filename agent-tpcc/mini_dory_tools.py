@@ -433,7 +433,7 @@ def find_alternative_warehouses_step(
     }
 
 
-@function_tool
+@function_tool(failure_error_function=None)
 async def find_alternative_warehouses(
     ctx: RunContextWrapper[TPCCContext],
     item_id: int,
