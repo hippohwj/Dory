@@ -77,6 +77,12 @@ DBOS(
                 "max_attempts": 3,
                 "interval_seconds": 1.0,
             },
+            "engine_kwargs": {
+                "pool_size": 128,
+                "max_overflow": 0,
+                "pool_timeout": 30,
+                "pool_pre_ping": True,
+            },
         },
     }
 )
