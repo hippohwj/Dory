@@ -840,7 +840,7 @@ def _is_commit_guard(exc: BaseException) -> bool:
 
 # The defaults of DBOS's system database engine (_dbos_config.py).
 _POOL_DEFAULTS: dict[str, Any] = {
-    "pool_size": 20,
+    "pool_size": 128,
     "max_overflow": 0,
     "pool_timeout": 30,
     "pool_pre_ping": True,
@@ -863,7 +863,14 @@ def business_engine(database_url: str, engine_kwargs: Mapping[str, Any]) -> Engi
     elif url.get_backend_name() == mssql.NAME:
         mssql.prepare_driver()
         kwargs = {**({} if "poolclass" in kwargs else _POOL_DEFAULTS), **kwargs}
-    return sa.create_engine(url, **kwargs)
+    engine = sa.create_engine(url, **kwargs)
+
+    print(
+        f"[DORY BUSINESS POOL] {engine.pool.status()}",
+        flush=True,
+    )
+
+    return engine
 
 
 def migrate_engine(engine: Engine) -> None:
