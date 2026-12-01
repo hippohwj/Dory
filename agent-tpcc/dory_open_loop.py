@@ -66,6 +66,7 @@ DBOS(
     config={
         "name": "tpcc-agent",
         "system_database_url": SYSTEM_DATABASE_URL,
+        "sys_db_pool_size": 128,
         "dory": {
             "database_url": TPCC_DATABASE_URL,
             "tenant_id": "tpcc",
