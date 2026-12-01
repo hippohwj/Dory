@@ -127,14 +127,20 @@ set_default_openai_api("chat_completions")
 set_tracing_disabled(True)
 
 
+from mock_llm import create_mock_client
+
+
 def create_client() -> AsyncOpenAI:
+
+    if os.getenv("MOCK_LLM", "0") == "1":
+        return create_mock_client()
+
     return AsyncOpenAI(
         api_key=os.environ["OPENROUTER_API_KEY"],
         base_url=os.environ["OPENAI_BASE_URL"],
         timeout=60.0,
         max_retries=0,
     )
-
 
 # ============================================================
 # 3. Agent
