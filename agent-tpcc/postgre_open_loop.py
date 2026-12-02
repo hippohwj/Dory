@@ -469,11 +469,7 @@ async def run_workflow_with_retry(
                     "llm_calls": metrics["llm_calls"],
                 }
 
-            backoff_seconds = min(
-                BASE_BACKOFF_SECONDS * (2 ** attempt),
-                MAX_BACKOFF_SECONDS,
-            )
-
+            
             print(
                 f"[RETRY] thread={thread_id} "
                 f"customer={customer_id} "

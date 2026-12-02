@@ -70,8 +70,8 @@ DBOS(
         "dory": {
             "database_url": TPCC_DATABASE_URL,
             "tenant_id": "tpcc",
-            "max_attempts": 100,
-            "max_step_executions": 1000,
+            "max_attempts": 3,
+            "max_step_executions": 256,
             "deadline_seconds": WORKFLOW_DEADLINE,
             "compute_retry": {
                 "max_attempts": 3,
