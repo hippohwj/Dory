@@ -13,7 +13,7 @@ from agents import (
     set_default_openai_api,
     set_tracing_disabled,
 )
-
+os.environ["TPCC_DB_BACKEND"] = "postgres"
 from mini_dbos_runner import MiniDBOSRunner
 from connect import connect_db
 from tpcc_context import TPCCContext
@@ -400,9 +400,6 @@ async def run_workflow_with_retry(
    
     started_at = time.perf_counter()
 
-    retry_deadline = (
-        started_at + RETRY_BUDGET_SECONDS
-    )
 
     attempt_history = []
 
@@ -411,7 +408,7 @@ async def run_workflow_with_retry(
         "llm_calls" : 0,
         "place_new_order_calls": 0
     }
-    for attempt in itertools.count():
+    for attempt in range(M + 1):
         try:
             execution = await run_one_attempt(
                 thread_id=thread_id,
@@ -476,28 +473,7 @@ async def run_workflow_with_retry(
                 MAX_BACKOFF_SECONDS,
             )
 
-            retries_exhausted = (
-                time.perf_counter() + backoff_seconds
-                >= retry_deadline
-            )
-
-            if not retries_exhausted:
-
-                print(
-                    f"[RETRY] thread={thread_id} "
-                    f"customer={customer_id} "
-                    f"next_attempt={attempt + 1} "
-                    f"backoff={backoff_seconds:.3f}s "
-                    f"error={type(exc).__name__}: {exc}",
-                    flush=True,
-                )
-
-                await asyncio.sleep(backoff_seconds)
-
-                if time.perf_counter() < retry_deadline:
-                    continue
-
-                retries_exhausted = True
+            retries_exhausted = attempt >= M
 
             if (
                 retries_exhausted
@@ -1140,7 +1116,7 @@ def main(args) -> None:
         "mode": "open_loop" if open_stats is not None else "closed_loop",
         "concurrency": args.max_inflight if open_stats is not None else CONCURRENCY,
         "workflows_per_thread": None if open_stats is not None else K,
-        "max_retries": None,
+        "max_retries": M,
         "logical_workflow_count": open_stats["submitted_arrivals"] if open_stats is not None else CONCURRENCY * K,
         "success_count": success_count,
         "failure_count": failure_count,
