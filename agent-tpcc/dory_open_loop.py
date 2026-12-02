@@ -71,8 +71,11 @@ DBOS(
             "database_url": TPCC_DATABASE_URL,
             "tenant_id": "tpcc",
             "max_attempts": 3,
+            "max_validations": 8,
             "max_step_executions": 256,
-            "deadline_seconds": WORKFLOW_DEADLINE,
+            "deadline_seconds": 200.0,
+            "progress_stall_seconds": 30.0,
+            "conflict_backoff_seconds": 0.05,
             "compute_retry": {
                 "max_attempts": 3,
                 "interval_seconds": 1.0,
