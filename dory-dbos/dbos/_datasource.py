@@ -152,16 +152,8 @@ def _log_datasource_init(
             dbos_logger.info(f"DBOS {name} engine parameters: {engine_kwargs}")
 
 
-def _resolve_schema(
-    database_url: str,
-    schema: Optional[str],
-) -> Optional[str]:
-    if database_url.startswith(
-        ("sqlite", "mysql")
-    ):
-        return None
-
-    return schema or "dbos"
+def _resolve_schema(database_url: str, schema: Optional[str]) -> Optional[str]:
+    return None if database_url.startswith("sqlite") else (schema or "dbos")
 
 
 def _register_datasource(
@@ -209,15 +201,7 @@ class AsyncSQLAlchemyDatasource(ABC):
         _log_datasource_init(
             "AsyncDatasource", database_url, engine_kwargs, bool(engine)
         )
-        if database_url.startswith("sqlite"):
-            self.dialect = sq
-        elif database_url.startswith("mysql"):
-            self.dialect = my
-        else:
-            self.dialect = pg
-        
-        
-        
+        self.dialect = sq if database_url.startswith("sqlite") else pg
         self.schema = _resolve_schema(database_url, schema)
         if engine:
             self.engine = engine
@@ -645,7 +629,7 @@ class SQLAlchemyDatasource(ABC):
     ):
         import sqlalchemy.dialects.postgresql as pg
         import sqlalchemy.dialects.sqlite as sq
-        import sqlalchemy.dialects.mysql as my
+
         if sessionmaker is not None and not isinstance(sessionmaker, SyncSessionmaker):
             raise DBOSException(
                 "SQLAlchemyDatasource requires a sqlalchemy.orm.sessionmaker"
@@ -716,17 +700,6 @@ class SQLAlchemyDatasource(ABC):
             from ._datasource_mssql import SqlServerSyncDatasource
 
             instance = SqlServerSyncDatasource(
-                database_url=database_url,
-                engine_kwargs=engine_kwargs,
-                engine=engine,
-                schema=schema,
-                serializer=serializer,
-                sessionmaker=sessionmaker,
-            )
-        elif database_url.startswith("mysql"):
-            from ._datasource_mysql import MySqlSyncDatasource
-
-            instance = MySqlSyncDatasource(
                 database_url=database_url,
                 engine_kwargs=engine_kwargs,
                 engine=engine,

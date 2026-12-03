@@ -10,6 +10,9 @@ Dory acts on under the SQLSTATEs the rest of Dory knows:
 
     1205   deadlock victim                    40P01   conflict
     3960   snapshot isolation write conflict  40001   conflict
+    41302, 41305, 41325, 41301
+           a memory-optimized table's         40001   conflict
+           conflicts (below)
     1222   lock request timed out             55P03   timing
     HYT00  the driver's query timeout         57014   timing
     08...  connection lost                    as it is
@@ -55,6 +58,34 @@ status updates are not progress; a business table that is not tracked is
 not seen either. With Change Tracking off in the database Dory counts, as
 on SQLite.
 
+Memory-optimized tables. A database's memory-optimized tables (In-Memory
+OLTP) run under the engine's optimistic protocol: no locks, a transaction
+reads as of its start, and what it read is checked when it commits. The
+binding asks once whether the business database has any (memory_optimized)
+and, if so, treats the whole database so:
+
+    the session's level   left at its default. SERIALIZABLE on the session is
+                          refused for these tables (41333); they are read
+                          SERIALIZABLE through a table hint, WITH
+                          (SERIALIZABLE), which the application's views
+                          carry, since Dory parses no SQL. A table read
+                          without the hint is not read SERIALIZABLE, and
+                          neither is a disk-based table of such a database.
+    savepoints            none: they are refused too (12326). A db step's
+                          error that is not a conflict cannot be undone
+                          alone, so it fails the workflow with UNSUPPORTED,
+                          and so does a workflow that ends with a business
+                          error, whose writes a savepoint would undo (§8.4).
+    conflicts             41302 at the statement, at once: a row it writes
+                          was written since the transaction began, or
+                          another transaction is writing it, committed or
+                          not. At COMMIT: 41305, a row it read has changed;
+                          41325, a row has appeared in a range it read;
+                          41301, a transaction it depended on failed. All
+                          are filed under 40001.
+    progress              Change Tracking does not see these tables, so Dory
+                          counts, as on SQLite.
+
 Keys. dory_meta.workflow_status keeps tenant_id and workflow_id in bounded
 columns (128 and 255 characters), which an index needs, compared exactly as
 on PostgreSQL (a binary collation), except that SQL Server's = ignores
@@ -86,6 +117,11 @@ _NATIVE_SQLSTATE = {
     1205: "40P01",  # deadlock victim
     3960: "40001",  # snapshot isolation: the row changed since the snapshot
     1222: "55P03",  # lock request time out period exceeded
+    # Memory-optimized tables: the engine's optimistic checks (module text).
+    41302: "40001",  # a row it writes was written since it began, or is being written
+    41305: "40001",  # at COMMIT: a row it read has changed
+    41325: "40001",  # at COMMIT: a row has appeared in a range it read
+    41301: "40001",  # a transaction it depended on failed to commit
 }
 _QUERY_TIMEOUT = "HYT00"  # the driver cancelled the statement
 _NATIVE = re.compile(r"\((\d+)\) \(SQL\w+\)")
@@ -95,6 +131,14 @@ _DRIVER_SUFFIX = re.compile(r"\s*\(SQL\w+\)\s*$")
 LOST = (
     "Dory's database transaction ended inside a db step: on SQL Server an error such as a"
     " failed conversion, or ROLLBACK or COMMIT in the step's SQL, ends the whole transaction"
+)
+NO_SAVEPOINT = (
+    "a db step failed on memory-optimized tables: SQL Server has no savepoints there, so"
+    " Dory cannot undo the step alone"
+)
+NO_UNDO = (
+    "the workflow ended with a business error on memory-optimized tables: SQL Server has no"
+    " savepoints there, so Dory cannot undo the workflow's writes and commit the error"
 )
 
 
@@ -175,6 +219,7 @@ def _lock_wait(milliseconds: Optional[int]) -> int:
 
 
 _VERSION = "SELECT CHANGE_TRACKING_CURRENT_VERSION()"
+_MEMORY_OPTIMIZED = "SELECT COUNT(*) FROM sys.tables WHERE is_memory_optimized = 1"
 _TRANSACTION_ID = "SELECT CURRENT_TRANSACTION_ID()"
 
 
@@ -195,6 +240,15 @@ def begin(
 def same_transaction(conn: Connection, txid: Optional[int]) -> bool:
     """Whether the connection is still in the transaction that began as txid."""
     return conn.exec_driver_sql(_TRANSACTION_ID).scalar() == txid
+
+
+def memory_optimized(engine: Engine) -> bool:
+    """Whether the business database has memory-optimized tables (see the
+    module text)."""
+    with engine.connect() as conn:
+        found = conn.exec_driver_sql(_MEMORY_OPTIMIZED).scalar()
+        conn.rollback()
+    return bool(found)
 
 
 def tracking_enabled(engine: Engine) -> bool:

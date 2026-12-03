@@ -36,7 +36,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Callable, NoReturn, Optional
+from typing import Any, Callable, NamedTuple, NoReturn, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine, NestedTransaction, Transaction
@@ -69,8 +69,10 @@ from ._types import (
 # Attempt.execute_db_step).
 StepRunner = Callable[[Session], Any]
 
-_CONFLICT = frozenset({"40001", "40P01"})
-_TIMING = frozenset({"55P03", "57014"})
+CONFLICT = "40001"  # serialization_failure: a conflict with another transaction
+_CONFLICT = frozenset({CONFLICT, "40P01"})
+LOCK_TIMEOUT = "55P03"  # lock_not_available: a lock wait given up
+_TIMING = frozenset({LOCK_TIMEOUT, "57014"})
 # The server went away: admin_shutdown, crash_shutdown, cannot_connect_now.
 _SHUTDOWN = frozenset({"57P01", "57P02", "57P03"})
 # A lost connection the driver reports without a SQLSTATE (connection_failure).
@@ -392,6 +394,16 @@ class ControlledTransaction:
             self._session._dory_refuse(f"{what} on the db step's own savepoint")
 
 
+class OutsideV(NamedTuple):
+    """What a transaction outside V did (run_outside_v): the call's result,
+    None when it stopped before the call; the snapshot it read on; and the
+    results of the earlier db steps it re-executed, in order."""
+
+    result: Optional[StepResult]
+    snapshot: Optional[str]
+    earlier: list[StepResult]
+
+
 class DatabaseBinding:
     """FAKE on SQLite: no isolation levels (SQLite transactions are
     serializable anyway; V uses BEGIN IMMEDIATE for writer exclusion), no
@@ -414,10 +426,10 @@ class DatabaseBinding:
         self._config = config
         self._sqlite = self.engine.dialect.name == "sqlite"
         self._mssql = self.engine.dialect.name == mssql.NAME
-        self._mysql = self.engine.dialect.name == "mysql"
         if self._mssql:
             mssql.listen(engine)
         self._tracking: Optional[bool] = None  # SQL Server: is Change Tracking on
+        self._memory_optimized: Optional[bool] = None  # SQL Server: see optimistic
         if not sa.event.contains(engine, "before_cursor_execute", _refuse_after_end):
             sa.event.listen(engine, "before_cursor_execute", _refuse_after_end)
 
@@ -431,11 +443,24 @@ class DatabaseBinding:
             b.database,
         )
 
+    @property
+    def optimistic(self) -> bool:
+        """SQL Server: whether the business database has memory-optimized
+        tables, which run under the engine's optimistic protocol (_mssql.py).
+        Asked once, when the first business transaction begins."""
+        if not self._mssql:
+            return False
+        if self._memory_optimized is None:
+            self._memory_optimized = mssql.memory_optimized(self.engine)
+        return self._memory_optimized
+
     def begin(self, *, outside_v: bool = False) -> BusinessTx:
         """Open a SERIALIZABLE business transaction: V, or one outside V,
         with the commit guard armed. A transaction outside V also gets short
         lock and statement timeouts, since it holds real locks while it runs
-        (§4.5)."""
+        (§4.5). On SQL Server's memory-optimized tables the tables carry the
+        level and the session keeps its default (_mssql.py)."""
+        optimistic = self.optimistic
         conn = self.engine.connect()
         backend: Optional[tuple[int, Any]] = None
         snapshot: Optional[str] = None
@@ -445,7 +470,8 @@ class DatabaseBinding:
                 trans = conn.begin()
                 conn.exec_driver_sql("BEGIN" if outside_v else "BEGIN IMMEDIATE")
             elif self._mssql:
-                conn.execution_options(isolation_level="SERIALIZABLE")
+                if not optimistic:
+                    conn.execution_options(isolation_level="SERIALIZABLE")
                 trans = conn.begin()
                 config = self._config
                 snapshot, txid = mssql.begin(
@@ -453,9 +479,6 @@ class DatabaseBinding:
                     lock_timeout_ms=config.outside_v_lock_timeout_ms if outside_v else None,
                     statement_timeout_ms=config.outside_v_statement_timeout_ms if outside_v else None,
                 )
-            elif self._mysql:
-                trans = conn.begin()
-                conn.exec_driver_sql("START TRANSACTION")
             else:
                 if not conn.info.get(_GUARD_CREATED):  # once per physical connection
                     conn.exec_driver_sql(_CREATE_GUARD)
@@ -489,19 +512,21 @@ class DatabaseBinding:
         """Whether committed_since can tell: on PostgreSQL, on SQL Server
         with Change Tracking on (asked once), not on SQLite."""
         if self._mssql:
+            if self.optimistic:  # Change Tracking does not see those tables
+                return False
             if self._tracking is None:
                 self._tracking = mssql.tracking_enabled(self.engine)
             return self._tracking
-        return not (self._sqlite or self._mysql)
+        return not self._sqlite
 
     def committed_since(self, snapshot: Optional[str]) -> Optional[bool]:
         """Whether any transaction but Dory's own bookkeeping in this process
         committed on the database since snapshot was taken (_progress.py).
         None when that cannot be told: on SQLite, or without a snapshot."""
-        if self._sqlite or self._mysql or snapshot is None:
+        if self._sqlite or snapshot is None:
             return None
         if self._mssql:
-            return mssql.committed_since(self.engine, snapshot)
+            return None if self.optimistic else mssql.committed_since(self.engine, snapshot)
         own = getattr(self._status, "own", None)
         with self.engine.connect() as conn:
             conn.execution_options(isolation_level="READ COMMITTED")
@@ -517,18 +542,26 @@ class DatabaseBinding:
         prior: Sequence[StepCall],
         call: StepCall,
         runner_for: Callable[[StepCall], StepRunner],
-    ) -> tuple[StepResult, Optional[str]]:
+        stop: Optional[Callable[[int, StepResult], bool]] = None,
+    ) -> OutsideV:
         """Run a db step of prepare or repair outside V (§4.5): in a new
         SERIALIZABLE transaction, re-execute this run's earlier db steps in
         order so that their writes are visible, run the call, then roll
-        everything back. The re-executed results are not used; validate
-        checks the memo. Returns the call's result and the snapshot it read
-        on. Conflict and timing errors raise RetryableDbError."""
+        everything back. Returns the call's result, the snapshot it read on
+        and the re-executed results, which early validation compares with
+        the memo; validate checks the memo in any case. stop, when given,
+        sees each re-executed result with its index in prior as it comes;
+        when it says so the transaction is rolled back without running the
+        call, and the result is None. Conflict and timing errors raise
+        RetryableDbError."""
         tx = self.begin(outside_v=True)
         try:
-            for earlier in prior:
-                self.run_in_savepoint(tx, earlier, runner_for(earlier))
-            return self.run_in_savepoint(tx, call, runner_for(call)), tx.snapshot
+            earlier: list[StepResult] = []
+            for i, step in enumerate(prior):
+                earlier.append(self.run_in_savepoint(tx, step, runner_for(step)))
+                if stop is not None and stop(i, earlier[-1]):
+                    return OutsideV(None, tx.snapshot, earlier)
+            return OutsideV(self.run_in_savepoint(tx, call, runner_for(call)), tx.snapshot, earlier)
         finally:
             self.rollback(tx)
 
@@ -539,9 +572,11 @@ class DatabaseBinding:
         savepoint and come back as error results; conflict, timing and
         connection errors raise RetryableDbError (§4.6). A step that broke
         the rules of its session (Appendix A.3) fails the workflow with
-        UNSUPPORTED."""
+        UNSUPPORTED. SQL Server's memory-optimized tables have no savepoints
+        (_mssql.py): there the step runs in the transaction itself."""
         session = ControlledSession(
-            bind=tx.connection, join_transaction_mode="create_savepoint"
+            bind=tx.connection,
+            join_transaction_mode="rollback_only" if self.optimistic else "create_savepoint",
         )
         info = tx.connection.info
         info[_IN_STEP] = True  # see _refuse_after_end
@@ -592,7 +627,8 @@ class DatabaseBinding:
             if sqlstate is not None and is_retryable_sqlstate(sqlstate):
                 raise RetryableDbError(sqlstate, str(exc)) from exc
             if tx.lost:  # SQL Server: no savepoint holds this error
-                raise DoryError(Reason.UNSUPPORTED, mssql.LOST, sqlstate=sqlstate) from exc
+                why = mssql.NO_SAVEPOINT if self.optimistic else mssql.LOST
+                raise DoryError(Reason.UNSUPPORTED, why, sqlstate=sqlstate) from exc
             return StepResult(error=canonical_error(exc, sqlstate))
         self._end_step(tx, session, release=True)
         return StepResult(output=payload)
@@ -609,11 +645,13 @@ class DatabaseBinding:
                 raise DoryError(Reason.UNSUPPORTED, _ENDED)
             if release and self._mssql and self._lost(tx):
                 raise DoryError(Reason.UNSUPPORTED, mssql.LOST)
-            if not release and self._mssql and self._lost(tx):
+            if not release and self._mssql and (self.optimistic or self._lost(tx)):
                 # The step's error ended the transaction on the server, and the
-                # savepoint with it. Rolling back to the savepoint could only
+                # savepoint with it; or the tables are memory-optimized and the
+                # step never had one. Rolling back to the savepoint could only
                 # fail: end SQLAlchemy's transaction instead, which ends its
                 # savepoints without a statement.
+                tx.lost = True
                 tx.transaction.rollback()
                 return
             if release:
@@ -645,9 +683,13 @@ class DatabaseBinding:
         return tx.lost
 
     def savepoint(self, tx: BusinessTx, name: str) -> None:
-        tx.savepoints[name] = tx.connection.begin_nested()
+        if not self.optimistic:  # memory-optimized tables have none (_mssql.py)
+            tx.savepoints[name] = tx.connection.begin_nested()
 
     def rollback_to_savepoint(self, tx: BusinessTx, name: str) -> None:
+        if self.optimistic:
+            self.rollback(tx)
+            raise DoryError(Reason.UNSUPPORTED, mssql.NO_UNDO)
         tx.savepoints.pop(name).rollback()
 
     def rollback(self, tx: BusinessTx) -> None:
@@ -720,7 +762,7 @@ class DatabaseBinding:
             if self._mssql:
                 if self._lost(tx):  # never commit another transaction than V
                     raise DoryError(Reason.UNSUPPORTED, mssql.LOST)
-            elif not (self._sqlite or self._mysql):
+            elif not self._sqlite:
                 tx.connection.exec_driver_sql(_LIFT_GUARD)
             tx.transaction.commit()
         except DoryError:
@@ -753,7 +795,7 @@ class DatabaseBinding:
         its own. The commit guard is lifted for the check and armed again
         after it; that list includes it. SQLite checks deferred constraints
         only at COMMIT, and SQL Server has none."""
-        if self._sqlite or self._mssql or self._mysql:
+        if self._sqlite or self._mssql:
             return
         conn = tx.connection
         if tx.initially_deferred is None:
@@ -840,7 +882,7 @@ def _is_commit_guard(exc: BaseException) -> bool:
 
 # The defaults of DBOS's system database engine (_dbos_config.py).
 _POOL_DEFAULTS: dict[str, Any] = {
-    "pool_size": 128,
+    "pool_size": 20,
     "max_overflow": 0,
     "pool_timeout": 30,
     "pool_pre_ping": True,
@@ -863,23 +905,14 @@ def business_engine(database_url: str, engine_kwargs: Mapping[str, Any]) -> Engi
     elif url.get_backend_name() == mssql.NAME:
         mssql.prepare_driver()
         kwargs = {**({} if "poolclass" in kwargs else _POOL_DEFAULTS), **kwargs}
-    engine = sa.create_engine(url, **kwargs)
-
-    print(
-        f"[DORY BUSINESS POOL] {engine.pool.status()}",
-        flush=True,
-    )
-
-    return engine
+    return sa.create_engine(url, **kwargs)
 
 
 def migrate_engine(engine: Engine) -> None:
     """Create the dory_meta tables. FAKE: no versioned upgrades, grants or
     retention jobs yet (Appendix B)."""
-    if engine.dialect.name in ("sqlite", "mysql"):
+    if engine.dialect.name == "sqlite":
         return  # SQLite keeps the workflow status in memory and needs no tables
-    
-
     if engine.dialect.name == mssql.NAME:
         mssql.migrate(engine)
         return
@@ -902,7 +935,7 @@ def sqlstate_of(exc: BaseException) -> Optional[str]:
     if isinstance(exc, sa.exc.DBAPIError) and exc.connection_invalidated:
         return CONNECTION_LOST
     if "database is locked" in str(orig):  # FAKE: SQLite stand-in for 55P03
-        return "55P03"
+        return LOCK_TIMEOUT
     return None
 
 

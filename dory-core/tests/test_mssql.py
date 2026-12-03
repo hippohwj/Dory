@@ -4,7 +4,9 @@ the workflow status, called directly.
 What is specific to SQL Server and tested here: a business transaction's
 session settings, errors told apart by their number, a transaction that an
 error or the step's own SQL ended (never committed, the workflow fails),
-progress read from Change Tracking, and dory_meta.workflow_status in T-SQL.
+progress read from Change Tracking, dory_meta.workflow_status in T-SQL, and
+memory-optimized tables, where the engine's optimistic protocol takes the
+place of locks.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from typing import Any, Callable, Optional
 
 import pytest
@@ -21,8 +24,9 @@ from sqlalchemy.orm import Session
 from conftest import Runtimes, drop_schema
 from dory import DoryRuntime
 from dory import _mssql as mssql
+from dory import _runtime as dory
 from dory._binding import BusinessTx, DatabaseBinding
-from dory._errors import DoryError, Reason, RetryableDbError
+from dory._errors import DoryError, Reason, RetryableDbError, ValidationConflict
 from dory._status import BudgetKind
 from dory._types import Invocation, Outcome, StepCall, StepKey, StepKind, StepResult, WorkflowStatus
 
@@ -80,6 +84,7 @@ def test_a_business_transaction_sets_its_session_up(runtimes: Runtimes) -> None:
         outside_v_statement_timeout_ms=2500,
     )
     binding = runtime._binding
+    assert binding.optimistic is False  # no memory-optimized tables here
     outside = binding.begin(outside_v=True)
     level, lock_timeout = outside.connection.exec_driver_sql(SESSION).one()
     assert (level, lock_timeout) == (4, 1500)  # 4: serializable
@@ -478,3 +483,188 @@ def test_a_row_that_stays_locked_leaves_the_outcome_unknown(runtimes: Runtimes, 
             assert time.monotonic() - started < 5
         holder.rollback()
     status.check_owner(execution)  # the row is free again, and still e1's
+
+
+# --- memory-optimized tables --------------------------------------------------
+
+COUNTERS = "dbo.counters"
+
+
+@pytest.fixture(scope="module")
+def occ_url(mssql_url: str, engine: sa.Engine) -> Iterator[str]:
+    """A database of its own whose table is memory-optimized, dbo.counters_m,
+    read through the view dbo.counters, which carries the SERIALIZABLE hint."""
+    name = f"dory_test_occ_{uuid.uuid4().hex[:8]}"
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.exec_driver_sql(f"CREATE DATABASE {name}")
+        directory = conn.exec_driver_sql(
+            "SELECT CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS NVARCHAR(400))"
+        ).scalar()
+        conn.exec_driver_sql(f"ALTER DATABASE {name} ADD FILEGROUP {name}_mod CONTAINS MEMORY_OPTIMIZED_DATA")
+        conn.exec_driver_sql(
+            f"ALTER DATABASE {name} ADD FILE (NAME = N'{name}_mod', FILENAME = N'{directory}{name}_mod')"
+            f" TO FILEGROUP {name}_mod"
+        )
+    url = sa.make_url(mssql_url).set(database=name).render_as_string(hide_password=False)
+    own = sa.create_engine(url, isolation_level="AUTOCOMMIT")
+    try:
+        with own.connect() as conn:
+            conn.exec_driver_sql(
+                "CREATE TABLE dbo.counters_m (name NVARCHAR(32) COLLATE Latin1_General_100_BIN2 NOT NULL"
+                " PRIMARY KEY NONCLUSTERED, n INT NOT NULL)"
+                " WITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_AND_DATA)"
+            )
+            conn.exec_driver_sql("CREATE VIEW dbo.counters AS SELECT name, n FROM dbo.counters_m WITH (SERIALIZABLE)")
+        own.dispose()
+        yield url
+    finally:
+        own.dispose()
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.exec_driver_sql(f"ALTER DATABASE {name} SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
+            conn.exec_driver_sql(f"DROP DATABASE {name}")
+
+
+@pytest.fixture
+def occ(occ_url: str, runtimes: Runtimes) -> Iterator[tuple[DoryRuntime, sa.Engine]]:
+    """A runtime on that database, with the rows a = 1 and b = 5, and an
+    engine in autocommit to look at them from outside. Dory counts there, so
+    the limits are set out of the tests' way."""
+    own = sa.create_engine(occ_url, isolation_level="AUTOCOMMIT")
+    with own.connect() as conn:
+        conn.exec_driver_sql("DELETE FROM dbo.counters_m")
+        conn.exec_driver_sql("INSERT INTO dbo.counters_m VALUES (N'a', 1), (N'b', 5)")
+    try:
+        yield runtimes(occ_url, max_validations=1000, max_step_deviations=1000, max_step_executions=1000), own
+    finally:
+        own.dispose()
+
+
+def test_memory_optimized_tables_leave_the_session_at_its_level(occ: tuple[DoryRuntime, sa.Engine]) -> None:
+    """The binding notices the tables: it does not ask for SERIALIZABLE on
+    the session, which SQL Server refuses for them, and does not read
+    progress from Change Tracking, which does not see them."""
+    runtime, _ = occ
+    binding = runtime._binding
+    assert binding.optimistic is True and binding.tracks_progress is False
+    v = binding.begin()
+    assert v.connection.exec_driver_sql(SESSION).one()[0] == 2  # 2: read committed, the default
+    assert value_of(runtime, run(binding, v, sql(f"SELECT n FROM {COUNTERS} WHERE name = 'a'"))) == [[1]]
+    assert binding.committed_since(v.snapshot) is None
+    binding.rollback(v)
+
+
+def test_v_commits_there_with_the_outcome(occ: tuple[DoryRuntime, sa.Engine]) -> None:
+    """The business writes on memory-optimized tables and the outcome in
+    dory_meta, a disk-based table, commit together."""
+    runtime, own = occ
+    binding, status = runtime._binding, runtime._status
+    execution = status.init_workflow(wid(), "wf", b"input", "e1").execution
+    assert execution is not None
+    v = binding.begin()
+    assert run(binding, v, sql(f"UPDATE {COUNTERS} SET n = n + 1 WHERE name = 'a'")).output is not None
+    assert value_of(runtime, run(binding, v, sql(f"SELECT n FROM {COUNTERS} WHERE name = 'a'"))) == [[2]]
+    assert n_of(own, COUNTERS, "a") == 1  # others read the committed row, and do not wait for V
+    binding.commit(v, execution, WorkflowStatus.SUCCESS, Outcome("output", b"done"))
+    assert n_of(own, COUNTERS, "a") == 2
+    again = status.init_workflow(execution.workflow_id, "wf", b"input", "e2")
+    assert again.status is WorkflowStatus.SUCCESS and again.outcome == Outcome("output", b"done")
+
+
+def test_outside_v_nothing_is_committed_there(occ: tuple[DoryRuntime, sa.Engine]) -> None:
+    runtime, own = occ
+    binding = runtime._binding
+    earlier = sql(f"UPDATE {COUNTERS} SET n = n + 10 WHERE name = 'a'")
+    result, _ = binding.run_outside_v(
+        [call(0)], call(1), lambda c: earlier if c.key.step_id == 0 else sql(f"SELECT n FROM {COUNTERS} WHERE name = 'a'")
+    )
+    assert value_of(runtime, result) == [[11]]
+    assert n_of(own, COUNTERS, "a") == 1
+
+
+def test_the_optimistic_checks_are_conflicts(occ: tuple[DoryRuntime, sa.Engine]) -> None:
+    """A row written since the transaction began fails the statement, at
+    once (41302); a row read that another has changed since fails COMMIT
+    (41305). Dory takes both as 40001."""
+    runtime, own = occ
+    binding, status = runtime._binding, runtime._status
+    first, second = binding.begin(), binding.begin()
+    assert run(binding, first, sql(f"UPDATE {COUNTERS} SET n = n + 1 WHERE name = 'a'")).output is not None
+    started = time.monotonic()
+    with pytest.raises(RetryableDbError) as written:
+        run(binding, second, sql(f"UPDATE {COUNTERS} SET n = n + 1 WHERE name = 'a'"))
+    assert written.value.sqlstate == "40001" and time.monotonic() - started < 2  # no lock to wait for
+    binding.rollback(first)
+    binding.rollback(second)
+
+    execution = status.init_workflow(wid(), "wf", b"input", "e1").execution
+    assert execution is not None
+    v = binding.begin()
+    assert value_of(runtime, run(binding, v, sql(f"SELECT n FROM {COUNTERS} WHERE name = 'a'"))) == [[1]]
+    with own.connect() as conn:
+        conn.exec_driver_sql("UPDATE dbo.counters_m SET n = 100 WHERE name = 'a'")
+    assert run(binding, v, sql(f"UPDATE {COUNTERS} SET n = n + 1 WHERE name = 'b'")).output is not None
+    with pytest.raises(ValidationConflict) as read:
+        binding.commit(v, execution, WorkflowStatus.SUCCESS, Outcome("output", b"done"))
+    assert read.value.sqlstate == "40001"
+    assert n_of(own, COUNTERS, "b") == 5
+
+
+def test_a_statement_error_fails_the_workflow_there(occ: tuple[DoryRuntime, sa.Engine]) -> None:
+    """There is no savepoint to undo the step alone, so its error is not a
+    result as on disk-based tables: the whole transaction goes."""
+    runtime, own = occ
+    binding = runtime._binding
+    v = binding.begin()
+    assert run(binding, v, sql(f"UPDATE {COUNTERS} SET n = 7 WHERE name = 'b'")).output is not None
+    with pytest.raises(DoryError) as failed:
+        run(binding, v, sql(f"INSERT INTO {COUNTERS} (name, n) VALUES (N'a', 9)"))
+    assert failed.value.reason is Reason.UNSUPPORTED and "no savepoints" in str(failed.value)
+    assert v.transaction.is_active is False
+    binding.rollback(v)
+    assert n_of(own, COUNTERS, "b") == 5
+
+
+def test_a_business_error_cannot_be_committed_there(occ: tuple[DoryRuntime, sa.Engine]) -> None:
+    """A business error undoes the workflow's writes with a savepoint (§8.4)."""
+    runtime, _ = occ
+    binding = runtime._binding
+    v = binding.begin()
+    binding.savepoint(v, "start")
+    assert v.savepoints == {}
+    with pytest.raises(DoryError) as failed:
+        binding.rollback_to_savepoint(v, "start")
+    assert failed.value.reason is Reason.UNSUPPORTED and v.active is False
+
+
+def test_workflows_that_contend_there_lose_no_update(occ_url: str, occ: tuple[DoryRuntime, sa.Engine]) -> None:
+    """Four workflows read the counter in one db step and write it plus one
+    in the next. Validate and repair on the engine's optimistic checks give
+    what four workflows one after another give."""
+    runtime, own = occ
+
+    def read(session: Session, args: tuple[Any, ...], kwargs: dict[str, Any]) -> int:
+        return int(session.execute(sa.text(f"SELECT n FROM {COUNTERS} WHERE name = 'a'")).scalar_one())
+
+    def write(session: Session, args: tuple[Any, ...], kwargs: dict[str, Any]) -> int:
+        session.execute(sa.text(f"UPDATE {COUNTERS} SET n = :n WHERE name = 'a'"), {"n": args[0] + 1})
+        return int(args[0] + 1)
+
+    def bump() -> int:
+        n = dory.run_db_step("read", read, (), {}, occ_url)
+        return int(dory.run_db_step("write", write, (n,), {}, occ_url))
+
+    results: list[Any] = []
+
+    def one() -> None:
+        try:
+            results.append(runtime.run(wid(), uuid.uuid4().hex, "bump", bump, (), {}))
+        except BaseException as exc:  # shown by the assertion below
+            results.append(exc)
+
+    threads = [threading.Thread(target=one) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(120)
+    assert sorted(results, key=str) == [2, 3, 4, 5]
+    assert n_of(own, COUNTERS, "a") == 5

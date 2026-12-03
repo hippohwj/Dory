@@ -6,7 +6,8 @@ one SERIALIZABLE transaction, or not at all. A host framework runs it
 through the Dory Runtime interface (_runtime.py), which takes only plain
 values and Dory's own types. This package imports no host framework; each
 host has an adapter of its own, outside it (DBOS: dbos/_dory_adapter.py in
-dory-dbos; LangGraph: dory_langgraph in dory-langgraph).
+dory-dbos; LangGraph: dory_langgraph in dory-langgraph; the OpenAI Agents
+SDK: dory_openai_agents in dory-openai-agents).
 
 From this module: DoryRuntime (for a host, or an application that sets up
 its host itself), stable_id, migrate, register_projection, the option and

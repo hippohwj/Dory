@@ -12,6 +12,10 @@ entries past its end. A value computed from results carries no lineage, unless a
 step computed it; a call whose input changed counts as affected whatever
 its parents say. Small integers and one-character strings are tracked
 too, and step functions get plain values. The tests run on SQLite and PostgreSQL.
+
+With repair_mode "prefix", the base protocol that lineage improves on,
+repair runs every step from the first deviation on again and reuses
+nothing, also after a run that ended early (PostgreSQL only).
 """
 
 from __future__ import annotations
@@ -21,11 +25,14 @@ import dataclasses
 import json
 import uuid
 from collections import Counter, OrderedDict
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
+import pytest
 import sqlalchemy as sa
 
-from conftest import Business, Events, in_order
+from conftest import Business, Events, in_order, start_dbos
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 from dory import _runtime
 from dory._binding import DatabaseBinding
@@ -497,3 +504,167 @@ def test_steps_return_plain_values_outside_a_dory_workflow(dbos: None, business:
     with SetWorkflowID(new_id()):
         assert plain() == 2
     assert two(1) == 2
+
+
+# --- repair_mode "prefix" ------------------------------------------------------
+
+
+@pytest.fixture
+def prefix_dbos(pg_business: Business, tenant: str, tmp_path: Path) -> Iterator[None]:
+    start_dbos(pg_business, tenant, tmp_path, repair_mode="prefix")
+    try:
+        yield
+    finally:
+        DBOS.destroy(destroy_registry=True)
+
+
+def test_prefix_mode_runs_every_step_after_the_deviation_again(
+    prefix_dbos: None, pg_business: Business, events: Events
+) -> None:
+    """The workflow of test_repair_runs_again_only_the_affected_steps: there
+    repair claims draft and reuses summarize and combine; here it executes
+    all of them again."""
+    orders, refunds, notes = tables(pg_business, "orders", "refunds", "notes")
+    insert(pg_business, orders, "o-42")
+    insert(pg_business, notes, "vip")
+    ds = SQLAlchemyDatasource.create(pg_business.url)
+    calls: Counter[str] = Counter()
+
+    def count(table: str) -> int:
+        return int(ds.sql_session().execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one())
+
+    @ds.transaction()
+    def read_orders() -> int:
+        return count(orders)
+
+    @ds.transaction()
+    def read_refunds() -> dict[str, Any]:
+        return {"count": count(refunds), "label": "refunds"}
+
+    @ds.transaction()
+    def read_notes() -> int:
+        return count(notes)
+
+    @DBOS.step(dory=True)
+    def draft(orders_n: int) -> str:
+        calls["draft"] += 1
+        if calls["draft"] == 1:
+            insert(pg_business, refunds, "other")  # validate misses at step 1
+        return f"draft {orders_n}"
+
+    @DBOS.step(dory=True)
+    def review(refunds_n: int) -> str:
+        calls["review"] += 1
+        return f"review {refunds_n}"
+
+    @DBOS.step(dory=True)
+    def summarize(label: str) -> str:
+        calls["summarize"] += 1
+        return f"summary {label}"
+
+    @DBOS.step(dory=True)
+    def combine(parts: list[Any]) -> int:
+        calls["combine"] += 1
+        return len(parts)
+
+    @DBOS.workflow(dory=True)
+    def wf() -> list[Any]:
+        o = read_orders()  # 0
+        r = read_refunds()  # 1: deviates
+        d = draft(o)  # 2
+        n = read_notes()  # 3
+        v = review(r["count"])  # 4
+        s = summarize(r["label"])  # 5
+        c = combine([d, {"notes": n}])  # 6
+        return [d, n, v, s, c]
+
+    DBOS.launch()
+    wid = new_id()
+    with SetWorkflowID(wid):
+        assert wf() == ["draft 1", 1, "review 1", "summary refunds", 2]
+    assert calls == {"draft": 2, "review": 2, "summarize": 2, "combine": 2}
+    story = events.of(wid, strip="test_prefix_mode_runs_every_step_after_the_deviation_again.<locals>.")
+    assert in_order(
+        story,
+        [
+            "a1 VALIDATE deviation at step 1: roll back V",
+            "a1 REPAIR run the function, deviations at steps 1",
+            "a1 REPAIR claim 0:read_orders",
+            "a1 REPAIR affected 1:read_refunds: it deviated",
+            "a1 REPAIR run outside V 1:read_refunds",
+            "a1 REPAIR affected 2:draft: at or after the first deviation",
+            "a1 REPAIR execute 2:draft",
+            "a1 REPAIR affected 3:read_notes: at or after the first deviation",
+            "a1 REPAIR run outside V 3:read_notes",
+            "a1 REPAIR affected 4:review: at or after the first deviation",
+            "a1 REPAIR execute 4:review",
+            "a1 REPAIR affected 5:summarize: at or after the first deviation",
+            "a1 REPAIR execute 5:summarize",
+            "a1 REPAIR affected 6:combine: at or after the first deviation",
+            "a1 REPAIR execute 6:combine",
+            "a1 VALIDATE commit",
+        ],
+    ), story
+    assert not any(" reuse " in e or "not affected" in e for e in story), story
+
+
+def test_prefix_mode_claims_nothing_past_an_early_end(
+    prefix_dbos: None, pg_business: Business, events: Events, monkeypatch: Any
+) -> None:
+    """The run of test_a_run_that_ends_early_keeps_the_entries_past_its_end:
+    the entries past the early end stay in the memo, but in prefix mode the
+    next repair does not reuse model; it calls it again."""
+    (refunds,) = tables(pg_business, "refunds")
+    ds = SQLAlchemyDatasource.create(pg_business.url)
+    calls: Counter[str] = Counter()
+
+    @ds.transaction()
+    def read_refunds() -> int:
+        return int(ds.sql_session().execute(sa.text(f"SELECT count(*) FROM {refunds}")).scalar_one())
+
+    @DBOS.step(dory=True)
+    def bucket(n: int) -> int:
+        calls["bucket"] += 1
+        return n // 1000
+
+    @DBOS.step(dory=True)
+    def model(b: int) -> str:
+        calls["model"] += 1
+        if calls["model"] == 1:
+            insert(pg_business, refunds, "other")
+        return f"bucket {b}"
+
+    @DBOS.workflow(dory=True)
+    def wf() -> str:
+        return model(bucket(read_refunds()))
+
+    run_outside_v = DatabaseBinding.run_outside_v
+    tries: Counter[str] = Counter()
+
+    def conflicted_in_the_first_repair(self: DatabaseBinding, *args: Any) -> Any:
+        tries["read"] += 1
+        if tries["read"] in (2, 3):  # prepare's read is the first
+            raise RetryableDbError("40001")
+        return run_outside_v(self, *args)
+
+    monkeypatch.setattr(DatabaseBinding, "run_outside_v", conflicted_in_the_first_repair)
+    DBOS.launch()
+    wid = new_id()
+    with SetWorkflowID(wid):
+        assert wf() == "bucket 0"
+    assert calls == {"bucket": 2, "model": 2}
+    story = events.of(wid, strip="test_prefix_mode_claims_nothing_past_an_early_end.<locals>.")
+    assert in_order(
+        story,
+        [
+            "a1 VALIDATE miss 0:read_refunds",
+            "a1 REPAIR early end",
+            "a1 VALIDATE the memo ends early at step 0",
+            "a1 REPAIR run outside V 0:read_refunds",
+            "a1 REPAIR execute 1:bucket",
+            "a1 REPAIR affected 2:model: at or after the first deviation",
+            "a1 REPAIR execute 2:model",
+            "a1 VALIDATE commit",
+        ],
+    ), story
+    assert not any(" reuse " in e for e in story), story

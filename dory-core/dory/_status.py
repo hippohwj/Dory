@@ -74,6 +74,13 @@ class WorkflowStatusManager(Protocol):
         Before every attempt and every step execution; never while V is open."""
         ...
 
+    def check_deadline(self, execution: WorkflowExecution) -> None:
+        """Check the owner and the deadline, taking no budget: before every
+        validate, since a round of validate and repair that reuses every
+        compute step reserves nothing. Raise DEADLINE_EXCEEDED once the
+        deadline has passed; never while V is open."""
+        ...
+
     def update_outcome_in(
         self,
         tx: BusinessTx,
@@ -186,6 +193,12 @@ class InMemoryWorkflowStatusManager:
                 if row.step_executions_used >= self._config.max_step_executions:
                     raise DoryError(Reason.BUDGET_EXHAUSTED, "step executions", workflow_id=wid)
                 row.step_executions_used += 1
+
+    def check_deadline(self, execution: WorkflowExecution) -> None:
+        with self._lock:
+            row = self._owned(execution)
+            if self._clock() > row.deadline_at:
+                raise DoryError(Reason.DEADLINE_EXCEEDED, workflow_id=execution.workflow_id)
 
     def update_outcome_in(
         self,
@@ -392,6 +405,11 @@ class PostgresWorkflowStatusManager:
                 ),
                 self._key(wid),
             )
+
+    def check_deadline(self, execution: WorkflowExecution) -> None:
+        with self.metadata_tx() as conn:
+            if self.lock_owned(conn, execution).expired:
+                raise DoryError(Reason.DEADLINE_EXCEEDED, workflow_id=execution.workflow_id)
 
     def update_outcome_in(
         self,

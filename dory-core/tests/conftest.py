@@ -6,9 +6,9 @@ database, for example
     mssql+pyodbc://user:password@host:port/database?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=yes
 
 Without it every test here is skipped. The tests turn Change Tracking on in
-that database and leave it on, and one of them creates and drops a second
-database, so the login needs the rights for both. Each test works in a
-schema and a tenant of its own.
+that database and leave it on, and some create and drop a database of their
+own (one with a memory-optimized filegroup), so the login needs the rights
+for that. Each test works in a schema and a tenant of its own.
 
 On PostgreSQL and SQLite the core is tested through its hosts (dory-dbos,
 dory-langgraph).

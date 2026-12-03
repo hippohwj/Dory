@@ -79,6 +79,7 @@ import copy
 import dataclasses
 import inspect
 import logging
+import random
 import threading
 import time
 from collections.abc import Awaitable, Coroutine, Iterable, Iterator
@@ -87,7 +88,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, TypeVar
 
-from ._binding import BusinessTx, DatabaseBinding, StepRunner
+from ._binding import CONFLICT, LOCK_TIMEOUT, BusinessTx, DatabaseBinding, StepRunner
 from ._codec import Canonicalizer
 from ._config import DoryConfig
 from ._contract import step_version
@@ -97,6 +98,7 @@ from ._errors import (
     CanonicalError,
     CommitOutcomeUnknown,
     ComputeStepError,
+    EarlyDeviation,
     EarlyEnd,
     Nondeterminism,
     Reason,
@@ -237,6 +239,12 @@ class Attempt:
         # the one of the latest V (_progress.py).
         self._read_on: dict[int, Optional[str]] = {}
         self.v_snapshot: Optional[str] = None
+        self._backoffs = 0  # conflicts and lock timeouts outside V in this attempt (_backoff_outside_v)
+        # Early repair (§4.5): the step the last run ended at because a
+        # transaction outside V found it changed, and whether others had
+        # committed since it read (None: cannot tell). Cleared by each run.
+        self.early_deviation: Optional[int] = None
+        self.early_progressed: Optional[bool] = None
         self.next_step_id = 0  # reset for each run of the function (§3.3)
         self._open = False  # step calls are accepted: the function's run has not ended
         self._run_no = 0  # counts runs; a step that outlives its run is not recorded
@@ -553,6 +561,7 @@ class Attempt:
         compares each call with the old entry at its position."""
         old = memo.start_run()
         self.memo, self.phase = memo, phase
+        self.early_deviation = self.early_progressed = None
         self._old = old if phase == REPAIR else ()
         self._deviations = frozenset(deviations)
         self._first = min(deviations, default=len(self._old))
@@ -572,6 +581,10 @@ class Attempt:
         except EarlyEnd as exc:
             memo.end_early()
             self.event(phase, "early end", detail=str(exc))
+        except EarlyDeviation as exc:
+            memo.end_early()  # as an early end: the old entries past it stay
+            self.early_deviation = exc.step_id
+            self.event(phase, f"early repair: deviation at step {exc.step_id}")
         finally:
             self.phase = None
         self.event(phase, "memo complete" if memo.complete else "memo incomplete")
@@ -654,7 +667,9 @@ class Attempt:
         deviation the call claims the old entry, which must be the same call.
         After it, a call that is not affected claims it as well; an affected
         compute step reuses the old output when its input is unchanged. A
-        call that differs from the old entry, or has none, is affected."""
+        call that differs from the old entry, or has none, is affected.
+        With repair_mode "prefix" every call from the first deviation on
+        is affected and executes: no claim, no reuse."""
         if self.phase != REPAIR:
             return None
         i = call.key.step_id
@@ -664,6 +679,11 @@ class Attempt:
                 where = f"the memo has {old.call.key}" if old is not None else "the memo ends"
                 raise Nondeterminism(f"{call.key} called where {where}")
             return self._take(call, old.result, parents, "claim")
+        if self.config.repair_mode == "prefix":
+            self._affected.add(i)
+            why = "it deviated" if i in self._deviations else "at or after the first deviation"
+            self.event(REPAIR, "affected", call, why)
+            return None
         same = old is not None and old.call == call and old.result is not PENDING
         if i in self._deviations:
             why = "it deviated"
@@ -709,18 +729,95 @@ class Attempt:
     def _run_outside_v(self, call: StepCall) -> StepResult:
         """Run a db step of prepare or repair outside V, after this run's
         earlier db steps (§4.5). A conflict or timing error is tried again
-        once; a second one ends the run early."""
-        prior = self.memo.db_steps()
+        once; a second one ends the run early. After a conflict or a lock
+        wait that was given up the attempt waits before either
+        (_backoff_outside_v). With early_validation on, the re-executed
+        earlier steps are compared with the memo (_check_early)."""
+        mode = self.config.early_validation
+        entries = self.memo.db_entries()
+        prior = [e.call for e in entries]
         for try_no in range(2):
+            misses: list[tuple[MemoEntry, StepResult]] = []
+
+            def stop(i: int, now: StepResult) -> bool:
+                if now.same_as(entries[i].result):
+                    return False
+                misses.append((entries[i], now))
+                return mode == "repair"  # observe: compare them all, run the call
+
             try:
-                result, snapshot = self.binding.run_outside_v(prior, call, self._runner)
-                self._read_on[call.key.step_id] = snapshot
-                return result
+                done = self.binding.run_outside_v(
+                    prior, call, self._runner, None if mode == "off" else stop
+                )
             except RetryableDbError as exc:
+                if exc.sqlstate in (CONFLICT, LOCK_TIMEOUT):
+                    self._backoff_outside_v(call, exc.sqlstate)
                 if try_no == 1:
                     raise EarlyEnd(f"{call.key} failed outside V with {exc.sqlstate}") from exc
                 self.event(self.phase, f"{exc.sqlstate} outside V, try again", call)
+                continue
+            if mode != "off" and prior:
+                self._check_early(call, len(done.earlier) - len(misses), misses)
+            assert done.result is not None  # only a miss in repair mode stops it
+            self._read_on[call.key.step_id] = done.snapshot
+            return done.result
         raise AssertionError("unreachable")
+
+    def _check_early(
+        self, call: StepCall, matched: int, misses: list[tuple[MemoEntry, StepResult]]
+    ) -> None:
+        """Early validation (§4.5): the transaction outside V for call
+        re-executed the run's earlier db steps; log what it found. In
+        observe mode that is all. In repair mode the first miss goes
+        through the progress rule as a miss in V does: nothing committed
+        since the step read fails the workflow with NONDETERMINISTIC_STEP;
+        otherwise the run ends here (EarlyDeviation) and repair starts from
+        that step without V."""
+        self.event(self.phase, "early check", call, f"{matched} steps match")
+        for entry, now in misses:
+            self.event(
+                self.phase, "early miss", entry.call,
+                f"recorded {_show(entry.result)}, now {_show(now)}",
+            )
+        if not misses or self.config.early_validation != "repair":
+            return
+        missed = misses[0][0].call
+        progressed = self.binding.committed_since(self._read_on.get(missed.key.step_id))
+        if progressed:
+            self.event(self.phase, "others committed since it read", missed)
+        self.deviations.record(missed, progressed)
+        self.early_progressed = progressed
+        raise EarlyDeviation(missed.key.step_id)
+
+    def _backoff_outside_v(self, call: StepCall, sqlstate: str) -> None:
+        """Wait after a transaction outside V met a conflict (40001) or gave
+        up a lock wait (55P03), before its step is tried again or the run
+        ends early and validate takes its turn. What it ran into is usually
+        still there: the lock is still held, or the other transaction is
+        still writing the row. Trying again at once then fails again, and
+        when many workflows want one row, their retries keep the one that
+        has it from finishing, which keeps them retrying. The wait is
+        outside_v_lock_backoff_seconds after the attempt's first such error
+        and doubles with each further one, up to
+        outside_v_lock_backoff_max_seconds. The count is the attempt's and
+        does not start again when a transaction outside V runs through:
+        that the step ran does not mean the workflow can commit, the
+        validate after it may well fail, and a workflow that keeps failing
+        should come back later each time. The wait is taken at random from
+        the second half of that time, so that the workflows do not come
+        back together. A deadlock victim (40P01) is tried again at once:
+        the database has ended the deadlock already."""
+        base = self.config.outside_v_lock_backoff_seconds
+        if base <= 0:
+            return
+        self._backoffs += 1
+        longest = min(
+            self.config.outside_v_lock_backoff_max_seconds,
+            base * 2 ** min(self._backoffs - 1, 30),
+        )
+        delay = longest * random.uniform(0.5, 1.0)
+        self.event(self.phase, f"{sqlstate} outside V, wait {delay * 1000:.0f} ms", call)
+        time.sleep(delay)
 
     def _execute_compute_step(self, call: StepCall) -> StepResult:
         """Execute the compute step with its retry policy, taking one unit of

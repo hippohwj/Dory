@@ -10,6 +10,11 @@ that keeps failing while nothing is committed ends with STALLED, but not
 when others commit during repairs that call a model, between the Vs, and an
 explicit max_validations still caps an attempt. On SQLite, which has no
 snapshots, Dory counts as before.
+
+While others commit, nothing above ends a round of validate and repair
+that reuses every compute step: such a round reserves no budget. Dory
+checks the deadline on every round, so the workflow fails with
+DEADLINE_EXCEEDED there, with nothing committed.
 """
 
 from __future__ import annotations
@@ -50,7 +55,12 @@ def run(workflow: Any, *args: Any) -> tuple[str, Any]:
         return wid, workflow(*args)
 
 
-def test_others_committing_is_contention(pg_dbos: None, pg_business: Business, events: Events) -> None:
+def test_others_committing_is_contention(
+    pg_start: Callable[..., None], pg_business: Business, events: Events
+) -> None:
+    # No wait after a conflict outside V (test_lock_backoff.py has it): the
+    # other session's two seconds are to hold more validates than the old limits.
+    pg_start(outside_v_lock_backoff_seconds=0)
     table = f"{pg_business.prefix}counter"
     with pg_business.engine.begin() as conn:
         conn.exec_driver_sql(f"CREATE TABLE {table} (id int PRIMARY KEY, n int NOT NULL)")
@@ -205,6 +215,103 @@ def test_max_validations_still_caps_an_attempt(
     with pytest.raises(DoryError) as info:
         run(wf)
     assert info.value.reason is Reason.BUDGET_EXHAUSTED
+
+
+def run_within(workflow: Any, seconds: float) -> tuple[str, BaseException | None, float]:
+    """Run the workflow in a thread and wait for it at most `seconds`; one
+    that is still running then fails the test. Returns its ID, what it
+    raised and how long it ran."""
+    wid = f"progress-{uuid.uuid4().hex[:8]}"
+    raised: list[BaseException | None] = []
+
+    def go() -> None:
+        try:
+            with SetWorkflowID(wid):
+                workflow()
+            raised.append(None)
+        except BaseException as exc:
+            raised.append(exc)
+
+    started = time.monotonic()
+    thread = threading.Thread(target=go, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if thread.is_alive():
+        pytest.fail(f"{wid} still runs {seconds} s later, past its deadline")
+    return wid, raised[0], time.monotonic() - started
+
+
+def status_row(business: Business, workflow_id: str) -> Any:
+    with business.engine.connect() as conn:
+        return conn.execute(
+            sa.text("SELECT status, error_reason FROM dory_meta.workflow_status WHERE workflow_id = :w"),
+            {"w": workflow_id},
+        ).one()
+
+
+def test_a_repair_loop_that_reuses_every_result_ends_at_its_deadline(
+    pg_start: Callable[..., None], pg_business: Business, events: Events, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The search reads a sequence, which a rollback does not undo, so V never
+    # sees what the run read; others commit all the time, so that is
+    # contention and validate goes on; and the model call's input never
+    # changes, so every repair claims it. No step execution reserves budget.
+    pg_start(deadline_seconds=1.5)
+    monkeypatch.setattr(DatabaseBinding, "committed_since", lambda self, snapshot: True)
+    sequence, table = f"{pg_business.prefix}fares", f"{pg_business.prefix}booked"
+    with pg_business.engine.begin() as conn:
+        conn.exec_driver_sql(f"CREATE SEQUENCE {sequence}")
+        conn.exec_driver_sql(f"CREATE TABLE {table} (plan text NOT NULL)")
+    ds = SQLAlchemyDatasource.create(pg_business.url)
+    thoughts: list[str] = []
+
+    @ds.transaction()
+    def search() -> int:
+        return int(ds.sql_session().execute(sa.text(f"SELECT nextval('{sequence}')")).scalar_one())
+
+    @DBOS.step(dory=True)
+    def think(trip: str) -> str:
+        thoughts.append(trip)
+        return f"book {trip}"
+
+    @ds.transaction()
+    def book(plan: str) -> None:
+        ds.sql_session().execute(sa.text(f"INSERT INTO {table} VALUES (:plan)"), {"plan": plan})
+
+    @DBOS.workflow(dory=True)
+    def trip() -> int:
+        fare = search()
+        book(think("ORD to PHL"))
+        return fare
+
+    DBOS.launch()
+    wid, raised, seconds = run_within(trip, 15)
+    assert isinstance(raised, DoryError) and raised.reason is Reason.DEADLINE_EXCEEDED, raised
+    assert seconds >= 1.5
+    story = events.of(wid)
+    assert sum("REPAIR run the function" in e for e in story) >= 3, story[:20]
+    assert thoughts == ["ORD to PHL"]  # every repair claimed the model call
+    with pg_business.engine.connect() as conn:
+        assert conn.exec_driver_sql(f"SELECT count(*) FROM {table}").scalar_one() == 0
+    assert tuple(status_row(pg_business, wid)) == ("ERROR", "DEADLINE_EXCEEDED")
+
+
+def test_validating_again_after_conflicts_ends_at_the_deadline(
+    pg_start: Callable[..., None], pg_business: Business, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pg_start(deadline_seconds=1.0, conflict_backoff_seconds=0.01)
+    monkeypatch.setattr(Attempt, "validate", conflicted)
+    monkeypatch.setattr(DatabaseBinding, "committed_since", lambda self, snapshot: True)
+
+    @DBOS.workflow(dory=True)
+    def wf() -> int:
+        return 1
+
+    DBOS.launch()
+    wid, raised, seconds = run_within(wf, 15)
+    assert isinstance(raised, DoryError) and raised.reason is Reason.DEADLINE_EXCEEDED, raised
+    assert seconds >= 1.0
+    assert tuple(status_row(pg_business, wid)) == ("ERROR", "DEADLINE_EXCEEDED")
 
 
 def test_sqlite_counts_deviations(dbos: None, business: Business, events: Events) -> None:

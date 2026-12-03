@@ -86,6 +86,7 @@ DBOS(
                 "pool_timeout": 30,
                 "pool_pre_ping": True,
             },
+            "early_validation": "repair",
         },
     }
 )
