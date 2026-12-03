@@ -795,6 +795,74 @@ task, the tasks' average and P95 latency (a task that timed out counts
 as its 100 s deadline), b_oltp's throughput and its average and P95
 latency.
 
+### Run the Hybrid Open Loop (hybrid-ol)
+
+hybrid-ol is the hybrid above (the agents with the OLTP transactions
+beside them) with both loads open loop: requests and transactions are
+sent at a fixed rate, a fixed number per unit of time, whether the ones
+before them have ended or not. It is a family of its own, in new files
+(`src/premise_bench/task8_hybrid_ol.py`, `task8_hybrid_ol_method.py`,
+`task8_hybrid_ol_compare.py`); the closed-loop hybrid, its stages and its
+results are not changed.
+
+- **Requests.** The manifest is Task 8's (workers × requests per worker
+  requests; no worker runs them). They arrive at a fixed rate,
+  `--arrival-rate` requests a second: one every 1 ÷ rate seconds, the
+  first when the run starts, in the order (task, worker). Each starts at
+  its arrival whatever else is running, so a run has at most 48 requests
+  (the pools' size). A request's deadline and its latency count from its
+  arrival.
+- **OLTP transactions.** `--oltp-streams` arrival streams that send in
+  turn, each one transaction every `--oltp-think` seconds: a fixed
+  streams ÷ think transactions a second, one every think ÷ streams
+  seconds (16 streams and 15 s: 64 a minute, one every 0.9375 s). Stream
+  i's k-th transaction is the one b_oltp's thread i runs k-th with the
+  same seed, and it arrives at the same time under every method. A row
+  runs its transactions one at a time in the order they arrived, each
+  row on a connection of its own; when the last request ends, a running
+  transaction completes and what is still queued is recorded as
+  `unfinished`. Latency counts from the planned arrival, the wait in the
+  row's queue included.
+
+```bash
+uv run python -m premise_bench.task8_hybrid_ol_compare run --stage hybrid-ol-skew \
+  --output results/task8-hybrid-ol-skew
+```
+
+| stage | requests | arrival rate | OLTP | swept |
+|---|---|---|---|---|
+| `hybrid-ol-smoke` | 8 × 3, private | 0.4 /s (one every 2.5 s) | 8 streams, 15 s each (32 a minute) | one point |
+| `hybrid-ol-skew` | 16 × 3 | 0.8 /s (one every 1.25 s) | 16 streams, 15 s each (64 a minute) | hotspot:0, 0.25, 0.5, 0.75, 0.9, 1 |
+
+The stages carry the hybrid's settings (d = 5 s, seed 0, a 300 s
+deadline) and a rate of workers ÷ 20 s, the time a request takes without
+conflicts at d = 5 s, so that without conflicts about as many requests
+are in flight as the closed loop has workers. The rate is a setting like
+any other and may be a list; a real model, which takes about 7 s a
+request, gets its own:
+
+```bash
+uv run python -m premise_bench.task8_hybrid_ol_compare run --stage hybrid-ol-skew \
+  --arrival-rate 0.4,0.8,1.6 --policies hotspot:0.9 --output results/task8-hybrid-ol-rates
+uv run python -m premise_bench.task8_hybrid_ol_compare run \
+  --workers 16 --policies hotspot:1 --llm real --reasoning-seconds 0 --deadline 100 \
+  --arrival-rate 2.3 --output results/task8-hybrid-ol-real-example
+```
+
+The output directory is the one described below. Keys add the rate, the
+streams and the think time (`w16-h0.9-d5-a0.8-t16-k15`); a run line adds
+`hybrid_ol` (rate, streams, think, the most requests in flight, the last
+arrival) and `oltp_open` (transactions offered, unfinished, the average
+and P95 latency over every arrival, the queues); a request line adds
+`arrival`; the events file holds every arrival, the unfinished ones too.
+The summary reports the requests' average and P95 latency over every
+request and an OLTP table (offered and done per minute, unfinished,
+latency, queue). The server needs a connection per requested row on top
+of the 116. On SQL Server's memory-optimized tables only `long-ssi` runs
+with the OLTP transactions beside it (closed or open loop): a Dory
+request whose booking is rejected after a price change fails there,
+since Dory has no savepoint to undo the step with.
+
 ### Run on SQL Server
 
 Task 8 also runs with SQL Server in place of PostgreSQL, for the business
@@ -1081,3 +1149,6 @@ done
 
 `tests/test_task8_mssql.py` is the SQL Server counterpart: it runs with
 `TASK8_DATABASE_URL` set to a SQL Server URL, and is skipped without.
+`tests/test_task8_hybrid_ol.py` covers hybrid-ol: most of it needs no
+database; the rest runs on PostgreSQL or, with `TASK8_DATABASE_URL`, on
+SQL Server, in the database `tau2_task8_hybrid_ol_test`.
