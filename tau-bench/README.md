@@ -939,6 +939,10 @@ OLTP-alone run has rows too, as method `oltp-alone`. The summary's OLTP
 table shows the transactions a minute before the requests entered and
 with them. Such runs are no points of the feasible-range grids.
 
+`results/hybrid-ol-timeline-run.sh pg|2pl|occ` runs the two commands
+for one of the three result sets in the repository (scripted model, one
+run a line; each set without `model_calls.jsonl` and `runs/`).
+
 The plot script reads the directories
 `results/hybrid-ol-timeline-pg`,
 `results/hybrid-ol-timeline-mssql-2pl-ulock` (SQL Server with the
