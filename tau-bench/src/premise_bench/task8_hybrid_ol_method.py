@@ -1,11 +1,12 @@
 """
 One method of hybrid-ol in this process: task8_hybrid_ol.install() (the
-agents' arrival rate from TASK8_HYBRID_OL_RATE), then the method's
-unchanged module as its command line runs it (python -m
-premise_bench.task8_isos ...), with the arguments that follow; --b-oltp
-SPEC gives the OLTP streams (threads, think, mix), which then arrive open
-loop too. task8_hybrid_ol_compare starts it the way task8_compare starts
-the method modules. From tau-bench/:
+agents' arrival rate from TASK8_HYBRID_OL_RATE, their first arrival from
+TASK8_HYBRID_OL_START, at the release without it, and the OLTP loop from
+TASK8_HYBRID_OL_OLTP, open without it), then the method's unchanged module
+as its command line runs it (python -m premise_bench.task8_isos ...), with
+the arguments that follow; --b-oltp SPEC gives the OLTP threads or streams
+(threads, think, mix). task8_hybrid_ol_compare starts it the way
+task8_compare starts the method modules. From tau-bench/:
 
     TASK8_HYBRID_OL_RATE=0.8 PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
         python -m premise_bench.task8_hybrid_ol_method --method dory-facts \\

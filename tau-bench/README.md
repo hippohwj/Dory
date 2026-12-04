@@ -798,70 +798,198 @@ latency.
 ### Run the Hybrid Open Loop (hybrid-ol)
 
 hybrid-ol is the hybrid above (the agents with the OLTP transactions
-beside them) with both loads open loop: requests and transactions are
-sent at a fixed rate, a fixed number per unit of time, whether the ones
-before them have ended or not. It is a family of its own, in new files
+beside them) with the agents' requests open loop: they are sent at a
+fixed rate, a fixed number per unit of time, whether the ones before them
+have ended or not. The OLTP transactions beside them are closed loop, as
+in the hybrid, or open loop too. It is a family of its own, in new files
 (`src/premise_bench/task8_hybrid_ol.py`, `task8_hybrid_ol_method.py`,
 `task8_hybrid_ol_compare.py`); the closed-loop hybrid, its stages and its
 results are not changed.
 
 - **Requests.** The manifest is Task 8's (workers × requests per worker
-  requests; no worker runs them). They arrive at a fixed rate,
-  `--arrival-rate` requests a second: one every 1 ÷ rate seconds, the
-  first when the run starts, in the order (task, worker). Each starts at
-  its arrival whatever else is running, so a run has at most 48 requests
-  (the pools' size). A request's deadline and its latency count from its
-  arrival.
-- **OLTP transactions.** `--oltp-streams` arrival streams that send in
-  turn, each one transaction every `--oltp-think` seconds: a fixed
-  streams ÷ think transactions a second, one every think ÷ streams
-  seconds (16 streams and 15 s: 64 a minute, one every 0.9375 s). Stream
-  i's k-th transaction is the one b_oltp's thread i runs k-th with the
-  same seed, and it arrives at the same time under every method. A row
-  runs its transactions one at a time in the order they arrived, each
-  row on a connection of its own; when the last request ends, a running
-  transaction completes and what is still queued is recorded as
-  `unfinished`. Latency counts from the planned arrival, the wait in the
-  row's queue included.
+  requests, up to the fixtures' 160; no worker runs them). They arrive
+  at a fixed rate, `--arrival-rate` requests a second: one every
+  1 ÷ rate seconds, the first when the run starts, in the order (task,
+  worker). Each starts at its arrival whatever else is running, as long
+  as fewer than 48 (the pools' size) are in flight; past that it waits
+  its turn in arrival order. A request's deadline and its latency count
+  from its arrival, the wait included.
+- **OLTP transactions, closed loop** (`--oltp-loop closed`). The
+  hybrid's own runner, unchanged: `--oltp-streams` threads that each
+  think (`--oltp-think` seconds on average), run one transaction and
+  think again, so a transaction that waits for an agent's lock holds its
+  thread back and the throughput falls.
+- **OLTP transactions, open loop** (`--oltp-loop open`, the default
+  without a stage). `--oltp-streams` arrival streams that send in turn,
+  each one transaction every `--oltp-think` seconds: a fixed
+  streams ÷ think transactions a second (16 streams and 15 s: 64 a
+  minute, one every 0.9375 s). Stream i's k-th transaction is the one
+  b_oltp's thread i runs k-th with the same seed, and it arrives at the
+  same time under every method. A row runs its transactions one at a
+  time in the order they arrived, each row on a connection of its own;
+  when the last request ends, a running transaction completes and what
+  is still queued is recorded as `unfinished`. Latency counts from the
+  planned arrival, the wait in the row's queue included.
+- **No OLTP.** `--oltp-streams 0` runs the requests alone.
+
+`--arrival-rate` and `--oltp-streams` are lists, so one invocation runs
+a grid of points, and `--resume` adds points to a directory.
+
+#### Whether a run keeps up
+
+A method's throughput or latency alone says little here: a method that
+completes no request leaves the OLTP transactions undisturbed. So each
+run is judged first. Of the requests that arrive after the warm-up
+(`--warmup`, 40 s), a run **passes** when
+
+| measure | limit |
+|---|---|
+| completion: the share that ends booked or rejected (not timed out, not failed) | at least 99% (`--pass-completion`) |
+| growth of the backlog (requests arrived and not ended, sampled every 5 s until the last arrival; the slope of a line through the samples) | at most 5% of the arrival rate (`--pass-backlog-growth`) |
+
+Example: at 0.4 requests a second, 144 requests arrive after the
+warm-up and 143 complete (99.3%); the backlog stays near 8 with a slope
+of 0.002 a second against a limit of 0.02: pass.
+
+The methods are then compared by where they pass: at each arrival rate
+the most OLTP transactions done a minute among the passing points, and
+at each OLTP thread count the largest passing rate. A method that
+passes nowhere has no feasible point in the tested range, which is not
+a throughput of 0. `summarize --warmup`, `--pass-completion` and
+`--pass-backlog-growth` judge recorded runs again with other limits.
+
+Each run also records the conflict exposure E: the committed OLTP
+writes a second on a request's row times the time a request takes
+without conflicts (4 d), so how many times its row changes while it
+runs.
+
+#### Stages
+
+| stage | requests | arrival rate | OLTP | methods |
+|---|---|---|---|---|
+| `hybrid-ol-smoke` | 8 × 3, private | 0.4 /s | open loop, 8 streams, 15 s each (32 a minute) | all four |
+| `hybrid-ol-skew` | 16 × 3, hotspot:0 to 1 | 0.8 /s | open loop, 16 streams, 15 s each (64 a minute) | all four |
+| `hybrid-ol-cal-oltp` | 16 × 10, hotspot:0 | none: the OLTP transactions alone | closed loop, think 5 s; 1, 2, 4, 8, 12, 16, 24, 36, 48 threads, 300 s each | none |
+| `hybrid-ol-cal-agents` | 16 × 10, hotspot:0 | 0.1, 0.2, 0.3, 0.4, 0.5 /s | none | plain, long-ssi |
+| `hybrid-ol-pilot` | 16 × 10, hotspot:0 | 0.1, 0.2, 0.4 /s | closed loop, think 5 s; 4, 12, 36 threads | plain, long-ssi |
+| `hybrid-ol-grid` | 16 × 10, hotspot:0 | 0.1, 0.2, 0.3, 0.4, 0.5 /s | closed loop, think 5 s; 4, 8, 12, 16, 24, 36, 48 threads | plain, long-ssi |
+| `hybrid-ol-timeline` | 16 × 10, hotspot:0 | 0.5 /s, from 60 s after the release | closed loop, think 0.25 s; 4 threads | plain, long-ssi |
+
+All stages have d = 5 s (a request takes 20 s without conflicts), seed 0
+and a 300 s deadline. The capacity stages and the stage over time run
+the methods without Dory: plain (no transaction around a request) and
+long-ssi (one long transaction, which is lock-based on SQL Server and
+optimistic on its memory-optimized tables). plain has not been run on
+SQL Server, so there these stages run with `--methods long-ssi`; the
+Dory methods are still there for `--methods`. In the capacity stages (`hybrid-ol-cal-oltp` to
+`hybrid-ol-grid`) T threads
+with a think time of 5 s offer about 12 T transactions a minute, and
+160 requests at 0.5 a second arrive over 318 s, so a rate above 0.5
+leaves little to judge. The pilot's nine points are among the grid's,
+so a grid run with `--resume` in the pilot's directory keeps them.
 
 ```bash
-uv run python -m premise_bench.task8_hybrid_ol_compare run --stage hybrid-ol-skew \
-  --output results/task8-hybrid-ol-skew
+# The OLTP transactions alone: what each thread count does a minute, and E.
+uv run python -m premise_bench.task8_hybrid_ol_compare oltp --stage hybrid-ol-cal-oltp \
+  --output results/hybrid-ol-capacity
+# The requests alone, then the grid; each adds its runs to the directory.
+uv run python -m premise_bench.task8_hybrid_ol_compare run --stage hybrid-ol-cal-agents \
+  --output results/hybrid-ol-capacity
+uv run python -m premise_bench.task8_hybrid_ol_compare run --stage hybrid-ol-grid --resume \
+  --output results/hybrid-ol-capacity
+# More points where the methods part, added to the same grid.
+uv run python -m premise_bench.task8_hybrid_ol_compare run --stage hybrid-ol-grid --resume \
+  --arrival-rate 0.35,0.45 --oltp-streams 20,28 --output results/hybrid-ol-capacity
 ```
 
-| stage | requests | arrival rate | OLTP | swept |
-|---|---|---|---|---|
-| `hybrid-ol-smoke` | 8 × 3, private | 0.4 /s (one every 2.5 s) | 8 streams, 15 s each (32 a minute) | one point |
-| `hybrid-ol-skew` | 16 × 3 | 0.8 /s (one every 1.25 s) | 16 streams, 15 s each (64 a minute) | hotspot:0, 0.25, 0.5, 0.75, 0.9, 1 |
+The `oltp` command writes `oltp_alone.jsonl` and `oltp_alone.md`; with
+them in a summarized directory the summary also shows each run's OLTP
+throughput as a share of the one alone, and the largest passing rate at
+which that share stays at 95%. A directory keeps one request count,
+model, OLTP loop, think time and mix; rates and thread counts may differ
+between invocations.
 
-The stages carry the hybrid's settings (d = 5 s, seed 0, a 300 s
-deadline) and a rate of workers ÷ 20 s, the time a request takes without
-conflicts at d = 5 s, so that without conflicts about as many requests
-are in flight as the closed loop has workers. The rate is a setting like
-any other and may be a list; a real model, which takes about 7 s a
-request, gets its own:
+#### The OLTP transactions over time
+
+`--arrival-start S` lets the requests enter S seconds after the release:
+the OLTP transactions begin at the release and run alone until then, and
+the warm-up counts from the first arrival. The stage
+`hybrid-ol-timeline` uses it to show what the requests do to the OLTP
+transactions beside them, in the form of a throughput-collapse figure:
+4 threads with a think time of 0.25 s (about 16 transactions a second
+alone) run for a minute, then the 160 requests arrive at 0.5 a second.
+
+```bash
+# The 4 threads alone for 380 s (as long as the requests take to arrive), then plain and long-ssi.
+uv run python -m premise_bench.task8_hybrid_ol_compare oltp --stage hybrid-ol-timeline \
+  --output results/hybrid-ol-timeline-pg
+uv run python -m premise_bench.task8_hybrid_ol_compare run --stage hybrid-ol-timeline \
+  --output results/hybrid-ol-timeline-pg
+# On SQL Server (with the seat rows read under update locks, and on memory-optimized tables): the same two
+# commands with --methods long-ssi on the second, into results/hybrid-ol-timeline-mssql-2pl-ulock and
+# results/hybrid-ol-timeline-mssql-occ.
+python plots/task8/plot_task8_hybrid_ol_timeline.py   # needs numpy and matplotlib
+```
+
+Every run with OLTP transactions writes `timeline.csv`: a row per run
+and 5 s step from the release to the last request's end, with the OLTP
+transactions done and failed in the step, the requests that arrived,
+ended and completed in it, and the requests in progress at its end; an
+OLTP-alone run has rows too, as method `oltp-alone`. The summary's OLTP
+table shows the transactions a minute before the requests entered and
+with them. Such runs are no points of the feasible-range grids.
+
+The plot script reads the directories
+`results/hybrid-ol-timeline-pg`,
+`results/hybrid-ol-timeline-mssql-2pl-ulock` (SQL Server with the
+seat rows read under update locks) and
+`results/hybrid-ol-timeline-mssql-occ` (SQL Server's memory-optimized
+tables) and draws one figure with four lines: Plain and Long-SSI on
+PostgreSQL, Long-2PL and Long-OCC (the long transaction on the two
+kinds of SQL Server tables). It shows the OLTP throughput in steps of
+20 s as a percentage of the same step of the run alone on the same
+database (with one seed the threads think the same times in both), with
+the level without interference and a mark where the agents enter.
+
+#### Other rates
+
+The first two stages keep the settings of the hybrid's closed-loop
+stages and a rate of workers ÷ 20 s. The rate is a setting like any
+other; a real model, which takes about 7 s a request, gets its own:
 
 ```bash
 uv run python -m premise_bench.task8_hybrid_ol_compare run --stage hybrid-ol-skew \
-  --arrival-rate 0.4,0.8,1.6 --policies hotspot:0.9 --output results/task8-hybrid-ol-rates
+  --arrival-rate 0.4,0.8,1.6 --policies hotspot:0.9 --output results/hybrid-ol-rates
 uv run python -m premise_bench.task8_hybrid_ol_compare run \
   --workers 16 --policies hotspot:1 --llm real --reasoning-seconds 0 --deadline 100 \
-  --arrival-rate 2.3 --output results/task8-hybrid-ol-real-example
+  --arrival-rate 2.3 --output results/hybrid-ol-real-example
 ```
 
-The output directory is the one described below. Keys add the rate, the
-streams and the think time (`w16-h0.9-d5-a0.8-t16-k15`); a run line adds
-`hybrid_ol` (rate, streams, think, the most requests in flight, the last
-arrival) and `oltp_open` (transactions offered, unfinished, the average
-and P95 latency over every arrival, the queues); a request line adds
-`arrival`; the events file holds every arrival, the unfinished ones too.
-The summary reports the requests' average and P95 latency over every
-request and an OLTP table (offered and done per minute, unfinished,
-latency, queue). The server needs a connection per requested row on top
-of the 116. On SQL Server's memory-optimized tables only `long-ssi` runs
-with the OLTP transactions beside it (closed or open loop): a Dory
-request whose booking is rejected after a price change fails there,
-since Dory has no savepoint to undo the step with.
+The output directory is the one described below; the family's result
+sets are named `results/hybrid-ol-*`, since the hybrid's test reads
+every `results/task8-*` set as one of its own. Keys add the rate, the
+OLTP threads and the think time (`w16-h0-d5-a0.4-c12-k5`; `c` closed
+loop, `t` open loop, `-t0` without OLTP, `-e60` after the rate when the
+requests enter 60 s after the release); a run line adds `hybrid_ol`
+(rate, the first arrival, streams, think, the OLTP loop, the warm-up,
+the most requests in flight, how many waited for a turn, the last
+arrival), `feasibility` (completion, the backlog, pass), `exposure`,
+`oltp_phases` (the OLTP transactions before the first arrival and from
+the first to the last), and `oltp_closed` (the
+average and P95 latency) or `oltp_open` (transactions offered,
+unfinished, the average and P95 latency over every arrival, the queues);
+a request line adds `arrival`; the events file holds every OLTP
+transaction, with the open loop the unfinished ones too. A run that
+does not keep up is still a valid run. The summary has the requests'
+table (average and P95 latency over every request, completion, the
+backlog's growth, pass), the OLTP table, the grid of rates by OLTP
+threads (the methods that pass at each point, then each method's own)
+and each method's feasible range. The server needs, on top
+of the 116 connections, one per OLTP thread (closed loop) or per
+requested row (open loop). On SQL Server's memory-optimized tables only
+`long-ssi` runs with the OLTP transactions beside it (closed or open
+loop): a Dory request whose booking is rejected after a price change
+fails there, since Dory has no savepoint to undo the step with.
 
 ### Run on SQL Server
 
