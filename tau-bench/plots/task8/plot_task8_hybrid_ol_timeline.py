@@ -6,8 +6,8 @@ Robust Snapshot Isolation for High-Performance Storage Engines" (PVLDB
 16(6), 2023), where TPC-C's throughput against its peak collapses once a
 long-running query enters.
 
-Here the OLTP transactions (closed loop) run alone from the release, and
-the agents' requests enter a minute later at a fixed rate (the stage
+Here the OLTP transactions (open loop, at a fixed rate) run alone from the
+release, and the agents' requests enter a minute later at a fixed rate (the stage
 hybrid-ol-timeline of task8_hybrid_ol_compare). The lines are the ways to
 run a request without Dory, each on the database that has it, from the
 timeline.csv files the runner writes into
@@ -31,11 +31,11 @@ its line's end). It is the one figure (the user: "keep only the figure of
 the paper's Figure 1, no other figures"):
 
     task8-hybrid-ol-timeline      the OLTP transactions done in each step of --bin seconds,
-                                  as a percentage of what the same threads did in that step
-                                  of the run without requests on the same database (the
-                                  stage's `oltp` run: with one seed the threads think the
-                                  same times, so the two runs differ only by what the
-                                  requests do); without such a run, of the average before
+                                  as a percentage of those done in that step of the run
+                                  without requests on the same database (the stage's
+                                  `oltp` run: the transactions arrive at the same times,
+                                  so the two runs differ only by what the requests do);
+                                  without such a run, of the average before
                                   the requests entered. At the left: the transactions a
                                   minute before the first arrival (the lowest and the
                                   highest of the lines); at a line's end: those from the

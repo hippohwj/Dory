@@ -28,6 +28,11 @@ The agents' requests
   (arrivals()), or `start` seconds after it: the OLTP transactions, which
   begin at the release, then run alone until the requests enter, and the
   run shows what the requests do to them over time (timeline()).
+- Or the rate rises in levels within one run (a ramp: a level lasts a
+  number of seconds and sends one request every 1 / rate seconds from its
+  begin, and the ramp sends as many requests as the manifest has), to see
+  where the requests a method completes stop following the rate.
+  request_levels() has such a run level by level.
 - A request starts at its arrival whatever else is running, as long as
   fewer than task8_common.MAX_WORKERS (48, which the pools are sized for)
   are in flight; past that it waits its turn, in arrival order, and the
@@ -68,6 +73,12 @@ The OLTP transactions, open loop (OpenRunner)
 - Stop (when the last request ends): no more arrivals, a running
   transaction completes, and what is still queued is not executed but
   recorded as `unfinished`.
+- With `oltp_seconds` (TASK8_HYBRID_OL_OLTP_SECONDS) the transactions
+  arrive for that long, no longer and no shorter: the ones that arrived
+  still run, in their rows' order, until the stop, so a run's requests
+  that are still under way after the measured time end with no new
+  transaction beside them, and the stop waits for the last arrival when
+  the last request ends before it.
 - Latency is end - planned arrival: the wait in the row's queue, lock
   waits and retries included; an unfinished transaction counts with the
   time it had waited at the stop. A late dispatcher cannot shorten it,
@@ -91,18 +102,35 @@ arrival and from it to the last (oltp_phases()).
 OLTP alone (oltp_alone): the OLTP transactions of a manifest for a given
 time with no request beside them, to learn what a number of threads
 writes per minute and per row before a hybrid run.
+
+The measured time (measured): a run at fixed rates is read in a window,
+from the end of the warm-up for a given time: the requests that completed
+in it a minute and the OLTP transactions done in it a second (the pair a
+point of a throughput plane has), what became of the requests that
+arrived in it, both backlogs at its begin and end, and how long the
+requests' own database transactions were open (watch_transactions: every
+transaction on the business database but the OLTP runner's, from
+SQLAlchemy's begin to its commit or rollback).
+
+Relaxed durability (relax_durability): the run's business database with
+commits that do not wait for the log's flush, so the disk's flush rate is
+not what a run measures. The OLTP transactions alone set it after the
+reset; a method's run sets it there too (install() then also points
+task8_common.prepare_business_database at this module's).
 """
 
 from __future__ import annotations
 
 import collections
 import contextlib
+import json
 import math
 import os
 import queue
 import random
 import threading
 import time
+import weakref
 from typing import Any, Callable, Hashable, Iterator
 
 import sqlalchemy as sa
@@ -115,7 +143,13 @@ from premise_bench import task8_common as common
 RATE_ENV = "TASK8_HYBRID_OL_RATE"
 OLTP_ENV = "TASK8_HYBRID_OL_OLTP"
 START_ENV = "TASK8_HYBRID_OL_START"
+RAMP_ENV = "TASK8_HYBRID_OL_RAMP"  # the requests' ramp, JSON: {"rates": [requests a second, ...], "seconds": S}
+DURABILITY_ENV = "TASK8_HYBRID_OL_DURABILITY"  # relaxed: the run database's commits do not wait for the flush
+OLTP_SECONDS_ENV = "TASK8_HYBRID_OL_OLTP_SECONDS"  # the open loop's transactions arrive for this long only
 OLTP_LOOPS = ("open", "closed")
+# How a commit of the OLTP-alone runs' database ends: "full" waits for the log's flush, as every other run
+# does; "relaxed" does not (relax_durability), which takes the disk's flush rate out of what a run measures.
+DURABILITIES = ("full", "relaxed")
 
 # A request completed when it ended with task 8's own answer; a timed-out or failed one did not.
 COMPLETED = ("booked", "rejected")
@@ -177,6 +211,20 @@ def check_start(start: Any) -> float:
     return value
 
 
+def check_oltp_seconds(seconds: Any) -> float | None:
+    """How long the open loop's OLTP transactions arrive, s after the release; None: until the last request ends."""
+
+    if seconds is None or seconds == "":
+        return None
+    try:
+        value = float(seconds)
+    except (TypeError, ValueError):
+        raise ValueError(f"the OLTP transactions' arrival time {seconds!r} is not a number")
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"the OLTP transactions' arrival time must be positive, got {seconds!r}")
+    return value
+
+
 def start_from_env(environ: Any = os.environ) -> float:
     """The first arrival from TASK8_HYBRID_OL_START; at the release without it."""
 
@@ -189,16 +237,40 @@ def arrival_order(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     return sorted(manifest["requests"], key=lambda r: (r["task_number"], r["worker_id"]))
 
 
-def arrivals(manifest: dict[str, Any], rate: float, start: float = 0.0) -> dict[str, float]:
+def arrivals(
+    manifest: dict[str, Any], rate: float, start: float = 0.0, ramp: tuple[list[float], float] | None = None
+) -> dict[str, float]:
     """
     Each request's arrival, seconds after the release: a fixed `rate`
     requests a second, one every 1 / rate seconds, the first `start`
     seconds after the release (so every manifest of that size has the
-    same arrival times).
+    same arrival times). With a `ramp` (the levels' rates and a level's
+    seconds) the rate rises a level at a time from `start` on
+    (ramp_arrivals), and the ramp must send as many requests as the
+    manifest has; `rate` is then only the run's average (ramp_rate).
     """
 
     rate, start = check_rate(rate), check_start(start)
-    return {req["request_id"]: start + number / rate for number, req in enumerate(arrival_order(manifest))}
+    requests = arrival_order(manifest)
+    if ramp is None:
+        return {req["request_id"]: start + number / rate for number, req in enumerate(requests)}
+    times = list(ramp_arrivals(*check_ramp(*ramp)))
+    if len(times) != len(requests):
+        raise ValueError(f"the ramp sends {len(times)} requests, the manifest has {len(requests)}")
+    return {req["request_id"]: start + at for req, at in zip(requests, times)}
+
+
+def ramp_from_env(environ: Any = os.environ) -> tuple[list[float], float] | None:
+    """The requests' ramp from TASK8_HYBRID_OL_RAMP (JSON with rates and seconds); None without it."""
+
+    given = environ.get(RAMP_ENV)
+    if not given:
+        return None
+    try:
+        spec = json.loads(given)
+        return check_ramp(spec["rates"], spec["seconds"])
+    except (ValueError, KeyError, TypeError):
+        raise ValueError(f"{RAMP_ENV} {given!r}: JSON with rates (requests a second) and seconds") from None
 
 
 # ============================================================
@@ -383,6 +455,198 @@ def timeline(
     return rows
 
 
+def _spread(values: list[float], scale: float = 1.0, digits: int = 3) -> dict[str, float | None]:
+    """The mean, P95, P99 and largest of the values, times scale."""
+
+    def of(value: float | None) -> float | None:
+        return None if value is None else round(value * scale, digits)
+
+    return {
+        "mean": of(sum(values) / len(values) if values else None),
+        "p95": of(b_oltp.quantile(values, 0.95)),
+        "p99": of(b_oltp.quantile(values, 0.99)),
+        "max": of(max(values, default=None)),
+    }
+
+
+def measured(
+    records: list[dict[str, Any]],
+    events: list[dict[str, Any]] | None,
+    begin: float,
+    end: float,
+    transactions: list[list[Any]] | None = None,
+) -> dict[str, Any]:
+    """
+    A run in its measured time, from `begin` to `end` seconds after the
+    release (begin included, end not).
+
+    requests: how many arrived in it; how many ended in it, by outcome;
+    those completed in it (booked or rejected) and those booked, a minute;
+    of the ones that arrived in it, whenever they ended, the shares that
+    completed and that timed out, their latency from the arrival to the
+    end (s: mean, P95, P99, max; a request that timed out counts the time
+    until it gave up) and the completed ones' alone; the backlog (arrived
+    and not ended) at the begin and at the end and its growth a second.
+
+    oltp (with events, a run's OLTP events): the transactions that arrived
+    in it, a second too; those done in it (ran to their end: committed, or
+    a hold that found no seats), a second too, and how many of them
+    committed; those that failed in it; of the ones that arrived in it,
+    the latency (ms, from the planned arrival; one left unfinished counts
+    the time it had waited) and how many were left unfinished; the backlog
+    at the begin and at the end and its growth a second.
+
+    transactions (with the run's transaction log, [begin, ms, how it
+    ended] each): the requests' database transactions that began in it:
+    how many, how many committed and rolled back, and how long they were
+    open (ms: mean, P95, P99, max), those of the two ends apart too.
+    """
+
+    if not end > begin >= 0:
+        raise ValueError(f"the measured time from {begin!r} to {end!r} s: the end after the begin")
+    seconds = end - begin
+
+    def inside(at: float) -> bool:
+        return begin <= at < end
+
+    arrived = [r for r in records if inside(r["arrival"])]
+    ended = collections.Counter(r["outcome"] for r in records if inside(r["end"]))
+    completed = sum(ended[outcome] for outcome in COMPLETED)
+    waiting = (backlog(records, begin), backlog(records, end))
+    result: dict[str, Any] = {
+        "begin": begin,
+        "end": end,
+        "requests": {
+            "arrived": len(arrived),
+            "ended": dict(sorted(ended.items())),
+            "completed": completed,
+            "completed_per_minute": round(completed * 60 / seconds, 4),
+            "booked_per_minute": round(ended["booked"] * 60 / seconds, 4),
+            "completion": round(sum(1 for r in arrived if r["outcome"] in COMPLETED) / len(arrived), 4)
+            if arrived else None,
+            "timed_out_share": round(sum(1 for r in arrived if r["outcome"] == "timed_out") / len(arrived), 4)
+            if arrived else None,
+            "latency_s": _spread([r["end"] - r["arrival"] for r in arrived]),
+            "completed_latency_s": _spread([r["end"] - r["arrival"] for r in arrived if r["outcome"] in COMPLETED]),
+            "backlog": {
+                "begin": waiting[0], "end": waiting[1], "growth_per_second": round((waiting[1] - waiting[0]) / seconds, 6),
+            },
+        },
+    }
+    if events is not None:
+        sent = [e for e in events if inside(e["start"])]
+        done = [e for e in events if e["outcome"] not in NOT_DONE and inside(e["end"])]
+
+        def queued(at: float) -> int:  # an unfinished transaction never ended
+            return sum(1 for e in events if e["start"] <= at) - sum(
+                1 for e in events if e["outcome"] != "unfinished" and e["end"] <= at
+            )
+
+        queue = (queued(begin), queued(end))
+        result["oltp"] = {
+            "arrived": len(sent),
+            "arrived_per_second": round(len(sent) / seconds, 3),
+            "done": len(done),
+            "done_per_second": round(len(done) / seconds, 3),
+            "committed": sum(1 for e in done if e["outcome"] == "committed"),
+            "failed": sum(1 for e in events if e["outcome"] == "failed" and inside(e["end"])),
+            "unfinished": sum(1 for e in sent if e["outcome"] == "unfinished"),
+            "latency_ms": _spread([e["end"] - e["start"] for e in sent], 1000.0),
+            "backlog": {
+                "begin": queue[0], "end": queue[1], "growth_per_second": round((queue[1] - queue[0]) / seconds, 3),
+            },
+        }
+    if transactions is not None:
+        began = [entry for entry in transactions if inside(entry[0])]
+        result["transactions"] = {
+            "count": len(began),
+            "committed": sum(1 for entry in began if entry[2] == "commit"),
+            "rolled_back": sum(1 for entry in began if entry[2] == "rollback"),
+            "open_ms": _spread([entry[1] for entry in began]),
+            "committed_open_ms": _spread([entry[1] for entry in began if entry[2] == "commit"]),
+            "rolled_back_open_ms": _spread([entry[1] for entry in began if entry[2] == "rollback"]),
+        }
+    return result
+
+
+# ============================================================
+# The requests' database transactions
+# ============================================================
+
+_transactions: list[tuple[float, float, str]] = []  # when it began (monotonic), the seconds it was open, how it ended
+_transactions_lock = threading.Lock()
+_watching = [False]
+# The OLTP runners' engines, whose transactions are not the requests', and whether an engine's are watched.
+_oltp_engines: "weakref.WeakSet[sa.Engine]" = weakref.WeakSet()
+_business: "weakref.WeakKeyDictionary[sa.Engine, bool]" = weakref.WeakKeyDictionary()
+
+
+def not_the_requests(engine: sa.Engine) -> None:
+    """An OLTP runner's engine: its transactions are not timed (watch_transactions)."""
+
+    _oltp_engines.add(engine)
+    _business[engine] = False
+
+
+def watch_transactions() -> None:
+    """
+    In this process, once: time every transaction on the business database
+    that is not an OLTP runner's, from SQLAlchemy's begin to its commit or
+    rollback (a savepoint is no transaction of its own). They are the
+    transactions the method's requests run in: a tool call's (plain), the
+    one long transaction of an attempt (long-ssi), Dory's own. The
+    datasource's migrations and the checks after the run are among them,
+    before the release and after the last request; transaction_log leaves
+    those out.
+    """
+
+    if _watching[0]:
+        return
+    from sqlalchemy import event
+
+    def watched(conn: sa.Connection) -> bool:
+        engine = conn.engine
+        known = _business.get(engine)
+        if known is None:
+            name = engine.url.database
+            if common.MSSQL:
+                from premise_bench import task8_mssql
+
+                name = task8_mssql.database_of(conn.connection.dbapi_connection)
+            known = _business[engine] = engine not in _oltp_engines and name == common.TASK8_DATABASE
+        return known
+
+    def begun(conn: sa.Connection) -> None:
+        if watched(conn):
+            conn.info["hybrid_ol_begun"] = time.monotonic()
+
+    def ended(how: str) -> Callable[[sa.Connection], None]:
+        def end(conn: sa.Connection) -> None:
+            began = conn.info.pop("hybrid_ol_begun", None)
+            if began is not None:
+                with _transactions_lock:
+                    _transactions.append((began, time.monotonic() - began, how))
+
+        return end
+
+    event.listen(sa.engine.Engine, "begin", begun)
+    event.listen(sa.engine.Engine, "commit", ended("commit"))
+    event.listen(sa.engine.Engine, "rollback", ended("rollback"))
+    _watching[0] = True
+
+
+def transaction_log(released: float, until: float) -> list[list[Any]]:
+    """
+    The watched transactions that began from the release to `until` seconds
+    after it, by their begin: [seconds after the release, the ms it was
+    open, commit or rollback].
+    """
+
+    with _transactions_lock:
+        kept = [entry for entry in _transactions if 0 <= entry[0] - released <= until]
+    return [[round(began - released, 3), round(seconds * 1000, 3), how] for began, seconds, how in sorted(kept)]
+
+
 # ============================================================
 # The OLTP transactions
 # ============================================================
@@ -414,6 +678,120 @@ def planned_arrivals(streams: int, think: float, horizon: float) -> list[tuple[f
     return planned
 
 
+# A ramp: the open loop's arrival rate rises in levels within one run. A level lasts `seconds` and sends one
+# transaction every 1 / rate seconds from its begin; what is still queued goes on into the next level.
+
+def check_ramp(rates: Any, seconds: Any) -> tuple[list[float], float]:
+    """A ramp's levels (transactions a second, each more than 0) and the seconds a level lasts."""
+
+    try:
+        levels, each = [float(rate) for rate in rates], float(seconds)
+    except (TypeError, ValueError):
+        raise ValueError(f"a ramp of {rates!r} with levels of {seconds!r} s: numbers")
+    if not levels or any(not rate > 0 for rate in levels) or not each > 0:
+        raise ValueError(f"a ramp of {rates!r} with levels of {seconds!r} s: rates and seconds above 0")
+    return levels, each
+
+
+def ramp_counts(rates: list[float], seconds: float) -> list[int]:
+    """How many transactions each level sends: one every 1 / rate seconds, those before the level's end."""
+
+    return [max(int(math.ceil(rate * seconds - 1e-9)), 1) for rate in rates]
+
+
+def ramp_arrivals(rates: list[float], seconds: float) -> Iterator[float]:
+    """A ramp's arrivals in time order, seconds after the release; the last level's end is the ramp's."""
+
+    for level, (rate, count) in enumerate(zip(rates, ramp_counts(rates, seconds))):
+        for number in range(count):
+            yield level * seconds + number / rate
+
+
+def ramp_rate(rates: list[float], seconds: float) -> float:
+    """A ramp's average rate: what it sends over the time its levels take."""
+
+    return sum(ramp_counts(rates, seconds)) / (len(rates) * seconds)
+
+
+def request_levels(
+    records: list[dict[str, Any]], rates: list[float], seconds: float, start: float = 0.0
+) -> list[dict[str, Any]]:
+    """
+    A run whose requests arrived on a ramp, level by level, from the
+    requests' records: `second` (the level's begin, after the release),
+    `rate` (asked for), the requests that arrived in it (by their planned
+    arrival), and by their end, so one that waited or was retried counts
+    where it ended, those that completed in it (booked or rejected),
+    booked, timed_out and failed (every other outcome); in_progress, the
+    requests that had arrived and not ended at the level's end; and
+    hot_arrived and hot_completed: the first two on the date most requests
+    want. A request that ends after the last level's end is in no level's
+    counts but in_progress.
+    """
+
+    wanted = collections.Counter(r["target_group"] for r in records)
+    hot = wanted.most_common(1)[0][0] if wanted else None
+    levels = [
+        {"second": round(start + number * seconds, 6), "rate": rate, "arrived": 0, "completed": 0, "booked": 0,
+         "timed_out": 0, "failed": 0, "in_progress": 0, "hot_arrived": 0, "hot_completed": 0}
+        for number, rate in enumerate(rates)
+    ]
+
+    def count(at: float, name: str, group: Any = None) -> None:
+        number = int((at - start) // seconds)
+        if 0 <= number < len(levels):
+            levels[number][name] += 1
+            if group is not None and group == hot:
+                levels[number][f"hot_{name}"] += 1
+
+    for record in records:
+        count(record["arrival"], "arrived", record["target_group"])
+        outcome = record["outcome"]
+        if outcome in COMPLETED:
+            count(record["end"], "completed", record["target_group"])
+            if outcome == "booked":
+                count(record["end"], "booked")
+        else:
+            count(record["end"], "timed_out" if outcome == "timed_out" else "failed")
+    for number, level in enumerate(levels):
+        end = start + (number + 1) * seconds
+        level["in_progress"] = sum(1 for r in records if r["arrival"] < end <= r["end"])
+    return levels
+
+
+def ramp_levels(events: list[dict[str, Any]], rates: list[float], seconds: float) -> list[dict[str, Any]]:
+    """
+    A ramp's run level by level, from its transactions' events: `second`
+    (the level's begin), `rate` (asked for), the transactions that arrived
+    in it (by their planned arrival), those done and those that failed in
+    it (by their end, so one that waited is counted where it ran), and
+    hot_arrived and hot_done: the same on the row with the most arrivals.
+    """
+
+    arrivals = collections.Counter(e["row"] for e in events)
+    hot = arrivals.most_common(1)[0][0] if arrivals else None
+    levels = [
+        {"second": round(number * seconds, 6), "rate": rate, "arrived": 0, "done": 0, "failed": 0,
+         "hot_arrived": 0, "hot_done": 0}
+        for number, rate in enumerate(rates)
+    ]
+
+    def count(at: float, name: str, row: Hashable) -> None:
+        number = int(at // seconds)
+        if 0 <= number < len(levels):
+            levels[number][name] += 1
+            if row == hot and name != "failed":
+                levels[number][f"hot_{name}"] += 1
+
+    for event in events:
+        count(event["start"], "arrived", event["row"])
+        if event["outcome"] == "failed":
+            count(event["end"], "failed", event["row"])
+        elif event["outcome"] not in NOT_DONE:
+            count(event["end"], "done", event["row"])
+    return levels
+
+
 def _ms(seconds: float | None) -> float | None:
     return None if seconds is None else round(seconds * 1000, 3)
 
@@ -424,11 +802,18 @@ class OpenRunner(b_oltp.Runner):
     dispatcher that sends the streams' transactions at a fixed rate
     (oltp_arrival) and by a thread per row that runs the row's
     transactions in the order they arrived. prepare(), start(), stop() and
-    summary() are used as b_oltp.Runner's are.
+    summary() are used as b_oltp.Runner's are. With a `ramp` (levels,
+    seconds a level; set before prepare()) the arrivals are the ramp's
+    (ramp_arrivals) and end with it; the streams then only give the
+    transactions' random sequences, in turn, and the think time is not
+    used. With `until` (seconds after the release; set before start())
+    nothing arrives from then on: what arrived still runs until stop().
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        self.ramp: tuple[list[float], float] | None = None
+        self.until: float | None = None
         self.unfinished: list[dict[str, Any]] = []
         self.offered = 0
         self.cut_at: float | None = None  # when stop() was asked for
@@ -452,6 +837,12 @@ class OpenRunner(b_oltp.Runner):
         self._dispatcher = threading.Thread(target=self._dispatch, name="b_oltp-dispatch", daemon=True)
         self._dispatcher.start()
 
+    def wait_arrivals(self) -> None:
+        """Wait for the last arrival of a started run whose arrivals end by themselves (`until`, a ramp)."""
+
+        if self._dispatcher is not None and (self.until is not None or self.ramp is not None):
+            self._dispatcher.join()
+
     def stop(self) -> None:
         """No more arrivals; running transactions complete, queued ones are recorded as unfinished."""
 
@@ -469,10 +860,17 @@ class OpenRunner(b_oltp.Runner):
         streams, think, kinds = self.spec.threads, self.spec.think, self.workload.kinds
         rng = [stream_sequences(self.seed, n) for n in range(streams)]
         number = 0
+        ramp = iter(ramp_arrivals(*self.ramp)) if self.ramp is not None else None
         self._go.wait()
         try:
             while streams and not self._stop.is_set():
                 at, n, sequence = oltp_arrival(number, streams, think)
+                if ramp is not None:
+                    at = next(ramp, None)
+                    if at is None:  # the ramp has ended: nothing more arrives
+                        break
+                if self.until is not None and at >= self.until:  # the arrivals' time is over
+                    break
                 if self._stop.wait(max(0.0, self.started_at + at - self._clock())):
                     break
                 number += 1
@@ -577,6 +975,8 @@ class OpenRunner(b_oltp.Runner):
         result = super().summary()
         everything = self.arrived()
         window = (self.cut_at if self.cut_at is not None else self._clock()) - (self.started_at or 0.0)
+        if self.until is not None:  # the rate is over the time the transactions arrived in
+            window = min(window, self.until)
         latency = [e["end"] - e["start"] for e in everything]
         waits = [e["lock_wait"] for e in everything]
         lags = [e["lag"] for e in everything]
@@ -600,12 +1000,16 @@ class OpenRunner(b_oltp.Runner):
         return result
 
 
-def prepare_oltp(manifest: dict[str, Any], spec: dict[str, Any]) -> OpenRunner:
+def prepare_oltp(
+    manifest: dict[str, Any], spec: dict[str, Any], ramp: tuple[list[float], float] | None = None
+) -> OpenRunner:
     """
     The run's OLTP runner on task 8's workload, its rows connected and
     waiting for start() (before the release): task8_b_oltp.prepare with
     the open-loop runner and a connection per row. spec is b_oltp's
-    threads, think and mix (the price ladder only).
+    threads, think and mix (the price ladder only); ramp, the arrival
+    rate's levels and the seconds a level lasts, in place of the fixed
+    rate.
     """
 
     checked = b_oltp.Spec.from_dict(spec, task8_b_oltp.KINDS)
@@ -616,9 +1020,11 @@ def prepare_oltp(manifest: dict[str, Any], spec: dict[str, Any]) -> OpenRunner:
         max_overflow=0,
         isolation_level=task8_b_oltp.ISOLATION,
     )
+    not_the_requests(made)
     with made.connect() as conn:
         workload.prepare(conn)
     runner = OpenRunner(checked, workload, made, seed=manifest["seed"], code_of=task8_b_oltp.CODE_OF)
+    runner.ramp = None if ramp is None else check_ramp(*ramp)
     runner.prepare()
     return runner
 
@@ -627,10 +1033,23 @@ def prepare_oltp(manifest: dict[str, Any], spec: dict[str, Any]) -> OpenRunner:
 # The OLTP runner of a run
 # ============================================================
 
-def make_oltp(manifest: dict[str, Any], spec: dict[str, Any], loop: str) -> b_oltp.Runner:
-    """The run's OLTP runner, connected and waiting for start(): open loop (prepare_oltp) or the hybrid's own."""
+def make_oltp(
+    manifest: dict[str, Any], spec: dict[str, Any], loop: str, ramp: tuple[list[float], float] | None = None
+) -> b_oltp.Runner:
+    """
+    The run's OLTP runner, connected and waiting for start(): open loop
+    (prepare_oltp; with a ramp its arrivals) or the hybrid's own.
+    """
 
-    return prepare_oltp(manifest, spec) if check_loop(loop) == "open" else task8_b_oltp.prepare(manifest, spec)
+    if ramp is not None:
+        if check_loop(loop) != "open":
+            raise ValueError("a ramp sets the open loop's arrival rate: the closed loop has none")
+        return prepare_oltp(manifest, spec, ramp)
+    if check_loop(loop) == "open":
+        return prepare_oltp(manifest, spec)
+    runner = task8_b_oltp.prepare(manifest, spec)
+    not_the_requests(runner.engine)
+    return runner
 
 
 def oltp_outcome(runner: b_oltp.Runner, loop: str, reasoning_seconds: float | None = None) -> dict[str, Any]:
@@ -665,6 +1084,49 @@ def oltp_outcome(runner: b_oltp.Runner, loop: str, reasoning_seconds: float | No
     return {**summary, "events": events}
 
 
+def check_durability(durability: Any) -> str:
+    if durability not in DURABILITIES:
+        raise ValueError(f"durability {durability!r}: one of {', '.join(DURABILITIES)}")
+    return durability
+
+
+def relax_durability() -> str:
+    """
+    The business database with commits that do not wait for the log's
+    flush, set on the database itself after its reset, so the next reset
+    takes it away and no other database of the server changes: PostgreSQL
+    synchronous_commit = off, SQL Server DELAYED_DURABILITY = FORCED. A
+    commit is then as fast as the server's processors make it, whatever the
+    disk; a crash may lose the last commits, which a run that is reset
+    before it starts does not mind. Returns the setting as the database
+    reports it to a new session.
+    """
+
+    def connected() -> sa.Engine:
+        return sa.create_engine(common.database_url(common.TASK8_DATABASE), isolation_level="AUTOCOMMIT")
+
+    engine = connected()
+    try:
+        with engine.connect() as conn:
+            if common.MSSQL:
+                conn.exec_driver_sql("ALTER DATABASE CURRENT SET DELAYED_DURABILITY = FORCED")
+            else:
+                name = conn.exec_driver_sql("SELECT current_database()").scalar_one()
+                conn.exec_driver_sql(f'ALTER DATABASE "{name}" SET synchronous_commit = off')
+    finally:
+        engine.dispose()
+    engine = connected()  # a new session: PostgreSQL gives a database's settings at connect
+    try:
+        with engine.connect() as conn:
+            if common.MSSQL:
+                query = "SELECT delayed_durability_desc FROM sys.databases WHERE name = DB_NAME()"
+            else:
+                query = "SHOW synchronous_commit"
+            return str(conn.exec_driver_sql(query).scalar_one())
+    finally:
+        engine.dispose()
+
+
 def oltp_alone(
     manifest: dict[str, Any],
     spec: dict[str, Any],
@@ -672,17 +1134,24 @@ def oltp_alone(
     loop: str = "closed",
     reasoning_seconds: float | None = None,
     sleep: Callable[[float], None] = time.sleep,
+    ramp: tuple[list[float], float] | None = None,
+    durability: str = "full",
 ) -> dict[str, Any]:
     """
     The manifest's OLTP transactions for `seconds` with no request beside
     them, on the business database as a run starts with it (reset from the
     template): the summary as a run's b_oltp (its lambda d at
     reasoning_seconds), its events, and task8_b_oltp's check of the
-    database afterwards (b_oltp_check).
+    database afterwards (b_oltp_check). ramp: the open loop's arrival
+    rate in levels (make_oltp). durability "relaxed": the database's
+    commits do not wait for the log's flush (relax_durability), and the
+    result adds `durability`, the setting the database reported.
     """
 
+    relaxed = check_durability(durability) == "relaxed"
     common.prepare_business_database(manifest)
-    runner = make_oltp(manifest, spec, loop)
+    reported = relax_durability() if relaxed else None
+    runner = make_oltp(manifest, spec, loop) if ramp is None else make_oltp(manifest, spec, loop, ramp)
     try:
         runner.start()
         sleep(seconds)
@@ -697,6 +1166,7 @@ def oltp_alone(
         "b_oltp": outcome,
         "events": events,
         "b_oltp_check": task8_b_oltp.check(common.TASK8_DATABASE, manifest, outcome),
+        **({"durability": reported} if relaxed else {}),
     }
 
 
@@ -714,17 +1184,22 @@ def open_workers(
     oltp_loop: str = "open",
     in_flight: int | None = None,
     start: float = 0.0,
+    ramp: tuple[list[float], float] | None = None,
+    oltp_seconds: float | None = None,
 ) -> dict[str, Any]:
     """
     task8_common.run_workers, open loop: the requests arrive at a fixed
     rate, the first `start` seconds after the release (arrivals(manifest,
-    rate, start)), and each runs from its arrival, under a
+    rate, start)), or on a `ramp` whose rate rises a level at a time
+    (arrivals' ramp; `rate` is then the run's average and the outcome's
+    hybrid_ol adds `ramp`), and each runs from its arrival, under a
     deadline that counts from the arrival. At most in_flight requests run
     at once (task8_common.MAX_WORKERS by default, which the pools are sized
     for): the threads, released together, take the requests in arrival
     order, and one that finds none free waits for the next to end, inside
     its latency and its deadline. execute(req) runs one logical request
-    and returns task8_body's result.
+    and returns task8_body's result. The outcome's `transactions` is the
+    log of the requests' database transactions (transaction_log).
 
     The records are run_workers', with arrival (planned, seconds after the
     release) and latency from the arrival. Besides run_workers' fields the
@@ -737,7 +1212,9 @@ def open_workers(
     until the requests enter, and stop when the last request ends; the
     outcome then holds b_oltp's summary (oltp_outcome) with `phases`
     (oltp_phases: done before the first arrival, and from it to the last)
-    and its events.
+    and its events. oltp_seconds: the open loop's transactions arrive for
+    that long (OpenRunner.until), no longer and, when the last request ends
+    before that, no shorter; hybrid_ol records it.
     """
 
     from concurrent.futures import ThreadPoolExecutor
@@ -747,16 +1224,22 @@ def open_workers(
     if not requests or limit < 1:
         raise ValueError(f"{len(requests)} requests, at most {limit} in flight")
     threads = min(len(requests), limit)
-    times = arrivals(manifest, rate, start)
+    times = arrivals(manifest, rate, start, ramp)
     check_loop(oltp_loop)
+    oltp_seconds = check_oltp_seconds(oltp_seconds)
+    if oltp_seconds is not None and (b_oltp is None or oltp_loop != "open"):
+        raise ValueError("oltp_seconds ends the open loop's arrivals: the run has no open-loop OLTP transactions")
 
     common.install_instrumentation()
     common.reset_pool_stats()
+    watch_transactions()
     if common.LLM.backend != "scripted":
         common.llm_client()  # made (fake: its server started) before the release, not in a first call
     oltp = None
     if b_oltp is not None:
         oltp = make_oltp(manifest, b_oltp, oltp_loop)
+        if oltp_seconds is not None:
+            oltp.until = oltp_seconds
         common.RECORD_SEARCH_PRICE = True
     released: list[float] = []
 
@@ -837,6 +1320,8 @@ def open_workers(
         with ThreadPoolExecutor(max_workers=threads) as pool:
             for future in [pool.submit(thread) for _ in range(threads)]:
                 future.result()
+        if oltp is not None and oltp_seconds is not None and released:
+            oltp.wait_arrivals()  # for oltp_seconds, also when the last request ends before that
     finally:
         if oltp is not None:
             common.RECORD_SEARCH_PRICE = False
@@ -865,8 +1350,12 @@ def open_workers(
                 "max": round(max(late), 6),
             },
             "oltp": oltp_loop if oltp is not None else None,
+            **({} if ramp is None else {"ramp": {"rates": list(ramp[0]), "seconds": ramp[1]}}),
+            **({} if oltp_seconds is None else {"oltp_seconds": oltp_seconds}),
         },
     }
+    # The requests' database transactions, from the release to the last request's end.
+    outcome["transactions"] = transaction_log(released[0], outcome["batch_seconds"]) if released else []
     if oltp is not None:
         summary = oltp_outcome(oltp, oltp_loop)
         events = summary.pop("events")
@@ -884,26 +1373,51 @@ def run_workers(
 ) -> dict[str, Any]:
     """
     task8_common.run_workers while the family is installed: open_workers at
-    the installed rate, first arrival and OLTP loop.
+    the installed rate, first arrival, ramp and OLTP loop. With relaxed
+    durability the outcome's hybrid_ol adds `durability`, the setting the
+    run's database reported after its reset.
     """
 
     if _installed["rate"] is None:
         raise RuntimeError("task8_hybrid_ol is not installed")
-    return open_workers(
+    outcome = open_workers(
         manifest, execute, _installed["rate"], deadline, retry_units, b_oltp=b_oltp, oltp_loop=_installed["oltp"],
-        start=_installed["start"],
+        start=_installed["start"], ramp=_installed["ramp"], oltp_seconds=_installed["oltp_seconds"],
     )
+    if _installed["durability"] == "relaxed":
+        outcome["hybrid_ol"]["durability"] = _installed["reported"]
+    return outcome
+
+
+def prepare_business_database(manifest: dict[str, Any]) -> None:
+    """
+    task8_common.prepare_business_database while the family is installed
+    with relaxed durability: task 8's, then relax_durability on the
+    database it reset, before the run connects to it.
+    """
+
+    _installed["saved"]["prepare_business_database"](manifest)
+    _installed["reported"] = relax_durability()
 
 
 # ============================================================
 # Install
 # ============================================================
 
-_installed: dict[str, Any] = {"rate": None, "oltp": "open", "start": 0.0, "saved": {}}
+_installed: dict[str, Any] = {
+    "rate": None, "oltp": "open", "start": 0.0, "ramp": None, "durability": "full", "reported": None, "saved": {},
+    "oltp_seconds": None,
+}
 
 
 def install(
-    rate: float | None = None, oltp: str | None = None, start: float | None = None, environ: Any = os.environ
+    rate: float | None = None,
+    oltp: str | None = None,
+    start: float | None = None,
+    environ: Any = os.environ,
+    ramp: tuple[list[float], float] | None = None,
+    durability: str | None = None,
+    oltp_seconds: float | None = None,
 ) -> None:
     """
     Point task8_common.run_workers at the family's, at `rate` requests a
@@ -911,7 +1425,13 @@ def install(
     open or closed loop (`oltp`; TASK8_HYBRID_OL_OLTP by default, else
     open) and the first request `start` seconds after the release
     (TASK8_HYBRID_OL_START by default, else 0), in this process only;
-    uninstall() puts task 8's back.
+    uninstall() puts task 8's back. `ramp` (TASK8_HYBRID_OL_RAMP by
+    default, else none): the requests arrive on it, and `rate` is the run's
+    average. `durability` relaxed (TASK8_HYBRID_OL_DURABILITY by default,
+    else full): task8_common.prepare_business_database is pointed at the
+    family's too, which sets it on the database after the reset.
+    `oltp_seconds` (TASK8_HYBRID_OL_OLTP_SECONDS by default, else none):
+    the open loop's OLTP transactions arrive for that long only.
     """
 
     if _installed["rate"] is not None:
@@ -919,11 +1439,21 @@ def install(
     rate = rate_from_env(environ) if rate is None else check_rate(rate)
     oltp = loop_from_env(environ) if oltp is None else check_loop(oltp)
     start = start_from_env(environ) if start is None else check_start(start)
+    ramp = ramp_from_env(environ) if ramp is None else check_ramp(*ramp)
+    durability = check_durability(durability or environ.get(DURABILITY_ENV) or "full")
+    oltp_seconds = check_oltp_seconds(environ.get(OLTP_SECONDS_ENV) if oltp_seconds is None else oltp_seconds)
     _installed["saved"] = {"run_workers": common.run_workers}
     common.run_workers = run_workers
+    if durability == "relaxed":
+        _installed["saved"]["prepare_business_database"] = common.prepare_business_database
+        common.prepare_business_database = prepare_business_database
     _installed["rate"] = rate
     _installed["oltp"] = oltp
     _installed["start"] = start
+    _installed["ramp"] = ramp
+    _installed["durability"] = durability
+    _installed["reported"] = None
+    _installed["oltp_seconds"] = oltp_seconds
 
 
 def uninstall() -> None:
@@ -933,11 +1463,18 @@ def uninstall() -> None:
     _installed["rate"] = None
     _installed["oltp"] = "open"
     _installed["start"] = 0.0
+    _installed["ramp"] = None
+    _installed["durability"] = "full"
+    _installed["reported"] = None
+    _installed["oltp_seconds"] = None
 
 
 @contextlib.contextmanager
-def installed(rate: float, oltp: str = "open", start: float = 0.0) -> Iterator[None]:
-    install(rate, oltp, start)
+def installed(
+    rate: float, oltp: str = "open", start: float = 0.0, ramp: tuple[list[float], float] | None = None,
+    durability: str = "full", oltp_seconds: float | None = None,
+) -> Iterator[None]:
+    install(rate, oltp, start, ramp=ramp, durability=durability, oltp_seconds=oltp_seconds)
     try:
         yield
     finally:

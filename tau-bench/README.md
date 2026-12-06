@@ -874,6 +874,7 @@ runs.
 | `hybrid-ol-pilot` | 16 × 10, hotspot:0 | 0.1, 0.2, 0.4 /s | closed loop, think 5 s; 4, 12, 36 threads | plain, long-ssi |
 | `hybrid-ol-grid` | 16 × 10, hotspot:0 | 0.1, 0.2, 0.3, 0.4, 0.5 /s | closed loop, think 5 s; 4, 8, 12, 16, 24, 36, 48 threads | plain, long-ssi |
 | `hybrid-ol-timeline` | 16 × 10, hotspot:0 | 0.5 /s, from 60 s after the release | closed loop, think 0.25 s; 4 threads | plain, long-ssi |
+| `hybrid-ol-cross` | 16 × 3, hotspot:0.8 | 4 a minute | open loop, 500, 700 and 900 a second, for 12 minutes | plain, long-ssi |
 
 All stages have d = 5 s (a request takes 20 s without conflicts), seed 0
 and a 300 s deadline. The capacity stages and the stage over time run
@@ -915,12 +916,13 @@ between invocations.
 the OLTP transactions begin at the release and run alone until then, and
 the warm-up counts from the first arrival. The stage
 `hybrid-ol-timeline` uses it to show what the requests do to the OLTP
-transactions beside them, in the form of a throughput-collapse figure:
-4 threads with a think time of 0.25 s (about 16 transactions a second
-alone) run for a minute, then the 160 requests arrive at 0.5 a second.
+transactions beside them, in the form of a throughput-collapse figure.
+Its OLTP transactions are open loop as its requests are: 4 streams that
+each send one every 0.25 s (16 a second, whatever the database does) run
+for a minute, then the 160 requests arrive at 0.5 a second.
 
 ```bash
-# The 4 threads alone for 380 s (as long as the requests take to arrive), then plain and long-ssi.
+# The OLTP transactions alone for 380 s (as long as the requests take to arrive), then plain and long-ssi.
 uv run python -m premise_bench.task8_hybrid_ol_compare oltp --stage hybrid-ol-timeline \
   --output results/hybrid-ol-timeline-pg
 uv run python -m premise_bench.task8_hybrid_ol_compare run --stage hybrid-ol-timeline \
@@ -952,8 +954,152 @@ tables) and draws one figure with four lines: Plain and Long-SSI on
 PostgreSQL, Long-2PL and Long-OCC (the long transaction on the two
 kinds of SQL Server tables). It shows the OLTP throughput in steps of
 20 s as a percentage of the same step of the run alone on the same
-database (with one seed the threads think the same times in both), with
-the level without interference and a mark where the agents enter.
+database (the transactions arrive at the same times in both), with the
+level without interference and a mark where the agents enter. A step
+counts the transactions that ended in it, so one that waits behind an
+agent's lock is missing from the step it arrived in and counted in the
+step it ran in.
+
+#### The OLTP transactions alone at a rising rate
+
+The stage `hybrid-ol-oltp-rate` has no request: the OLTP transactions
+alone, open loop, in one run whose arrival rate rises a level every
+10 s, from 150 to 3600 transactions a second in steps of 150 (a ramp),
+to see where the throughput they complete stops following the rate and
+whether it falls. Its manifest is the capacity stages' at
+`hotspot:0.8`, so four of five transactions want one row, and a row
+runs its transactions one at a time. What is still queued at a level's
+end goes on into the next level.
+
+The run measures an upper limit of the setup it runs in, not the
+database's best. Its commits do not wait for the log's flush
+(`--oltp-durability relaxed`, the stage's setting: after the run
+database's reset, PostgreSQL's `synchronous_commit = off` or SQL
+Server's `DELAYED_DURABILITY = FORCED` is set on that database alone),
+so the disk's flush rate plays no part; and the result set's run script
+limits the database server's container to one processor, the client
+beside it on the others.
+
+```bash
+DB_CONTAINER=<the database server's container> results/hybrid-ol-oltp-rate-run.sh pg    # or 2pl, occ: one set at a time
+python plots/task8/plot_task8_hybrid_ol_oltp_rate.py   # needs numpy and matplotlib
+```
+
+`--oltp-ramp R[,R...]` and `--ramp-seconds S` give other levels; a
+ramp takes the place of `--oltp-think`, and the run lasts to the last
+level's end. `oltp_alone.md` has the run level by level: the
+transactions that arrived in a level and those that were done in it
+(a transaction that waited counts in the level it ran in, however long
+it waited), a second, on all rows and on the row with the most
+arrivals.
+
+The plot script draws a line for each database whose result set exists
+(`results/hybrid-ol-oltp-rate-pg`, `-mssql-2pl-ulock`, `-mssql-occ`):
+the transactions done in a level a second against the arrival rate,
+with each line's name and the number of its highest point.
+Without agents the methods are the databases: plain and long-ssi run
+the same OLTP transactions on PostgreSQL, so they are one line there.
+
+#### The requests alone at a rising rate
+
+The stage `hybrid-ol-agents-rate` is that stage's counterpart for the
+agents' requests: the requests alone, no OLTP transaction beside them,
+open loop, in one run a method whose arrival rate rises a level every
+80 s, from 0.05 to 0.4 requests a second in steps of 0.05 (3 to 24 a
+minute), to see where the requests a method completes stop following
+the rate. Its manifest is 16 × 9 requests at `hotspot:0.8`, so four of
+five requests want one date. A request takes 20 s without conflicts
+(d 5 s), so a level is four of those; the ramp sends 4, 8, ..., 32
+requests a level, 144, and the fixtures hold 160, which is what keeps
+the rates this low. The settings of the run are the OLTP stage's:
+commits that do not wait for the log's flush (`--durability relaxed`,
+the stage's setting) and, through the result set's run script, the
+database server's container limited to one processor.
+
+```bash
+DB_CONTAINER=<the database server's container> results/hybrid-ol-agents-rate-run.sh pg    # or 2pl, occ
+python plots/task8/plot_task8_hybrid_ol_agents_rate.py   # needs numpy and matplotlib
+```
+
+`--arrival-ramp R[,R...]` and `--ramp-seconds S` give other levels, in
+place of `--arrival-rate`: one request every 1 ÷ R seconds from a
+level's begin, and the ramp must send as many requests as the manifest
+has. A run on a ramp has the ramp's average as its rate and is not
+judged for keeping up; `summary.md` has it level by level: the requests
+that arrived in a level, and those that completed (booked or rejected),
+timed out or failed in it (a request counts in the level it ended in),
+those still running at its end, and the same on the date most requests
+want. A request that is still running when the ramp ends runs on to its
+end or its deadline, and is in no level.
+
+The plot script draws a line for each method whose run exists: Plain
+and Long-SSI from `results/hybrid-ol-agents-rate-pg`, Long-2PL from
+`-mssql-2pl-ulock` and Long-OCC from `-mssql-occ` (the long transaction
+on SQL Server, `--methods long-ssi`): the requests completed in a level
+a minute against the arrival rate, with each line's name and the number
+of its highest point.
+
+#### The hybrid at fixed rates
+
+The stage `hybrid-ol-cross` is the hybrid itself in the two rate stages'
+setting (`hotspot:0.8`, commits that do not wait for the log's flush,
+the database server at one processor): the requests and the OLTP
+transactions both open loop, each at a fixed arrival rate. A run is one
+point (requests a minute, OLTP transactions a second) of a cross of
+five:
+
+| point | requests | OLTP transactions |
+|---|---|---|
+| A1 | 4 a minute | 500 a second |
+| A2 (the centre) | 4 a minute | 700 a second |
+| A3 | 4 a minute | 900 a second |
+| T1 | 2 a minute | 700 a second |
+| T3 | 6 a minute | 700 a second |
+
+A run takes 12 minutes of arrivals: the first 2 are the warm-up, the
+next 10 are measured (`--measure 600`, the stage's setting), and then
+nothing more arrives, no OLTP transaction either (`--oltp-seconds 720`:
+the OLTP transactions arrive for the 12 minutes also when the last
+request ends before them), while the requests still under way end, at
+most the 300 s deadline later. The requests a minute are workers × 3 over those 12 minutes
+(8, 16 and 24 workers at 2, 4 and 6 a minute); the OLTP transactions
+are 50, 70 and 90 streams that each send one every 0.1 s. Four of five
+OLTP transactions change the row most requests want, since they are
+drawn on the rows the requests name.
+
+What a point gives is the pair measured in those 10 minutes: the
+requests completed a minute (booked or rejected; a request that times
+out is not completed) and the OLTP transactions done a second (run to
+their end: committed, or a hold that found no seats). A run line's
+`measured` has them, with what became of the requests that arrived in
+the measured time (the shares that completed and that timed out, their
+latency: mean, P95, P99), the OLTP transactions' latency from their
+planned arrival, both backlogs at its begin and end, and how long the
+requests' own database transactions were open: every transaction on the
+business database that is not an OLTP transaction, from its begin to its
+commit or rollback.
+
+```bash
+DB_CONTAINER=<the database server's container> results/hybrid-ol-cross-run.sh pg A2    # or 2pl, occ; A1, A3, T1, T3
+python plots/task8/plot_task8_hybrid_ol_cross.py   # needs numpy and matplotlib
+```
+
+The run script runs one point in one of the three databases into
+`results/hybrid-ol-cross-r<REP>-<set>` (`REP` is the repetition's
+number, 1 by default; a set's directory takes its points one after the
+other), and also what each load does alone at the cross's rates: the
+points `agents-2`, `agents-4` and `agents-6` (the requests alone) and
+`oltp` (the OLTP transactions alone, 300 s a rate). The lines are Plain
+and Long-SSI on PostgreSQL (the methods plain and long-ssi: no
+transaction around the request, and one long transaction) and the long
+transaction on SQL Server: Long-2PL with the seat rows read under update
+locks, Long-OCC on memory-optimized tables (`--methods long-ssi`). The
+plot script writes a row a run
+(`plots/task8/figures/task8-hybrid-ol-cross.csv`) and draws the five
+points as asked for (Figure 0), the requests completed against
+the OLTP rate (Figure 1, the A-line), the OLTP transactions done against
+the requests' rate (Figure 2, the T-line), and the points by what was
+measured, a panel a line (Figure 3) and all lines in one (Figure 4).
 
 #### Other rates
 

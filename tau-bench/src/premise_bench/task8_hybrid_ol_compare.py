@@ -21,6 +21,15 @@ the thread counts are lists, so one invocation runs a grid of points, and
                                        flight (the pools), the rest wait their turn
     --arrival-rate R[,R...]            the requests arrive at a fixed rate, R a
                                        second: one every 1 / R seconds
+    --arrival-ramp R[,R...], --ramp-seconds S
+                                       in place of --arrival-rate: one run in
+                                       which the requests' rate rises through
+                                       these levels, S seconds each, one request
+                                       every 1 / R seconds from a level's begin;
+                                       the ramp sends as many requests as the
+                                       manifest has
+    --durability relaxed               the run database's commits do not wait
+                                       for the log's flush (default full)
     --arrival-start S                  the first request arrives S seconds after
                                        the release (default 0); the OLTP
                                        transactions begin at the release, so they
@@ -35,6 +44,13 @@ the thread counts are lists, so one invocation runs a grid of points, and
                                        many as --workers); 0: a run without OLTP
     --oltp-think S                     the think time (default 15), with b_oltp's
                                        default mix
+    --oltp-seconds S                   the open loop's OLTP transactions arrive
+                                       for S seconds after the release only (the
+                                       ones that arrived still run); default:
+                                       until the last request ends
+    --measure S                        the run line adds `measured`: the run in
+                                       the S seconds after the warm-up (default:
+                                       the stage's, else nothing)
     --warmup S                         requests that arrive in the first S seconds
                                        after the first arrival (default 40) are
                                        not judged
@@ -75,11 +91,68 @@ The stage over time shows what the requests do to the OLTP transactions
 beside them, in the form of a throughput-collapse figure
 (plots/task8/plot_task8_hybrid_ol_timeline.py): the capacity stages'
 160 requests at 0.5 a second, entering 60 s after the release, beside
-4 threads that think 0.25 s (about 16 transactions a second alone):
+OLTP transactions that are open loop too, 4 streams that each send one
+every 0.25 s (16 a second):
 
-    hybrid-ol-timeline     `oltp`: the 4 threads alone for 380 s (as long
-                           as the requests take to arrive); `run`: the
-                           methods, the requests from 60 s on
+    hybrid-ol-timeline     `oltp`: the OLTP transactions alone for 380 s
+                           (as long as the requests take to arrive);
+                           `run`: the methods, the requests from 60 s on
+
+The stage of the OLTP transactions' own capacity has no request at all:
+the transactions alone, open loop, in one run in which the arrival rate
+rises a level at a time (a ramp: --oltp-ramp, --ramp-seconds), to see
+where the throughput they complete stops following the rate and whether
+it falls (plots/task8/plot_task8_hybrid_ol_oltp_rate.py draws it). The
+capacity stages' manifest at hotspot:0.8, so 80% of the transactions
+want one row. What is still queued at a level's end goes on into the
+next, and oltp_alone.md has the run level by level. Its commits do not
+wait for the log's flush (--oltp-durability relaxed: set on the run's
+database after its reset, PostgreSQL synchronous_commit off, SQL Server
+delayed durability), so the disk's flush rate is not what the run
+measures; how many processors the database may use is the machine's to
+set (the result set's run script limits its container to one):
+
+    hybrid-ol-oltp-rate    `oltp`: 24 levels of 10 s, 150 to 3600
+                           transactions a second in steps of 150
+
+The stage of the requests' own capacity is that stage's counterpart: the
+requests alone, no OLTP transaction beside them, in one run in which
+their arrival rate rises a level at a time (--arrival-ramp), at
+hotspot:0.8 and with the same relaxed durability (--durability relaxed),
+to see where the requests a method completes stop following the rate
+(plots/task8/plot_task8_hybrid_ol_agents_rate.py draws it). A request
+takes 20 s without conflicts and the fixtures hold 160 requests, so the
+levels are long and the rates low; summary.md has each run level by
+level:
+
+    hybrid-ol-agents-rate  `run`: 16 x 9 = 144 requests, 8 levels of
+                           80 s, 0.05 to 0.4 requests a second in steps
+                           of 0.05 (3 to 24 a minute)
+
+The stage of the hybrid at fixed rates has both loads open loop in the
+two rate stages' setting (hotspot:0.8, relaxed durability), at the points
+of a cross of five: the requests at 4 a minute beside 500, 700 and 900
+OLTP transactions a second, and 700 transactions a second beside the
+requests at 2, 4 and 6 a minute. A point runs 12 minutes: the requests
+that arrive in the first 2 are the warm-up, the next 10 are measured, and
+then nothing more arrives, no OLTP transaction either (--oltp-seconds),
+while the requests still under way end. What a point gives is the pair
+(OLTP transactions done a second, requests completed a minute) in the
+measured time: the run line's `measured` (--measure;
+task8_hybrid_ol.measured), which also has what became of the requests
+that arrived in it, both backlogs, and how long the requests' database
+transactions were open (plots/task8/plot_task8_hybrid_ol_cross.py draws
+the points). Its methods are plain and the two Dory methods (on SQL
+Server --methods long-ssi):
+
+    hybrid-ol-cross        `run`: 16 x 3 = 48 requests at 4 a minute,
+                           beside 50, 70 and 90 streams that each send a
+                           transaction every 0.1 s (500, 700 and 900 a
+                           second) for 720 s. The cross's other two
+                           points: --workers 8 --arrival-rate 0.0333...
+                           and --workers 24 --arrival-rate 0.1, with
+                           --oltp-streams 70 (24 and 72 requests, 2 and
+                           6 a minute)
 
 A real model takes about 7 s a request (gpt-4o), so its runs give the
 rate themselves (--llm real --reasoning-seconds 0 --arrival-rate 2.3).
@@ -114,7 +187,9 @@ model_calls.jsonl, summary.md, sweep.csv and timeline.csv. Keys are
 task8_compare's with the rate, the OLTP threads and the think time,
 before the model's suffix: w16-h0-d5-a0.4-c12-k5 (w16: the manifest of
 16 workers; c: closed loop, t: open loop; -t0 without OLTP; -e60 after
-the rate when the first request arrives 60 s after the release). A run
+the rate when the first request arrives 60 s after the release; with a
+ramp -ar0.05-0.4x80 in place of the rate: its first and last level and a
+level's seconds). A run
 line is task8_compare's line of a run with b_oltp, with hybrid_ol (rate,
 the first arrival, streams, think, the OLTP loop, the warm-up, the most
 requests in flight, how many waited for a turn, the last arrival, how
@@ -123,7 +198,15 @@ block of that loop), oltp_phases (the OLTP transactions done before the
 first arrival and from the first to the last, each a minute, and the
 second as a share of the first), feasibility (task8_hybrid_ol.feasibility: completion, the backlog, pass)
 and exposure; a request line also has arrival and arrival_rate, and its
-latency counts from the arrival. A run is valid as a run with b_oltp is
+latency counts from the arrival. A run on a ramp has the ramp's average
+as its rate, hybrid_ol's `ramp` (the levels' rates and seconds) and
+`ramp` with the run level by level (task8_hybrid_ol.request_levels); it
+is not judged, and is no point of the grids. A run with relaxed
+durability has hybrid_ol's `durability`: what was asked for and the
+setting its database reported, and one whose OLTP transactions arrived
+for a given time only (--oltp-seconds) has hybrid_ol's `oltp_seconds`. A
+run with a measured time (--measure) has `measured`. A
+run is valid as a run with b_oltp is
 (a timed-out request does not make it invalid, with or without OLTP;
 b_oltp_check must pass), and when it ran at the rate and with the OLTP
 loop asked for. Whether it passed is a result, not its validity.
@@ -143,9 +226,11 @@ timeline.csv has each run with OLTP transactions over time: a row per
 run and step of 5 s from the release to the last request's end, with
 the OLTP transactions done and failed in the step, the requests that
 arrived, ended and completed in it, and the requests in progress at its
-end; an OLTP-alone run has rows too, as method oltp-alone. With one seed
-the closed loop's threads think the same times in every run, so a
-step of a run reads against the same step of the run alone.
+end; an OLTP-alone run has rows too, as method oltp-alone. The OLTP
+transactions of a configuration are the same in every run (open loop
+they arrive at the same times; closed loop, with one seed, the threads
+think the same times), so a step of a run reads against the same step
+of the run alone.
 """
 
 from __future__ import annotations
@@ -182,11 +267,40 @@ CAPACITY = {
     "seeds": [0], "deadline": 300.0, "oltp_loop": "closed", "oltp_think": 5.0,
     "methods": ["plain", "long-ssi"],
 }
-# Over time: the OLTP transactions (few threads with a short think time, so a thread that waits for a row is
-# missed at once) run alone for a minute, then the requests enter; alone they run as long as the requests arrive.
+# Over time: the OLTP transactions, open loop as the requests are (4 streams that each send one every 0.25 s:
+# 16 a second whatever the database does), run alone for a minute, then the requests enter; alone they run as
+# long as the requests arrive.
 TIMELINE = {
-    **CAPACITY, "oltp_think": 0.25, "oltp_streams": [4], "arrival_rates": [0.5], "arrival_start": 60.0,
-    "alone_seconds": 380.0,
+    **CAPACITY, "oltp_loop": "open", "oltp_think": 0.25, "oltp_streams": [4], "arrival_rates": [0.5],
+    "arrival_start": 60.0, "alone_seconds": 380.0,
+}
+# The OLTP transactions' own capacity: alone, open loop, one run in which the arrival rate rises a level
+# every 10 s, from 150 to 3600 transactions a second (a ramp); hotspot:0.8 puts 80% of them on one row. The
+# commits do not wait for the log's flush, so the disk is not what the run measures.
+OLTP_RATE = {
+    **CAPACITY, "policies": ["hotspot:0.8"], "oltp_loop": "open", "oltp_streams": [16], "alone": True,
+    "oltp_ramp": [150.0 * level for level in range(1, 25)], "ramp_seconds": 10.0,
+    "oltp_durability": "relaxed",
+}
+# The requests' own capacity, the counterpart of the stage above: the requests alone, no OLTP transaction
+# beside them, one run in which their arrival rate rises a level every 80 s, from 0.05 to 0.4 requests a second
+# (3 to 24 a minute), on the same hotspot:0.8 and with the same relaxed durability. A request takes 20 s
+# without conflicts (4 d), so a level is four of those; the ramp sends 4, 8, ..., 32 requests a level, 144,
+# and the fixtures hold 160.
+AGENTS_RATE = {
+    **CAPACITY, "policies": ["hotspot:0.8"], "requests_per_worker": 9, "oltp_streams": [0],
+    "arrival_ramp": [level / 20 for level in range(1, 9)], "ramp_seconds": 80.0, "durability": "relaxed",
+}
+# The hybrid at fixed rates, both loads open loop, in the two rate stages' setting: the points of a cross of
+# five. 16 x 3 = 48 requests at 4 a minute arrive over 12 minutes (2 of warm-up, 10 measured) beside 500, 700
+# and 900 OLTP transactions a second (50, 70 and 90 streams that each send one every 0.1 s), which arrive for
+# those 12 minutes only: the requests still under way then end with no new transaction beside them. The cross's
+# other two points, the requests at 2 and 6 a minute beside 700 transactions a second, have 24 and 72 requests
+# (--workers 8 and 24). The methods on PostgreSQL: no transaction around the request, and Dory's two.
+CROSS = {
+    **CAPACITY, "policies": ["hotspot:0.8"], "requests_per_worker": 3, "arrival_rates": [4 / 60],
+    "oltp_loop": "open", "oltp_think": 0.1, "oltp_streams": [50, 70, 90], "oltp_seconds": 720.0,
+    "durability": "relaxed", "warmup": 120.0, "measure": 600.0, "methods": ["plain", "long-ssi"],
 }
 STAGES: dict[str, dict[str, Any]] = {
     "hybrid-ol-smoke": {
@@ -204,37 +318,62 @@ STAGES: dict[str, dict[str, Any]] = {
         **CAPACITY, "arrival_rates": [0.1, 0.2, 0.3, 0.4, 0.5], "oltp_streams": [4, 8, 12, 16, 24, 36, 48],
     },
     "hybrid-ol-timeline": TIMELINE,
+    "hybrid-ol-oltp-rate": OLTP_RATE,
+    "hybrid-ol-agents-rate": AGENTS_RATE,
+    "hybrid-ol-cross": CROSS,
 }
 DEFAULT_THINK = 15.0
 DEFAULT_LOOP = "open"
 DEFAULT_WARMUP = 40.0
 ALONE_SECONDS = 300.0  # long enough for a few hundred transactions at the smallest thread counts
+RAMP_SECONDS = 10.0  # a level of a ramp, without a stage's or the command line's
 ALONE_SHARE = 0.95  # the feasible range by threads also wants this share of the OLTP throughput alone
 REASONING_CALLS = 4  # a request's reasoning calls: without conflicts it takes this many times d
 
 
 def config_key(
     workers: int, policy: str, d: float, rate: float, streams: int, think: float | None, backend: str,
-    loop: str = "open", start: float = 0.0,
+    loop: str = "open", start: float = 0.0, ramp: dict[str, Any] | None = None,
 ) -> str:
     """
     task8_compare's key with the rate, the OLTP threads and the think time
     before the model's suffix: -t16-k15 open loop, -c12-k5 closed loop, -t0
     without OLTP; -e60 after the rate when the requests enter 60 s after
-    the release.
+    the release. With a ramp of the requests, -ar0.05-0.4x80 in place of
+    the rate: its first and last level and a level's seconds.
     """
 
-    key = f"{compare.config_key(workers, policy, d)}-a{rate:g}"
+    key = compare.config_key(workers, policy, d)
+    if ramp is None:
+        key += f"-a{rate:g}"
+    else:
+        key += f"-ar{ramp['rates'][0]:g}-{ramp['rates'][-1]:g}x{ramp['seconds']:g}"
     if start:
         key += f"-e{start:g}"
     key += "-t0" if streams == 0 else f"-{'t' if loop == 'open' else 'c'}{streams}-k{think:g}"
     return key if backend == "scripted" else f"{key}-{backend}"
 
 
-def alone_key(workers: int, policy: str, d: float, streams: int, think: float, loop: str) -> str:
-    """The key of an OLTP-alone run: no rate."""
+def alone_key(
+    workers: int, policy: str, d: float, streams: int, think: float, loop: str, ramp: dict[str, Any] | None = None
+) -> str:
+    """The key of an OLTP-alone run: no rate. With a ramp, its first and last level and a level's seconds."""
 
-    return f"{compare.config_key(workers, policy, d)}-oltp-{'t' if loop == 'open' else 'c'}{streams}-k{think:g}"
+    key = f"{compare.config_key(workers, policy, d)}-oltp-"
+    if ramp is not None:
+        return key + f"r{ramp['rates'][0]:g}-{ramp['rates'][-1]:g}x{ramp['seconds']:g}"
+    return key + f"{'t' if loop == 'open' else 'c'}{streams}-k{think:g}"
+
+
+def ramp_id(ramp: dict[str, Any] | None, durability: str = "full") -> tuple:
+    """
+    What a ramp and relaxed durability add to a run's identity: the ramp's
+    levels and a level's seconds, and "relaxed"; nothing without them.
+    """
+
+    return (() if ramp is None else ((*ramp["rates"], ramp["seconds"]),)) + (
+        () if durability == "full" else (durability,)
+    )
 
 
 @contextlib.contextmanager
@@ -269,8 +408,17 @@ def resolved(args: argparse.Namespace) -> argparse.Namespace:
     def over(name: str, default: Any) -> Any:
         return given(name) if given(name) is not None else stage.get(name, default)
 
+    # The requests arrive at fixed rates or on a ramp; the command line's choice takes the stage's place.
     rates = given("arrival_rate")
-    if rates is None and "arrival_rates" in stage:
+    climb: list[float] | None = None
+    if given("arrival_ramp") is not None:
+        try:
+            climb = [float(r) for r in str(given("arrival_ramp")).split(",")]
+        except ValueError:
+            raise SystemExit(f"--arrival-ramp {given('arrival_ramp')!r}: comma-separated rates, requests a second")
+    elif rates is None and "arrival_ramp" in stage:
+        climb = list(stage["arrival_ramp"])
+    if rates is None and climb is None and "arrival_rates" in stage:
         rates = ",".join(str(r) for r in stage["arrival_rates"])
     streams: list[int | None] | None
     if given("oltp_streams") is not None:
@@ -280,6 +428,14 @@ def resolved(args: argparse.Namespace) -> argparse.Namespace:
             raise SystemExit(f"--oltp-streams {given('oltp_streams')!r}: comma-separated whole numbers")
     else:
         streams = list(stage["oltp_streams"]) if "oltp_streams" in stage else None
+    ramp: list[float] | None
+    if given("oltp_ramp") is not None:
+        try:
+            ramp = [float(r) for r in str(given("oltp_ramp")).split(",")]
+        except ValueError:
+            raise SystemExit(f"--oltp-ramp {given('oltp_ramp')!r}: comma-separated rates, transactions a second")
+    else:
+        ramp = list(stage["oltp_ramp"]) if "oltp_ramp" in stage else None
     return argparse.Namespace(
         stage=None,
         named=args.stage,
@@ -297,11 +453,18 @@ def resolved(args: argparse.Namespace) -> argparse.Namespace:
         b_oltp_ratio=None,
         b_oltp_think=None,
         arrival_rates=rates,
+        arrival_ramp=climb,
+        durability=over("durability", "full"),
         arrival_start=over("arrival_start", 0.0),
         seconds=over("seconds", stage.get("alone_seconds", ALONE_SECONDS)),
         oltp_loop=over("oltp_loop", DEFAULT_LOOP),
         oltp_streams=streams,
+        oltp_ramp=ramp,
+        ramp_seconds=over("ramp_seconds", RAMP_SECONDS),
+        oltp_durability=over("oltp_durability", "full"),
         oltp_think=over("oltp_think", DEFAULT_THINK),
+        oltp_seconds=over("oltp_seconds", None),
+        measure=over("measure", None),
         deadline=over("deadline", common.DEADLINE_SECONDS),
         warmup=over("warmup", DEFAULT_WARMUP),
         pass_completion=over("pass_completion", hybrid_ol.PASS_COMPLETION),
@@ -326,13 +489,25 @@ def matrix(args: argparse.Namespace, alone: bool = False) -> dict[str, Any]:
     task8_compare's matrix with the arrival rates, the first arrival, the
     OLTP settings (loop, streams: a list, or None for as many as workers;
     think, mix) and the limits a run is judged with. alone: the matrix of the `oltp` command,
-    which needs no rate and runs no thread count of 0.
+    which needs no rate and runs no thread count of 0, and may have a ramp
+    (oltp_ramp, only with one: the open loop's arrival rate in levels, and
+    a level's seconds).
     """
 
     with launcher_methods():  # the methods' names are checked against this family's
         chosen = compare.matrix(args)
     rates: list[float] = []
-    if not alone:
+    climb = None
+    if not alone and getattr(args, "arrival_ramp", None) is not None:
+        if args.arrival_rates:
+            raise SystemExit("--arrival-ramp takes the place of --arrival-rate: give one of them")
+        try:
+            levels, each = hybrid_ol.check_ramp(args.arrival_ramp, args.ramp_seconds)
+        except ValueError as e:
+            raise SystemExit(f"--arrival-ramp, --ramp-seconds: {e}")
+        climb = {"rates": levels, "seconds": each}
+        rates = [hybrid_ol.ramp_rate(levels, each)]  # the run's average, where a run has one rate
+    elif not alone:
         if not args.arrival_rates:
             raise SystemExit("give --stage or --arrival-rate: the requests' arrival rate, requests a second")
         try:
@@ -357,10 +532,44 @@ def matrix(args: argparse.Namespace, alone: bool = False) -> dict[str, Any]:
             raise SystemExit(f"--oltp-streams {args.oltp_streams}: a count twice")
     if think is None or think <= 0:
         raise SystemExit(f"--oltp-think {think}: a positive time, s")
+    ramp = None
+    if getattr(args, "oltp_ramp", None) is not None:
+        if not alone or loop != "open":
+            raise SystemExit("--oltp-ramp: the oltp command's open loop only")
+        try:
+            levels, each = hybrid_ol.check_ramp(args.oltp_ramp, args.ramp_seconds)
+        except ValueError as e:
+            raise SystemExit(f"--oltp-ramp, --ramp-seconds: {e}")
+        ramp = {"rates": levels, "seconds": each}
+    try:
+        durability = hybrid_ol.check_durability(getattr(args, "oltp_durability", None) or "full")
+    except ValueError as e:
+        raise SystemExit(f"--oltp-durability: {e}")
+    if durability != "full" and not alone:
+        raise SystemExit("--oltp-durability: the oltp command only")
+    try:
+        relaxed = hybrid_ol.check_durability(getattr(args, "durability", None) or "full")
+    except ValueError as e:
+        raise SystemExit(f"--durability: {e}")
+    try:
+        until = hybrid_ol.check_oltp_seconds(getattr(args, "oltp_seconds", None))
+    except ValueError as e:
+        raise SystemExit(f"--oltp-seconds: {e}")
+    if until is not None and not alone and loop != "open":
+        raise SystemExit("--oltp-seconds ends the open loop's arrivals: the closed loop has none")
+    measure = getattr(args, "measure", None)
+    if measure is not None and not (isinstance(measure, (int, float)) and 0 < measure < float("inf")):
+        raise SystemExit(f"--measure {measure}: a positive time, s")
     return {
         **chosen,
         "arrival_rates": rates,
         "arrival_start": start,
+        **({} if climb is None else {"arrival_ramp": climb}),
+        **({} if relaxed == "full" or alone else {"durability": relaxed}),
+        **({} if until is None or alone else {"oltp_seconds": until}),
+        **({} if measure is None or alone else {"measure": float(measure)}),
+        **({} if ramp is None else {"oltp_ramp": ramp}),
+        **({} if durability == "full" else {"oltp_durability": durability}),
         "oltp": {"loop": loop, "streams": streams, "think": float(think), "mix": dict(DEFAULT_MIX)},
         "feasibility": check_limits(args.warmup, args.pass_completion, args.pass_backlog_growth),
     }
@@ -417,6 +626,10 @@ def run_line(
     loop: str = "open",
     limits: dict[str, float] | None = None,
     start: float = 0.0,
+    ramp: dict[str, Any] | None = None,
+    durability: str = "full",
+    oltp_seconds: float | None = None,
+    measured: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     task8_compare's line of a run (with b_oltp when spec is given: the OLTP
@@ -425,7 +638,14 @@ def run_line(
     oltp_closed), oltp_phases (the OLTP transactions done a minute before
     the first arrival, `start` seconds after the release, and from it to
     the last), feasibility (judged with limits: warmup, completion,
-    backlog_growth), exposure, and the family's checks.
+    backlog_growth), exposure, and the family's checks. ramp (the levels'
+    rates and seconds): the requests arrived on it, `rate` is its average,
+    the line adds `ramp` with the run level by level
+    (task8_hybrid_ol.request_levels) and the run is not judged. durability
+    relaxed: hybrid_ol adds what the run's database reported. oltp_seconds:
+    the OLTP transactions arrived for that long only, and hybrid_ol has it.
+    measured (measured_of): the run in its measured time, which the line
+    has as `measured`.
     """
 
     limits = limits or check_limits(DEFAULT_WARMUP, hybrid_ol.PASS_COMPLETION, hybrid_ol.PASS_BACKLOG_GROWTH)
@@ -442,8 +662,11 @@ def run_line(
         "think": spec["think"] if spec else None,
         "oltp_loop": loop if spec else None,
         "warmup": limits["warmup"],
+        **({} if ramp is None else {"ramp": ramp}),
+        **({} if durability == "full" else {"durability": {"asked": durability, "database": None}}),
+        **({} if oltp_seconds is None else {"oltp_seconds": oltp_seconds}),
     }
-    of_loop = feasibility = exposure = phases = None
+    of_loop = feasibility = exposure = phases = levels = None
     result = ran["result"]
     if result is not None:
         ran_open = result.get("hybrid_ol")
@@ -457,7 +680,18 @@ def run_line(
                     f"the run's first arrival ({ran_open.get('first_arrival', 0.0):g} s) is not the one asked for "
                     f"({start:g} s)"
                 )
-            block.update({k: v for k, v in ran_open.items() if k not in ("rate", "oltp", "first_arrival")})
+            if ran_open.get("ramp") != ramp:
+                problems.append("the run's requests did not arrive on the ramp asked for")
+            if ran_open.get("oltp_seconds") != oltp_seconds:
+                problems.append("the run's OLTP transactions did not arrive for the time asked for")
+            if durability != "full":
+                block["durability"]["database"] = ran_open.get("durability")
+                if not ran_open.get("durability"):
+                    problems.append(f"the run's database did not get {durability} durability")
+            block.update({
+                k: v for k, v in ran_open.items()
+                if k not in ("rate", "oltp", "first_arrival", "ramp", "durability", "oltp_seconds")
+            })
         if spec:
             oltp = result.get("b_oltp") or {}
             of_loop = oltp.get(loop)
@@ -467,9 +701,13 @@ def run_line(
                 problems.append("the run's OLTP transactions did not run closed loop")
             exposure = hybrid_ol.exposure(oltp.get("rows") or {}, manifest, request_seconds(d))
             phases = oltp.get("phases")
-        feasibility = hybrid_ol.feasibility(
-            result["records"], rate, limits["warmup"], limits["completion"], limits["backlog_growth"], start=start
-        )
+        if ramp is None:
+            feasibility = hybrid_ol.feasibility(
+                result["records"], rate, limits["warmup"], limits["completion"], limits["backlog_growth"],
+                start=start,
+            )
+        else:  # on a ramp no one rate is to keep up with
+            levels = hybrid_ol.request_levels(result["records"], ramp["rates"], ramp["seconds"], start)
     ordered: dict[str, Any] = {}
     for name, value in line.items():
         if name in ("valid", "problems"):
@@ -485,6 +723,10 @@ def run_line(
         ordered["feasibility"] = feasibility
         if spec:
             ordered["exposure"] = exposure
+        if ramp is not None:
+            ordered["ramp"] = {**ramp, "levels": levels}
+        if measured is not None:
+            ordered["measured"] = measured
     ordered["valid"] = not problems
     ordered["problems"] = problems
     return ordered
@@ -510,7 +752,9 @@ def start_of(line: dict[str, Any]) -> float:
 def done_key(line: dict[str, Any]) -> tuple:
     block = line["hybrid_ol"]
     return (line["method"], line["workers"], line["policy"], line["reasoning_seconds"], line["seed"],
-            block["rate"], block["streams"], block["think"], loop_of(line), start_of(line))
+            block["rate"], block["streams"], block["think"], loop_of(line), start_of(line),
+            *ramp_id(block.get("ramp"), (block.get("durability") or {}).get("asked", "full")),
+            *until_id(block.get("oltp_seconds")))
 
 
 # ============================================================
@@ -560,6 +804,17 @@ def run(args: argparse.Namespace) -> None:
     backend = llm["backend"] if llm else "scripted"
     oltp, limits, start = chosen["oltp"], chosen["feasibility"], chosen["arrival_start"]
     loop = oltp["loop"]
+    ramp, durability = chosen.get("arrival_ramp"), chosen.get("durability", "full")
+    climb = (ramp["rates"], ramp["seconds"]) if ramp else None
+    oltp_seconds, measure = chosen.get("oltp_seconds"), chosen.get("measure")
+    if ramp is not None:
+        sends = sum(hybrid_ol.ramp_counts(*climb))
+        for workers in chosen["workers"]:
+            if workers * chosen["requests_per_worker"] != sends:
+                raise SystemExit(
+                    f"the ramp sends {sends} requests; --workers {workers} x --requests-per-worker "
+                    f"{chosen['requests_per_worker']} is {workers * chosen['requests_per_worker']}"
+                )
     deadline = given.deadline
     llm_env = compare.llm_environment(given)
     for sub in ("manifests", "runs", "logs"):
@@ -590,7 +845,7 @@ def run(args: argparse.Namespace) -> None:
     )
 
     def key_of(workers: int, policy: str, d: float, rate: float, streams: int) -> str:
-        return config_key(workers, policy, d, rate, streams, oltp["think"], backend, loop, start)
+        return config_key(workers, policy, d, rate, streams, oltp["think"], backend, loop, start, ramp)
 
     orders = {
         f"{key_of(*key)}-s{seed}": compare.method_order(chosen["methods"], key_of(*key), seed)
@@ -631,15 +886,20 @@ def run(args: argparse.Namespace) -> None:
                 manifest = manifests[(workers, policy, seed)]
                 manifest_path = output / "manifests" / f"{key}-s{seed}.json"
                 manifest_path.write_text(json.dumps(manifest, indent=2))
+                until = oltp_seconds if spec else None  # a run without OLTP transactions has no arrivals to end
                 env = {
                     **llm_env, hybrid_ol.RATE_ENV: repr(rate), hybrid_ol.OLTP_ENV: loop,
                     hybrid_ol.START_ENV: repr(start),
+                    **({} if ramp is None else {hybrid_ol.RAMP_ENV: json.dumps(ramp)}),
+                    **({} if durability == "full" else {hybrid_ol.DURABILITY_ENV: durability}),
+                    **({} if until is None else {hybrid_ol.OLTP_SECONDS_ENV: repr(until)}),
                 }
                 # A run lasts until its last arrival's request ends.
-                timeout = max(hybrid_ol.arrivals(manifest, rate, start).values()) + 4 * deadline + 600
+                timeout = max(hybrid_ol.arrivals(manifest, rate, start, climb).values()) + 4 * deadline + 600
                 for method in orders[f"{key}-s{seed}"]:
                     asked = (method, workers, policy, d, seed, rate, streams,
-                             spec["think"] if spec else None, loop if spec else None, start)
+                             spec["think"] if spec else None, loop if spec else None, start,
+                             *ramp_id(ramp, durability), *until_id(until))
                     if asked in done:
                         continue
                     run_id = compare.new_run_id(key, seed)
@@ -650,7 +910,8 @@ def run(args: argparse.Namespace) -> None:
                         )
                     line = run_line(
                         method, run_id, workers, policy, d, seed, manifest, ran, llm, key, rate, spec, loop, limits,
-                        start,
+                        start, ramp, durability, until,
+                        measured_of(output, method, run_id, ran["result"], bool(spec), limits["warmup"], measure),
                     )
                     files["runs.jsonl"].write(json.dumps(line) + "\n")
                     if ran["result"] is not None:
@@ -667,6 +928,22 @@ def run(args: argparse.Namespace) -> None:
             f.close()
     print(write_summary(lines, read_requests([output]), output, read_alone([output])))
     write_timeline([output], output)
+
+
+def measured_of(
+    output: Path, method: str, run_id: str, result: dict[str, Any] | None, oltp: bool, warmup: float,
+    measure: float | None,
+) -> dict[str, Any] | None:
+    """
+    A run in the `measure` seconds after the warm-up
+    (task8_hybrid_ol.measured), with its OLTP events read from the file
+    beside its output; None without a measured time or a result.
+    """
+
+    if measure is None or result is None:
+        return None
+    events = read_events(events_path(output, {"method": method, "run_id": run_id})) if oltp else None
+    return hybrid_ol.measured(result["records"], events, warmup, warmup + measure, result.get("transactions"))
 
 
 def run_report(line: dict[str, Any]) -> str:
@@ -693,6 +970,17 @@ def run_report(line: dict[str, Any]) -> str:
         )
     if closed:
         report += f"; OLTP latency mean {closed['latency_ms']['mean']} ms"
+    window = line.get("measured")
+    if window:
+        requests = window["requests"]
+        report += (
+            f"; measured {window['begin']:g}-{window['end']:g} s: {requests['completed_per_minute']:g} requests "
+            f"a minute completed ({requests['booked_per_minute']:g} booked)"
+        )
+        if "oltp" in window:
+            report += f", {window['oltp']['done_per_second']:g} OLTP transactions a second done"
+        if "transactions" in window:
+            report += f", a database transaction open {window['transactions']['open_ms']['mean']} ms on average"
     return report
 
 
@@ -707,9 +995,16 @@ def verdict(passed: bool | None) -> str | None:
 ALONE_FILE = "oltp_alone.jsonl"
 
 
+def until_id(seconds: float | None) -> tuple:
+    """What an end of the OLTP transactions' arrivals adds to a run's identity; nothing without one."""
+
+    return () if seconds is None else (("oltp_seconds", seconds),)
+
+
 def alone_done_key(line: dict[str, Any]) -> tuple:
     return (line["workers"], line["requests_per_worker"], line["policy"], line["seed"], line["oltp_loop"],
-            line["streams"], line["think"], line["seconds_asked"])
+            line["streams"], line["think"], line["seconds_asked"],
+            *ramp_id(line.get("ramp"), (line.get("durability") or {}).get("asked", "full")))
 
 
 def alone_line(
@@ -724,8 +1019,14 @@ def alone_line(
     loop: str,
     seconds: float,
     ran: dict[str, Any],
+    ramp: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """oltp_alone.jsonl's line of an OLTP-alone run: what the transactions did, the rows' writes and the exposure."""
+    """
+    oltp_alone.jsonl's line of an OLTP-alone run: what the transactions
+    did, the rows' writes and the exposure; of a run with a ramp also the
+    ramp with its levels (task8_hybrid_ol.ramp_levels), and of a run with
+    relaxed durability `durability`, the setting its database reported.
+    """
 
     summary = ran["b_oltp"]
     rows = summary["rows"]
@@ -759,6 +1060,10 @@ def alone_line(
             },
         },
         "exposure": hybrid_ol.exposure(rows, manifest, request_seconds(d)),
+        **({} if ramp is None else {
+            "ramp": {**ramp, "levels": hybrid_ol.ramp_levels(ran["events"], ramp["rates"], ramp["seconds"])},
+        }),
+        **({"durability": {"asked": "relaxed", "database": ran["durability"]}} if "durability" in ran else {}),
         "b_oltp_check": ran["b_oltp_check"],
         "valid": not problems,
         "problems": problems,
@@ -847,8 +1152,41 @@ def alone_table(lines: list[dict[str, Any]]) -> list[str]:
     return markdown_table(columns, [alone_row(l) for l in ordered])
 
 
+RAMP_COLUMNS = [
+    ("second", "from s"), ("rate", "rate /s"), ("arrived", "arrived /s"), ("done", "done /s"), ("failed", "failed"),
+    ("hot_arrived", "hot row arrived /s"), ("hot_done", "hot row done /s"),
+]
+
+
+def ramp_tables(lines: list[dict[str, Any]]) -> list[str]:
+    """Each run with a ramp, level by level: the transactions that arrived and that were done, a second."""
+
+    text: list[str] = []
+    for line in lines:
+        ramp = line.get("ramp")
+        if not ramp:
+            continue
+        each = ramp["seconds"]
+        rates = ("arrived", "done", "hot_arrived", "hot_done")  # shown a second
+        rows = [{**level, **{name: round(level[name] / each, 1) for name in rates}} for level in ramp["levels"]]
+        relaxed = line.get("durability")
+        text += [
+            f"{line['config']} ({line['run_id']}), a level {each:g} s"
+            + (f", commits without the log's flush ({relaxed['database']})" if relaxed else "") + ":",
+            "", *markdown_table(RAMP_COLUMNS, rows),
+        ]
+    if text:
+        text.append(
+            "A ramp: the arrival rate rises a level at a time within one run. arrived: the transactions whose "
+            "planned arrival is in the level; done: those that ended in it (committed or skipped), so one that "
+            "waited counts where it ran; hot row: the same on the row with the most arrivals."
+        )
+    return text
+
+
 def write_alone(lines: list[dict[str, Any]], output: Path) -> str:
-    text = "\n".join(alone_table(lines) + [alone_legend(lines)]) + "\n"
+    ramps = ramp_tables(lines)
+    text = "\n".join(alone_table(lines) + [alone_legend(lines)] + ([""] + ramps if ramps else [])) + "\n"
     (output / "oltp_alone.md").write_text(text)
     return text
 
@@ -863,6 +1201,9 @@ def run_alone(args: argparse.Namespace) -> None:
     d = chosen["reasoning_seconds"][0]
     oltp = chosen["oltp"]
     loop, seconds = oltp["loop"], given.seconds
+    ramp, durability = chosen.get("oltp_ramp"), chosen.get("oltp_durability", "full")
+    if ramp is not None:  # a ramp runs to its last level's end
+        seconds = len(ramp["rates"]) * ramp["seconds"]
     if seconds <= 0:
         raise SystemExit(f"--seconds {seconds}: a positive time")
     output: Path = args.output
@@ -893,7 +1234,8 @@ def run_alone(args: argparse.Namespace) -> None:
     config["oltp_alone"] = {
         "stage": args.stage, "workers": chosen["workers"], "requests_per_worker": chosen["requests_per_worker"],
         "policies": chosen["policies"], "seeds": chosen["seeds"], "reasoning_seconds": d, "oltp": oltp,
-        "seconds": seconds, "server": server, "versions": common.versions(),
+        "ramp": ramp, "durability": durability, "seconds": seconds, "server": server,
+        "versions": common.versions(),
     }
     config_path.write_text(json.dumps(config, indent=2))
 
@@ -906,18 +1248,22 @@ def run_alone(args: argparse.Namespace) -> None:
             manifest = manifests[(workers, policy, seed)]
             spec = oltp_spec(oltp, streams)
             assert spec is not None
-            if (workers, manifest["requests_per_worker"], policy, seed, loop, streams, spec["think"], seconds) in done:
+            if (workers, manifest["requests_per_worker"], policy, seed, loop, streams, spec["think"], seconds,
+                    *ramp_id(ramp, durability)) in done:
                 continue
-            key = alone_key(workers, policy, d, streams, spec["think"], loop)
+            key = alone_key(workers, policy, d, streams, spec["think"], loop, ramp)
             run_id = compare.new_run_id(key, seed)
             print(f"OLTP alone {key} seed {seed} ({run_id})", flush=True)
-            ran = hybrid_ol.oltp_alone(manifest, spec, seconds, loop, d)
+            ran = hybrid_ol.oltp_alone(
+                manifest, spec, seconds, loop, d, ramp=None if ramp is None else (ramp["rates"], ramp["seconds"]),
+                durability=durability,
+            )
             with gzip.open(output / "runs" / f"oltp-{run_id}.b_oltp_events.jsonl.gz", "wt") as packed:
                 for event in ran["events"]:
                     packed.write(json.dumps(event) + "\n")
             with gzip.open(output / "runs" / f"oltp-{run_id}.json.gz", "wt") as packed:
                 json.dump({"b_oltp": ran["b_oltp"], "b_oltp_check": ran["b_oltp_check"]}, packed)
-            line = alone_line(run_id, key, workers, policy, d, seed, manifest, spec, loop, seconds, ran)
+            line = alone_line(run_id, key, workers, policy, d, seed, manifest, spec, loop, seconds, ran, ramp)
             file.write(json.dumps(line) + "\n")
             file.flush()
             lines.append(line)
@@ -1000,6 +1346,8 @@ def judged(run: dict[str, Any], requests: list[dict[str, Any]], judge: dict[str,
     line without one, judged again from the run's request lines.
     """
 
+    if run["hybrid_ol"].get("ramp"):
+        return None  # on a ramp no one rate is to keep up with
     recorded = run.get("feasibility")
     if recorded is not None and not judge:
         return recorded
@@ -1033,7 +1381,10 @@ def metrics(
     row = compare.metrics(runs, requests)
     first = runs[0]["hybrid_ol"]
     loop = loop_of(runs[0])
-    row["arrival_rate"] = first["rate"]
+    climb = first.get("ramp")
+    row["arrival_rate"] = compare.rounded(first["rate"], 4) if climb else first["rate"]
+    if climb:  # only a run on a ramp has the field, so every other summary is as it was
+        row["arrival_ramp"] = f"{climb['rates'][0]:g}-{climb['rates'][-1]:g} x {climb['seconds']:g} s"
     row["oltp_streams"] = first["streams"]
     row["oltp_loop"] = loop
     row.setdefault("b_oltp_think", first["think"])
@@ -1250,6 +1601,34 @@ def feasible_tables(rows: list[dict[str, Any]], alone_known: bool) -> list[str]:
     return lines
 
 
+REQUEST_RAMP_COLUMNS = [
+    ("second", "from s"), ("rate_min", "rate /min"), ("arrived", "arrived"), ("completed", "completed"),
+    ("completed_min", "completed /min"), ("booked", "booked"), ("timed_out", "timed out"), ("failed", "failed"),
+    ("in_progress", "in progress"), ("hot_arrived", "hot date arrived"), ("hot_completed", "hot date completed"),
+]
+
+
+def request_ramp_tables(runs: list[dict[str, Any]]) -> list[str]:
+    """Each run whose requests arrived on a ramp, level by level (task8_hybrid_ol.request_levels)."""
+
+    text: list[str] = []
+    for run in runs:
+        climb = run.get("ramp")
+        if not climb or not climb.get("levels"):
+            continue
+        each = climb["seconds"]
+        rows = [
+            {**level, "rate_min": round(level["rate"] * 60, 2),
+             "completed_min": round(level["completed"] / each * 60, 2)}
+            for level in climb["levels"]
+        ]
+        text += [
+            f"{run['method']} {run['config']} ({run['run_id']}), a level {each:g} s:", "",
+            *markdown_table(REQUEST_RAMP_COLUMNS, rows),
+        ]
+    return text
+
+
 def write_summary(
     runs: list[dict[str, Any]],
     requests: list[dict[str, Any]],
@@ -1327,8 +1706,13 @@ def write_summary(
     if dory_rows:
         lines += table(DORY_COLUMNS, dory_rows)
     # A run whose requests enter after the release shows the OLTP transactions over time; it is no grid point.
-    grids = feasible_tables([row for row in rows if not row["first_arrival"]], alone_known)
+    # Neither is a run whose requests arrive on a ramp; it has its levels instead.
+    grids = feasible_tables(
+        [row for row in rows if not row["first_arrival"] and not row.get("arrival_ramp")], alone_known
+    )
     lines += grids
+    climbs = request_ramp_tables(runs)
+    lines += climbs
     if alone:
         lines += ["OLTP alone", ""] + alone_table(alone)
     invalid = [r for r in runs if not r["valid"]]
@@ -1399,6 +1783,15 @@ def write_summary(
             f"first. {TIMELINE_FILE} has each run with OLTP transactions in steps of {TIMELINE_STEP:g} s.",
             "",
         ]
+    if climbs:
+        lines += [
+            "A ramp: the requests' arrival rate rises a level at a time within one run, and the run's rate /s "
+            "is the ramp's average; such a run is not judged. arrived: the requests whose arrival is in the "
+            "level; completed (booked or rejected), booked, timed out and failed: those that ended in it, so a "
+            "request counts where it ended; completed /min: the completed ones a minute; in progress: arrived "
+            "and not ended at the level's end; hot date: the same on the date most requests want.",
+            "",
+        ]
     if grids:
         lines += [
             "Feasible range: a grid has a row per arrival rate and a column per OLTP thread count. The first "
@@ -1442,10 +1835,11 @@ def timeline_rows(directory: Path, step: float = TIMELINE_STEP) -> list[dict[str
     (task8_hybrid_ol.timeline): a row per run and step of `step` seconds,
     from the release to the run's last request's end, from the run's OLTP
     events (runs/) and its request lines; and each OLTP-alone run the same
-    way, as method ALONE_METHOD with no requests. With one seed the
-    closed loop's threads think the same times in every run, so a run's
-    step can be read against the same step of the run alone. A run
-    without its events file is left out.
+    way, as method ALONE_METHOD with no requests. A configuration's OLTP
+    transactions are the same in every run (the open loop's arrive at the
+    same times; with one seed the closed loop's threads think the same
+    times), so a run's step can be read against the same step of the run
+    alone. A run without its events file is left out.
     """
 
     rows = []
@@ -1544,6 +1938,12 @@ def make_parser() -> argparse.ArgumentParser:
         of.add_argument("--oltp-think", type=float, metavar="SECONDS",
                         help=f"closed: a thread's average think time; open: the time between a stream's "
                              f"transactions (default {DEFAULT_THINK:g}, or the stage's)")
+        of.add_argument("--oltp-seconds", type=float, metavar="SECONDS",
+                        help="the open loop's OLTP transactions arrive for SECONDS after the release only "
+                             "(default: the stage's, else until the last request ends)")
+        of.add_argument("--measure", type=float, metavar="SECONDS",
+                        help="a run line adds `measured`: the run in the SECONDS after the warm-up (default: the "
+                             "stage's, else nothing)")
         of.add_argument("--resume", action="store_true", help="keep the complete runs already in --output")
 
     def limits(of: argparse.ArgumentParser, default: str) -> None:
@@ -1560,6 +1960,16 @@ def make_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--arrival-rate", metavar="R[,R...]",
                             help="the requests' fixed arrival rate, requests a second (one every 1 / R "
                                  "seconds), comma-separated")
+    run_parser.add_argument("--arrival-ramp", metavar="R[,R...]",
+                            help="in place of --arrival-rate: one run in which the requests' arrival rate rises "
+                                 "through these levels, requests a second; the ramp sends as many requests as "
+                                 "the manifest has")
+    run_parser.add_argument("--ramp-seconds", type=float, metavar="SECONDS",
+                            help=f"how long a level of the ramp lasts (default {RAMP_SECONDS:g}, or the stage's)")
+    run_parser.add_argument("--durability", choices=hybrid_ol.DURABILITIES,
+                            help="relaxed: the run database's commits do not wait for the log's flush "
+                                 "(PostgreSQL synchronous_commit off, SQL Server delayed durability; default "
+                                 "full, or the stage's)")
     run_parser.add_argument("--arrival-start", type=float, metavar="SECONDS",
                             help="the first request arrives SECONDS after the release, and the OLTP transactions "
                                  "run alone until then (default 0, or the stage's)")
@@ -1584,6 +1994,15 @@ def make_parser() -> argparse.ArgumentParser:
     configuration(alone_parser)
     alone_parser.add_argument("--seconds", type=float,
                               help=f"how long each thread count runs (default {ALONE_SECONDS:g}, or the stage's)")
+    alone_parser.add_argument("--oltp-ramp", metavar="R[,R...]",
+                              help="one run in which the open loop's arrival rate rises through these levels, "
+                                   "transactions a second, in place of --oltp-think; it runs to the last level's end")
+    alone_parser.add_argument("--oltp-durability", choices=hybrid_ol.DURABILITIES,
+                              help="relaxed: the run database's commits do not wait for the log's flush "
+                                   "(PostgreSQL synchronous_commit off, SQL Server delayed durability), so the "
+                                   "disk's flush rate is not what the run measures (default full, or the stage's)")
+    alone_parser.add_argument("--ramp-seconds", type=float, metavar="SECONDS",
+                              help=f"how long a level of the ramp lasts (default {RAMP_SECONDS:g}, or the stage's)")
     alone_parser.add_argument("--output", type=Path, required=True)
 
     summarize_parser = commands.add_parser("summarize", help="summarize earlier runs")

@@ -46,6 +46,7 @@ From tau-bench/:
 
 from __future__ import annotations
 
+import collections
 import csv
 import gzip
 import json
@@ -279,6 +280,78 @@ def test_the_streams_send_the_closed_loops_transactions_in_turn_at_a_fixed_rate(
     first = by_stream(other.arrived())[0][:5]
     assert [e["start"] for e in first] == [e["start"] for e in opened[0][:5]]
     assert [e["params"] for e in first] != [e["params"] for e in opened[0][:5]]
+
+
+def test_a_ramp_raises_the_arrival_rate_a_level_at_a_time():
+    # The plan: a level sends one transaction every 1 / rate seconds from its begin, those before its end.
+    assert ol.check_ramp(["20", 40], "0.2") == ([20.0, 40.0], 0.2)
+    for rates, seconds in (([], 1), ([2, 0], 1), ([2, "x"], 1), ([2], 0), ([2], None)):
+        with pytest.raises(ValueError):
+            ol.check_ramp(rates, seconds)
+    assert ol.ramp_counts([2.0, 4.0], 1.0) == [2, 4] and ol.ramp_counts([250.0, 6000.0], 10.0) == [2500, 60000]
+    assert ol.ramp_counts([3.0], 0.5) == [2] and ol.ramp_counts([0.5], 1.0) == [1]  # at 0 and 1/3 s; at 0 s
+    assert list(ol.ramp_arrivals([2.0, 4.0], 1.0)) == [0.0, 0.5, 1.0, 1.25, 1.5, 1.75]
+
+    # A run: 20, 40 and 80 a second, 0.2 s each; row r0 is held, so its transactions wait and the others' do not.
+    probe = Probe()
+    probe.gates["r0"] = threading.Event()
+    runner = ol.OpenRunner(spec_of(probe, 3, 9.0), probe, _Engine(), seed=0, report=None)
+    runner.ramp = ol.check_ramp([20, 40, 80], 0.2)
+    runner.prepare()
+    runner.start()
+    time.sleep(0.45)
+    probe.gates["r0"].set()
+    time.sleep(0.45)  # past the ramp's end: nothing more arrives
+    runner.stop()
+    everything = runner.arrived()
+    plan = [round(at, 6) for at in ol.ramp_arrivals([20.0, 40.0, 80.0], 0.2)]
+    assert len(plan) == 4 + 8 + 16 and [e["start"] for e in everything] == plan
+    assert not runner.unfinished and max(e["lag"] for e in everything) < 0.05
+    # The transactions are the streams' in turn, as without a ramp: the think time plays no part.
+    assert [(e["thread"], e["sequence"]) for e in everything] == [(n % 3, n // 3) for n in range(28)]
+    fixed = open_runner(Probe(), threads=3, think=0.03)
+    fixed.start()
+    time.sleep(0.2)
+    fixed.stop()
+    same = min(len(fixed.arrived()), 28)
+    assert same >= 12 and [(e["kind"], e["row"], e["params"]) for e in fixed.arrived()[:same]] == [
+        (e["kind"], e["row"], e["params"]) for e in everything[:same]
+    ]
+
+    # Level by level: what arrived in a level by its planned arrival, what was done by its end.
+    levels = ol.ramp_levels(everything, [20.0, 40.0, 80.0], 0.2)
+    assert [(l["second"], l["rate"], l["arrived"]) for l in levels] == [(0.0, 20.0, 4), (0.2, 40.0, 8), (0.4, 80.0, 16)]
+    held = [e for e in everything if e["row"] == "r0"]
+    hot = collections.Counter(e["row"] for e in everything).most_common(1)[0][0]
+    assert sum(l["done"] for l in levels) == 28 - sum(1 for e in everything if e["end"] >= 0.6)
+    assert sum(l["failed"] for l in levels) == 0
+    assert [l["hot_arrived"] for l in levels] == [
+        sum(1 for e in everything if e["row"] == hot and level * 0.2 <= e["start"] < (level + 1) * 0.2)
+        for level in range(3)
+    ]
+    # The held row's transactions that arrived in the first two levels ran in the third, after the gate opened.
+    assert all(e["end"] >= 0.4 for e in held) and len(held) >= 5
+    free = [e for e in everything if e["row"] != "r0" and e["start"] < 0.4]
+    assert all(e["end"] - e["start"] < 0.1 for e in free)
+    assert levels[0]["done"] == sum(1 for e in free if e["start"] < 0.2)
+    # A queued transaction at the stop is unfinished and done in no level; one that failed is counted apart.
+    events = [
+        {"row": "h", "start": 0.0, "end": 0.1, "outcome": "committed"},
+        {"row": "h", "start": 0.5, "end": 1.2, "outcome": "skipped"},
+        {"row": "o", "start": 1.0, "end": 1.1, "outcome": "failed"},
+        {"row": "h", "start": 1.25, "end": 2.0, "outcome": "unfinished"},
+    ]
+    assert ol.ramp_levels(events, [2.0, 4.0], 1.0) == [
+        {"second": 0.0, "rate": 2.0, "arrived": 2, "done": 1, "failed": 0, "hot_arrived": 2, "hot_done": 1},
+        {"second": 1.0, "rate": 4.0, "arrived": 2, "done": 1, "failed": 1, "hot_arrived": 1, "hot_done": 1},
+    ]
+    assert ol.ramp_levels([], [2.0], 1.0) == [
+        {"second": 0.0, "rate": 2.0, "arrived": 0, "done": 0, "failed": 0, "hot_arrived": 0, "hot_done": 0},
+    ]
+
+    # The closed loop has no arrival rate to raise.
+    with pytest.raises(ValueError):
+        ol.make_oltp(MANIFEST, {"threads": 1, "think": 1.0, "mix": tb.DEFAULT_MIX}, "closed", ([2.0], 1.0))
 
 
 def test_arrivals_do_not_wait_and_a_row_runs_them_in_order_one_at_a_time():
@@ -579,10 +652,12 @@ def fake_oltp(monkeypatch, probe: Probe) -> list:
 
 def test_the_loop_picks_the_oltp_runner(monkeypatch):
     calls = []
-    monkeypatch.setattr(tb, "prepare", lambda manifest, spec: calls.append(("closed", spec)) or "the hybrid's")
+    hybrids = types.SimpleNamespace(engine=_Engine())
+    monkeypatch.setattr(tb, "prepare", lambda manifest, spec: calls.append(("closed", spec)) or hybrids)
     monkeypatch.setattr(ol, "prepare_oltp", lambda manifest, spec: calls.append(("open", spec)) or "the open one")
     spec = {"threads": 2, "think": 5.0, "mix": tb.DEFAULT_MIX}
-    assert ol.make_oltp(MANIFEST, spec, "closed") == "the hybrid's"  # task8_b_oltp.prepare, unchanged
+    assert ol.make_oltp(MANIFEST, spec, "closed") is hybrids  # task8_b_oltp.prepare, unchanged
+    assert hybrids.engine in ol._oltp_engines  # its transactions are not timed as the requests'
     assert ol.make_oltp(MANIFEST, spec, "open") == "the open one"
     assert calls == [("closed", spec), ("open", spec)]
     with pytest.raises(ValueError, match="OLTP loop"):
@@ -643,6 +718,18 @@ def test_the_oltp_transactions_alone(monkeypatch):
     # lambda d at the d given: the row's writes a second times 5.
     hottest = summary["hottest"]
     assert hottest["lambda_d"] == pytest.approx(hottest["lambda"] * 5.0, rel=1e-3)
+
+    # Relaxed durability is set on the database after its reset, before the transactions connect.
+    order = []
+    monkeypatch.setattr(t8, "prepare_business_database", lambda manifest: order.append("reset"))
+    monkeypatch.setattr(ol, "relax_durability", lambda: order.append("relaxed") or "off")
+    monkeypatch.setattr(ol, "make_oltp", lambda *a: order.append("connected") or made[0])
+    monkeypatch.setattr(made[0], "start", lambda: None)
+    relaxed = ol.oltp_alone(MANIFEST, spec, 0.0, "closed", reasoning_seconds=5.0, durability="relaxed")
+    assert order == ["reset", "relaxed", "connected"] and relaxed["durability"] == "off"
+    with pytest.raises(ValueError):
+        ol.oltp_alone(MANIFEST, spec, 0.0, "closed", durability="none")
+    assert order == ["reset", "relaxed", "connected"]  # refused before the database is touched
 
     # The exposure: a request's row's writes a second times the time a request takes.
     manifest = {"requests": [{"date": "2024-05-20"}, {"date": "2024-05-20"}, {"date": "2024-05-21"}, {"date": "2024-05-22"}]}
@@ -943,13 +1030,14 @@ def made_oltp(spec: dict, tpm: float, loop: str, writes: float = 0.05, phases: d
 
 def made_result(
     rate: float, seconds=lambda number: 20.0, outcome=lambda number: "booked", oltp=None, loop=None, start: float = 0.0,
+    ramp: dict | None = None, oltp_seconds: float | None = None,
 ) -> dict:
     """
     What a method's process writes for a run of BIG: the k-th request to arrive takes seconds(k), the first
-    arrives `start` seconds after the release.
+    arrives `start` seconds after the release; with a ramp (rates, seconds) the requests arrive on it.
     """
 
-    times = ol.arrivals(BIG, rate, start)
+    times = ol.arrivals(BIG, rate, start, (ramp["rates"], ramp["seconds"]) if ramp else None)
     number = {r["request_id"]: k for k, r in enumerate(ol.arrival_order(BIG))}
     records = []
     for req in BIG["requests"]:
@@ -970,6 +1058,8 @@ def made_result(
             "rate": rate, "requests": len(records), "first_arrival": start,
             "last_arrival": round(max(times.values()), 6), "max_in_flight": 8, "in_flight_limit": 48, "waited": 0, "start_lag_seconds": {"mean": 0.0, "max": 0.0},
             "oltp": loop if oltp else None,
+            **({"ramp": ramp} if ramp else {}),
+            **({} if oltp_seconds is None else {"oltp_seconds": oltp_seconds}),
         },
     }
     if oltp:
@@ -979,15 +1069,16 @@ def made_result(
 
 def made_line(
     method: str, rate: float, streams: int, result: dict, loop: str = "closed", limits=None, start: float = 0.0,
+    ramp: dict | None = None, durability: str = "full", oltp_seconds: float | None = None,
 ) -> dict:
     spec = {**BIG_SPEC, "threads": streams} if streams else None
     key = ol_compare.config_key(
-        16, "hotspot:0", 5.0, rate, streams, 5.0 if streams else None, "scripted", loop, start
+        16, "hotspot:0", 5.0, rate, streams, 5.0 if streams else None, "scripted", loop, start, ramp
     )
     ran = {"exit_code": 0, "process_seconds": 1.0, "result": result}
     return ol_compare.run_line(
         method, f"{key}-s0-{method}", 16, "hotspot:0", 5.0, 0, BIG, ran, None, key, rate, spec, loop, limits or LIMITS,
-        start,
+        start, ramp, durability, oltp_seconds,
     )
 
 
@@ -1108,6 +1199,34 @@ def test_the_oltp_alone_lines():
     assert "| hotspot:0 | closed | 12 | 5.0 | 400.0 | 144.0 | 4.0 | 8.0 | 0.1 | 0 | 0 | 61 | 0.05 | 1.0 | 1.0 | yes |" in table
     assert "offered tpm" not in table  # only the open loop offers at a rate of its own
 
+    # A run with a ramp: the line has the ramp with its levels, the table a part of its own.
+    ramp = {"rates": [2.0, 4.0], "seconds": 1.0}
+    events = [
+        {"row": "h", "start": 0.0, "end": 0.1, "outcome": "committed"},
+        {"row": "h", "start": 0.5, "end": 1.2, "outcome": "committed"},
+        {"row": "o", "start": 1.0, "end": 1.1, "outcome": "committed"},
+        {"row": "h", "start": 1.25, "end": 2.0, "outcome": "unfinished"},
+    ]
+    rising = ol_compare.alone_line("run", "w16-h0-d5-oltp-r2-4x1", 16, "hotspot:0", 5.0, 0, BIG, spec, "open", 2.0, {
+        "b_oltp": made_oltp(spec, 90.0, "open"), "b_oltp_check": [], "events": events,
+    }, ramp)
+    assert rising["valid"] and rising["ramp"] == {**ramp, "levels": ol.ramp_levels(events, [2.0, 4.0], 1.0)}
+    assert ol_compare.alone_done_key(rising) == (16, 10, "hotspot:0", 0, "open", 4, 5.0, 2.0, (2.0, 4.0, 1.0))
+    assert "durability" not in rising
+    fast = ol_compare.alone_line("fast", "w16-h0-d5-oltp-r2-4x1", 16, "hotspot:0", 5.0, 0, BIG, spec, "open", 2.0, {
+        "b_oltp": made_oltp(spec, 90.0, "open"), "b_oltp_check": [], "events": events, "durability": "off",
+    }, ramp)
+    assert fast["durability"] == {"asked": "relaxed", "database": "off"}
+    assert ol_compare.alone_done_key(fast) == (*ol_compare.alone_done_key(rising), "relaxed")
+    assert ol_compare.ramp_tables([fast])[0] == (
+        "w16-h0-d5-oltp-r2-4x1 (fast), a level 1 s, commits without the log's flush (off):"
+    )
+    assert "ramp" not in four and ol_compare.ramp_tables(alone) == []
+    part = ol_compare.ramp_tables([four, rising])
+    assert part[0] == "w16-h0-d5-oltp-r2-4x1 (run), a level 1 s:"
+    assert "| from s | rate /s | arrived /s | done /s | failed | hot row arrived /s | hot row done /s |" in part
+    assert "| 0.0 | 2.0 | 2.0 | 1.0 | 0 | 2.0 | 1.0 |" in part and "| 1.0 | 4.0 | 2.0 | 2.0 | 0 | 1.0 | 1.0 |" in part
+
 
 def test_the_summary_has_each_methods_grid_and_feasible_range(tmp_path):
     lines, requests, alone = grid_lines()
@@ -1203,8 +1322,446 @@ def test_a_point_that_was_not_judged_is_not_a_point_of_the_range(tmp_path):
 
 
 # ============================================================
+# The requests on a ramp
+# ============================================================
+
+RAMP = ([10.0, 20.0, 40.0], 0.2)  # 2, 4 and 8 requests a level
+CLIMB = t8.make_manifest(7, "hotspot:0.8", seed=0, requests_per_worker=2)  # 14 requests
+
+
+def test_the_requests_rate_rises_a_level_at_a_time():
+    average = ol.ramp_rate(*RAMP)
+    assert average == pytest.approx(14 / 0.6)
+    times = ol.arrivals(CLIMB, average, 0.0, RAMP)
+    order = [r["request_id"] for r in ol.arrival_order(CLIMB)]
+    # One every 1 / rate seconds from a level's begin: 0.1 s apart, then 0.05 s, then 0.025 s.
+    assert [round(times[i], 6) for i in order] == [
+        0.0, 0.1, 0.2, 0.25, 0.3, 0.35, 0.4, 0.425, 0.45, 0.475, 0.5, 0.525, 0.55, 0.575,
+    ]
+    assert min(ol.arrivals(CLIMB, average, 5.0, RAMP).values()) == 5.0
+    # The ramp sends as many requests as the manifest has.
+    with pytest.raises(ValueError, match="the ramp sends 14 requests, the manifest has 8"):
+        ol.arrivals(MANIFEST, 1.0, 0.0, RAMP)
+    assert ol.ramp_from_env({}) is None
+    assert ol.ramp_from_env({ol.RAMP_ENV: json.dumps({"rates": [10, 20, 40], "seconds": 0.2})}) == RAMP
+    for wrong in ("x", "{}", json.dumps({"rates": [0], "seconds": 1}), json.dumps({"rates": [1], "seconds": "s"})):
+        with pytest.raises(ValueError, match=ol.RAMP_ENV):
+            ol.ramp_from_env({ol.RAMP_ENV: wrong})
+
+    outcome = ol.open_workers(CLIMB, lambda req: t8.ended(req, "booked", ""), average, deadline=30.0, ramp=RAMP)
+    assert outcome["hybrid_ol"]["ramp"] == {"rates": [10.0, 20.0, 40.0], "seconds": 0.2}
+    assert outcome["hybrid_ol"]["rate"] == average and outcome["hybrid_ol"]["last_arrival"] == 0.575
+    assert sorted(r["arrival"] for r in outcome["records"]) == sorted(times.values())
+    levels = ol.request_levels(outcome["records"], *RAMP)
+    assert [(l["second"], l["rate"], l["arrived"]) for l in levels] == [(0.0, 10.0, 2), (0.2, 20.0, 4), (0.4, 40.0, 8)]
+    assert sum(l["completed"] for l in levels) == sum(l["booked"] for l in levels) == 14
+    # hotspot:0.8: most requests want one date.
+    assert sum(l["hot_arrived"] for l in levels) == collections.Counter(
+        r["target_group"] for r in CLIMB["requests"]
+    ).most_common(1)[0][1] >= 9
+
+
+def test_a_request_ramps_levels():
+    records = [
+        {"target_group": 0, "arrival": 0.0, "end": 0.5, "outcome": "booked"},
+        {"target_group": 0, "arrival": 0.5, "end": 1.5, "outcome": "rejected"},
+        {"target_group": 3, "arrival": 1.0, "end": 1.2, "outcome": "booked"},
+        {"target_group": 0, "arrival": 1.25, "end": 2.5, "outcome": "timed_out"},  # ends after the ramp
+        {"target_group": 0, "arrival": 1.5, "end": 1.9, "outcome": "failed"},
+        {"target_group": 3, "arrival": 1.75, "end": 1.8, "outcome": "timed_out"},
+    ]
+    levels = [
+        {"second": 0.0, "rate": 2.0, "arrived": 2, "completed": 1, "booked": 1, "timed_out": 0, "failed": 0,
+         "in_progress": 1, "hot_arrived": 2, "hot_completed": 1},
+        # A request counts where it ended: the second, which arrived in the first level, completed in this one.
+        {"second": 1.0, "rate": 4.0, "arrived": 4, "completed": 2, "booked": 1, "timed_out": 1, "failed": 1,
+         "in_progress": 1, "hot_arrived": 2, "hot_completed": 1},
+    ]
+    assert ol.request_levels(records, [2.0, 4.0], 1.0) == levels
+    # The ramp begins with the first arrival.
+    later = [{**r, "arrival": r["arrival"] + 5.0, "end": r["end"] + 5.0} for r in records]
+    assert ol.request_levels(later, [2.0, 4.0], 1.0, 5.0) == [
+        {**level, "second": level["second"] + 5.0} for level in levels
+    ]
+    assert ol.request_levels([], [2.0], 1.0) == [
+        {"second": 0.0, "rate": 2.0, "arrived": 0, "completed": 0, "booked": 0, "timed_out": 0, "failed": 0,
+         "in_progress": 0, "hot_arrived": 0, "hot_completed": 0},
+    ]
+
+
+def test_relaxed_durability_is_set_after_the_databases_reset(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(t8, "prepare_business_database", lambda manifest: calls.append("reset"))
+    monkeypatch.setattr(ol, "relax_durability", lambda: calls.append("relax") or "off")
+    original = t8.prepare_business_database
+    ramp = {"rates": [20, 60], "seconds": 0.1}  # 2 and 6 requests: MANIFEST's 8
+    ol.install(environ={ol.RATE_ENV: "80", ol.DURABILITY_ENV: "relaxed", ol.RAMP_ENV: json.dumps(ramp)})
+    try:
+        # What run_on_dbos calls: task 8's reset, then the setting, before the run connects.
+        assert t8.prepare_business_database is ol.prepare_business_database
+        t8.prepare_business_database(MANIFEST)
+        assert calls == ["reset", "relax"]
+        outcome = t8.run_workers(MANIFEST, lambda req: t8.ended(req, "booked", ""), 5.0, None, b_oltp=None)
+        assert outcome["hybrid_ol"]["durability"] == "off"
+        assert outcome["hybrid_ol"]["ramp"] == {"rates": [20.0, 60.0], "seconds": 0.1}
+    finally:
+        ol.uninstall()
+    assert t8.prepare_business_database is original and ol._installed["ramp"] is None
+    # Full durability, the default: task 8's reset stays, and the run says nothing of it.
+    with ol.installed(160.0):
+        assert t8.prepare_business_database is original
+        outcome = t8.run_workers(MANIFEST, lambda req: t8.ended(req, "booked", ""))
+        assert not {"durability", "ramp"} & set(outcome["hybrid_ol"])
+    with pytest.raises(ValueError, match="one of full, relaxed"):
+        ol.install(environ={ol.RATE_ENV: "80", ol.DURABILITY_ENV: "none"})
+    assert t8.run_workers is not ol.run_workers
+
+
+def test_the_requests_ramp_stage_and_options():
+    rate = chosen("--stage", "hybrid-ol-agents-rate")
+    assert (rate["policies"], rate["workers"], rate["requests_per_worker"]) == (["hotspot:0.8"], [16], 9)
+    assert (rate["methods"], rate["oltp"]["streams"], rate["reasoning_seconds"]) == (["plain", "long-ssi"], [0], [5.0])
+    # 3 to 24 requests a minute in steps of 3, 80 s a level: 4, 8, ..., 32 requests, the manifest's 144.
+    ramp = rate["arrival_ramp"]
+    assert ramp == {"rates": [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4], "seconds": 80.0}
+    assert ol.ramp_counts(ramp["rates"], ramp["seconds"]) == [4, 8, 12, 16, 20, 24, 28, 32]
+    # Where a run has one rate it has the ramp's average.
+    assert rate["arrival_rates"] == [0.225] and rate["durability"] == "relaxed"
+    assert ol_compare.config_key(16, "hotspot:0.8", 5.0, 0.225, 0, None, "scripted", "closed", 0.0, ramp) == (
+        "w16-h0.8-d5-ar0.05-0.4x80-t0"
+    )
+    short = chosen("--stage", "hybrid-ol-agents-rate", "--arrival-ramp", "1,2", "--ramp-seconds", "4",
+                   "--durability", "full")
+    assert short["arrival_ramp"] == {"rates": [1.0, 2.0], "seconds": 4.0} and short["arrival_rates"] == [1.5]
+    assert "durability" not in short
+    # The command line's fixed rate takes the stage's ramp's place, and a ramp a stage's rates'.
+    fixed = chosen("--stage", "hybrid-ol-agents-rate", "--arrival-rate", "0.2")
+    assert "arrival_ramp" not in fixed and fixed["arrival_rates"] == [0.2]
+    other = chosen("--stage", "hybrid-ol-cal-agents", "--arrival-ramp", "1,2")
+    assert other["arrival_ramp"] == {"rates": [1.0, 2.0], "seconds": 10.0} and "durability" not in other
+    assert chosen("--stage", "hybrid-ol-cal-agents", "--durability", "relaxed")["durability"] == "relaxed"
+    assert not {"arrival_ramp", "durability"} & set(chosen("--stage", "hybrid-ol-cal-agents"))
+    for wrong in (["--arrival-ramp", "1,0"], ["--arrival-ramp", "x"], ["--ramp-seconds", "0"],
+                  ["--arrival-ramp", "1,2", "--arrival-rate", "1"]):
+        with pytest.raises(SystemExit):
+            chosen("--stage", "hybrid-ol-agents-rate", *wrong)
+    with pytest.raises(SystemExit):
+        ol_compare.make_parser().parse_args(["run", "--durability", "none"])
+    hot = collections.Counter(r["date"] for r in t8.make_manifest(16, "hotspot:0.8", 0, 9)["requests"])
+    assert hot.most_common(1)[0][1] / 144 == pytest.approx(0.8, abs=0.05)
+
+
+def test_a_run_line_of_requests_on_a_ramp(tmp_path):
+    ramp = {"rates": [0.5, 1.5], "seconds": 80.0}  # 40 and 120 requests: BIG's 160
+    assert ol.ramp_rate(ramp["rates"], ramp["seconds"]) == 1.0
+    # The requests past the first hundred time out after 30 s.
+    result = made_result(
+        1.0, ramp=ramp, outcome=lambda k: "timed_out" if k >= 100 else "booked",
+        seconds=lambda k: 30.0 if k >= 100 else 20.0,
+    )
+    line = made_line("long-ssi", 1.0, 0, result, ramp=ramp)
+    assert line["valid"] and line["problems"] == [] and line["config"] == "w16-h0-d5-ar0.5-1.5x80-t0"
+    block = line["hybrid_ol"]
+    assert (block["rate"], block["ramp"], block["requests"]) == (1.0, ramp, 160) and "durability" not in block
+    # On a ramp no one rate is to keep up with: the run is not judged, and has its levels instead.
+    assert line["feasibility"] is None
+    assert line["ramp"] == {**ramp, "levels": ol.request_levels(result["records"], [0.5, 1.5], 80.0)}
+    first, second = line["ramp"]["levels"]
+    # A request takes 20 s: of the first level's 40, the 30 that arrived in its first 60 s ended in it.
+    assert (first["arrived"], first["completed"], first["timed_out"], first["in_progress"]) == (40, 30, 0, 10)
+    # Of the 60 that time out, the 15 that arrived by 130 s ended before the ramp's end; the others are
+    # still in progress there, and in no level's counts.
+    assert (second["arrived"], second["completed"], second["timed_out"], second["in_progress"]) == (120, 70, 15, 45)
+    assert ol_compare.done_key(line) == (
+        "long-ssi", 16, "hotspot:0", 5.0, 0, 1.0, 0, None, None, 0.0, (0.5, 1.5, 80.0)
+    )
+    assert json.loads(json.dumps(line)) == line
+
+    # The ramp that ran must be the one asked for.
+    fixed = made_line("long-ssi", 1.0, 0, made_result(1.0), ramp=ramp)
+    assert fixed["problems"] == ["the run's requests did not arrive on the ramp asked for"]
+    unasked = made_line("long-ssi", 1.0, 0, result)
+    assert unasked["problems"] == ["the run's requests did not arrive on the ramp asked for"]
+    # Relaxed durability: what was asked for and what the run's database reported.
+    relaxed = {**result, "hybrid_ol": {**result["hybrid_ol"], "durability": "off"}}
+    fast = made_line("long-ssi", 1.0, 0, relaxed, ramp=ramp, durability="relaxed")
+    assert fast["valid"] and fast["hybrid_ol"]["durability"] == {"asked": "relaxed", "database": "off"}
+    assert ol_compare.done_key(fast) == (*ol_compare.done_key(line), "relaxed")
+    slow = made_line("long-ssi", 1.0, 0, result, ramp=ramp, durability="relaxed")
+    assert slow["problems"] == ["the run's database did not get relaxed durability"]
+    assert slow["hybrid_ol"]["durability"] == {"asked": "relaxed", "database": None}
+    # No output: the line of a run that broke still says what was asked for.
+    broken = ol_compare.run_line(
+        "long-ssi", "run", 16, "hotspot:0", 5.0, 0, BIG, {"exit_code": 1, "process_seconds": 1.0, "result": None},
+        None, "key", 1.0, None, ramp=ramp, durability="relaxed",
+    )
+    assert broken["problems"] == ["no output"] and "ramp" not in broken
+    assert broken["hybrid_ol"]["ramp"] == ramp and ol_compare.done_key(broken) == ol_compare.done_key(fast)
+
+    # The summary: the run with the ramp's average as its rate, not judged, no grid, and its levels.
+    other = made_line("plain", 1.0, 0, made_result(1.0, ramp=ramp), ramp=ramp)
+    requests = ol_compare.request_lines(line, result) + ol_compare.request_lines(other, made_result(1.0, ramp=ramp))
+    summary = ol_compare.write_summary([other, line], requests, tmp_path)
+    assert summary == (tmp_path / "summary.md").read_text()
+    for words in (
+        f"plain w16-h0-d5-ar0.5-1.5x80-t0 ({other['run_id']}), a level 80 s:",
+        f"long-ssi w16-h0-d5-ar0.5-1.5x80-t0 ({line['run_id']}), a level 80 s:",
+        "| from s | rate /min | arrived | completed | completed /min | booked | timed out | failed | in progress "
+        "| hot date arrived | hot date completed |",
+        "| 0.0 | 30.0 | 40 | 30 | 22.5 | 30 | 0 | 0 | 10 |",
+        "| 80.0 | 90.0 | 120 | 70 | 52.5 | 70 | 15 | 0 | 45 |",
+        "A ramp: the requests' arrival rate rises a level at a time within one run",
+    ):
+        assert words in summary, words
+    assert "Feasible range" not in summary and "| pass |" in summary
+    with open(tmp_path / "sweep.csv") as file:
+        rows = list(csv.DictReader(file))
+    assert [(r["method"], r["arrival_rate"], r["arrival_ramp"], r["pass"]) for r in rows] == [
+        ("plain", "1.0", "0.5-1.5 x 80 s", ""), ("long-ssi", "1.0", "0.5-1.5 x 80 s", ""),
+    ]
+
+
+# ============================================================
 # The requests enter after the release: the OLTP transactions over time
 # ============================================================
+
+# ============================================================
+# The hybrid at fixed rates: the OLTP transactions arrive for a given time
+# ============================================================
+
+def test_the_oltp_transactions_arrive_for_a_given_time_only(monkeypatch):
+    assert ol.check_oltp_seconds(None) is None and ol.check_oltp_seconds("") is None
+    assert ol.check_oltp_seconds("720") == 720.0
+    for wrong in (0, -1, "x", float("inf")):
+        with pytest.raises(ValueError):
+            ol.check_oltp_seconds(wrong)
+
+    # One transaction every 0.01 s for 0.205 s; row r0 is held until well after that.
+    probe = Probe()
+    probe.gates["r0"] = threading.Event()
+    runner = open_runner(probe, threads=3, think=0.03)
+    runner.until = 0.205
+    runner.start()
+    time.sleep(0.5)
+    probe.gates["r0"].set()
+    time.sleep(0.2)
+    runner.stop()
+    everything = runner.arrived()
+    plan = [round(at, 6) for at, _, _ in ol.planned_arrivals(3, 0.03, 0.205)]
+    assert len(plan) == 21 and [e["start"] for e in everything] == plan
+    # What arrived ran, the held row's after its gate opened; nothing was left.
+    assert not runner.unfinished and all(e["outcome"] == "committed" for e in everything)
+    held = [e for e in everything if e["row"] == "r0"]
+    assert held and all(e["end"] >= 0.5 for e in held)
+    # The offered rate is over the time the transactions arrived in, not over the run.
+    opened = runner.summary()["open"]
+    assert opened["offered"] == 21 and opened["offered_tpm"] == pytest.approx(21 * 60 / 0.205, rel=0.01)
+
+    # Beside requests: the arrivals end at the time given though the requests go on.
+    fake_oltp(monkeypatch, Task8Probe())
+    spec = {"threads": 3, "think": 0.03, "mix": tb.DEFAULT_MIX}
+
+    def execute(req):
+        time.sleep(0.6)
+        return t8.ended(req, "booked", "")
+
+    outcome = ol.open_workers(MANIFEST, execute, RATE, deadline=30.0, b_oltp=spec, oltp_seconds=0.205)
+    assert outcome["hybrid_ol"]["oltp_seconds"] == 0.205 and outcome["batch_seconds"] > 0.6
+    assert [e["start"] for e in outcome["b_oltp"]["events"]] == plan
+    # And they arrive for all of that time though the last request ends before it.
+    assert LAST < 0.205
+    early = ol.open_workers(MANIFEST, lambda req: t8.ended(req, "booked", ""), RATE, deadline=30.0, b_oltp=spec,
+                            oltp_seconds=0.405)
+    assert early["batch_seconds"] < 0.405
+    assert [e["start"] for e in early["b_oltp"]["events"]] == [
+        round(at, 6) for at, _, _ in ol.planned_arrivals(3, 0.03, 0.405)
+    ]
+    assert "oltp_seconds" not in ol.open_workers(MANIFEST, execute, RATE, deadline=30.0, b_oltp=spec)["hybrid_ol"]
+    for without in ({"b_oltp": None}, {"b_oltp": spec, "oltp_loop": "closed"}):
+        with pytest.raises(ValueError, match="oltp_seconds"):
+            ol.open_workers(MANIFEST, execute, RATE, oltp_seconds=1.0, **without)
+    # Installed from the environment, as the rate is.
+    ol.install(environ={ol.RATE_ENV: "80", ol.OLTP_SECONDS_ENV: "720.0"})
+    try:
+        assert ol._installed["oltp_seconds"] == 720.0
+    finally:
+        ol.uninstall()
+    assert ol._installed["oltp_seconds"] is None
+
+
+def test_the_cross_stage_and_its_options():
+    cross = chosen("--stage", "hybrid-ol-cross")
+    assert (cross["policies"], cross["workers"], cross["requests_per_worker"]) == (["hotspot:0.8"], [16], 3)
+    assert cross["methods"] == ["plain", "long-ssi"] and cross["reasoning_seconds"] == [5.0]
+    # 48 requests at 4 a minute arrive over 12 minutes, beside 500, 700 and 900 transactions a second for as long.
+    assert cross["arrival_rates"] == [4 / 60]
+    assert max(ol.arrivals(t8.make_manifest(16, "hotspot:0.8", 0, 3), 4 / 60).values()) == pytest.approx(705.0)
+    assert cross["oltp"] == {"loop": "open", "streams": [50, 70, 90], "think": 0.1, "mix": tb.DEFAULT_MIX}
+    assert [round(1 / ol.oltp_interval(streams, 0.1)) for streams in cross["oltp"]["streams"]] == [500, 700, 900]
+    assert (cross["oltp_seconds"], cross["durability"], cross["feasibility"]["warmup"]) == (720.0, "relaxed", 120.0)
+    assert cross["measure"] == 600.0  # the 10 minutes after the warm-up
+    assert ol_compare.config_key(16, "hotspot:0.8", 5.0, 4 / 60, 70, 0.1, "scripted", "open") == (
+        "w16-h0.8-d5-a0.0666667-t70-k0.1"
+    )
+    # The cross's other two points: 24 and 72 requests at 2 and 6 a minute, also over 12 minutes.
+    for workers, a_minute in ((8, 2), (24, 6)):
+        point = chosen("--stage", "hybrid-ol-cross", "--workers", str(workers), "--arrival-rate", repr(a_minute / 60),
+                       "--oltp-streams", "70")
+        assert (point["workers"], point["arrival_rates"], point["oltp"]["streams"]) == ([workers], [a_minute / 60], [70])
+        manifest = t8.make_manifest(workers, "hotspot:0.8", 0, 3)
+        assert len(manifest["requests"]) == 12 * a_minute
+        assert 690.0 <= max(ol.arrivals(manifest, a_minute / 60).values()) < 720.0
+        hot = collections.Counter(r["date"] for r in manifest["requests"]).most_common(1)[0][1]
+        assert hot / len(manifest["requests"]) == pytest.approx(0.8, abs=0.06)
+    # The option, and where it has no meaning.
+    assert chosen("--stage", "hybrid-ol-cross", "--oltp-seconds", "60")["oltp_seconds"] == 60.0
+    assert "oltp_seconds" not in chosen("--stage", "hybrid-ol-skew")
+    assert "oltp_seconds" not in chosen_alone("--stage", "hybrid-ol-cross")
+    assert chosen("--stage", "hybrid-ol-cross", "--measure", "30")["measure"] == 30.0
+    assert "measure" not in chosen("--stage", "hybrid-ol-skew") and "measure" not in chosen_alone("--stage", "hybrid-ol-cross")
+    for wrong in (["--oltp-seconds", "0"], ["--oltp-loop", "closed"], ["--measure", "0"]):
+        with pytest.raises(SystemExit):
+            chosen("--stage", "hybrid-ol-cross", *wrong)
+
+
+def test_a_run_in_its_measured_time():
+    def request(arrival, seconds, outcome):
+        return {"arrival": arrival, "end": arrival + seconds, "outcome": outcome}
+
+    def sent(start, seconds, outcome="committed"):
+        return {"start": start, "end": start + seconds, "outcome": outcome}
+
+    # Measured from 10 to 30 s. Requests: one before it that ends in it, three in it (booked, rejected at 31 s,
+    # timed out at 45 s), one after it.
+    records = [
+        request(5.0, 10.0, "booked"), request(12.0, 6.0, "booked"), request(20.0, 11.0, "rejected"),
+        request(25.0, 20.0, "timed_out"), request(31.0, 2.0, "booked"),
+    ]
+    # OLTP: one before it done in it, four in it (two done in it, one of them a hold that found no seats, one
+    # done after it, one failed in it), one left unfinished, which had waited 8 s.
+    events = [
+        sent(9.5, 1.0), sent(10.0, 0.5), sent(15.0, 0.25, "skipped"), sent(29.5, 1.0), sent(20.0, 0.5, "failed"),
+        sent(28.0, 8.0, "unfinished"),
+    ]
+    transactions = [[9.0, 5.0, "commit"], [11.0, 30.0, "commit"], [12.0, 10.0, "rollback"], [30.0, 7.0, "commit"]]
+    window = ol.measured(records, events, 10.0, 30.0, transactions)
+    assert (window["begin"], window["end"]) == (10.0, 30.0)
+    requests = window["requests"]
+    assert requests["arrived"] == 3 and requests["ended"] == {"booked": 2} and requests["completed"] == 2
+    assert requests["completed_per_minute"] == 6.0 and requests["booked_per_minute"] == 6.0
+    assert requests["completion"] == pytest.approx(2 / 3, abs=1e-4)
+    assert requests["timed_out_share"] == pytest.approx(1 / 3, abs=1e-4)
+    assert requests["latency_s"]["mean"] == pytest.approx((6 + 11 + 20) / 3, abs=1e-3)
+    assert requests["latency_s"]["max"] == 20.0 and requests["completed_latency_s"]["max"] == 11.0
+    assert requests["backlog"] == {"begin": 1, "end": 2, "growth_per_second": 0.05}
+    oltp = window["oltp"]
+    assert (oltp["arrived"], oltp["arrived_per_second"]) == (5, 0.25)
+    assert (oltp["done"], oltp["done_per_second"], oltp["committed"]) == (3, 0.15, 2)
+    assert (oltp["failed"], oltp["unfinished"]) == (1, 1)
+    assert oltp["latency_ms"]["max"] == 8000.0 and oltp["latency_ms"]["mean"] == pytest.approx(2050.0)
+    assert oltp["backlog"] == {"begin": 2, "end": 2, "growth_per_second": 0.0}  # the one of 29.5 s, the unfinished
+    assert window["transactions"] == {
+        "count": 2, "committed": 1, "rolled_back": 1,
+        "open_ms": {"mean": 20.0, "p95": 29.0, "p99": 29.8, "max": 30.0},
+        "committed_open_ms": {"mean": 30.0, "p95": 30.0, "p99": 30.0, "max": 30.0},
+        "rolled_back_open_ms": {"mean": 10.0, "p95": 10.0, "p99": 10.0, "max": 10.0},
+    }
+    # Without OLTP transactions and without a log: the requests only; nothing arrived: no shares.
+    alone = ol.measured(records, None, 10.0, 30.0)
+    assert list(alone) == ["begin", "end", "requests"] and alone["requests"] == requests
+    empty = ol.measured(records, [], 100.0, 130.0, [])
+    assert empty["requests"]["completion"] is None and empty["requests"]["latency_s"]["mean"] is None
+    assert empty["oltp"]["done_per_second"] == 0.0 and empty["transactions"]["open_ms"]["mean"] is None
+    with pytest.raises(ValueError, match="measured time"):
+        ol.measured(records, None, 30.0, 30.0)
+
+
+def test_the_requests_database_transactions_are_timed(tmp_path, monkeypatch):
+    import sqlalchemy as sa
+
+    business, other = str(tmp_path / "business.db"), str(tmp_path / "other.db")
+    monkeypatch.setattr(t8, "TASK8_DATABASE", business)
+    monkeypatch.setattr(ol, "_transactions", [])
+    ol.watch_transactions()
+    ol.watch_transactions()  # once: a second call adds no second listener
+    requests, elsewhere = sa.create_engine(f"sqlite:///{business}"), sa.create_engine(f"sqlite:///{other}")
+    oltp = sa.create_engine(f"sqlite:///{business}")
+    ol.not_the_requests(oltp)
+    began = time.monotonic()
+    try:
+        with requests.connect() as conn:
+            with conn.begin():  # committed, open about 50 ms; a savepoint in it is no transaction of its own
+                conn.exec_driver_sql("create table t (x integer)")
+                with conn.begin_nested():
+                    conn.exec_driver_sql("insert into t values (1)")
+                time.sleep(0.05)
+            conn.exec_driver_sql("select * from t")  # begun by the statement, rolled back by the close
+        for engine in (elsewhere, oltp):  # another database's, and the OLTP runner's: not the requests'
+            with engine.begin() as conn:
+                conn.exec_driver_sql("select 1")
+        log = ol.transaction_log(began, 60.0)
+        assert [entry[2] for entry in log] == ["commit", "rollback"]
+        assert 50.0 <= log[0][1] < 500.0 and log[1][1] < 50.0 and 0.0 <= log[0][0] <= log[1][0] < 1.0
+        # Only what began from the release on, up to the time given.
+        assert ol.transaction_log(began + 30.0, 60.0) == [] and ol.transaction_log(began - 30.0, 10.0) == []
+    finally:
+        for engine in (requests, elsewhere, oltp):
+            engine.dispose()
+
+    # A run's outcome has the log (here of a run that touched no database).
+    outcome = ol.open_workers(MANIFEST, lambda req: t8.ended(req, "booked", ""), RATE, deadline=30.0)
+    assert outcome["transactions"] == []
+
+
+def test_a_run_line_of_oltp_transactions_that_arrive_for_a_given_time():
+    oltp = made_oltp(BIG_SPEC, 138.0, "open")
+    line = made_line("dory", 0.4, 12, made_result(0.4, oltp=oltp, loop="open", oltp_seconds=720.0), loop="open",
+                     oltp_seconds=720.0)
+    assert line["valid"] and line["problems"] == [] and line["hybrid_ol"]["oltp_seconds"] == 720.0
+    assert ol_compare.done_key(line) == (
+        "dory", 16, "hotspot:0", 5.0, 0, 0.4, 12, 5.0, "open", 0.0, ("oltp_seconds", 720.0),
+    )
+    # A run whose transactions went on arriving is not the run asked for, and the other way round.
+    went_on = made_line("dory", 0.4, 12, made_result(0.4, oltp=oltp, loop="open"), loop="open", oltp_seconds=720.0)
+    assert not went_on["valid"]
+    assert went_on["problems"] == ["the run's OLTP transactions did not arrive for the time asked for"]
+    ended = made_line("dory", 0.4, 12, made_result(0.4, oltp=oltp, loop="open", oltp_seconds=720.0), loop="open")
+    assert not ended["valid"] and "oltp_seconds" not in ended["hybrid_ol"]
+    # A line without the setting keeps the identity it had.
+    plain = made_line("dory", 0.4, 12, made_result(0.4, oltp=oltp, loop="open"), loop="open")
+    assert plain["valid"] and ol_compare.done_key(plain) == ("dory", 16, "hotspot:0", 5.0, 0, 0.4, 12, 5.0, "open", 0.0)
+    assert "measured" not in plain
+
+
+def test_a_run_line_with_a_measured_time(tmp_path):
+    # 160 requests at 0.4 a second, 20 s each; measured for 200 s after 40 s of warm-up.
+    result = {**made_result(0.4), "transactions": [[50.0, 12.0, "commit"], [60.0, 4.0, "rollback"], [300.0, 9.0, "commit"]]}
+    assert ol_compare.measured_of(tmp_path, "dory", "x", result, False, 40.0, None) is None
+    assert ol_compare.measured_of(tmp_path, "dory", "x", None, False, 40.0, 200.0) is None
+    window = ol_compare.measured_of(tmp_path, "dory", "x", result, False, 40.0, 200.0)
+    assert (window["begin"], window["end"]) == (40.0, 240.0) and "oltp" not in window
+    assert window["requests"]["arrived"] == 80 and window["requests"]["completed_per_minute"] == 24.0
+    assert window["requests"]["latency_s"]["mean"] == 20.0 and window["requests"]["completion"] == 1.0
+    assert window["transactions"]["count"] == 2 and window["transactions"]["open_ms"]["mean"] == 8.0
+    # With OLTP transactions: their events are read from the file beside the run's output.
+    (tmp_path / "runs").mkdir()
+    with gzip.open(tmp_path / "runs" / "dory-x.b_oltp_events.jsonl.gz", "wt") as file:
+        for number in range(600):  # 2 a second for 300 s, each done in 10 ms
+            file.write(json.dumps({"start": number / 2, "end": number / 2 + 0.01, "outcome": "committed"}) + "\n")
+    beside = ol_compare.measured_of(tmp_path, "dory", "x", result, True, 40.0, 200.0)
+    assert beside["oltp"]["done_per_second"] == 2.0 and beside["oltp"]["latency_ms"]["p99"] == 10.0
+    # The line has it before its verdict, and the report says the point.
+    ran = {"exit_code": 0, "process_seconds": 1.0, "result": result}
+    key = ol_compare.config_key(16, "hotspot:0", 5.0, 0.4, 0, None, "scripted", "open")
+    line = ol_compare.run_line(
+        "dory", f"{key}-s0-dory", 16, "hotspot:0", 5.0, 0, BIG, ran, None, key, 0.4, None, "open", LIMITS,
+        measured=window,
+    )
+    assert line["valid"] and line["measured"] == window and list(line)[-3:] == ["measured", "valid", "problems"]
+    assert "measured 40-240 s: 24 requests a minute completed (24 booked), a database transaction open 8.0 ms" in (
+        ol_compare.run_report(line)
+    )
+
 
 def test_the_first_arrival_is_a_setting():
     manifest = t8.make_manifest(16, "hotspot:0", seed=0, requests_per_worker=3)
@@ -1358,12 +1915,13 @@ def test_a_run_line_of_requests_that_enter_after_the_release():
     with pytest.raises(SystemExit, match="--arrival-start: the first arrival -5.0"):
         chosen("--stage", "hybrid-ol-grid", "--arrival-start", "-5")
 
-    # The stage: the capacity stages' 160 requests at 0.5 a second from 60 s on, beside 4 threads that
-    # think 0.25 s (about 16 transactions a second).
+    # The stage: the capacity stages' 160 requests at 0.5 a second from 60 s on, beside OLTP transactions
+    # that are open loop too: 4 streams that each send one every 0.25 s (16 a second).
     stage = chosen("--stage", "hybrid-ol-timeline")
     grid = chosen("--stage", "hybrid-ol-grid")
     assert (stage["arrival_rates"], stage["arrival_start"]) == ([0.5], 60.0)
-    assert stage["oltp"] == {"loop": "closed", "streams": [4], "think": 0.25, "mix": tb.DEFAULT_MIX}
+    assert stage["oltp"] == {"loop": "open", "streams": [4], "think": 0.25, "mix": tb.DEFAULT_MIX}
+    assert ol.oltp_interval(4, 0.25) == 0.0625 and grid["oltp"]["loop"] == "closed"
     assert {k: v for k, v in stage.items() if k not in ("arrival_rates", "arrival_start", "oltp")} == {
         k: v for k, v in grid.items() if k not in ("arrival_rates", "arrival_start", "oltp")
     }
@@ -1378,6 +1936,33 @@ def test_a_run_line_of_requests_that_enter_after_the_release():
     assert alone_seconds("--stage", "hybrid-ol-timeline", "--seconds", "20") == 20.0
     assert alone_seconds("--stage", "hybrid-ol-cal-oltp") == alone_seconds() == ol_compare.ALONE_SECONDS == 300.0
     assert chosen_alone("--stage", "hybrid-ol-timeline")["oltp"]["streams"] == [4]
+    # The OLTP transactions' own capacity: alone, open loop, one run whose arrival rate rises a level every 10 s;
+    # at hotspot:0.8 four of five transactions want one row.
+    rate = chosen_alone("--stage", "hybrid-ol-oltp-rate")
+    assert (rate["policies"], rate["workers"], rate["requests_per_worker"]) == (["hotspot:0.8"], [16], 10)
+    assert (rate["oltp"]["loop"], rate["oltp"]["streams"]) == ("open", [16])
+    assert rate["oltp_ramp"] == {"rates": [150.0 * level for level in range(1, 25)], "seconds": 10.0}
+    assert ol_compare.alone_key(16, "hotspot:0.8", 5.0, 16, 5.0, "open", rate["oltp_ramp"]) == (
+        "w16-h0.8-d5-oltp-r150-3600x10"
+    )
+    assert ol_compare.alone_key(16, "hotspot:0.8", 5.0, 800, 1.0, "open") == "w16-h0.8-d5-oltp-t800-k1"
+    assert "oltp_ramp" not in chosen_alone("--stage", "hybrid-ol-timeline")
+    # Its commits do not wait for the log's flush; every other stage's do.
+    assert rate["oltp_durability"] == "relaxed"
+    assert "oltp_durability" not in chosen_alone("--stage", "hybrid-ol-timeline")
+    assert "oltp_durability" not in chosen_alone("--stage", "hybrid-ol-oltp-rate", "--oltp-durability", "full")
+    assert chosen_alone("--stage", "hybrid-ol-cal-oltp", "--oltp-durability", "relaxed")["oltp_durability"] == "relaxed"
+    with pytest.raises(SystemExit):
+        ol_compare.make_parser().parse_args(["oltp", "--oltp-durability", "none", "--output", "unused"])
+    with pytest.raises(ValueError):
+        ol.check_durability("off")
+    short = chosen_alone("--stage", "hybrid-ol-oltp-rate", "--oltp-ramp", "2,4", "--ramp-seconds", "1")["oltp_ramp"]
+    assert short == {"rates": [2.0, 4.0], "seconds": 1.0}
+    for wrong in (["--oltp-ramp", "2,0"], ["--oltp-ramp", "2,x"], ["--ramp-seconds", "0"], ["--oltp-loop", "closed"]):
+        with pytest.raises(SystemExit):
+            chosen_alone("--stage", "hybrid-ol-oltp-rate", *wrong)
+    hot = collections.Counter(r["date"] for r in t8.make_manifest(16, "hotspot:0.8", 0, 10)["requests"])
+    assert hot.most_common(1)[0][1] == 129 and len(hot) == 25
     assert max(ol.arrivals(BIG, 0.5, 60.0).values()) == 378.0
 
     lines, _ = enter_lines()
@@ -1936,3 +2521,100 @@ def test_requests_enter_after_the_oltp_transactions_ran_alone(database, tmp_path
     after = jsonl(out / "runs.jsonl")
     assert [r["config"] for r in after] == [ENTER_KEY] * len(methods) + ["w2-priv-d0.2-a5-c2-k0.05"]
     assert after[-1]["oltp_phases"]["alone"] is None and after[-1]["hybrid_ol"]["first_arrival"] == 0.0
+
+
+# The stage over time in small: the OLTP transactions open loop too (2 streams that each send one every
+# 0.05 s: 40 a second), first alone and then with the requests entering 6 s after the release.
+OPEN = ["--workers", "2", "--requests-per-worker", "2", "--policies", POLICY, "--reasoning-seconds", "0.2",
+        "--seeds", "0", "--oltp-loop", "open", "--oltp-think", "0.05", "--oltp-streams", "2"]
+ENTER_OPEN_KEY = "w2-priv-d0.2-a5-e6-t2-k0.05"
+
+
+@needs_database
+def test_requests_enter_beside_open_loop_oltp_transactions(database, tmp_path):
+    pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
+    out = tmp_path / "enter-open"
+    alone = runner_command(out, "oltp", *OPEN, "--seconds", "8")
+    assert alone.returncode == 0, alone.stdout[-3000:] + alone.stderr[-3000:]
+    done = runner_command(
+        out, "run", *OPEN, "--deadline", "120", "--arrival-rate", "5", "--arrival-start", "6", "--warmup", "0",
+        "--methods", "long-ssi",
+    )
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+
+    (line,) = jsonl(out / "oltp_alone.jsonl")
+    assert line["valid"] and line["config"] == "w2-priv-d0.2-oltp-t2-k0.05" and line["oltp_loop"] == "open"
+    (run,) = jsonl(out / "runs.jsonl")
+    assert run["valid"] and run["problems"] == [] and run["config"] == ENTER_OPEN_KEY, run["problems"]
+    block = run["hybrid_ol"]
+    assert (block["first_arrival"], block["last_arrival"], block["oltp_loop"]) == (6.0, 6.6, "open")
+    # The transactions arrive at the same times in both runs, one every 0.025 s from the release, whatever
+    # the requests do; those of the first 6 s ran with no request beside them.
+    with gzip.open(ol_compare.events_path(out, run), "rt") as file:
+        events = [json.loads(text) for text in file]
+    with gzip.open(out / "runs" / f"oltp-{line['run_id']}.b_oltp_events.jsonl.gz", "rt") as file:
+        events_alone = [json.loads(text) for text in file]
+    starts = sorted(e["start"] for e in events)
+    assert starts[:240] == sorted(e["start"] for e in events_alone)[:240] == [round(k * 0.025, 6) for k in range(240)]
+    phases = run["oltp_phases"]
+    assert phases["alone"]["seconds"] == 6.0 and 200 <= phases["alone"]["done"] <= 240
+    assert run["oltp_open"]["offered"] == len(events) > 240
+
+    # timeline.csv: the run and the run alone, step by step; before the requests enter they did the same.
+    with open(out / ol_compare.TIMELINE_FILE) as file:
+        rows = list(csv.DictReader(file))
+    assert {r["method"] for r in rows} == {"long-ssi", ol_compare.ALONE_METHOD}
+    assert {(r["oltp_loop"], r["oltp_streams"], r["oltp_think"]) for r in rows} == {("open", "2", "0.05")}
+    first = {r["method"]: int(r["oltp_done"]) for r in rows if float(r["second"]) == 0.0}
+    assert 180 <= first["long-ssi"] <= 200 and 180 <= first[ol_compare.ALONE_METHOD] <= 200
+    summary = (out / "summary.md").read_text()
+    assert "| requests from s | tpm before | tpm with requests | of before |" in summary
+
+
+@needs_database
+def test_requests_on_a_ramp_with_relaxed_durability(database, tmp_path):
+    pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
+    out = tmp_path / "climb"
+    # 4, 8 and 12 requests in levels of 4 s, each on a date of its own; a request takes 0.8 s.
+    done = runner_command(
+        out, "run", "--workers", "8", "--requests-per-worker", "3", "--policies", POLICY, "--reasoning-seconds", "0.2",
+        "--seeds", "0", "--deadline", "120", "--oltp-streams", "0", "--arrival-ramp", "1,2,3", "--ramp-seconds", "4",
+        "--durability", "relaxed", "--methods", "long-ssi",
+    )
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+    (run,) = jsonl(out / "runs.jsonl")
+    assert run["valid"] and run["problems"] == [] and run["config"] == "w8-priv-d0.2-ar1-3x4-t0", run["problems"]
+    block = run["hybrid_ol"]
+    assert (block["rate"], block["ramp"], block["requests"]) == (2.0, {"rates": [1.0, 2.0, 3.0], "seconds": 4.0}, 24)
+    assert block["durability"] == {"asked": "relaxed", "database": "FORCED" if MSSQL else "off"}
+    assert run["outcomes"] == {"booked": 24} and run["feasibility"] is None
+    levels = run["ramp"]["levels"]
+    assert [(l["second"], l["rate"], l["arrived"]) for l in levels] == [(0.0, 1.0, 4), (4.0, 2.0, 8), (8.0, 3.0, 12)]
+    # Every request is booked: in a level of the ramp, or after it (SQL Server's first requests take seconds,
+    # and under its update locks the requests wait for one another).
+    assert sum(l["completed"] for l in levels) + levels[-1]["in_progress"] == 24
+    assert all(l["completed"] == l["booked"] and (l["timed_out"], l["failed"]) == (0, 0) for l in levels)
+    if not MSSQL:
+        assert sum(l["completed"] for l in levels) >= 20 and levels[0]["completed"] >= 3
+    requests = jsonl(out / "requests.jsonl")
+    assert sorted(round(r["arrival"], 6) for r in requests) == [
+        round(level * 4.0 + number / rate, 6)
+        for level, rate in enumerate((1.0, 2.0, 3.0)) for number in range(int(rate * 4))
+    ]
+    summary = (out / "summary.md").read_text()
+    assert "| from s | rate /min | arrived | completed | completed /min |" in summary
+    assert "Feasible range" not in summary
+    # The next run's reset takes the setting away: a database from the template has the server's.
+    import sqlalchemy as sa
+
+    t8.reset_business_database()
+    engine = sa.create_engine(t8.database_url(t8.TASK8_DATABASE))
+    try:
+        with engine.connect() as conn:
+            if MSSQL:
+                query = "SELECT delayed_durability_desc FROM sys.databases WHERE name = DB_NAME()"
+            else:
+                query = "SHOW synchronous_commit"
+            assert str(conn.exec_driver_sql(query).scalar_one()) == ("DISABLED" if MSSQL else "on")
+    finally:
+        engine.dispose()

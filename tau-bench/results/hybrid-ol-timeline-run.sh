@@ -1,8 +1,9 @@
 #!/bin/bash
 # hybrid-ol over time, the four lines without Dory: the stage
-# hybrid-ol-timeline (the OLTP transactions closed loop from the release, 4
-# threads that think 0.25 s; 160 requests at 0.5 a second from 60 s on;
-# hotspot:0, d = 5 s, a request deadline of 300 s, seed 0, the scripted model)
+# hybrid-ol-timeline (the OLTP transactions open loop from the release, 4
+# streams that each send one every 0.25 s; 160 requests at 0.5 a second from
+# 60 s on; hotspot:0, d = 5 s, a request deadline of 300 s, seed 0, the
+# scripted model)
 # in one of three databases. First the OLTP transactions alone for 380 s (the
 # oltp command), then one run a method, into the same directory. The sets made
 # with it, and the lines they give:
