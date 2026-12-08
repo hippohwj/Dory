@@ -64,6 +64,12 @@
 # transactions as natively compiled procedures, one call each, in place of
 # the hybrid's statements; its sets have proc before the processors and the
 # point (results/hybrid-ol-cross-m50-0-50-d3-proc-cpu8-o1200-r1-mssql-occ).
+# FACTS=1 (the sets pg, 2pl and occ) runs the long transaction with a prompt
+# cache and dory-facts' facts, the method long-ssi-facts, through
+# premise_bench.task8_long_cache_compare in place of the runner; its sets end
+# in -facts (results/hybrid-ol-cross-m50-0-50-d3-cpu8-o700-r1-mssql-occ-facts),
+# and the lines are Long-SSI-prompt-cache, Long-2PL-prompt-cache and
+# Long-OCC-prompt-cache.
 #
 # Run it from tau-bench/, once a point and set: pg with the environment of the
 # README's "Running Task 8" section, 2pl, occ and 2pl-dory with that of "Run on
@@ -94,8 +100,9 @@
 #   OLTP     the OLTP transactions a second, in place of the point's (500, 700 or 900)
 #   MODEL_SECONDS  the seconds a model call takes (default: the stage's, 5)
 #   PROCEDURES  1: the OLTP transactions as natively compiled procedures (occ only)
+#   FACTS    1: the method long-ssi-facts (pg, 2pl and occ; sets end in -facts)
 #   METHODS  the methods to run (default: the stage's on PostgreSQL, long-ssi on
-#            SQL Server, dory-facts in the set 2pl-dory)
+#            SQL Server, dory-facts in the set 2pl-dory, long-ssi-facts with FACTS)
 #   CPUS     the processors the database server may use (default: all the
 #            machine's; with KEEP_CPUS=1, the container's limit as it is). A set
 #            run with another number than 1 has cpu<N> before the point in its
@@ -115,6 +122,14 @@ case "$NAME ${TASK8_DATABASE_URL:-}" in
   *) echo "$1 runs on SQL Server: set TASK8_DATABASE_URL" >&2; exit 1 ;;
 esac
 : "${DB_CONTAINER:?$USAGE}"
+# The long transaction with a prompt cache and the facts: its own runner module, and -facts after the set's name.
+RUNNER=premise_bench.task8_hybrid_ol_compare
+if [ -n "${FACTS:-}" ] && [ "$FACTS" != 0 ]; then
+  case "$NAME" in pg | mssql-2pl-ulock | mssql-occ) ;; *) echo "FACTS: the sets pg, 2pl and occ only" >&2; exit 1 ;; esac
+  RUNNER=premise_bench.task8_long_cache_compare
+  NAME=$NAME-facts
+  METHODS=long-ssi-facts
+fi
 # The requests a minute are workers x 5 requests over 5 minutes: 2, 4 and 6 workers at 2, 4 and 6.
 TWO="--workers 2 --arrival-rate 0.03333333333333333"
 FOUR="--workers 4 --arrival-rate 0.06666666666666667"
@@ -172,7 +187,7 @@ if [ -n "${MODEL_SECONDS:-}" ] && [ "$MODEL_SECONDS" != 5 ]; then OF_D=d$MODEL_S
 # The OLTP transactions as natively compiled procedures, on the memory-optimized tables only.
 OF_PROCS=
 if [ -n "${PROCEDURES:-}" ] && [ "$PROCEDURES" != 0 ]; then
-  if [ "$NAME" != mssql-occ ]; then echo "PROCEDURES: the set occ only (memory-optimized tables)" >&2; exit 1; fi
+  if [ "${NAME%-facts}" != mssql-occ ]; then echo "PROCEDURES: the set occ only (memory-optimized tables)" >&2; exit 1; fi
   OF_PROCS=proc-
 fi
 # The processors the database server may use, and so the set's name.
@@ -193,7 +208,7 @@ if [ -z "${KEEP_CPUS:-}" ]; then
   docker update --cpus "$CPUS" "$DB_CONTAINER" > /dev/null || exit 1
 fi
 start=$(date +%s)
-$PY -m premise_bench.task8_hybrid_ol_compare $COMMAND --stage hybrid-ol-cross $SKEW $POINT ${MIX:+--oltp-mix $MIX} \
+$PY -m $RUNNER $COMMAND --stage hybrid-ol-cross $SKEW $POINT ${MIX:+--oltp-mix $MIX} \
   ${OF_D:+--reasoning-seconds $MODEL_SECONDS} ${OF_PROCS:+--oltp-procedures} \
   ${METHODS:+--methods $METHODS} $([ -e "$OUT" ] && echo --resume) --output $OUT >> $OUT.runner.log 2>&1
 echo "$2 ${METHODS:-} exit=$? seconds=$(( $(date +%s) - start )) cpus=$CPUS $(date -u +%FT%TZ)"

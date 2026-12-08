@@ -25,9 +25,23 @@ method and set:
     Long-2PL    mssql-2pl-ulock  SQL Server, lock-based, one long transaction, the seat rows
                                  read under update locks
     Long-OCC    mssql-occ        SQL Server, memory-optimized tables, one long transaction
-    dory-facts(2PL)  mssql-2pl-ulock-dory
+    dory(2PL)   mssql-2pl-ulock-dory
                                  SQL Server as for Long-2PL, the method dory-facts (Dory's
                                  short transactions); drawn at the points that were run
+
+and the long transaction with a prompt cache and dory-facts' facts (the
+run script's FACTS=1, the method long-ssi-facts; sets ending in -facts):
+Long-SSI-prompt-cache (pg-facts), Long-2PL-prompt-cache
+(mssql-2pl-ulock-facts) and Long-OCC-prompt-cache (mssql-occ-facts), each
+in its long transaction's color and marker shape, drawn dashed with filled
+markers (in Figure 3 a panel of its own under its long transaction's, in
+Figure 4 with filled markers at every point). The figures named below have
+the five lines; where the directories hold runs of a prompt-cache line,
+the same figures with all eight lines come beside them
+(task8-hybrid-ol-cross-...-prompt-cache-a-line and so on), with
+Long-OCC-prompt-cache's runs also the same figures with the five lines
+and that one only (...-occ-prompt-cache-a-line and so on), and the tables
+have every line;
 
 and, for what each load does alone at the cross's rates, the directories
 results/hybrid-ol-cross-agents-<set>[-<rate>] (the requests alone at 2, 4
@@ -39,8 +53,16 @@ it names task8-hybrid-ol-cross-h0.5-..., and with --mix 50-0-50 the sets
 of another OLTP mix (the weights of seat_hold, price_change and
 ops_retime as the run script names them),
 results/hybrid-ol-cross-m50-0-50-..., whose files it names
-task8-hybrid-ol-cross-m50-0-50-.... Sets that hold the A-line only give
-Figures 1, 3 and 4,
+task8-hybrid-ol-cross-m50-0-50-.... With --model-seconds 3 it reads the
+sets run with model calls of 3 s (d3 after the mix), and their A2 also from
+the OLTP sweep's sets at 700 a second (...-d3-o700-r<repetition>-<set>, the
+same point; a set at another OLTP rate gives no point of the cross). A set
+may be run with the database server on more processors (cpu<N> before the
+repetition or the rate) or, on memory-optimized tables, with the OLTP
+transactions as natively compiled procedures (proc-cpu<N>-): of a line's
+runs at a point, one with procedures is kept, else the one on the most
+processors (the table's cpus and oltp_procedures columns). Sets that hold
+the A-line only give Figures 1, 3 and 4,
 
 and writes
 
@@ -60,7 +82,8 @@ and writes
                                      booked a minute, the mean latencies, the OLTP transactions
                                      that committed a second, the requests rejected because the
                                      fare changed after their search, the bookings whose search
-                                     saw another fare or inventory (the whole run's), and the run
+                                     saw another fare or inventory (the whole run's), the run and
+                                     the LLM calls per succeeded task (as in Figure 5)
     task8-hybrid-ol-cross-mean.csv   a row a line and point: the repetitions' mean, least and
                                      most of the two measured rates
     task8-hybrid-ol-cross-alone.csv  a row a load, line (the requests) or database (the OLTP
@@ -80,6 +103,12 @@ and writes
                                      and the requests completed a minute up; the A-line solid,
                                      the T-line dashed
     task8-hybrid-ol-cross-plane      Figure 4: the same for all lines in one panel
+    task8-hybrid-ol-cross-llm-calls  Figure 5: the LLM calls per succeeded task at the A-line's
+                                     points (left) and the T-line's (right): the model calls of
+                                     the requests that ended in the measured time, those that
+                                     timed out included, over those of them booked; a point where
+                                     none was booked is left out, and a line with none booked at
+                                     any point is named without a marker
 
 The figures carry the titles and the axes' words of the experiment's plan
 (agent: a booking request; goodput: what completed in the measured time).
@@ -93,6 +122,7 @@ nothing to draw is not written.
 From tau-bench/ (needs numpy and matplotlib):
 
     python plots/task8/plot_task8_hybrid_ol_cross.py [--results DIRECTORY] [--hotspot SHARE] [--mix WEIGHTS]
+        [--model-seconds S]
 """
 
 from __future__ import annotations
@@ -111,7 +141,10 @@ import matplotlib.ticker  # noqa: E402
 import plot_task8_paper as paper  # noqa: E402
 from plot_task8_paper import plt  # noqa: E402
 
-DIRECTORY = re.compile(r"hybrid-ol-cross-r(\d+)-(pg|mssql-2pl-ulock|mssql-occ|mssql-2pl-ulock-dory)")
+# A set of the cross: procedures, processors and an OLTP rate in place of the point's own (a point only when that
+# rate is one of the cross's), then the repetition and the set's ending.
+SETS = "(pg|mssql-2pl-ulock|mssql-occ|mssql-2pl-ulock-dory|pg-facts|mssql-2pl-ulock-facts|mssql-occ-facts)"
+DIRECTORY = re.compile(rf"hybrid-ol-cross-(proc-)?(?:cpu(\d+)-)?(?:o[0-9.]+-)?r(\d+)-{SETS}")
 # Each load alone: the requests' directories (one a set, or one a set and rate) and the OLTP transactions'.
 AGENTS_ALONE = re.compile(r"hybrid-ol-cross-agents-(pg|mssql-2pl-ulock|mssql-occ)(?:-\d+)?")
 OLTP_ALONE = re.compile(r"hybrid-ol-cross-oltp-(pg|mssql-2pl-ulock|mssql-occ)")
@@ -120,20 +153,39 @@ INK = "#333333"  # the frame and the numbers
 GRID = "#E6E6E6"
 # A line: the result set's ending, the method run there, the line's name, color and marker. Plain and Long-SSI
 # keep the colors of the other figures; Long-2PL gets a darker red than the rate figures' (their red is close to
-# Plain's orange) and Long-OCC a slate.
+# Plain's orange) and Long-OCC a slate, with a diamond: a simple shape, so that its hollow markers and its
+# prompt-cache line's filled ones are told apart at a glance (a cross's were not).
 LINES = (
     ("pg", "plain", "Plain (pg)", paper.COLOR["plain"], paper.MARKER["plain"]),
     ("pg", "long-ssi", "Long-SSI", paper.COLOR["long-ssi"], paper.MARKER["long-ssi"]),
     ("mssql-2pl-ulock", "long-ssi", "Long-2PL", "#C0392B", "v"),
-    ("mssql-occ", "long-ssi", "Long-OCC", "#566573", "X"),
-    ("mssql-2pl-ulock-dory", "dory-facts", "dory-facts(2PL)", paper.COLOR["dory-facts"], paper.MARKER["dory-facts"]),
+    ("mssql-occ", "long-ssi", "Long-OCC", "#566573", "D"),
+    ("mssql-2pl-ulock-dory", "dory-facts", "dory(2PL)", paper.COLOR["dory-facts"], paper.MARKER["dory-facts"]),
 )
+# The long transaction with a prompt cache and dory-facts' facts (the run script's FACTS=1, sets ending in -facts):
+# its long transaction's color and marker shape (figures draw it dashed with filled markers).
+CACHED_LINES = (
+    ("pg-facts", "long-ssi-facts", "Long-SSI-prompt-cache", LINES[1][3], LINES[1][4]),
+    ("mssql-2pl-ulock-facts", "long-ssi-facts", "Long-2PL-prompt-cache", LINES[2][3], LINES[2][4]),
+    ("mssql-occ-facts", "long-ssi-facts", "Long-OCC-prompt-cache", LINES[3][3], LINES[3][4]),
+)
+CACHED = {line[2] for line in CACHED_LINES}
+# All eight, each long transaction followed by its prompt-cache line (the tables' order and the eight-line figures').
+ALL_LINES = (LINES[0], LINES[1], CACHED_LINES[0], LINES[2], CACHED_LINES[1], LINES[3], CACHED_LINES[2], LINES[4])
+# Only Long-OCC beside its prompt-cache line, the other lines without one (the figures ...-occ-prompt-cache-*).
+OCC_LINES = (LINES[0], LINES[1], LINES[2], LINES[3], CACHED_LINES[2], LINES[4])
+# Figure 3 with all eight: the long transactions and Plain above, their prompt-cache lines and dory(2PL) below.
+PANELS = ((LINES[1], LINES[2], LINES[3], LINES[0]), (*CACHED_LINES, LINES[4]))
+# and with Long-OCC's only: the long transactions above, Plain, dory(2PL) and Long-OCC-prompt-cache (under Long-OCC)
+# below.
+OCC_PANELS = ((LINES[1], LINES[2], LINES[3]), (LINES[0], LINES[4], CACHED_LINES[2]))
 # A point: its name, the requests a minute and the OLTP transactions a second asked for.
 CROSS = (("A1", 4, 500), ("A2", 4, 700), ("A3", 4, 900), ("T1", 2, 700), ("T3", 6, 700))
 A_LINE, T_LINE = ("A1", "A2", "A3"), ("T1", "A2", "T3")
 CENTRE = "A2"
 STALE_FARE = "payment amount does not add up"  # plain's booking rejects a fare that changed after its search so
 PANEL = (8.6, 5.4)  # inches
+WIDE = (12.0, 5.4)  # with the prompt-cache lines: their names in four columns fit above the panel
 SIZE = {"axis": 17, "tick": 14, "name": 14, "number": 12}
 NAME = "task8-hybrid-ol-cross"
 COLUMNS = [
@@ -143,7 +195,8 @@ COLUMNS = [
     "oltp_backlog_growth",
     # What the plan's columns leave out.
     "agent_booked_per_min", "agent_mean_s", "oltp_strictly_committed_tps", "oltp_mean_ms", "oltp_unfinished",
-    "stale_fare_rejected", "inconsistent_bookings", "valid", "run_id",
+    "stale_fare_rejected", "inconsistent_bookings", "valid", "run_id", "cpus", "oltp_procedures",
+    "llm_calls_per_succeeded_task",
 ]
 
 
@@ -172,14 +225,21 @@ def aborts(request: dict) -> int:
     return (request.get("serialization_failures") or {}).get("total", 0)
 
 
-def row_of(name: str, repetition: int, line: dict, requests: list[dict]) -> dict:
-    """A run's row of the table: the run line's measured time, and its requests that arrived in it."""
+def row_of(name: str, repetition: int, line: dict, requests: list[dict], cpus: int = 1,
+           procedures: bool = False) -> dict:
+    """
+    A run's row of the table: the run line's measured time, and its requests that arrived in it; cpus and
+    procedures: what its set's name says.
+    """
 
     window = line["measured"]
     block, of_requests, oltp = line["hybrid_ol"], window["requests"], window.get("oltp") or {}
     arrived = [r for r in requests if window["begin"] <= r["arrival"] < window["end"]]
     completed = sum(1 for r in arrived if r["outcome"] in ("booked", "rejected"))
     seconds = window["end"] - window["begin"]
+    ended = [r for r in requests if window["begin"] <= r["end"] < window["end"]]
+    booked = sum(1 for r in ended if r["outcome"] == "booked")
+    calls = sum(sum((r.get("reasoning") or {}).values()) for r in ended)
 
     def each(total: float) -> float | None:
         return round(total / completed, 3) if completed else None
@@ -215,25 +275,31 @@ def row_of(name: str, repetition: int, line: dict, requests: list[dict]) -> dict
         "inconsistent_bookings": line.get("inconsistent"),
         "valid": line["valid"],
         "run_id": line["run_id"],
+        "cpus": cpus,
+        "oltp_procedures": procedures,
+        "llm_calls_per_succeeded_task": round(calls / booked, 3) if booked else None,
     }
 
 
-def directories(results: Path) -> list[tuple[Path, int, str]]:
-    """The directories that hold runs: each with its repetition and its set's ending."""
+def directories(results: Path) -> list[tuple[Path, int, str, int, bool]]:
+    """The directories that hold runs: each with its repetition, its set's ending, processors and procedures."""
 
     found = []
     for directory in sorted(results.iterdir()):
         of_cross = DIRECTORY.fullmatch(directory.name)
         if of_cross and (directory / "runs.jsonl").exists():
-            found.append((directory, int(of_cross[1]), of_cross[2]))
+            found.append((directory, int(of_cross[3]), of_cross[4], int(of_cross[2] or 1), bool(of_cross[1])))
     return found
 
 
-def read(results: Path) -> list[dict]:
-    """A row for the last run of each line, point and repetition in the directories that have one."""
+def read(results: Path, lines: tuple = LINES) -> list[dict]:
+    """
+    A row for the last run of each line, point and repetition in the directories that have one: of runs of a line
+    at a point, one with procedures is kept, else the one on the most processors.
+    """
 
     rows: dict[tuple, dict] = {}
-    for directory, repetition, ending in directories(results):
+    for directory, repetition, ending, cpus, procedures in directories(results):
         requests: dict[str, list[dict]] = {}
         for text in (directory / "requests.jsonl").read_text().splitlines():
             request = json.loads(text)
@@ -242,10 +308,13 @@ def read(results: Path) -> list[dict]:
             line = json.loads(text)
             if not line.get("measured") or point_of(line) is None:
                 continue
-            for of_set, method, name, _, _ in LINES:
+            for of_set, method, name, _, _ in lines:
                 if (of_set, method) == (ending, line["method"]):
-                    rows[(name, point_of(line), repetition)] = row_of(name, repetition, line, requests[line["run_id"]])
-    order = {name: number for number, (_, _, name, _, _) in enumerate(LINES)}
+                    key = (name, point_of(line), repetition)
+                    before = rows.get(key)
+                    if before is None or (procedures, cpus) >= (before["oltp_procedures"], before["cpus"]):
+                        rows[key] = row_of(name, repetition, line, requests[line["run_id"]], cpus, procedures)
+    order = {name: number for number, (_, _, name, _, _) in enumerate(lines)}
     points = {name: number for number, (name, _, _) in enumerate(CROSS)}
     return sorted(rows.values(), key=lambda row: (order[row["baseline"]], points[row["point"]], row["rep"]))
 
@@ -261,11 +330,13 @@ def means(rows: list[dict]) -> dict[tuple[str, str], dict]:
     for key, of in grouped.items():
         requests = [row["agent_committed_per_min"] for row in of]
         oltp = [row["oltp_committed_tps"] for row in of]
+        calls = [row["llm_calls_per_succeeded_task"] for row in of if row["llm_calls_per_succeeded_task"] is not None]
         result[key] = {
             "runs": len(of),
             "agent_offered_per_min": of[0]["agent_offered_per_min"], "oltp_offered_tps": of[0]["oltp_offered_tps"],
             "requests": sum(requests) / len(of), "requests_least": min(requests), "requests_most": max(requests),
             "oltp": sum(oltp) / len(of), "oltp_least": min(oltp), "oltp_most": max(oltp),
+            "calls": sum(calls) / len(calls) if calls else None,
         }
     return result
 
@@ -371,20 +442,37 @@ def axes(ax, xlabel: str, ylabel: str) -> None:
         spine.set_linewidth(1.2)
 
 
-def names_above(ax, shown: list[tuple]) -> float:
+def names_above(ax, shown: list[tuple], line_sample: bool = True, absent: frozenset = frozenset(),
+                center: float = 0.5) -> float:
     """
     The lines' names above the panel, each beside its marker: one row for up to four lines, two rows of three
-    columns for more. Returns how far above the panel the figure's heading starts (titled's `above`).
+    columns for more; with a prompt-cache line among them two rows of four, filled a column at a time, so that a
+    long transaction stands above its prompt-cache line and Plain above dory(2PL). line_sample: the prompt-cache
+    lines' sample dashed (False: solid, where dashes say something else). absent: lines named without a marker,
+    as having nothing to draw; center: where the names are centred, in the panel's width. Returns how far above
+    the panel the figure's heading starts (titled's `above`).
     """
 
-    columns, rows = (4, 1) if len(shown) <= 4 else (3, -(-len(shown) // 3))
+    if any(line[2] in CACHED for line in shown):
+        order = [line for line in shown if line[2] not in (LINES[0][2], LINES[4][2])]
+        order += [line for line in shown if line[2] in (LINES[0][2], LINES[4][2])]
+        rows = 2
+        columns = -(-len(order) // rows)
+        spacing, length, size = 0.7, 2.2, SIZE["name"] - 1
+    else:
+        order = shown
+        columns, rows = (4, 1) if len(shown) <= 4 else (3, -(-len(shown) // 3))
+        spacing, length, size = 1.2, 1.6, SIZE["name"]
     handles = [
+        matplotlib.lines.Line2D([], [], linestyle="none", label=f"{name} (none succeeded)") if name in absent else
         matplotlib.lines.Line2D([], [], color=color, marker=marker, markersize=7.5, linewidth=1.8,
-                                markerfacecolor="white", markeredgewidth=1.6, label=name)
-        for _, _, name, color, marker in shown
+                                linestyle=(0, (4.0, 2.2)) if name in CACHED and line_sample else "-",
+                                markerfacecolor=color if name in CACHED else "white", markeredgewidth=1.6,
+                                label=name)
+        for _, _, name, color, marker in order
     ]
-    ax.legend(handles=handles, fontsize=SIZE["name"], bbox_to_anchor=(0.5, 1.0), loc="lower center", ncol=columns,
-              borderaxespad=0.3, frameon=False, columnspacing=1.2, handletextpad=0.4, handlelength=1.6)
+    ax.legend(handles=handles, fontsize=size, bbox_to_anchor=(center, 1.0), loc="lower center", ncol=columns,
+              borderaxespad=0.3, frameon=False, columnspacing=spacing, handletextpad=0.4, handlelength=length)
     return 1.13 + 0.075 * (rows - 1)
 
 
@@ -457,17 +545,17 @@ def covered(ax, drawn: list[tuple[list[float], list[float], str]], xs: list[floa
 
 
 def rate_line(averaged: dict, points: tuple[str, ...], across: str, up: str, xlabel: str, ylabel: str,
-              name: str, title: tuple[str, str], top: float) -> None:
+              name: str, title: tuple[str, str], top: float, lines: tuple = LINES) -> None:
     """
     A measured rate (`up`: requests or oltp) at the line's points, against the rate asked for (`across`). The
     axis goes to `top`, the rate at which the measured load arrives, and a little above it.
     """
 
-    shown = [line for line in LINES if any((line[2], point) in averaged for point in points)]
+    shown = [line for line in lines if any((line[2], point) in averaged for point in points)]
     ordered = sorted({of[across] for (_, point), of in averaged.items() if point in points})
     if not shown or len(ordered) < 2:  # nothing was run, or one point only: no line to draw
         return
-    fig, ax = plt.subplots(figsize=PANEL)
+    fig, ax = plt.subplots(figsize=WIDE if any(line[2] in CACHED for line in shown) else PANEL)
     axes(ax, xlabel, ylabel)
     at = {rate: rate for rate in ordered}
     step = ordered[1] - ordered[0] if len(ordered) > 1 else ordered[0] / 2
@@ -477,9 +565,11 @@ def rate_line(averaged: dict, points: tuple[str, ...], across: str, up: str, xla
     for _, _, label, color, marker in shown:
         have = [averaged[(label, point)] for point in points if (label, point) in averaged]
         xs, ys = [at[of[across]] for of in have], [of[up] for of in have]
-        ax.plot(xs, ys, color=color, linewidth=1.8, zorder=2, clip_on=False)
-        ax.plot(xs, ys, color=color, marker=marker, markersize=7.5, linestyle="none", markerfacecolor="white",
-                markeredgewidth=1.6, zorder=3, clip_on=False)
+        cached = label in CACHED
+        ax.plot(xs, ys, color=color, linewidth=1.8, zorder=2, clip_on=False,
+                linestyle=(0, (4.0, 2.2)) if cached else "-")
+        ax.plot(xs, ys, color=color, marker=marker, markersize=7.5, linestyle="none",
+                markerfacecolor=color if cached else "white", markeredgewidth=1.6, zorder=3, clip_on=False)
         for of, x, y in zip(have, xs, ys):
             whiskers(ax, x, y, of, color, None, up)
         covered(ax, drawn, xs, ys, top / 200)
@@ -489,8 +579,11 @@ def rate_line(averaged: dict, points: tuple[str, ...], across: str, up: str, xla
     paper.save(fig, name)
 
 
-def plane(ax, averaged: dict, line: tuple) -> bool:
-    """A line's five points of the cross by what was measured; the A-line solid, the T-line dashed, the centre filled."""
+def plane(ax, averaged: dict, line: tuple, filled: bool = False) -> bool:
+    """
+    A line's five points of the cross by what was measured; the A-line solid, the T-line dashed, the centre filled
+    (filled: every point, for a prompt-cache line among the others).
+    """
 
     _, _, label, color, marker = line
     drawn = False
@@ -505,7 +598,8 @@ def plane(ax, averaged: dict, line: tuple) -> bool:
             continue
         drawn = True
         ax.plot([of["oltp"]], [of["requests"]], color=color, marker=marker, markersize=8.5, linestyle="none",
-                markerfacecolor=color if point == CENTRE else "white", markeredgewidth=1.6, zorder=3, clip_on=False)
+                markerfacecolor=color if point == CENTRE or filled else "white", markeredgewidth=1.6, zorder=3,
+                clip_on=False)
         whiskers(ax, of["oltp"], of["requests"], of, color, "oltp", "requests")
     return drawn
 
@@ -526,10 +620,11 @@ def t_line_run(averaged: dict) -> bool:
     return any(point in T_LINE and point != CENTRE for _, point in averaged)
 
 
-def of_plane(averaged: dict) -> str:
-    """The line under the planes' title: the points that were run."""
+def of_plane(averaged: dict, cached: bool = False) -> str:
+    """The line under the planes' title: the points that were run (cached: and the prompt-cache lines' markers)."""
 
-    return (OF_PLANE if t_line_run(averaged) else "Three operating points · A-line (A1, A2, A3) · filled: A2") + OF_MIX
+    of = OF_PLANE if t_line_run(averaged) else "Three operating points · A-line (A1, A2, A3) · filled: A2"
+    return of + (" (prompt-cache: all)" if cached else "") + OF_MIX
 
 
 OF_SHARE = ""  # what a figure's heading says of the share on the one date, when the sets are named (of_sets)
@@ -537,58 +632,136 @@ OF_MIX = ""  # and of the OLTP mix, when the sets are another mix's
 OF_PLANE = "Five operating points · solid: A-line (A1, A2, A3) · dashed: T-line (T1, A2, T3) · filled: A2/T2"
 
 
-def one_plane(averaged: dict, name: str) -> None:
-    """Figure 4: every line's five points in one plane."""
+def one_plane(averaged: dict, name: str, lines: tuple = LINES) -> None:
+    """Figure 4: every line's five points in one plane; a prompt-cache line's markers all filled."""
 
-    shown = [line for line in LINES if any((line[2], point) in averaged for point, _, _ in CROSS)]
+    shown = [line for line in lines if any((line[2], point) in averaged for point, _, _ in CROSS)]
     if not shown:
         return
-    fig, ax = plt.subplots(figsize=PANEL)
+    cached = any(line[2] in CACHED for line in shown)
+    fig, ax = plt.subplots(figsize=WIDE if cached else PANEL)
     for line in shown:
-        plane(ax, averaged, line)
+        plane(ax, averaged, line, filled=line[2] in CACHED)
     right, top = limits(averaged)
     ax.set_xlim(0, right)
     ax.set_ylim(0, top)
     axes(ax, "OLTP committed goodput (TPS)", "Agent committed goodput (workflows/min)")
-    titled(ax, "Figure 4. Joint throughput comparison" + OF_SHARE, of_plane(averaged), names_above(ax, shown))
+    titled(ax, "Figure 4. Joint throughput comparison" + OF_SHARE, of_plane(averaged, cached),
+           names_above(ax, shown, line_sample=False))
     paper.save(fig, name)
 
 
-def planes(averaged: dict, name: str) -> None:
-    """Figure 3: a panel a line, its five points."""
+def planes(averaged: dict, name: str, lines: tuple = LINES) -> None:
+    """
+    Figure 3: a panel a line, its five points; with a prompt-cache line among them two rows (PANELS, or
+    OCC_PANELS for OCC_LINES), each prompt-cache line under its long transaction, a place whose line was not run
+    left empty.
+    """
 
-    shown = [line for line in LINES if any((line[2], point) in averaged for point, _, _ in CROSS)]
+    shown = [line for line in lines if any((line[2], point) in averaged for point, _, _ in CROSS)]
     if not shown:
         return
     right, top = limits(averaged)
-    fig, panels = plt.subplots(1, len(shown), figsize=(4.3 * len(shown), 4.2), sharey=True, squeeze=False)
-    for ax, line in zip(panels[0], shown):
-        plane(ax, averaged, line)
-        ax.set_xlim(0, right)
-        ax.set_ylim(0, top)
-        axes(ax, "", "Agent committed goodput (workflows/min)" if ax is panels[0][0] else "")
-        ax.set_title(line[2], fontsize=SIZE["name"], color=INK)
-    fig.subplots_adjust(wspace=0.08)
-    fig.supxlabel("OLTP committed goodput (TPS)", fontsize=SIZE["axis"], y=-0.04)  # one for the panels: they share it
+    if any(line[2] in CACHED for line in shown):
+        names = {line[2] for line in shown}
+        grid = [[line if line[2] in names else None for line in row]
+                for row in (OCC_PANELS if lines == OCC_LINES else PANELS)]
+    else:
+        grid = [shown]
+    rows, columns = len(grid), len(grid[0])
+    fig, panels = plt.subplots(rows, columns, figsize=(4.3 * columns, 4.2 * rows + 0.5 * (rows - 1)), sharey=True,
+                               squeeze=False)
+    for of_row, row in zip(panels, grid):
+        for ax, line in zip(of_row, row):
+            if line is None:
+                ax.set_axis_off()
+                continue
+            plane(ax, averaged, line)
+            ax.set_xlim(0, right)
+            ax.set_ylim(0, top)
+            axes(ax, "", "Agent committed goodput (workflows/min)" if ax is panels[0][0] and rows == 1 else "")
+            ax.set_title(line[2], fontsize=SIZE["name"], color=INK)
+    fig.subplots_adjust(wspace=0.08, hspace=0.32)
+    if rows > 1:  # one for the rows: they share it
+        fig.supylabel("Agent committed goodput (workflows/min)", fontsize=SIZE["axis"], x=0.08)
+    fig.supxlabel("OLTP committed goodput (TPS)", fontsize=SIZE["axis"],  # one for the panels: they share it
+                  y=-0.04 if rows == 1 else 0.04)
     titled(panels[0][0], "Figure 3. Hybrid throughput plane" + OF_SHARE, of_plane(averaged), 1.13)
     paper.save(fig, name)
 
 
-def of_sets(share: str | None, mix: str | None) -> None:
+def llm_calls(averaged: dict, name: str, lines: tuple = LINES) -> None:
+    """
+    Figure 5: the LLM calls per succeeded task, against the rate asked for, at the A-line's points (left panel)
+    and the T-line's (right; not when the sets hold the A-line only); a point where no task succeeded is left out
+    and a line with no succeeded task anywhere is named without a marker.
+    """
+
+    run = [line for line in lines if any((line[2], point) in averaged for point, _, _ in CROSS)]
+    shown = [line for line in run if any((averaged.get((line[2], point)) or {}).get("calls") is not None
+                                         for point, _, _ in CROSS)]
+    if not shown:
+        return
+    sides = [side for side in (
+        (A_LINE, "oltp_offered_tps", "OLTP offered arrival rate (TPS)", "A-line: agent arrival 4 workflows/min"),
+        (T_LINE, "agent_offered_per_min", "Agent offered arrival rate (workflows/min)", "T-line: OLTP arrival 700 TPS"),
+    ) if len({averaged[(line[2], point)][side[1]] for line in run for point in side[0]
+              if (line[2], point) in averaged}) > 1]
+    if not sides:
+        return
+    top = max(of["calls"] for of in averaged.values() if of.get("calls") is not None)
+    cached = any(line[2] in CACHED for line in run)
+    fig, panels = plt.subplots(1, len(sides), figsize=WIDE if cached or len(sides) > 1 else PANEL, sharey=True,
+                               squeeze=False)
+    for ax, (points, across, xlabel, heading) in zip(panels[0], sides):
+        axes(ax, xlabel, "LLM calls per succeeded task" if ax is panels[0][0] else "")
+        ordered = sorted({averaged[(line[2], point)][across] for line in run for point in points
+                          if (line[2], point) in averaged})
+        step = ordered[1] - ordered[0]
+        ax.set_xlim(ordered[0] - step / 2, ordered[-1] + step / 2)
+        ax.set_xticks(ordered)
+        drawn: list[tuple[list[float], list[float], str]] = []
+        for _, _, label, color, marker in shown:
+            have = [averaged[(label, point)] for point in points
+                    if (averaged.get((label, point)) or {}).get("calls") is not None]
+            if not have:
+                continue
+            xs, ys = [of[across] for of in have], [of["calls"] for of in have]
+            dashed = label in CACHED
+            ax.plot(xs, ys, color=color, linewidth=1.8, zorder=2, clip_on=False,
+                    linestyle=(0, (4.0, 2.2)) if dashed else "-")
+            ax.plot(xs, ys, color=color, marker=marker, markersize=7.5, linestyle="none",
+                    markerfacecolor=color if dashed else "white", markeredgewidth=1.6, zorder=3, clip_on=False)
+            covered(ax, drawn, xs, ys, top / 200)
+            drawn.append((xs, ys, color))
+        ax.set_ylim(0, top * 1.25)
+        ax.text(0.03, 0.96, heading, transform=ax.transAxes, fontsize=SIZE["name"] - 1, color=INK, ha="left",
+                va="top")
+    fig.subplots_adjust(wspace=0.08)
+    absent = frozenset(line[2] for line in run if line not in shown)
+    above = names_above(panels[0][0], run, absent=absent, center=0.5 if len(sides) == 1 else 1.04)
+    titled(panels[0][0], "Figure 5. LLM calls per succeeded task" + OF_SHARE,
+           "Model calls of all tasks that ended / tasks booked" + OF_MIX, above)
+    paper.save(fig, name)
+
+
+def of_sets(share: str | None, mix: str | None, seconds: str | None = None) -> None:
     """Read the sets of another share on the one date (hybrid-ol-cross-h<share>-...), of another OLTP mix
-    (hybrid-ol-cross-m<weights>-..., the weights of seat_hold, price_change and ops_retime) or of both
-    (h<share>-m<weights>-), name the files after them and say them in the headings of the figures of results
-    (a mix by its price changes: the weight of price_change, of 100)."""
+    (hybrid-ol-cross-m<weights>-..., the weights of seat_hold, price_change and ops_retime), of model calls of
+    another time (d<seconds>- after the mix) or of several of them (h<share>-m<weights>-d<seconds>-), name the
+    files after them and say them in the headings of the figures of results (a mix by its price changes: the
+    weight of price_change, of 100)."""
     global DIRECTORY, AGENTS_ALONE, OLTP_ALONE, NAME, OF_SHARE, OF_MIX
-    parts = ([f"h{share}"] if share else []) + ([f"m{mix}"] if mix else [])
+    parts = ([f"h{share}"] if share else []) + ([f"m{mix}"] if mix else []) + ([f"d{seconds}"] if seconds else [])
     sets, tag = "(pg|mssql-2pl-ulock|mssql-occ)", re.escape("-".join(parts))
-    DIRECTORY = re.compile(rf"hybrid-ol-cross-{tag}-r(\d+)-(pg|mssql-2pl-ulock|mssql-occ|mssql-2pl-ulock-dory)")
+    DIRECTORY = re.compile(rf"hybrid-ol-cross-{tag}-(proc-)?(?:cpu(\d+)-)?(?:o[0-9.]+-)?r(\d+)-{SETS}")
     AGENTS_ALONE = re.compile(rf"hybrid-ol-cross-{tag}-agents-{sets}(?:-\d+)?")
     OLTP_ALONE = re.compile(rf"hybrid-ol-cross-{tag}-oltp-{sets}")
     NAME = "-".join(["task8-hybrid-ol-cross", *parts])
     OF_SHARE = f" · skewness h = {share or '0.8'}"  # another mix's figures say the stage's share too
     price = mix.split("-")[1] if mix else None
     OF_MIX = "" if price is None else " · no price change" if float(price) == 0 else f" · price change {price}%"
+    OF_MIX += f" · model call {float(seconds):g} s" if seconds else ""
 
 
 def main() -> None:
@@ -602,11 +775,17 @@ def main() -> None:
                         help="the sets of another OLTP mix, by the weights of seat_hold, price_change and ops_retime "
                         "as their names have them, e.g. 50-0-50 (default: the sets with b_oltp's mix, which have "
                         "none in their names)")
+    parser.add_argument("--model-seconds", metavar="S",
+                        help="the sets run with model calls of another time, as their names have them, e.g. 3 "
+                        "(default: the stage's 5, which no set's name has)")
     args = parser.parse_args()
     if args.mix and not re.fullmatch(r"[\d.]+-[\d.]+-[\d.]+", args.mix):
         parser.error(f"--mix {args.mix}: three weights, e.g. 50-0-50")
-    if args.hotspot or args.mix:
-        of_sets(args.hotspot, args.mix)
+    if args.model_seconds and not re.fullmatch(r"\d+(\.\d+)?", args.model_seconds):
+        parser.error(f"--model-seconds {args.model_seconds}: a number of seconds, e.g. 3")
+    seconds = args.model_seconds if args.model_seconds and float(args.model_seconds) != 5 else None
+    if args.hotspot or args.mix or seconds:
+        of_sets(args.hotspot, args.mix, seconds)
     paper.OUT.mkdir(parents=True, exist_ok=True)
     each_alone = alone(args.results)
     for row in each_alone:
@@ -614,7 +793,7 @@ def main() -> None:
               f" {row['rate_unit']} measured" + ("" if row["valid"] else " INVALID"))
     if each_alone:
         alone_table(each_alone)
-    rows = read(args.results)
+    rows = read(args.results, ALL_LINES)
     if not rows:
         print(f"no run of the cross in {args.results}")
         return
@@ -629,16 +808,27 @@ def main() -> None:
     tables(rows, averaged)
     if t_line_run(averaged):  # the design shows the five points: not for sets that hold the A-line only
         design(f"{NAME}-design")
+    figures(averaged, LINES, NAME)
+    if any(row["baseline"] in CACHED for row in rows):
+        figures(averaged, ALL_LINES, f"{NAME}-prompt-cache")
+    if any(row["baseline"] == CACHED_LINES[2][2] for row in rows):
+        figures(averaged, OCC_LINES, f"{NAME}-occ-prompt-cache")
+
+
+def figures(averaged: dict, lines: tuple, name: str) -> None:
+    """Figures 1 to 5 for these lines."""
+
     rate_line(averaged, A_LINE, "oltp_offered_tps", "requests", "OLTP offered arrival rate (TPS)",
-              "Agent committed goodput (workflows/min)", f"{NAME}-a-line",
+              "Agent committed goodput (workflows/min)", f"{name}-a-line",
               ("Figure 1. Agent progress under increasing OLTP pressure",
-               "Fixed Agent arrival = 4 workflows/min" + OF_SHARE + OF_MIX), 4)
+               "Fixed Agent arrival = 4 workflows/min" + OF_SHARE + OF_MIX), 4, lines)
     rate_line(averaged, T_LINE, "agent_offered_per_min", "oltp", "Agent offered arrival rate (workflows/min)",
-              "OLTP committed goodput (TPS)", f"{NAME}-t-line",
+              "OLTP committed goodput (TPS)", f"{name}-t-line",
               ("Figure 2. OLTP throughput under increasing agent pressure",
-               "Fixed OLTP arrival = 700 TPS" + OF_SHARE + OF_MIX), 700)
-    planes(averaged, f"{NAME}-planes")
-    one_plane(averaged, f"{NAME}-plane")
+               "Fixed OLTP arrival = 700 TPS" + OF_SHARE + OF_MIX), 700, lines)
+    planes(averaged, f"{name}-planes", lines)
+    one_plane(averaged, f"{name}-plane", lines)
+    llm_calls(averaged, f"{name}-llm-calls", lines)
 
 
 if __name__ == "__main__":

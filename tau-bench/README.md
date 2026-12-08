@@ -1119,7 +1119,10 @@ plot script writes a row a run
 points as asked for (Figure 0), the requests completed against
 the OLTP rate (Figure 1, the A-line), the OLTP transactions done against
 the requests' rate (Figure 2, the T-line), and the points by what was
-measured, a panel a line (Figure 3) and all lines in one (Figure 4).
+measured, a panel a line (Figure 3) and all lines in one (Figure 4),
+and the LLM calls per succeeded task at the A-line's and the T-line's
+points (Figure 5: the model calls of the requests that ended in the
+measured time, timed-out ones included, over those of them booked).
 
 `HOTSPOT=0.5` before the run script runs a point with that share of the
 requests, and so of the transactions, on the one date in place of the
@@ -1143,7 +1146,12 @@ OLTP transactions a second in place of its own (`o1500` before
 every 10 s, sent by one stream), or 0 for no OLTP transaction at all;
 and `MODEL_SECONDS=3` runs with model calls that take 3 s in
 place of the stage's 5, so that a request takes 12 s without conflicts
-(`d3` after the mix); the plot script does not draw those sets.
+(`d3` after the mix); the plot script draws such sets with
+`--model-seconds 3` (with `--mix 50-0-50`:
+`task8-hybrid-ol-cross-m50-0-50-d3-*`), A2 also from the sweep's set at
+700 a second below (`...-d3-o700-r<REP>-<set>`, the same point); of a
+line's runs at a point it keeps one with procedures, else the one on the
+most processors (the table's `oltp_procedures` and `cpus` columns).
 `PROCEDURES=1` (the set `occ` only, with a `MIX` of `seat_hold` and
 `ops_retime`) runs the OLTP transactions as natively compiled
 procedures, SQL Server's interface for short transactions on
@@ -1154,6 +1162,18 @@ command takes it too). The set's name has `proc` before the processors
 (`results/hybrid-ol-cross-m50-0-50-d3-proc-cpu8-o1200-r1-mssql-occ`).
 In the sweep's plot script below such a set takes the place of its
 line's other runs at that rate (the table's `oltp_procedures` column).
+`FACTS=1` (the sets `pg`, `2pl` and `occ`) runs the long transaction
+with a prompt cache and `dory-facts`' facts, the method `long-ssi-facts`
+(`premise_bench.task8_long_cache_compare` in place of the runner); the
+set's name ends in `-facts`
+(`results/hybrid-ol-cross-m50-0-50-d3-cpu8-o700-r1-mssql-occ-facts`),
+and `PROCEDURES=1` goes with `occ` there too. The cross's plot script
+draws such sets as the lines Long-SSI-prompt-cache, Long-2PL-prompt-cache
+and Long-OCC-prompt-cache: its figures keep the five other lines, and
+where `-facts` sets hold points of the cross the same figures with all
+eight lines come beside them (`...-prompt-cache-a-line` and so on; a
+prompt-cache line dashed with filled markers, in Figure 3 a panel under
+its long transaction's, in Figure 4 filled markers at every point).
 `plots/task8/plot_task8_hybrid_ol_oltp_sweep.py` draws a sweep of the
 OLTP rate at 4 requests a minute, the sets
 `results/hybrid-ol-cross-m50-0-50-d3-o<RATE>-r<REP>-<set>` by default
@@ -1167,11 +1187,17 @@ rate, and a table with a row a run
 fewer transactions are done than arrive is marked in the table and left
 out of the latency figures, and one where no task succeeded is left out
 of the LLM calls' figure. A set run on more
-processors (`cpu<N>` in its name) adds its points as a line of its own,
-marked with a * (Long-OCC*); a set with `proc` in its name takes the
-place of its line's other runs at that rate. The set
+processors (`cpu<N>` in its name) gives points of its line like any
+other (the table's `cpus` column says how many); a set with `proc` in
+its name takes the place of its line's other runs at that rate. The
+`-facts` sets give the lines Long-SSI-prompt-cache, Long-2PL-prompt-cache
+and Long-OCC-prompt-cache, each in its long transaction's color and marker
+shape, dashed with filled markers: the five figures above have the five
+other lines, and where such sets exist the same five figures with all
+eight lines come beside them (`...-d3-prompt-cache-*`); the table has
+every line. The set
 `2pl-dory` runs Dory's `dory-facts` on SQL Server with the seat rows
-read under update locks, the plot script's line dory-facts(2PL). With
+read under update locks, the plot script's line dory(2PL). With
 relaxed durability on SQL Server's disk-based tables a run leaves Change
 Tracking off, since SQL Server makes every transaction that writes a
 tracked table wait for the log's flush whatever the database's setting;

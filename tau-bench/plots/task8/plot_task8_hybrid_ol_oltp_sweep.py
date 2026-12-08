@@ -15,15 +15,24 @@ read.
 It reads the runs.jsonl and requests.jsonl of the directories
 results/hybrid-ol-cross-m<weights>-d<seconds>-o<rate>-r<repetition>-<set>,
 a line for each method and set, as plot_task8_hybrid_ol_cross.py has them
-(Plain and Long-SSI on PostgreSQL, Long-2PL, Long-OCC and dory-facts(2PL)
-on SQL Server). A set run with the database server on more processors
-(...-d<seconds>-cpu<N>-o<rate>-...) adds its points as a line of their own,
-named with a * and nothing more (Long-OCC*), drawn dashed with star markers in
-its method's color; the table's cpus column says on how many processors a run
+(Plain and Long-SSI on PostgreSQL, Long-2PL, Long-OCC and dory(2PL) on
+SQL Server), and the sets of the long transaction with a prompt cache and
+dory-facts' facts (the run script's FACTS=1, the method long-ssi-facts;
+...-<set>-facts), which give the lines Long-SSI-prompt-cache,
+Long-2PL-prompt-cache and Long-OCC-prompt-cache: each in its long
+transaction's color and marker shape, drawn dashed with filled markers.
+The five lines have their figures, and where the directories hold runs of
+the prompt-cache lines all eight lines have figures of their own too
+(...-prompt-cache-agents and so on); the table has every line.
+A set may be run with the database server on more processors
+(...-d<seconds>-cpu<N>-o<rate>-...): its runs are points of their line like
+any other, and the table's cpus column says on how many processors a run
 was. A set whose OLTP transactions ran as natively compiled procedures
 (...-d<seconds>-proc-cpu<N>-o<rate>-..., the run script's PROCEDURES=1)
 takes the place of its line's other runs at that rate, in the table and in
-the figures; the table's oltp_procedures column says so.
+the figures; the table's oltp_procedures column says so. Otherwise, where a
+line has runs on several numbers of processors at a rate and repetition,
+the run on the most processors is kept.
 
 Everything is what the run line's `measured` has for the 5 minutes of
 arrivals, the one time in which every line has both loads: a run goes on
@@ -57,6 +66,7 @@ It writes
     task8-hybrid-ol-oltp-sweep-<sets>-latency  the mean latency of the OLTP transactions done, and
     task8-hybrid-ol-oltp-sweep-<sets>-latency-p95  their P95
     task8-hybrid-ol-oltp-sweep-<sets>-llm-calls    the LLM calls per succeeded task against the OLTP rate
+    task8-hybrid-ol-oltp-sweep-<sets>-prompt-cache-...  the same five figures with the prompt-cache lines too
 
 (<sets>: the mix and the model call's seconds, m50-0-50-d3). The rates
 below 10 a second stand one beside the other at the left of the OLTP
@@ -83,12 +93,18 @@ from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import matplotlib.lines  # noqa: E402
 import matplotlib.transforms  # noqa: E402
 import plot_task8_hybrid_ol_cross as cross  # noqa: E402
 import plot_task8_paper as paper  # noqa: E402
 from plot_task8_paper import plt  # noqa: E402
 
-LINES = cross.LINES
+# The long transaction with a prompt cache and dory-facts' facts: its long transaction's color and marker shape,
+# drawn dashed with filled markers (CACHED), each line right after its long transaction's.
+PLAIN, LONG_SSI, LONG_2PL, LONG_OCC, DORY = cross.LINES
+CACHED = {line[2] for line in cross.CACHED_LINES}
+LINES = (PLAIN, LONG_SSI, cross.CACHED_LINES[0], LONG_2PL, cross.CACHED_LINES[1], LONG_OCC, cross.CACHED_LINES[2],
+         DORY)
 INK, SIZE, PANEL = cross.INK, cross.SIZE, cross.PANEL
 BACKLOG_GROWS = 0.05  # of the arrival rate, as task8_hybrid_ol.PASS_BACKLOG_GROWTH judges the requests' backlog
 REQUESTS_A_MINUTE = 4
@@ -110,7 +126,7 @@ def directory_pattern(mix: str, seconds: str) -> re.Pattern:
     of_d = "" if float(seconds) == 5 else f"d{seconds}-"  # the stage's own 5 s are in no set's name
     return re.compile(
         rf"hybrid-ol-cross-m{re.escape(mix)}-{re.escape(of_d)}(proc-)?(?:cpu(\d+)-)?o([0-9.]+)-r(\d+)-"
-        r"(pg|mssql-2pl-ulock|mssql-occ|mssql-2pl-ulock-dory)"
+        r"(" + "|".join(re.escape(line[0]) for line in LINES) + ")"
     )
 
 
@@ -152,24 +168,18 @@ def row_of(name: str, cpus: int, rate: float, repetition: int, line: dict, recor
     }
 
 
-def starred(line: tuple) -> tuple:
-    """The line of a method's runs on more than one processor: its name with a *, a star for its marker."""
-
-    of_set, method, name, color, _ = line
-    return (of_set, method, name + "*", color, "*")
-
-
 def lines_of(rows: list[dict]) -> list[tuple]:
-    """The lines the rows have, each method's starred line right after its own."""
+    """The lines the rows have, in LINES' order."""
 
     names = {row["baseline"] for row in rows}
-    return [line for own in LINES for line in (own, starred(own)) if line[2] in names]
+    return [line for line in LINES if line[2] in names]
 
 
 def read(results: Path, pattern: re.Pattern) -> list[dict]:
     """
-    A row for the last run of each line, processors, rate and repetition in the directories that have one; where
-    a line has a run with procedures at a rate, that rate's other runs of the line are left out.
+    A row for the last run of each line, rate and repetition in the directories that have one; where a line has a
+    run with procedures at a rate, that rate's other runs of the line are left out, and of runs on several numbers
+    of processors the one on the most is kept.
     """
 
     rows: dict[tuple, dict] = {}
@@ -191,18 +201,18 @@ def read(results: Path, pattern: re.Pattern) -> list[dict]:
                 continue
             for own in LINES:
                 if (own[0], own[1]) == (ending, line["method"]):
-                    name = own[2] if cpus == 1 else starred(own)[2]
-                    rows[(name, rate, repetition)] = row_of(
-                        name, cpus, rate, repetition, line, records.get((line["method"], line["run_id"]), []),
-                        procedures)
+                    row = row_of(own[2], cpus, rate, repetition, line,
+                                 records.get((line["method"], line["run_id"]), []), procedures)
+                    before = rows.get((own[2], rate, repetition))
+                    if before is None or (row["oltp_procedures"], cpus) >= (before["oltp_procedures"], before["cpus"]):
+                        rows[(own[2], rate, repetition)] = row
     # A line's runs with procedures take the place of its other runs at their rate (whatever the processors).
-    family = {name: own[2] for own in LINES for name in (own[2], starred(own)[2])}
-    replaced = {(family[row["baseline"]], row["oltp_offered_tps"]) for row in rows.values() if row["oltp_procedures"]}
+    replaced = {(row["baseline"], row["oltp_offered_tps"]) for row in rows.values() if row["oltp_procedures"]}
     kept = [
         row for row in rows.values()
-        if row["oltp_procedures"] or (family[row["baseline"]], row["oltp_offered_tps"]) not in replaced
+        if row["oltp_procedures"] or (row["baseline"], row["oltp_offered_tps"]) not in replaced
     ]
-    order = {line[2]: number for number, line in enumerate(line for own in LINES for line in (own, starred(own)))}
+    order = {line[2]: number for number, line in enumerate(LINES)}
     return sorted(kept, key=lambda row: (order[row["baseline"]], row["oltp_offered_tps"], row["rep"]))
 
 
@@ -295,7 +305,7 @@ def lines_and_markers(ax, fig, series: list[tuple[tuple, list[float], list[float
     for (x1, x2), groups in stretches.items():
         for group in groups:
             for number, (line, y1, y2) in enumerate(group):
-                alone = (0, (4.0, 2.2)) if line[4] == "*" else "-"  # a starred line dashed
+                alone = (0, (4.0, 2.2)) if line[2] in CACHED else "-"  # a prompt-cache line dashed
                 style = alone if len(group) == 1 else (number * dash, (dash, (len(group) - 1) * dash))
                 ax.plot([x1, x2], [y1, y2], color=line[3], linewidth=1.8, linestyle=style, zorder=2,
                         solid_capstyle="butt", dash_capstyle="butt", clip_on=False)
@@ -314,9 +324,9 @@ def lines_and_markers(ax, fig, series: list[tuple[tuple, list[float], list[float
             for number, (line, y) in enumerate(group):
                 aside = (number - (len(group) - 1) / 2) * 7.0  # points
                 moved = matplotlib.transforms.offset_copy(ax.transData, fig=fig, x=aside, y=0.0, units="points")
-                ax.plot([x], [y], color=line[3], marker=line[4], markersize=10 if line[4] == "*" else 6.5,
-                        linestyle="none",
-                        markerfacecolor="white", markeredgewidth=1.5, zorder=3, clip_on=False, transform=moved)
+                ax.plot([x], [y], color=line[3], marker=line[4], markersize=6.5, linestyle="none",
+                        markerfacecolor=line[3] if line[2] in CACHED else "white", markeredgewidth=1.5, zorder=3,
+                        clip_on=False, transform=moved)
 
 
 def of_sweep(mix: str, seconds: str) -> list[str]:
@@ -327,6 +337,30 @@ def of_sweep(mix: str, seconds: str) -> list[str]:
         f"Fixed Agent arrival = {REQUESTS_A_MINUTE} workflows/min · model call {float(seconds):g} s",
         "skewness h = 0.8" + (" · no price change" if price == 0 else f" · price change {price:g}%"),
     ]
+
+
+def names_above(ax, shown: list[tuple]) -> float:
+    """
+    The lines' names above the panel, each beside a sample of its line and marker: one row for up to four lines,
+    else two rows. matplotlib fills a column before the next, so with all eight lines a long transaction stands
+    above its prompt-cache line and Plain above dory(2PL) in the last column. Returns how far above the panel
+    the figure's heading starts (titled's `above`).
+    """
+
+    order = [line for line in shown if line[2] not in (PLAIN[2], DORY[2])]
+    order += [line for line in shown if line[2] in (PLAIN[2], DORY[2])]
+    rows = 1 if len(order) <= 4 else 2
+    columns = -(-len(order) // rows)
+    handles = [
+        matplotlib.lines.Line2D([], [], color=color, marker=marker, markersize=6.5, linewidth=1.8,
+                                linestyle=(0, (4.0, 2.2)) if name in CACHED else "-",
+                                markerfacecolor=color if name in CACHED else "white", markeredgewidth=1.5,
+                                label=name)
+        for _, _, name, color, marker in order
+    ]
+    ax.legend(handles=handles, fontsize=SIZE["name"], bbox_to_anchor=(0.5, 1.0), loc="lower center", ncol=columns,
+              borderaxespad=0.3, frameon=False, columnspacing=0.8, handletextpad=0.4, handlelength=2.2)
+    return 1.13 + 0.075 * (rows - 1)
 
 
 def titled(ax, title: str, under: list[str], above: float) -> None:
@@ -380,7 +414,7 @@ def against_rate(values: dict[str, dict], lines: list[tuple], name: str, ylabel:
                         fontsize=SIZE["number"], color=INK)
         same = lambda a, b: abs(a - b) <= ceiling / 220  # noqa: E731
     lines_and_markers(ax, fig, series, same)
-    titled(ax, title, under, cross.names_above(ax, shown))
+    titled(ax, title, under, names_above(ax, shown))
     paper.save(fig, name)
 
 
@@ -416,6 +450,14 @@ def main() -> None:
     under = of_sweep(args.mix, args.model_seconds)
     lines = lines_of(rows)
     table(rows, name)
+    figures(rows, [line for line in lines if line[2] not in CACHED], name, under)
+    if any(line[2] in CACHED for line in lines):
+        figures(rows, lines, f"{name}-prompt-cache", under)
+
+
+def figures(rows: list[dict], lines: list[tuple], name: str, under: list[str]) -> None:
+    """The sweep's five figures for these lines."""
+
     against_rate(averaged(rows, "agent_committed_per_min"), lines, f"{name}-agents",
                  "Agent committed goodput (workflows/min)", "Agent progress under increasing OLTP pressure", under,
                  top=REQUESTS_A_MINUTE)
