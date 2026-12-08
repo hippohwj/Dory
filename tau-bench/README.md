@@ -874,10 +874,10 @@ runs.
 | `hybrid-ol-pilot` | 16 × 10, hotspot:0 | 0.1, 0.2, 0.4 /s | closed loop, think 5 s; 4, 12, 36 threads | plain, long-ssi |
 | `hybrid-ol-grid` | 16 × 10, hotspot:0 | 0.1, 0.2, 0.3, 0.4, 0.5 /s | closed loop, think 5 s; 4, 8, 12, 16, 24, 36, 48 threads | plain, long-ssi |
 | `hybrid-ol-timeline` | 16 × 10, hotspot:0 | 0.5 /s, from 60 s after the release | closed loop, think 0.25 s; 4 threads | plain, long-ssi |
-| `hybrid-ol-cross` | 16 × 3, hotspot:0.8 | 4 a minute | open loop, 500, 700 and 900 a second, for 12 minutes | plain, long-ssi |
+| `hybrid-ol-cross` | 4 × 5, hotspot:0.8 | 4 a minute | open loop, 500, 700 and 900 a second, for 5 minutes | plain, long-ssi |
 
 All stages have d = 5 s (a request takes 20 s without conflicts), seed 0
-and a 300 s deadline. The capacity stages and the stage over time run
+and a 300 s deadline (`hybrid-ol-cross` 100 s). The capacity stages and the stage over time run
 the methods without Dory: plain (no transaction around a request) and
 long-ssi (one long transaction, which is lock-based on SQL Server and
 optimistic on its memory-optimized tables). plain has not been run on
@@ -1042,8 +1042,10 @@ of its highest point.
 #### The hybrid at fixed rates
 
 The stage `hybrid-ol-cross` is the hybrid itself in the two rate stages'
-setting (`hotspot:0.8`, commits that do not wait for the log's flush,
-the database server at one processor): the requests and the OLTP
+setting (`hotspot:0.8`, commits that do not wait for the log's flush;
+the run script gives the database server all the machine's processors,
+`CPUS=1` one as in the rate stages, and a set run with another number
+than one has `cpu<N>` in its name): the requests and the OLTP
 transactions both open loop, each at a fixed arrival rate. A run is one
 point (requests a minute, OLTP transactions a second) of a cross of
 five:
@@ -1056,28 +1058,46 @@ five:
 | T1 | 2 a minute | 700 a second |
 | T3 | 6 a minute | 700 a second |
 
-A run takes 12 minutes of arrivals: the first 2 are the warm-up, the
-next 10 are measured (`--measure 600`, the stage's setting), and then
-nothing more arrives, no OLTP transaction either (`--oltp-seconds 720`:
-the OLTP transactions arrive for the 12 minutes also when the last
-request ends before them), while the requests still under way end, at
-most the 300 s deadline later. The requests a minute are workers × 3 over those 12 minutes
-(8, 16 and 24 workers at 2, 4 and 6 a minute); the OLTP transactions
-are 50, 70 and 90 streams that each send one every 0.1 s. Four of five
-OLTP transactions change the row most requests want, since they are
-drawn on the rows the requests name.
+A run takes 5 minutes of arrivals, all of them measured (`--warmup 0
+--measure 300`, the stage's settings: no warm-up), and then nothing more
+arrives, no OLTP transaction either (`--oltp-seconds 300`: the OLTP
+transactions arrive for the 5 minutes also when the last request ends
+before them), while the requests still under way end, at most the stage's
+100 s deadline after their arrival. The requests a minute are workers × 5 over those 5
+minutes (2, 4 and 6 workers at 2, 4 and 6 a minute: 10, 20 and 30
+requests); the OLTP transactions are 50, 70 and 90 streams that each
+send one every 0.1 s. Four of five OLTP transactions change the row most
+requests want, since they are drawn on the rows the requests name.
 
-What a point gives is the pair measured in those 10 minutes: the
+What a point gives is the pair measured in those 5 minutes: the
 requests completed a minute (booked or rejected; a request that times
 out is not completed) and the OLTP transactions done a second (run to
-their end: committed, or a hold that found no seats). A run line's
+their end: committed, or a hold that found no seats). A request takes
+20 s at least and the first arrives at the run's begin, so the ones that
+arrive in the last 20 s end after the measured time: at most 10, 19 and
+28 of the 10, 20 and 30 requests complete in it (2.0, 3.8 and 5.6 a
+minute). A run line's
 `measured` has them, with what became of the requests that arrived in
 the measured time (the shares that completed and that timed out, their
 latency: mean, P95, P99), the OLTP transactions' latency from their
 planned arrival, both backlogs at its begin and end, and how long the
 requests' own database transactions were open: every transaction on the
 business database that is not an OLTP transaction, from its begin to its
-commit or rollback.
+commit or rollback. The OLTP transactions have two latencies there:
+`latency_ms` of the ones that arrived in the measured time, whenever
+they ended (one left unfinished counts the time it had waited), and
+`done_latency_ms` of the ones done in it. Compare runs by what was done
+in the measured time, so with `done_per_second` and `done_latency_ms`:
+only there does every run have both loads. A run goes on until its last
+request ends, and what its OLTP transactions do after the 5 minutes
+depends on that: with requests that retry until they time out the
+queued transactions run for up to 100 s more, with requests that ended
+at once they are left unfinished. At a point where fewer transactions
+are done than arrive the backlog grows for as long as the run lasts, so
+neither latency is a steady value there; read the transactions done a
+second. `python -m premise_bench.task8_hybrid_ol_compare remeasure
+DIRECTORY...` writes the `measured` of a set's run lines again from the
+run's records in `runs/`, for sets run before a field of it existed.
 
 ```bash
 DB_CONTAINER=<the database server's container> results/hybrid-ol-cross-run.sh pg A2    # or 2pl, occ; A1, A3, T1, T3
@@ -1100,6 +1120,64 @@ points as asked for (Figure 0), the requests completed against
 the OLTP rate (Figure 1, the A-line), the OLTP transactions done against
 the requests' rate (Figure 2, the T-line), and the points by what was
 measured, a panel a line (Figure 3) and all lines in one (Figure 4).
+
+`HOTSPOT=0.5` before the run script runs a point with that share of the
+requests, and so of the transactions, on the one date in place of the
+stage's 0.8, into `results/hybrid-ol-cross-h0.5-r<REP>-<set>`; the plot
+script draws such a share's sets with `--hotspot 0.5`, as figures of
+their own (`task8-hybrid-ol-cross-h0.5-*`). `AGENTS=1` runs A1, A2 and A3
+with that many requests a minute in place of 4 (the set's name then has
+`a1` before `r<REP>`; the plot script does not draw those).
+`MIX=seat_hold:49.995,price_change:0.01,ops_retime:49.995` runs the OLTP
+transactions with those weights of their kinds in place of the default
+34, 33 and 33 (the runner's `--oltp-mix`: numbers that add up to 100, a
+kind not named gets 0; the open loop takes decimals, for a kind rarer
+than one transaction in a hundred); the set's name then has `m` and the
+three weights before the rest
+(`results/hybrid-ol-cross-m49.995-0.01-49.995-r<REP>-<set>`); the plot
+script draws such a mix's sets with `--mix 49.995-0.01-49.995`
+(`task8-hybrid-ol-cross-m49.995-0.01-49.995-*`; sets that hold the A-line
+only give Figures 1, 3 and 4). `OLTP=1500` runs a point with that many
+OLTP transactions a second in place of its own (`o1500` before
+`r<REP>`): a multiple of 10, a rate below 10 (`OLTP=0.1`, one transaction
+every 10 s, sent by one stream), or 0 for no OLTP transaction at all;
+and `MODEL_SECONDS=3` runs with model calls that take 3 s in
+place of the stage's 5, so that a request takes 12 s without conflicts
+(`d3` after the mix); the plot script does not draw those sets.
+`PROCEDURES=1` (the set `occ` only, with a `MIX` of `seat_hold` and
+`ops_retime`) runs the OLTP transactions as natively compiled
+procedures, SQL Server's interface for short transactions on
+memory-optimized tables: each transaction is one call of its procedure
+on a cursor the row's connection keeps, in autocommit, doing what the
+hybrid's statements do (the runner's `--oltp-procedures`; the `oltp`
+command takes it too). The set's name has `proc` before the processors
+(`results/hybrid-ol-cross-m50-0-50-d3-proc-cpu8-o1200-r1-mssql-occ`).
+In the sweep's plot script below such a set takes the place of its
+line's other runs at that rate (the table's `oltp_procedures` column).
+`plots/task8/plot_task8_hybrid_ol_oltp_sweep.py` draws a sweep of the
+OLTP rate at 4 requests a minute, the sets
+`results/hybrid-ol-cross-m50-0-50-d3-o<RATE>-r<REP>-<set>` by default
+(`--mix`, `--model-seconds`), at OLTP rates up to 1200 a second: the
+requests completed a minute, the OLTP transactions done a second, the
+latency of the ones done in the measured time (mean and P95) and the LLM
+calls per succeeded task (the model calls of the requests that ended in
+the measured time over those of them booked), each against the OLTP
+rate, and a table with a row a run
+(`task8-hybrid-ol-oltp-sweep-m50-0-50-d3*`); a point where more than 5%
+fewer transactions are done than arrive is marked in the table and left
+out of the latency figures, and one where no task succeeded is left out
+of the LLM calls' figure. A set run on more
+processors (`cpu<N>` in its name) adds its points as a line of its own,
+marked with a * (Long-OCC*); a set with `proc` in its name takes the
+place of its line's other runs at that rate. The set
+`2pl-dory` runs Dory's `dory-facts` on SQL Server with the seat rows
+read under update locks, the plot script's line dory-facts(2PL). With
+relaxed durability on SQL Server's disk-based tables a run leaves Change
+Tracking off, since SQL Server makes every transaction that writes a
+tracked table wait for the log's flush whatever the database's setting;
+Dory then counts its validations instead of reading the progress, with
+limits that contention does not reach, and the run's line has
+`"change_tracking": false` in `hybrid_ol`.
 
 #### Other rates
 

@@ -51,6 +51,7 @@ import csv
 import gzip
 import json
 import os
+import random
 import subprocess
 import sys
 import threading
@@ -739,6 +740,130 @@ def test_the_oltp_transactions_alone(monkeypatch):
 
 
 # ============================================================
+# The OLTP transactions as natively compiled procedures
+# ============================================================
+
+def test_procedures_are_for_sql_servers_memory_optimized_tables(monkeypatch):
+    seats_and_times = {"seat_hold": 50, "price_change": 0, "ops_retime": 50}
+    monkeypatch.setattr(t8, "MSSQL", False)
+    monkeypatch.setattr(t8, "MSSQL_MEMORY", False)
+    with pytest.raises(ValueError, match="memory-optimized"):
+        ol.check_procedures(seats_and_times)
+    monkeypatch.setattr(t8, "MSSQL", True)
+    with pytest.raises(ValueError, match="memory-optimized"):
+        ol.check_procedures(seats_and_times)
+    monkeypatch.setattr(t8, "MSSQL_MEMORY", True)
+    ol.check_procedures(seats_and_times)
+    with pytest.raises(ValueError, match="no procedure for price_change"):
+        ol.check_procedures(tb.DEFAULT_MIX)
+    assert [ol.procedures_from_env(env) for env in ({}, {ol.PROCEDURES_ENV: ""}, {ol.PROCEDURES_ENV: "0"})] == [False] * 3
+    assert ol.procedures_from_env({ol.PROCEDURES_ENV: "1"}) is True
+    with pytest.raises(ValueError, match=ol.PROCEDURES_ENV):
+        ol.procedures_from_env({ol.PROCEDURES_ENV: "yes"})
+    with pytest.raises(ValueError, match="open loop"):
+        ol.make_oltp(MANIFEST, {"threads": 1, "think": 1.0, "mix": seats_and_times}, "closed", procedures=True)
+
+
+class DriverError(Exception):
+    pass
+
+
+class ProcedureCursor:
+    """A driver's cursor that answers each call with the next value (None: a call that returns no row)."""
+
+    def __init__(self, answers: list):
+        self.answers = list(answers)
+        self.calls: list[tuple] = []
+        self.description = None
+        self.row = None
+
+    def execute(self, sql, args):
+        self.calls.append((sql, args))
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        returns = sql != ol.CALLS["retime"]  # hold and release return the seats left (OUTPUT), retime nothing
+        self.description = [("available_economy",)] if returns else None
+        self.row = (answer,) if returns and answer is not None else None
+
+    def fetchone(self):
+        return self.row
+
+
+def procedure_connection(cursor: ProcedureCursor):
+    made = []
+
+    def new_cursor():
+        made.append(cursor)
+        return cursor
+
+    conn = types.SimpleNamespace(
+        info={},
+        connection=types.SimpleNamespace(dbapi_connection=types.SimpleNamespace(cursor=new_cursor)),
+        dialect=types.SimpleNamespace(loaded_dbapi=types.SimpleNamespace(Error=DriverError)),
+    )
+    return conn, made
+
+
+def test_the_procedures_do_what_task8_b_oltps_transactions_do():
+    import sqlalchemy as sa
+
+    workload = ol.ProcedureWorkload(MANIFEST)
+    workload.schedule = ("19:00:00", "21:30:00")
+    date = workload.rows()[0]
+    cursor = ProcedureCursor([8, None, 10, None, DriverError("[42000] ... (41302)")])
+    conn, made = procedure_connection(cursor)
+
+    hold = workload.execute(conn, "seat_hold", date, {"direction": "release"})  # a row holding none can only hold
+    assert (hold.outcome, hold.fields, hold.effect) == ("committed", {"direction": "hold", "seats_after": 8}, tb.HOLD_STEP)
+    workload.committed("seat_hold", date, hold)
+    skipped = workload.execute(conn, "seat_hold", date, {"direction": "hold"})  # too few seats left
+    assert (skipped.outcome, skipped.fields) == ("skipped", {"direction": "hold"})
+    release = workload.execute(conn, "seat_hold", date, {"direction": "release"})
+    assert (release.fields, release.effect) == ({"direction": "release", "seats_after": 10}, -tb.HOLD_STEP)
+    retime = workload.execute(conn, "ops_retime", date, {"delay_minutes": 30})
+    times = (f"{date}T19:30:00", f"{date}T22:00:00")
+    assert (retime.outcome, retime.fields, retime.effect) == ("committed", dict(zip(("departure", "arrival"), times)), times)
+    assert cursor.calls == [
+        (ol.CALLS["hold"], (t8.TARGET_FLIGHT, date, tb.HOLD_STEP)),
+        (ol.CALLS["hold"], (t8.TARGET_FLIGHT, date, tb.HOLD_STEP)),
+        (ol.CALLS["release"], (t8.TARGET_FLIGHT, date, tb.HOLD_STEP)),
+        (ol.CALLS["retime"], (t8.TARGET_FLIGHT, date, *times)),
+    ]
+    assert len(made) == 1  # one cursor, kept for every call
+    # The driver's error as SQLAlchemy raises it, so b_oltp reads its code.
+    with pytest.raises(sa.exc.DBAPIError) as raised:
+        workload.execute(conn, "ops_retime", date, {"delay_minutes": 0})
+    assert isinstance(raised.value.orig, DriverError)
+    with pytest.raises(ValueError, match="no procedure"):
+        workload.execute(conn, "price_change", date, {"direction": "up"})
+
+
+def test_a_procedures_call_is_a_transaction_retried_as_b_oltp_retries_it():
+    import sqlalchemy as sa
+
+    def failing(*codes):
+        left = list(codes)
+
+        def work(conn):
+            if left:
+                raise sa.exc.DBAPIError("CALL", (), DriverError(left.pop(0)))
+            return b_oltp.Outcome("committed")
+        return work
+
+    code_of = lambda error: error.orig.args[0]  # noqa: E731
+    slept: list[float] = []
+    outcome, retries, codes = ol.procedure_transaction(None, failing("40001", "40P01"), sleep=slept.append, code_of=code_of)
+    assert (outcome.outcome, retries, codes) == ("committed", 2, ["40001", "40P01"])
+    assert slept == [b_oltp.BACKOFF_SECONDS, 2 * b_oltp.BACKOFF_SECONDS]
+    assert ol.procedure_transaction(None, failing("23000"), sleep=slept.append, code_of=code_of) == (None, 0, ["23000"])
+    too_many = failing(*["40001"] * (b_oltp.MAX_RETRIES + 1))
+    assert ol.procedure_transaction(None, too_many, sleep=slept.append, code_of=code_of) == (
+        None, b_oltp.MAX_RETRIES, ["40001"] * (b_oltp.MAX_RETRIES + 1)
+    )
+
+
+# ============================================================
 # Whether a run kept up
 # ============================================================
 
@@ -1417,6 +1542,43 @@ def test_relaxed_durability_is_set_after_the_databases_reset(monkeypatch):
     assert t8.run_workers is not ol.run_workers
 
 
+def test_a_relaxed_run_on_sql_servers_disk_tables_leaves_change_tracking_off(monkeypatch):
+    from premise_bench import task8_mssql
+
+    calls: list[str] = []
+    monkeypatch.setattr(t8, "prepare_business_database", lambda manifest: calls.append("reset"))
+    monkeypatch.setattr(ol, "relax_durability", lambda: calls.append("relax") or "FORCED")
+    monkeypatch.setattr(task8_mssql, "enable_change_tracking", lambda database: calls.append("tracked") or ["flights"])
+    monkeypatch.setattr(t8, "DORY_EXTRA", {"max_attempts": 7})
+    task8s, extra = task8_mssql.enable_change_tracking, t8.DORY_EXTRA
+
+    # SQL Server, disk-based tables: a write to a tracked table would be fully durable, so nothing is tracked
+    # and Dory counts, with limits that contention does not reach; an experiment's own settings stay.
+    monkeypatch.setattr(t8, "MSSQL", True)
+    monkeypatch.setattr(t8, "MSSQL_MEMORY", False)
+    ol.install(environ={ol.RATE_ENV: "80", ol.DURABILITY_ENV: "relaxed"})
+    try:
+        assert task8_mssql.enable_change_tracking("business") == [] and calls == []
+        assert t8.DORY_EXTRA == {"max_validations": 1_000_000, "max_step_deviations": 1_000_000, "max_attempts": 7}
+        outcome = t8.run_workers(MANIFEST, lambda req: t8.ended(req, "booked", ""), 5.0, None, b_oltp=None)
+        assert outcome["hybrid_ol"]["change_tracking"] is False
+    finally:
+        ol.uninstall()
+    assert task8_mssql.enable_change_tracking is task8s and t8.DORY_EXTRA is extra
+
+    # Full durability there, and relaxed durability on memory-optimized tables or PostgreSQL: task 8's own.
+    for mssql, memory, durability in ((True, False, "full"), (True, True, "relaxed"), (False, False, "relaxed")):
+        monkeypatch.setattr(t8, "MSSQL", mssql)
+        monkeypatch.setattr(t8, "MSSQL_MEMORY", memory)
+        ol.install(environ={ol.RATE_ENV: "80", ol.DURABILITY_ENV: durability})
+        try:
+            assert task8_mssql.enable_change_tracking is task8s and t8.DORY_EXTRA is extra
+            outcome = t8.run_workers(MANIFEST, lambda req: t8.ended(req, "booked", ""), 5.0, None, b_oltp=None)
+            assert "change_tracking" not in outcome["hybrid_ol"]
+        finally:
+            ol.uninstall()
+
+
 def test_the_requests_ramp_stage_and_options():
     rate = chosen("--stage", "hybrid-ol-agents-rate")
     assert (rate["policies"], rate["workers"], rate["requests_per_worker"]) == (["hotspot:0.8"], [16], 9)
@@ -1591,28 +1753,31 @@ def test_the_oltp_transactions_arrive_for_a_given_time_only(monkeypatch):
 
 def test_the_cross_stage_and_its_options():
     cross = chosen("--stage", "hybrid-ol-cross")
-    assert (cross["policies"], cross["workers"], cross["requests_per_worker"]) == (["hotspot:0.8"], [16], 3)
+    assert (cross["policies"], cross["workers"], cross["requests_per_worker"]) == (["hotspot:0.8"], [4], 5)
     assert cross["methods"] == ["plain", "long-ssi"] and cross["reasoning_seconds"] == [5.0]
-    # 48 requests at 4 a minute arrive over 12 minutes, beside 500, 700 and 900 transactions a second for as long.
+    # 20 requests at 4 a minute arrive over 5 minutes, beside 500, 700 and 900 transactions a second for as long.
     assert cross["arrival_rates"] == [4 / 60]
-    assert max(ol.arrivals(t8.make_manifest(16, "hotspot:0.8", 0, 3), 4 / 60).values()) == pytest.approx(705.0)
+    assert max(ol.arrivals(t8.make_manifest(4, "hotspot:0.8", 0, 5), 4 / 60).values()) == pytest.approx(285.0)
     assert cross["oltp"] == {"loop": "open", "streams": [50, 70, 90], "think": 0.1, "mix": tb.DEFAULT_MIX}
     assert [round(1 / ol.oltp_interval(streams, 0.1)) for streams in cross["oltp"]["streams"]] == [500, 700, 900]
-    assert (cross["oltp_seconds"], cross["durability"], cross["feasibility"]["warmup"]) == (720.0, "relaxed", 120.0)
-    assert cross["measure"] == 600.0  # the 10 minutes after the warm-up
-    assert ol_compare.config_key(16, "hotspot:0.8", 5.0, 4 / 60, 70, 0.1, "scripted", "open") == (
-        "w16-h0.8-d5-a0.0666667-t70-k0.1"
+    of_cross = ol_compare.resolved(ol_compare.make_parser().parse_args(["run", "--stage", "hybrid-ol-cross"]))
+    assert of_cross.deadline == 100.0  # not the other stages' 300 s
+    # No warm-up: the 5 minutes of arrivals are the measured time.
+    assert (cross["oltp_seconds"], cross["durability"], cross["feasibility"]["warmup"]) == (300.0, "relaxed", 0.0)
+    assert cross["measure"] == 300.0
+    assert ol_compare.config_key(4, "hotspot:0.8", 5.0, 4 / 60, 70, 0.1, "scripted", "open") == (
+        "w4-h0.8-d5-a0.0666667-t70-k0.1"
     )
-    # The cross's other two points: 24 and 72 requests at 2 and 6 a minute, also over 12 minutes.
-    for workers, a_minute in ((8, 2), (24, 6)):
+    # The cross's other two points: 10 and 30 requests at 2 and 6 a minute, also over 5 minutes.
+    for workers, a_minute in ((2, 2), (6, 6)):
         point = chosen("--stage", "hybrid-ol-cross", "--workers", str(workers), "--arrival-rate", repr(a_minute / 60),
                        "--oltp-streams", "70")
         assert (point["workers"], point["arrival_rates"], point["oltp"]["streams"]) == ([workers], [a_minute / 60], [70])
-        manifest = t8.make_manifest(workers, "hotspot:0.8", 0, 3)
-        assert len(manifest["requests"]) == 12 * a_minute
-        assert 690.0 <= max(ol.arrivals(manifest, a_minute / 60).values()) < 720.0
+        manifest = t8.make_manifest(workers, "hotspot:0.8", 0, 5)
+        assert len(manifest["requests"]) == 5 * a_minute
+        assert 270.0 <= max(ol.arrivals(manifest, a_minute / 60).values()) < 300.0
         hot = collections.Counter(r["date"] for r in manifest["requests"]).most_common(1)[0][1]
-        assert hot / len(manifest["requests"]) == pytest.approx(0.8, abs=0.06)
+        assert hot / len(manifest["requests"]) == pytest.approx(0.8, abs=0.11)  # 9 of 10, 25 of 30
     # The option, and where it has no meaning.
     assert chosen("--stage", "hybrid-ol-cross", "--oltp-seconds", "60")["oltp_seconds"] == 60.0
     assert "oltp_seconds" not in chosen("--stage", "hybrid-ol-skew")
@@ -1622,6 +1787,45 @@ def test_the_cross_stage_and_its_options():
     for wrong in (["--oltp-seconds", "0"], ["--oltp-loop", "closed"], ["--measure", "0"]):
         with pytest.raises(SystemExit):
             chosen("--stage", "hybrid-ol-cross", *wrong)
+    # The OLTP mix: a kind that is not named gets 0, so this one runs no price change.
+    no_price = chosen("--stage", "hybrid-ol-cross", "--oltp-mix", "seat_hold:50,ops_retime:50")
+    assert no_price["oltp"]["mix"] == {"seat_hold": 50, "price_change": 0, "ops_retime": 50}
+    assert list(no_price["oltp"]["mix"]) == list(tb.KINDS)
+    assert ol_compare.oltp_spec(no_price["oltp"], 70) == {
+        "threads": 70, "think": 0.1, "mix": {"seat_hold": 50, "price_change": 0, "ops_retime": 50},
+    }
+    b_oltp.Spec.from_dict(ol_compare.oltp_spec(no_price["oltp"], 70), tb.KINDS)  # as b_oltp checks it
+    assert chosen("--stage", "hybrid-ol-cross", "--oltp-mix", "seat_hold:48,price_change:5,ops_retime:47")[
+        "oltp"]["mix"] == {"seat_hold": 48, "price_change": 5, "ops_retime": 47}
+    assert chosen_alone("--stage", "hybrid-ol-cross", "--oltp-mix", "seat_hold:100")["oltp"]["mix"] == {
+        "seat_hold": 100, "price_change": 0, "ops_retime": 0,
+    }
+    for wrong in ("seat_hold:50", "seat_hold:50,ops_retime:60", "seat_hold:50,seat_hold:50", "hold:100",
+                  "seat_hold:-1,ops_retime:101", "seat_hold:nan,ops_retime:50", "seat_hold:inf", "seat_hold", "",
+                  "seat_hold:50,price_change:0.01,ops_retime:50"):
+        with pytest.raises(SystemExit):
+            chosen("--stage", "hybrid-ol-cross", "--oltp-mix", wrong)
+    # A kind rarer than one in a hundred: decimals, which the open loop checks itself (b_oltp wants whole numbers).
+    rare = {"seat_hold": 49.995, "price_change": 0.01, "ops_retime": 49.995}
+    fine = chosen("--stage", "hybrid-ol-cross", "--oltp-mix", "seat_hold:49.995,price_change:0.01,ops_retime:49.995")
+    assert fine["oltp"]["mix"] == rare
+    spec = json.loads(json.dumps(ol_compare.oltp_spec(fine["oltp"], 70)))  # as the method's --b-oltp carries it
+    checked = ol.checked_spec(spec)
+    assert (checked.threads, checked.think, checked.mix) == (70, 0.1, rare) and checked.to_dict() == spec
+    with pytest.raises(ValueError):
+        b_oltp.Spec.from_dict(spec, tb.KINDS)
+    whole = ol.checked_spec({"threads": 70, "think": 0.1, "mix": dict(tb.DEFAULT_MIX)})
+    assert whole == b_oltp.Spec.from_dict({"threads": 70, "think": 0.1, "mix": dict(tb.DEFAULT_MIX)}, tb.KINDS)
+    for mix in ({"seat_hold": 50.5, "ops_retime": 50}, {"seat_hold": 100.5, "ops_retime": -0.5},
+                {"seat_hold": 99.5, "hold": 0.5}, {"seat_hold": float("nan"), "ops_retime": 50},
+                {"seat_hold": 50, "ops_retime": 60}, {"seat_hold": True, "ops_retime": 99}):
+        with pytest.raises(ValueError):
+            ol.checked_spec({"threads": 70, "think": 0.1, "mix": mix})
+    with pytest.raises(ValueError):
+        ol.checked_spec({"threads": -1, "think": 0.1, "mix": rare})  # threads and think as b_oltp checks them
+    # The draw takes the weights as they are: about one price change in ten thousand.
+    kinds = random.Random(0).choices(tb.KINDS, weights=[checked.mix[kind] for kind in tb.KINDS], k=200_000)
+    assert 5 <= kinds.count("price_change") <= 40 and abs(kinds.count("seat_hold") - 100_000) < 2_000
 
 
 def test_a_run_in_its_measured_time():
@@ -1659,6 +1863,9 @@ def test_a_run_in_its_measured_time():
     assert (oltp["done"], oltp["done_per_second"], oltp["committed"]) == (3, 0.15, 2)
     assert (oltp["failed"], oltp["unfinished"]) == (1, 1)
     assert oltp["latency_ms"]["max"] == 8000.0 and oltp["latency_ms"]["mean"] == pytest.approx(2050.0)
+    # Of the three done in it, the one that arrived before it too: 1 s, 0.5 s and 0.25 s.
+    assert oltp["done_latency_ms"]["max"] == 1000.0
+    assert oltp["done_latency_ms"]["mean"] == pytest.approx(1750.0 / 3, abs=1e-3)
     assert oltp["backlog"] == {"begin": 2, "end": 2, "growth_per_second": 0.0}  # the one of 29.5 s, the unfinished
     assert window["transactions"] == {
         "count": 2, "committed": 1, "rolled_back": 1,
@@ -1672,6 +1879,7 @@ def test_a_run_in_its_measured_time():
     empty = ol.measured(records, [], 100.0, 130.0, [])
     assert empty["requests"]["completion"] is None and empty["requests"]["latency_s"]["mean"] is None
     assert empty["oltp"]["done_per_second"] == 0.0 and empty["transactions"]["open_ms"]["mean"] is None
+    assert empty["oltp"]["done_latency_ms"]["mean"] is None
     with pytest.raises(ValueError, match="measured time"):
         ol.measured(records, None, 30.0, 30.0)
 
@@ -1761,6 +1969,51 @@ def test_a_run_line_with_a_measured_time(tmp_path):
     assert "measured 40-240 s: 24 requests a minute completed (24 booked), a database transaction open 8.0 ms" in (
         ol_compare.run_report(line)
     )
+
+
+def test_remeasure_writes_the_measured_time_of_earlier_runs_again(tmp_path, capsys):
+    result = {**made_result(0.4), "transactions": [[50.0, 12.0, "commit"]]}
+    key = ol_compare.config_key(16, "hotspot:0", 5.0, 0.4, 12, 5.0, "scripted", "open")
+    ran = {"exit_code": 0, "process_seconds": 1.0, "result": {**result, "b_oltp": made_oltp(BIG_SPEC, 138.0, "open")}}
+    run = tmp_path / "set"
+    (run / "runs").mkdir(parents=True)
+    events = [{"start": number / 2, "end": number / 2 + 0.01, "outcome": "committed"} for number in range(600)]
+    events.append({"start": 230.0, "end": 250.0, "outcome": "committed"})  # arrived in it, done after it
+    lines = []
+    for method in ("dory", "plain", "long-ssi"):
+        line = ol_compare.run_line(
+            method, f"{key}-s0-{method}", 16, "hotspot:0", 5.0, 0, BIG, ran, None, key, 0.4, BIG_SPEC, "open",
+            LIMITS, measured=ol.measured(result["records"], events, 40.0, 240.0, result["transactions"]),
+        )
+        lines.append(line)
+    # As lines written before the field: dory's has its files, plain's has none, long-ssi's has no measured time.
+    for line in lines[:2]:
+        del line["measured"]["oltp"]["done_latency_ms"]
+    del lines[2]["measured"]
+    for line in (lines[0], lines[2]):
+        with gzip.open(run / "runs" / f"{line['method']}-{line['run_id']}.json.gz", "wt") as packed:
+            json.dump(result, packed)
+        with gzip.open(ol_compare.events_path(run, line), "wt") as packed:
+            packed.write("".join(json.dumps(event) + "\n" for event in events))
+    (run / "runs.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+    before = [json.loads(text) for text in (run / "runs.jsonl").read_text().splitlines()]
+
+    ol_compare.remeasure(ol_compare.make_parser().parse_args(["remeasure", str(run)]))
+    assert capsys.readouterr().out == f"{run}: 1 of 3 runs measured again\n"
+    after = [json.loads(text) for text in (run / "runs.jsonl").read_text().splitlines()]
+    assert after[1:] == before[1:] and list(after[0]) == list(before[0])
+    # 2 a second done in 10 ms each; the one done after the measured time is no part of the done ones' latency.
+    assert after[0]["measured"]["oltp"]["done_latency_ms"] == {"mean": 10.0, "p95": 10.0, "p99": 10.0, "max": 10.0}
+    assert after[0]["measured"]["oltp"]["latency_ms"]["max"] == 20000.0
+    assert {k: v for k, v in after[0].items() if k != "measured"} == {
+        k: v for k, v in before[0].items() if k != "measured"
+    }
+    before[0]["measured"]["oltp"].pop("done_latency_ms", None)
+    after[0]["measured"]["oltp"].pop("done_latency_ms")
+    assert after[0]["measured"] == before[0]["measured"]
+    assert sorted(p.name for p in run.iterdir()) == ["runs", "runs.jsonl"]
+    with pytest.raises(SystemExit, match="holds no runs.jsonl"):
+        ol_compare.remeasure(ol_compare.make_parser().parse_args(["remeasure", str(tmp_path / "nothing")]))
 
 
 def test_the_first_arrival_is_a_setting():
@@ -2140,6 +2393,20 @@ def test_the_open_runner_runs_task8s_transactions_and_the_checks_pass(database):
     held = tb.held(result)
     assert t8.business_check(t8.TASK8_DATABASE, manifest, nobody, held=held) == []
     assert tb.check(t8.TASK8_DATABASE, manifest, result) == []
+
+
+@pytest.mark.skipif(not MEMORY, reason="natively compiled procedures: SQL Server's memory-optimized tables only")
+def test_the_oltp_transactions_as_natively_compiled_procedures(database):
+    manifest = t8.make_manifest(4, "hotspot:0.9", seed=0, requests_per_worker=2)
+    settings = {"threads": 4, "think": 0.02, "mix": {"seat_hold": 50, "price_change": 0, "ops_retime": 50}}
+    ran = ol.oltp_alone(manifest, settings, 1.5, "open", reasoning_seconds=0.5, procedures=True)
+    result = ran["b_oltp"]
+    assert ran["procedures"] is True
+    assert result["transactions"] >= 30 and result["failed"] == 0
+    assert {"seat_hold", "ops_retime"} <= set(result["outcomes"])
+    assert not (result["outcomes"].get("price_change") or {}).get("committed")
+    # task8_b_oltp's check reads the seats held and the times set by the procedures as by its statements.
+    assert ran["b_oltp_check"] == []
 
 
 # A small matrix: 2 x 2 requests, each on a date of its own, one arriving every 0.2 s; 2 streams with a

@@ -44,10 +44,22 @@ the thread counts are lists, so one invocation runs a grid of points, and
                                        many as --workers); 0: a run without OLTP
     --oltp-think S                     the think time (default 15), with b_oltp's
                                        default mix
+    --oltp-mix KIND:W[,KIND:W...]      the mix in place of b_oltp's default: the
+                                       weights of its kinds (seat_hold,
+                                       price_change, ops_retime), numbers that
+                                       add up to 100; a kind not named gets 0.
+                                       The open loop takes decimals too, for a
+                                       kind rarer than one in a hundred:
+                                       seat_hold:49.995,price_change:0.01,ops_retime:49.995
     --oltp-seconds S                   the open loop's OLTP transactions arrive
                                        for S seconds after the release only (the
                                        ones that arrived still run); default:
                                        until the last request ends
+    --oltp-procedures                  the open loop's OLTP transactions as
+                                       natively compiled procedures, one call
+                                       each (SQL Server's memory-optimized
+                                       tables; seat_hold and ops_retime only;
+                                       the oltp command takes it too)
     --measure S                        the run line adds `measured`: the run in
                                        the S seconds after the warm-up (default:
                                        the stage's, else nothing)
@@ -133,25 +145,25 @@ The stage of the hybrid at fixed rates has both loads open loop in the
 two rate stages' setting (hotspot:0.8, relaxed durability), at the points
 of a cross of five: the requests at 4 a minute beside 500, 700 and 900
 OLTP transactions a second, and 700 transactions a second beside the
-requests at 2, 4 and 6 a minute. A point runs 12 minutes: the requests
-that arrive in the first 2 are the warm-up, the next 10 are measured, and
-then nothing more arrives, no OLTP transaction either (--oltp-seconds),
-while the requests still under way end. What a point gives is the pair
-(OLTP transactions done a second, requests completed a minute) in the
-measured time: the run line's `measured` (--measure;
-task8_hybrid_ol.measured), which also has what became of the requests
+requests at 2, 4 and 6 a minute. A point runs 5 minutes, all of them
+measured (no warm-up), and then nothing more arrives, no OLTP transaction
+either (--oltp-seconds), while the requests still under way end, at most
+the stage's 100 s deadline after their arrival. What a
+point gives is the pair (OLTP transactions done a second, requests
+completed a minute) in the measured time: the run line's `measured`
+(--measure; task8_hybrid_ol.measured), which also has what became of the requests
 that arrived in it, both backlogs, and how long the requests' database
 transactions were open (plots/task8/plot_task8_hybrid_ol_cross.py draws
 the points). Its methods are plain and the two Dory methods (on SQL
 Server --methods long-ssi):
 
-    hybrid-ol-cross        `run`: 16 x 3 = 48 requests at 4 a minute,
+    hybrid-ol-cross        `run`: 4 x 5 = 20 requests at 4 a minute,
                            beside 50, 70 and 90 streams that each send a
                            transaction every 0.1 s (500, 700 and 900 a
-                           second) for 720 s. The cross's other two
-                           points: --workers 8 --arrival-rate 0.0333...
-                           and --workers 24 --arrival-rate 0.1, with
-                           --oltp-streams 70 (24 and 72 requests, 2 and
+                           second) for 300 s. The cross's other two
+                           points: --workers 2 --arrival-rate 0.0333...
+                           and --workers 6 --arrival-rate 0.1, with
+                           --oltp-streams 70 (10 and 30 requests, 2 and
                            6 a minute)
 
 A real model takes about 7 s a request (gpt-4o), so its runs give the
@@ -170,6 +182,8 @@ From tau-bench/:
         --output results/hybrid-ol-capacity
 
     python -m premise_bench.task8_hybrid_ol_compare summarize DIRECTORY... --output OUT
+
+    python -m premise_bench.task8_hybrid_ol_compare remeasure DIRECTORY...
 
 `oltp` runs the OLTP transactions of a configuration alone, for --seconds
 (default 300, or the stage's) at each thread count: what they complete a minute, and the
@@ -220,7 +234,11 @@ and at each thread count the largest passing rate. Runs whose requests
 enter after the release are no points of these grids; their OLTP table
 has the transactions a minute before the requests and with them.
 summarize with --warmup, --pass-completion or --pass-backlog-growth
-judges the recorded runs again with other limits.
+judges the recorded runs again with other limits. remeasure writes the
+`measured` of each directory's run lines again, in the measured time the
+line has, from the run's result and OLTP events in runs/ (so a line
+written before `measured` had a field gets it); nothing else of a line
+changes, and a line without `measured` or without its files is kept.
 
 timeline.csv has each run with OLTP transactions over time: a row per
 run and step of 5 s from the release to the last request's end, with
@@ -241,6 +259,7 @@ import csv
 import datetime as dt
 import gzip
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any, Iterator
@@ -248,7 +267,7 @@ from typing import Any, Iterator
 from premise_bench import task8_common as common
 from premise_bench import task8_compare as compare
 from premise_bench import task8_hybrid_ol as hybrid_ol
-from premise_bench.task8_b_oltp import DEFAULT_MIX
+from premise_bench.task8_b_oltp import DEFAULT_MIX, KINDS
 
 # method -> (module, its command-line arguments): every method through the launcher.
 METHODS: dict[str, tuple[str, list[str]]] = {
@@ -292,15 +311,18 @@ AGENTS_RATE = {
     "arrival_ramp": [level / 20 for level in range(1, 9)], "ramp_seconds": 80.0, "durability": "relaxed",
 }
 # The hybrid at fixed rates, both loads open loop, in the two rate stages' setting: the points of a cross of
-# five. 16 x 3 = 48 requests at 4 a minute arrive over 12 minutes (2 of warm-up, 10 measured) beside 500, 700
-# and 900 OLTP transactions a second (50, 70 and 90 streams that each send one every 0.1 s), which arrive for
-# those 12 minutes only: the requests still under way then end with no new transaction beside them. The cross's
-# other two points, the requests at 2 and 6 a minute beside 700 transactions a second, have 24 and 72 requests
-# (--workers 8 and 24). The methods on PostgreSQL: no transaction around the request, and Dory's two.
+# five. 4 x 5 = 20 requests at 4 a minute arrive over 5 minutes, all of them measured (no warm-up), beside 500,
+# 700 and 900 OLTP transactions a second (50, 70 and 90 streams that each send one every 0.1 s), which arrive for
+# those 5 minutes only: the requests still under way then end with no new transaction beside them. The cross's
+# other two points, the requests at 2 and 6 a minute beside 700 transactions a second, have 10 and 30 requests
+# (--workers 2 and 6). A request has 100 s from its arrival (the other stages' 300 s would let a run of 5
+# minutes go on for as long again). The methods on PostgreSQL: no transaction around the request, and one long
+# transaction around it.
 CROSS = {
-    **CAPACITY, "policies": ["hotspot:0.8"], "requests_per_worker": 3, "arrival_rates": [4 / 60],
-    "oltp_loop": "open", "oltp_think": 0.1, "oltp_streams": [50, 70, 90], "oltp_seconds": 720.0,
-    "durability": "relaxed", "warmup": 120.0, "measure": 600.0, "methods": ["plain", "long-ssi"],
+    **CAPACITY, "workers": [4], "policies": ["hotspot:0.8"], "requests_per_worker": 5, "arrival_rates": [4 / 60],
+    "deadline": 100.0,
+    "oltp_loop": "open", "oltp_think": 0.1, "oltp_streams": [50, 70, 90], "oltp_seconds": 300.0,
+    "durability": "relaxed", "warmup": 0.0, "measure": 300.0, "methods": ["plain", "long-ssi"],
 }
 STAGES: dict[str, dict[str, Any]] = {
     "hybrid-ol-smoke": {
@@ -463,13 +485,40 @@ def resolved(args: argparse.Namespace) -> argparse.Namespace:
         ramp_seconds=over("ramp_seconds", RAMP_SECONDS),
         oltp_durability=over("oltp_durability", "full"),
         oltp_think=over("oltp_think", DEFAULT_THINK),
+        oltp_mix=over("oltp_mix", None),
         oltp_seconds=over("oltp_seconds", None),
+        oltp_procedures=over("oltp_procedures", False),
         measure=over("measure", None),
         deadline=over("deadline", common.DEADLINE_SECONDS),
         warmup=over("warmup", DEFAULT_WARMUP),
         pass_completion=over("pass_completion", hybrid_ol.PASS_COMPLETION),
         pass_backlog_growth=over("pass_backlog_growth", hybrid_ol.PASS_BACKLOG_GROWTH),
     )
+
+
+def check_mix(text: str | None) -> dict[str, int | float]:
+    """
+    --oltp-mix's weights by kind, in b_oltp's order: KIND:W[,KIND:W...],
+    numbers of 0 or more that add up to 100 (a whole number stays one; a
+    decimal is for the open loop, task8_hybrid_ol.checked_spec); a kind
+    that is not named gets 0. None: b_oltp's default mix.
+    """
+
+    if text is None:
+        return dict(DEFAULT_MIX)
+    weights: dict[str, int | float] = {}
+    for item in str(text).split(","):
+        kind, colon, weight = (part.strip() for part in item.partition(":"))
+        try:
+            number = int(weight) if weight.isdigit() else float(weight)
+        except ValueError:
+            number = -1.0
+        if not colon or kind not in KINDS or kind in weights or not (0 <= number < float("inf")):
+            raise ValueError(f"{item.strip()!r}: KIND:W, each of {', '.join(KINDS)} at most once, W 0 or more")
+        weights[kind] = number
+    if not math.isclose(sum(weights.values()), 100, abs_tol=1e-9):
+        raise ValueError(f"the weights add up to {sum(weights.values()):g}, not 100")
+    return {kind: weights.get(kind, 0) for kind in KINDS}
 
 
 def check_limits(warmup: float, completion: float, growth: float) -> dict[str, float]:
@@ -560,6 +609,18 @@ def matrix(args: argparse.Namespace, alone: bool = False) -> dict[str, Any]:
     measure = getattr(args, "measure", None)
     if measure is not None and not (isinstance(measure, (int, float)) and 0 < measure < float("inf")):
         raise SystemExit(f"--measure {measure}: a positive time, s")
+    try:
+        mix = check_mix(getattr(args, "oltp_mix", None))
+    except ValueError as e:
+        raise SystemExit(f"--oltp-mix: {e}")
+    procedures = bool(getattr(args, "oltp_procedures", False))
+    if procedures:
+        if loop != "open":
+            raise SystemExit("--oltp-procedures: the open loop's OLTP transactions only")
+        try:
+            hybrid_ol.check_procedures(mix or DEFAULT_MIX)
+        except ValueError as e:
+            raise SystemExit(f"--oltp-procedures: {e}")
     return {
         **chosen,
         "arrival_rates": rates,
@@ -570,7 +631,8 @@ def matrix(args: argparse.Namespace, alone: bool = False) -> dict[str, Any]:
         **({} if measure is None or alone else {"measure": float(measure)}),
         **({} if ramp is None else {"oltp_ramp": ramp}),
         **({} if durability == "full" else {"oltp_durability": durability}),
-        "oltp": {"loop": loop, "streams": streams, "think": float(think), "mix": dict(DEFAULT_MIX)},
+        **({"oltp_procedures": True} if procedures else {}),
+        "oltp": {"loop": loop, "streams": streams, "think": float(think), "mix": mix},
         "feasibility": check_limits(args.warmup, args.pass_completion, args.pass_backlog_growth),
     }
 
@@ -630,6 +692,7 @@ def run_line(
     durability: str = "full",
     oltp_seconds: float | None = None,
     measured: dict[str, Any] | None = None,
+    procedures: bool = False,
 ) -> dict[str, Any]:
     """
     task8_compare's line of a run (with b_oltp when spec is given: the OLTP
@@ -645,7 +708,8 @@ def run_line(
     relaxed: hybrid_ol adds what the run's database reported. oltp_seconds:
     the OLTP transactions arrived for that long only, and hybrid_ol has it.
     measured (measured_of): the run in its measured time, which the line
-    has as `measured`.
+    has as `measured`. procedures: the OLTP transactions were asked to run
+    as natively compiled procedures, and hybrid_ol has "oltp_procedures".
     """
 
     limits = limits or check_limits(DEFAULT_WARMUP, hybrid_ol.PASS_COMPLETION, hybrid_ol.PASS_BACKLOG_GROWTH)
@@ -684,6 +748,11 @@ def run_line(
                 problems.append("the run's requests did not arrive on the ramp asked for")
             if ran_open.get("oltp_seconds") != oltp_seconds:
                 problems.append("the run's OLTP transactions did not arrive for the time asked for")
+            if bool(ran_open.get("oltp_procedures")) != procedures:
+                problems.append(
+                    "the run's OLTP transactions did " + ("not " if procedures else "")
+                    + "run as natively compiled procedures"
+                )
             if durability != "full":
                 block["durability"]["database"] = ran_open.get("durability")
                 if not ran_open.get("durability"):
@@ -763,8 +832,9 @@ def done_key(line: dict[str, Any]) -> tuple:
 
 def check_resume(output: Path, config: dict[str, Any], chosen: dict[str, Any]) -> None:
     """
-    A directory keeps one request count, model, think time, mix and OLTP
-    loop; rates, threads and first arrivals may be added.
+    A directory keeps one request count, model, think time, mix, OLTP
+    loop and way of running the OLTP transactions (procedures or not);
+    rates, threads and first arrivals may be added.
     """
 
     def kept(of: dict[str, Any]) -> dict[str, Any]:
@@ -773,6 +843,7 @@ def check_resume(output: Path, config: dict[str, Any], chosen: dict[str, Any]) -
             "requests_per_worker": of.get("requests_per_worker"),
             "llm": of.get("llm"),
             "oltp": {"loop": oltp.get("loop", "open"), "think": oltp.get("think"), "mix": oltp.get("mix")},
+            "oltp_procedures": bool(of.get("oltp_procedures")),
         }
 
     was, now = kept(config), kept(chosen)
@@ -807,6 +878,7 @@ def run(args: argparse.Namespace) -> None:
     ramp, durability = chosen.get("arrival_ramp"), chosen.get("durability", "full")
     climb = (ramp["rates"], ramp["seconds"]) if ramp else None
     oltp_seconds, measure = chosen.get("oltp_seconds"), chosen.get("measure")
+    procedures = bool(chosen.get("oltp_procedures"))
     if ramp is not None:
         sends = sum(hybrid_ol.ramp_counts(*climb))
         for workers in chosen["workers"]:
@@ -893,6 +965,7 @@ def run(args: argparse.Namespace) -> None:
                     **({} if ramp is None else {hybrid_ol.RAMP_ENV: json.dumps(ramp)}),
                     **({} if durability == "full" else {hybrid_ol.DURABILITY_ENV: durability}),
                     **({} if until is None else {hybrid_ol.OLTP_SECONDS_ENV: repr(until)}),
+                    **({hybrid_ol.PROCEDURES_ENV: "1"} if procedures and spec else {}),
                 }
                 # A run lasts until its last arrival's request ends.
                 timeout = max(hybrid_ol.arrivals(manifest, rate, start, climb).values()) + 4 * deadline + 600
@@ -912,6 +985,7 @@ def run(args: argparse.Namespace) -> None:
                         method, run_id, workers, policy, d, seed, manifest, ran, llm, key, rate, spec, loop, limits,
                         start, ramp, durability, until,
                         measured_of(output, method, run_id, ran["result"], bool(spec), limits["warmup"], measure),
+                        procedures=procedures and bool(spec),
                     )
                     files["runs.jsonl"].write(json.dumps(line) + "\n")
                     if ran["result"] is not None:
@@ -1024,8 +1098,9 @@ def alone_line(
     """
     oltp_alone.jsonl's line of an OLTP-alone run: what the transactions
     did, the rows' writes and the exposure; of a run with a ramp also the
-    ramp with its levels (task8_hybrid_ol.ramp_levels), and of a run with
-    relaxed durability `durability`, the setting its database reported.
+    ramp with its levels (task8_hybrid_ol.ramp_levels), of a run with
+    relaxed durability `durability`, the setting its database reported,
+    and of a run of natively compiled procedures "procedures": true.
     """
 
     summary = ran["b_oltp"]
@@ -1064,6 +1139,7 @@ def alone_line(
             "ramp": {**ramp, "levels": hybrid_ol.ramp_levels(ran["events"], ramp["rates"], ramp["seconds"])},
         }),
         **({"durability": {"asked": "relaxed", "database": ran["durability"]}} if "durability" in ran else {}),
+        **({"procedures": True} if ran.get("procedures") else {}),
         "b_oltp_check": ran["b_oltp_check"],
         "valid": not problems,
         "problems": problems,
@@ -1202,6 +1278,7 @@ def run_alone(args: argparse.Namespace) -> None:
     oltp = chosen["oltp"]
     loop, seconds = oltp["loop"], given.seconds
     ramp, durability = chosen.get("oltp_ramp"), chosen.get("oltp_durability", "full")
+    procedures = bool(chosen.get("oltp_procedures"))
     if ramp is not None:  # a ramp runs to its last level's end
         seconds = len(ramp["rates"]) * ramp["seconds"]
     if seconds <= 0:
@@ -1235,7 +1312,7 @@ def run_alone(args: argparse.Namespace) -> None:
         "stage": args.stage, "workers": chosen["workers"], "requests_per_worker": chosen["requests_per_worker"],
         "policies": chosen["policies"], "seeds": chosen["seeds"], "reasoning_seconds": d, "oltp": oltp,
         "ramp": ramp, "durability": durability, "seconds": seconds, "server": server,
-        "versions": common.versions(),
+        "versions": common.versions(), **({"procedures": True} if procedures else {}),
     }
     config_path.write_text(json.dumps(config, indent=2))
 
@@ -1256,7 +1333,7 @@ def run_alone(args: argparse.Namespace) -> None:
             print(f"OLTP alone {key} seed {seed} ({run_id})", flush=True)
             ran = hybrid_ol.oltp_alone(
                 manifest, spec, seconds, loop, d, ramp=None if ramp is None else (ramp["rates"], ramp["seconds"]),
-                durability=durability,
+                durability=durability, **({"procedures": True} if procedures else {}),
             )
             with gzip.open(output / "runs" / f"oltp-{run_id}.b_oltp_events.jsonl.gz", "wt") as packed:
                 for event in ran["events"]:
@@ -1914,6 +1991,39 @@ def summarize(args: argparse.Namespace) -> None:
     write_timeline(args.directories, args.output)
 
 
+def remeasure(args: argparse.Namespace) -> None:
+    """
+    Each directory's run lines with `measured` written again
+    (task8_hybrid_ol.measured as it is now), each in the measured time it
+    has, from the run's result and its OLTP events in runs/: runs.jsonl is
+    replaced, a line's other fields as they were. A line without
+    `measured`, or whose files in runs/ are gone, is kept as it is.
+    """
+
+    for directory in args.directories:
+        path = directory / "runs.jsonl"
+        if not path.exists():
+            raise SystemExit(f"{directory} holds no runs.jsonl")
+        lines = [json.loads(text) for text in path.read_text().splitlines()]
+        again = 0
+        for line in lines:
+            window = line.get("measured")
+            oltp = bool(line["hybrid_ol"]["streams"])
+            packed = directory / "runs" / f"{line['method']}-{line['run_id']}.json.gz"
+            if not window or not packed.exists() or (oltp and not events_path(directory, line).exists()):
+                continue
+            result = compare.load_result(directory, line)
+            events = read_events(events_path(directory, line)) if oltp else None
+            line["measured"] = hybrid_ol.measured(
+                result["records"], events, window["begin"], window["end"], result.get("transactions")
+            )
+            again += 1
+        rewritten = path.with_name(path.name + ".new")
+        rewritten.write_text("".join(json.dumps(line) + "\n" for line in lines))
+        rewritten.replace(path)
+        print(f"{directory}: {again} of {len(lines)} runs measured again", flush=True)
+
+
 def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="hybrid-ol: the methods on the hybrid Task 8 with the requests open loop"
@@ -1938,9 +2048,17 @@ def make_parser() -> argparse.ArgumentParser:
         of.add_argument("--oltp-think", type=float, metavar="SECONDS",
                         help=f"closed: a thread's average think time; open: the time between a stream's "
                              f"transactions (default {DEFAULT_THINK:g}, or the stage's)")
+        of.add_argument("--oltp-mix", metavar="KIND:W[,KIND:W...]",
+                        help=f"the weights of the OLTP transactions' kinds ({', '.join(KINDS)}), numbers "
+                             "that add up to 100 (the open loop takes decimals); a kind not named gets 0 "
+                             "(default: b_oltp's mix, "
+                             f"{', '.join(f'{kind}:{weight}' for kind, weight in DEFAULT_MIX.items())})")
         of.add_argument("--oltp-seconds", type=float, metavar="SECONDS",
                         help="the open loop's OLTP transactions arrive for SECONDS after the release only "
                              "(default: the stage's, else until the last request ends)")
+        of.add_argument("--oltp-procedures", action="store_true",
+                        help="the open loop's OLTP transactions as natively compiled procedures, one call each "
+                             "(SQL Server's memory-optimized tables; a mix of seat_hold and ops_retime only)")
         of.add_argument("--measure", type=float, metavar="SECONDS",
                         help="a run line adds `measured`: the run in the SECONDS after the warm-up (default: the "
                              "stage's, else nothing)")
@@ -2009,12 +2127,17 @@ def make_parser() -> argparse.ArgumentParser:
     summarize_parser.add_argument("directories", type=Path, nargs="+")
     summarize_parser.add_argument("--output", type=Path, required=True)
     limits(summarize_parser, "default: as each run was judged")
+
+    remeasure_parser = commands.add_parser(
+        "remeasure", help="write the `measured` of earlier runs' lines again, from their records in runs/"
+    )
+    remeasure_parser.add_argument("directories", type=Path, nargs="+")
     return parser
 
 
 def main() -> None:
     args = make_parser().parse_args()
-    {"run": run, "oltp": run_alone, "summarize": summarize}[args.command](args)
+    {"run": run, "oltp": run_alone, "summarize": summarize, "remeasure": remeasure}[args.command](args)
 
 
 if __name__ == "__main__":

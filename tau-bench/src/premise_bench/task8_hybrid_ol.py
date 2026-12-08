@@ -116,13 +116,37 @@ Relaxed durability (relax_durability): the run's business database with
 commits that do not wait for the log's flush, so the disk's flush rate is
 not what a run measures. The OLTP transactions alone set it after the
 reset; a method's run sets it there too (install() then also points
-task8_common.prepare_business_database at this module's).
+task8_common.prepare_business_database at this module's). On SQL Server's
+disk-based tables a transaction that writes a table with Change Tracking
+on is fully durable whatever the database's setting, and task 8 turns
+Change Tracking on for the Dory methods (Dory's progress rule reads it):
+every OLTP commit would wait for the flush after all. So a relaxed run
+there leaves Change Tracking off (install() makes
+task8_mssql.enable_change_tracking do nothing) and Dory counts its
+validates instead, with the limits task8_dory gives it on memory-optimized
+tables, where it counts too (COUNTED, through task8_common.DORY_EXTRA); the
+outcome's hybrid_ol then says "change_tracking": false.
+
+Natively compiled procedures (procedures; TASK8_HYBRID_OL_PROCEDURES=1 in a
+method's process): on SQL Server's memory-optimized tables the open loop's
+OLTP transactions may run as natively compiled procedures, the interface
+SQL Server has for short transactions on such tables (create_procedures
+makes them in the business database after its reset, which takes them away
+again). A transaction is then one call of its procedure on a cursor its
+row's connection keeps, in autocommit: one round trip, the procedure's
+atomic block the transaction, SERIALIZABLE as the tables' views make every
+other statement. It does what task8_b_oltp's transaction of its kind does
+(seat_hold and ops_retime; price_change has no procedure), with the same
+outcome and the same state kept, and a conflict is retried as b_oltp
+retries it (procedure_transaction). The run's hybrid_ol, and the OLTP
+transactions alone's result, say so ("oltp_procedures": true).
 """
 
 from __future__ import annotations
 
 import collections
 import contextlib
+import dataclasses
 import json
 import math
 import os
@@ -146,6 +170,7 @@ START_ENV = "TASK8_HYBRID_OL_START"
 RAMP_ENV = "TASK8_HYBRID_OL_RAMP"  # the requests' ramp, JSON: {"rates": [requests a second, ...], "seconds": S}
 DURABILITY_ENV = "TASK8_HYBRID_OL_DURABILITY"  # relaxed: the run database's commits do not wait for the flush
 OLTP_SECONDS_ENV = "TASK8_HYBRID_OL_OLTP_SECONDS"  # the open loop's transactions arrive for this long only
+PROCEDURES_ENV = "TASK8_HYBRID_OL_PROCEDURES"  # 1: the open loop's transactions as natively compiled procedures
 OLTP_LOOPS = ("open", "closed")
 # How a commit of the OLTP-alone runs' database ends: "full" waits for the log's flush, as every other run
 # does; "relaxed" does not (relax_durability), which takes the disk's flush rate out of what a run measures.
@@ -493,8 +518,16 @@ def measured(
     a hold that found no seats), a second too, and how many of them
     committed; those that failed in it; of the ones that arrived in it,
     the latency (ms, from the planned arrival; one left unfinished counts
-    the time it had waited) and how many were left unfinished; the backlog
-    at the begin and at the end and its growth a second.
+    the time it had waited) and how many were left unfinished; of the ones
+    done in it, whenever they arrived, the latency (done_latency_ms: from
+    the planned arrival to the end); the backlog at the begin and at the
+    end and its growth a second. Runs are compared by what was done in the
+    measured time, the done ones' latency too: every run has both loads
+    for all of it, while what a run does after it depends on how long its
+    last requests take (a run whose requests time out goes on and runs
+    more of its queue than one whose requests ended at once, which leaves
+    it unfinished). Where fewer are done than arrive the backlog grows for
+    as long as the run lasts, and neither latency is a steady one.
 
     transactions (with the run's transaction log, [begin, ms, how it
     ended] each): the requests' database transactions that began in it:
@@ -552,6 +585,7 @@ def measured(
             "failed": sum(1 for e in events if e["outcome"] == "failed" and inside(e["end"])),
             "unfinished": sum(1 for e in sent if e["outcome"] == "unfinished"),
             "latency_ms": _spread([e["end"] - e["start"] for e in sent], 1000.0),
+            "done_latency_ms": _spread([e["end"] - e["start"] for e in done], 1000.0),
             "backlog": {
                 "begin": queue[0], "end": queue[1], "growth_per_second": round((queue[1] - queue[0]) / seconds, 3),
             },
@@ -822,6 +856,8 @@ class OpenRunner(b_oltp.Runner):
         self._inside: dict[Hashable, int] = {row: 0 for row in self._rows}  # queued or running, per row
         self._queue_max = 0
         self._dispatcher: threading.Thread | None = None
+        # How a row's thread runs a transaction (procedure_transaction for natively compiled procedures).
+        self.transaction: Callable[..., tuple[b_oltp.Outcome | None, int, list[str | None]]] = b_oltp.transaction
 
     # The run
 
@@ -911,7 +947,7 @@ class OpenRunner(b_oltp.Runner):
                     self._waiting -= 1
                     self._running += 1
                 began = self._clock()
-                outcome, retries, codes = b_oltp.transaction(
+                outcome, retries, codes = self.transaction(
                     conn, lambda c: self.workload.execute(c, item["kind"], row, item["params"]),
                     code_of=self._code_of,
                 )
@@ -1000,30 +1036,224 @@ class OpenRunner(b_oltp.Runner):
         return result
 
 
+def checked_spec(spec: dict[str, Any]) -> b_oltp.Spec:
+    """
+    The open loop's b_oltp.Spec, checked. A mix of whole numbers goes by
+    b_oltp's own check. Here the weights may also be decimals, for a kind
+    that is rarer than one transaction in a hundred (price_change 0.01):
+    numbers of 0 or more that add up to 100. ValueError names what is
+    wrong.
+    """
+
+    kinds = task8_b_oltp.KINDS
+    mix = dict(spec.get("mix") or {})
+    if all(isinstance(weight, int) for weight in mix.values()):
+        return b_oltp.Spec.from_dict(spec, kinds)
+    wrong = set(mix) - set(kinds)
+    if wrong:
+        raise ValueError(f"mix names unknown kinds {sorted(wrong)}; the kinds are {list(kinds)}")
+    for kind, weight in mix.items():
+        if not isinstance(weight, (int, float)) or isinstance(weight, bool) or not math.isfinite(weight) or weight < 0:
+            raise ValueError(f"mix {kind}: {weight!r}, a number, 0 or more")
+    if not math.isclose(sum(mix.values()), 100, abs_tol=1e-9):
+        raise ValueError(f"mix {mix}: the weights add up to {sum(mix.values()):g}, not 100")
+    # threads and think as b_oltp checks them, with a mix it takes
+    whole = b_oltp.Spec.from_dict({**spec, "mix": dict(task8_b_oltp.DEFAULT_MIX)}, kinds)
+    return dataclasses.replace(whole, mix={kind: mix.get(kind, 0) for kind in kinds})
+
+
+# ============================================================
+# The OLTP transactions as natively compiled procedures
+# ============================================================
+
+PROCEDURE_KINDS = ("seat_hold", "ops_retime")  # the kinds that have a procedure
+_ATOMIC = (
+    "WITH NATIVE_COMPILATION, SCHEMABINDING AS BEGIN ATOMIC WITH "
+    "(TRANSACTION ISOLATION LEVEL = SERIALIZABLE, LANGUAGE = N'us_english')"
+)
+# task8_b_oltp's statements on the seat table itself ({m}: its suffix; a procedure cannot read a view), the
+# parameters of the table's own types (the keys NVARCHAR(255) and NVARCHAR(32)), so that a lookup is a seek.
+_PROCEDURES = (
+    "CREATE OR ALTER PROCEDURE dbo.b_oltp_hold @flight NVARCHAR(255), @date NVARCHAR(32), @step INT {atomic} "
+    "UPDATE dbo.flight_dates{m} SET available_economy = available_economy - @step "
+    "OUTPUT inserted.available_economy "
+    "WHERE flight_number = @flight AND date = @date AND available_economy >= @step END",
+    "CREATE OR ALTER PROCEDURE dbo.b_oltp_release @flight NVARCHAR(255), @date NVARCHAR(32), @step INT {atomic} "
+    "UPDATE dbo.flight_dates{m} SET available_economy = available_economy + @step "
+    "OUTPUT inserted.available_economy "
+    "WHERE flight_number = @flight AND date = @date END",
+    "CREATE OR ALTER PROCEDURE dbo.b_oltp_retime @flight NVARCHAR(255), @date NVARCHAR(32), "
+    "@departure NVARCHAR(64), @arrival NVARCHAR(64) {atomic} "
+    "UPDATE dbo.flight_dates{m} SET estimated_departure_time_est = @departure, "
+    "estimated_arrival_time_est = @arrival "
+    "WHERE flight_number = @flight AND date = @date END",
+)
+CALLS = {  # the ODBC call escape: the driver sends a call of the procedure, not a batch to compile
+    "hold": "{CALL dbo.b_oltp_hold (?, ?, ?)}",
+    "release": "{CALL dbo.b_oltp_release (?, ?, ?)}",
+    "retime": "{CALL dbo.b_oltp_retime (?, ?, ?, ?)}",
+}
+_CURSOR = "b_oltp_procedures_cursor"  # where a connection keeps its cursor (Connection.info)
+
+
+def procedures_from_env(environ: Any = os.environ) -> bool:
+    """TASK8_HYBRID_OL_PROCEDURES: 1 for the procedures; unset, empty or 0 without them."""
+
+    value = environ.get(PROCEDURES_ENV) or "0"
+    if value not in ("0", "1"):
+        raise ValueError(f"{PROCEDURES_ENV}={value!r}: 1, or 0 or unset")
+    return value == "1"
+
+
+def check_procedures(mix: dict[str, Any]) -> None:
+    """Procedures are for SQL Server's memory-optimized tables, and for a mix of the kinds that have one."""
+
+    if not (common.MSSQL and common.MSSQL_MEMORY):
+        raise ValueError("natively compiled procedures are SQL Server's, for its memory-optimized tables only")
+    others = [kind for kind, weight in mix.items() if weight and kind not in PROCEDURE_KINDS]
+    if others:
+        raise ValueError(f"no procedure for {', '.join(others)}: the mix may weigh only {', '.join(PROCEDURE_KINDS)}")
+
+
+def create_procedures() -> None:
+    """The procedures in the business database, compiled now (some seconds each), before the run connects."""
+
+    from premise_bench import task8_mssql
+
+    engine = sa.create_engine(common.database_url(common.TASK8_DATABASE), isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as conn:
+            for statement in _PROCEDURES:
+                conn.exec_driver_sql(statement.format(atomic=_ATOMIC, m=task8_mssql.MEMORY_SUFFIX))
+    finally:
+        engine.dispose()
+
+
+def call(conn: sa.Connection, name: str, args: tuple[Any, ...]) -> Any:
+    """
+    One call of a procedure (CALLS[name]) on the cursor conn keeps for
+    them, so that a call is one round trip; the first value of the row it
+    returns, None without one. The driver's error is raised as SQLAlchemy
+    raises it, so b_oltp's code_of reads it.
+    """
+
+    cursor = conn.info.get(_CURSOR)
+    if cursor is None:
+        cursor = conn.info[_CURSOR] = conn.connection.dbapi_connection.cursor()
+    try:
+        cursor.execute(CALLS[name], args)
+        row = cursor.fetchone() if cursor.description else None
+    except conn.dialect.loaded_dbapi.Error as e:
+        raise sa.exc.DBAPIError(CALLS[name], args, e) from e
+    return None if row is None else row[0]
+
+
+def procedure_transaction(
+    conn: sa.Connection,
+    work: Callable[[sa.Connection], b_oltp.Outcome],
+    retries: int = b_oltp.MAX_RETRIES,
+    backoff: float = b_oltp.BACKOFF_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+    code_of: Callable[[BaseException], str | None] = b_oltp.sqlstate,
+) -> tuple[b_oltp.Outcome | None, int, list[str | None]]:
+    """
+    b_oltp.transaction on a connection in autocommit, where work(conn) is
+    one call of a procedure and so a transaction of its own (its atomic
+    block): nothing to begin or commit, retried after 40001 or 40P01 as
+    b_oltp.transaction retries it.
+    """
+
+    codes: list[str | None] = []
+    made = 0
+    while True:
+        try:
+            return work(conn), made, codes
+        except sa.exc.DBAPIError as e:
+            code = code_of(e)
+            codes.append(code)
+            if code in b_oltp.RETRYABLE and made < retries:
+                made += 1
+                sleep(backoff)
+                backoff *= 2
+                continue
+            return None, made, codes
+
+
+class ProcedureWorkload(task8_b_oltp.Task8Workload):
+    """
+    task8_b_oltp's workload with each transaction one call of a natively
+    compiled procedure (call): seat_hold and ops_retime do what
+    task8_b_oltp's do, with the same outcomes, and the state kept is the
+    same (task8_b_oltp.Task8Workload.committed).
+    """
+
+    def execute(self, conn: sa.Connection, kind: str, row: str, params: dict[str, Any]) -> b_oltp.Outcome:
+        if kind == "seat_hold":
+            return self._seat_hold(conn, row, params)
+        if kind == "ops_retime":
+            return self._ops_retime(conn, row, params)
+        raise ValueError(f"{kind}: no procedure (only {', '.join(PROCEDURE_KINDS)})")
+
+    def _seat_hold(self, conn: sa.Connection, date: str, params: dict[str, Any]) -> b_oltp.Outcome:
+        held = self.held[date]
+        direction = params["direction"]
+        if held <= 0:
+            direction = "hold"
+        elif held >= task8_b_oltp.HOLD_LIMIT:
+            direction = "release"
+        step = task8_b_oltp.HOLD_STEP
+        if direction == "hold":
+            left = call(conn, "hold", (common.TARGET_FLIGHT, date, step))
+            if left is None:
+                return b_oltp.Outcome("skipped", {"direction": "hold"})
+            return b_oltp.Outcome("committed", {"direction": "hold", "seats_after": left}, effect=step)
+        left = call(conn, "release", (common.TARGET_FLIGHT, date, step))
+        if left is None:
+            raise RuntimeError(f"{common.TARGET_FLIGHT} on {date}: no row to release seats on")
+        return b_oltp.Outcome("committed", {"direction": "release", "seats_after": left}, effect=-step)
+
+    def _ops_retime(self, conn: sa.Connection, date: str, params: dict[str, Any]) -> b_oltp.Outcome:
+        assert self.schedule is not None, "prepare() loads the schedule"
+        departure = task8_b_oltp.shifted(date, self.schedule[0], params["delay_minutes"])
+        arrival = task8_b_oltp.shifted(date, self.schedule[1], params["delay_minutes"])
+        call(conn, "retime", (common.TARGET_FLIGHT, date, departure, arrival))
+        return b_oltp.Outcome("committed", {"departure": departure, "arrival": arrival}, effect=(departure, arrival))
+
+
 def prepare_oltp(
-    manifest: dict[str, Any], spec: dict[str, Any], ramp: tuple[list[float], float] | None = None
+    manifest: dict[str, Any],
+    spec: dict[str, Any],
+    ramp: tuple[list[float], float] | None = None,
+    procedures: bool = False,
 ) -> OpenRunner:
     """
     The run's OLTP runner on task 8's workload, its rows connected and
     waiting for start() (before the release): task8_b_oltp.prepare with
     the open-loop runner and a connection per row. spec is b_oltp's
-    threads, think and mix (the price ladder only); ramp, the arrival
-    rate's levels and the seconds a level lasts, in place of the fixed
-    rate.
+    threads, think and mix (the price ladder only; the mix's weights may
+    be decimals, checked_spec); ramp, the arrival rate's levels and the
+    seconds a level lasts, in place of the fixed rate. procedures: the
+    transactions as natively compiled procedures (made here,
+    create_procedures), on connections in autocommit.
     """
 
-    checked = b_oltp.Spec.from_dict(spec, task8_b_oltp.KINDS)
-    workload = task8_b_oltp.Task8Workload(manifest)
+    checked = checked_spec(spec)
+    if procedures:
+        check_procedures(checked.mix)
+        create_procedures()
+    workload = (ProcedureWorkload if procedures else task8_b_oltp.Task8Workload)(manifest)
     made = sa.create_engine(
         common.database_url(common.TASK8_DATABASE),
         pool_size=max(len(workload.rows()), 1),
         max_overflow=0,
-        isolation_level=task8_b_oltp.ISOLATION,
+        isolation_level="AUTOCOMMIT" if procedures else task8_b_oltp.ISOLATION,
     )
     not_the_requests(made)
     with made.connect() as conn:
         workload.prepare(conn)
     runner = OpenRunner(checked, workload, made, seed=manifest["seed"], code_of=task8_b_oltp.CODE_OF)
+    if procedures:
+        runner.transaction = procedure_transaction
     runner.ramp = None if ramp is None else check_ramp(*ramp)
     runner.prepare()
     return runner
@@ -1034,19 +1264,27 @@ def prepare_oltp(
 # ============================================================
 
 def make_oltp(
-    manifest: dict[str, Any], spec: dict[str, Any], loop: str, ramp: tuple[list[float], float] | None = None
+    manifest: dict[str, Any],
+    spec: dict[str, Any],
+    loop: str,
+    ramp: tuple[list[float], float] | None = None,
+    procedures: bool = False,
 ) -> b_oltp.Runner:
     """
     The run's OLTP runner, connected and waiting for start(): open loop
-    (prepare_oltp; with a ramp its arrivals) or the hybrid's own.
+    (prepare_oltp; with a ramp its arrivals; with procedures its
+    transactions natively compiled procedures) or the hybrid's own.
     """
 
+    if procedures and check_loop(loop) != "open":
+        raise ValueError("natively compiled procedures are the open loop's: the closed loop runs the hybrid's own")
+    extra = {"procedures": True} if procedures else {}
     if ramp is not None:
         if check_loop(loop) != "open":
             raise ValueError("a ramp sets the open loop's arrival rate: the closed loop has none")
-        return prepare_oltp(manifest, spec, ramp)
+        return prepare_oltp(manifest, spec, ramp, **extra)
     if check_loop(loop) == "open":
-        return prepare_oltp(manifest, spec)
+        return prepare_oltp(manifest, spec, **extra)
     runner = task8_b_oltp.prepare(manifest, spec)
     not_the_requests(runner.engine)
     return runner
@@ -1136,6 +1374,7 @@ def oltp_alone(
     sleep: Callable[[float], None] = time.sleep,
     ramp: tuple[list[float], float] | None = None,
     durability: str = "full",
+    procedures: bool = False,
 ) -> dict[str, Any]:
     """
     The manifest's OLTP transactions for `seconds` with no request beside
@@ -1146,12 +1385,17 @@ def oltp_alone(
     rate in levels (make_oltp). durability "relaxed": the database's
     commits do not wait for the log's flush (relax_durability), and the
     result adds `durability`, the setting the database reported.
+    procedures: the transactions as natively compiled procedures, and the
+    result says "procedures": true.
     """
 
     relaxed = check_durability(durability) == "relaxed"
     common.prepare_business_database(manifest)
     reported = relax_durability() if relaxed else None
-    runner = make_oltp(manifest, spec, loop) if ramp is None else make_oltp(manifest, spec, loop, ramp)
+    extra = {"procedures": True} if procedures else {}
+    runner = (
+        make_oltp(manifest, spec, loop, **extra) if ramp is None else make_oltp(manifest, spec, loop, ramp, **extra)
+    )
     try:
         runner.start()
         sleep(seconds)
@@ -1167,6 +1411,7 @@ def oltp_alone(
         "events": events,
         "b_oltp_check": task8_b_oltp.check(common.TASK8_DATABASE, manifest, outcome),
         **({"durability": reported} if relaxed else {}),
+        **extra,
     }
 
 
@@ -1186,6 +1431,7 @@ def open_workers(
     start: float = 0.0,
     ramp: tuple[list[float], float] | None = None,
     oltp_seconds: float | None = None,
+    procedures: bool = False,
 ) -> dict[str, Any]:
     """
     task8_common.run_workers, open loop: the requests arrive at a fixed
@@ -1214,7 +1460,9 @@ def open_workers(
     (oltp_phases: done before the first arrival, and from it to the last)
     and its events. oltp_seconds: the open loop's transactions arrive for
     that long (OpenRunner.until), no longer and, when the last request ends
-    before that, no shorter; hybrid_ol records it.
+    before that, no shorter; hybrid_ol records it. procedures: the open
+    loop's transactions are natively compiled procedures (prepare_oltp),
+    and hybrid_ol says "oltp_procedures": true.
     """
 
     from concurrent.futures import ThreadPoolExecutor
@@ -1229,6 +1477,7 @@ def open_workers(
     oltp_seconds = check_oltp_seconds(oltp_seconds)
     if oltp_seconds is not None and (b_oltp is None or oltp_loop != "open"):
         raise ValueError("oltp_seconds ends the open loop's arrivals: the run has no open-loop OLTP transactions")
+    procedures = bool(procedures and b_oltp is not None)
 
     common.install_instrumentation()
     common.reset_pool_stats()
@@ -1237,7 +1486,7 @@ def open_workers(
         common.llm_client()  # made (fake: its server started) before the release, not in a first call
     oltp = None
     if b_oltp is not None:
-        oltp = make_oltp(manifest, b_oltp, oltp_loop)
+        oltp = make_oltp(manifest, b_oltp, oltp_loop, **({"procedures": True} if procedures else {}))
         if oltp_seconds is not None:
             oltp.until = oltp_seconds
         common.RECORD_SEARCH_PRICE = True
@@ -1352,6 +1601,7 @@ def open_workers(
             "oltp": oltp_loop if oltp is not None else None,
             **({} if ramp is None else {"ramp": {"rates": list(ramp[0]), "seconds": ramp[1]}}),
             **({} if oltp_seconds is None else {"oltp_seconds": oltp_seconds}),
+            **({"oltp_procedures": True} if procedures else {}),
         },
     }
     # The requests' database transactions, from the release to the last request's end.
@@ -1373,9 +1623,9 @@ def run_workers(
 ) -> dict[str, Any]:
     """
     task8_common.run_workers while the family is installed: open_workers at
-    the installed rate, first arrival, ramp and OLTP loop. With relaxed
-    durability the outcome's hybrid_ol adds `durability`, the setting the
-    run's database reported after its reset.
+    the installed rate, first arrival, ramp and OLTP loop (and procedures).
+    With relaxed durability the outcome's hybrid_ol adds `durability`, the
+    setting the run's database reported after its reset.
     """
 
     if _installed["rate"] is None:
@@ -1383,9 +1633,12 @@ def run_workers(
     outcome = open_workers(
         manifest, execute, _installed["rate"], deadline, retry_units, b_oltp=b_oltp, oltp_loop=_installed["oltp"],
         start=_installed["start"], ramp=_installed["ramp"], oltp_seconds=_installed["oltp_seconds"],
+        **({"procedures": True} if _installed["procedures"] else {}),
     )
     if _installed["durability"] == "relaxed":
         outcome["hybrid_ol"]["durability"] = _installed["reported"]
+        if _installed["tracking"] is not None:
+            outcome["hybrid_ol"]["change_tracking"] = False
     return outcome
 
 
@@ -1406,8 +1659,19 @@ def prepare_business_database(manifest: dict[str, Any]) -> None:
 
 _installed: dict[str, Any] = {
     "rate": None, "oltp": "open", "start": 0.0, "ramp": None, "durability": "full", "reported": None, "saved": {},
-    "oltp_seconds": None,
+    "oltp_seconds": None, "tracking": None, "procedures": False,
 }
+
+# Dory without Change Tracking counts validations and a step's deviations; left at their defaults the counts would
+# end an attempt after five validates and fail a step that deviated three times, though here both only mean
+# contention (task8_dory's MSSQL_MEMORY_LIMIT, for the same reason).
+COUNTED = {"max_validations": 1_000_000, "max_step_deviations": 1_000_000}
+
+
+def untracked() -> bool:
+    """Whether a relaxed run leaves Change Tracking off: SQL Server's disk-based tables (the module's docstring)."""
+
+    return bool(common.MSSQL and not common.MSSQL_MEMORY)
 
 
 def install(
@@ -1418,6 +1682,7 @@ def install(
     ramp: tuple[list[float], float] | None = None,
     durability: str | None = None,
     oltp_seconds: float | None = None,
+    procedures: bool | None = None,
 ) -> None:
     """
     Point task8_common.run_workers at the family's, at `rate` requests a
@@ -1429,9 +1694,13 @@ def install(
     default, else none): the requests arrive on it, and `rate` is the run's
     average. `durability` relaxed (TASK8_HYBRID_OL_DURABILITY by default,
     else full): task8_common.prepare_business_database is pointed at the
-    family's too, which sets it on the database after the reset.
+    family's too, which sets it on the database after the reset; on SQL
+    Server's disk-based tables Change Tracking then stays off and Dory
+    counts (untracked, COUNTED).
     `oltp_seconds` (TASK8_HYBRID_OL_OLTP_SECONDS by default, else none):
     the open loop's OLTP transactions arrive for that long only.
+    `procedures` (TASK8_HYBRID_OL_PROCEDURES by default, else off): the open
+    loop's OLTP transactions as natively compiled procedures.
     """
 
     if _installed["rate"] is not None:
@@ -1442,11 +1711,19 @@ def install(
     ramp = ramp_from_env(environ) if ramp is None else check_ramp(*ramp)
     durability = check_durability(durability or environ.get(DURABILITY_ENV) or "full")
     oltp_seconds = check_oltp_seconds(environ.get(OLTP_SECONDS_ENV) if oltp_seconds is None else oltp_seconds)
+    procedures = procedures_from_env(environ) if procedures is None else bool(procedures)
     _installed["saved"] = {"run_workers": common.run_workers}
     common.run_workers = run_workers
     if durability == "relaxed":
         _installed["saved"]["prepare_business_database"] = common.prepare_business_database
         common.prepare_business_database = prepare_business_database
+        if untracked():
+            from premise_bench import task8_mssql
+
+            _installed["tracking"] = task8_mssql.enable_change_tracking
+            task8_mssql.enable_change_tracking = lambda database: []
+            _installed["saved"]["DORY_EXTRA"] = common.DORY_EXTRA
+            common.DORY_EXTRA = {**COUNTED, **common.DORY_EXTRA}
     _installed["rate"] = rate
     _installed["oltp"] = oltp
     _installed["start"] = start
@@ -1454,12 +1731,18 @@ def install(
     _installed["durability"] = durability
     _installed["reported"] = None
     _installed["oltp_seconds"] = oltp_seconds
+    _installed["procedures"] = procedures
 
 
 def uninstall() -> None:
     for name, value in _installed["saved"].items():
         setattr(common, name, value)
     _installed["saved"] = {}
+    if _installed["tracking"] is not None:
+        from premise_bench import task8_mssql
+
+        task8_mssql.enable_change_tracking = _installed["tracking"]
+        _installed["tracking"] = None
     _installed["rate"] = None
     _installed["oltp"] = "open"
     _installed["start"] = 0.0
@@ -1467,14 +1750,15 @@ def uninstall() -> None:
     _installed["durability"] = "full"
     _installed["reported"] = None
     _installed["oltp_seconds"] = None
+    _installed["procedures"] = False
 
 
 @contextlib.contextmanager
 def installed(
     rate: float, oltp: str = "open", start: float = 0.0, ramp: tuple[list[float], float] | None = None,
-    durability: str = "full", oltp_seconds: float | None = None,
+    durability: str = "full", oltp_seconds: float | None = None, procedures: bool = False,
 ) -> Iterator[None]:
-    install(rate, oltp, start, ramp=ramp, durability=durability, oltp_seconds=oltp_seconds)
+    install(rate, oltp, start, ramp=ramp, durability=durability, oltp_seconds=oltp_seconds, procedures=procedures)
     try:
         yield
     finally:

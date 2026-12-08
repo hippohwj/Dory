@@ -3,7 +3,7 @@
 hybrid-ol, the hybrid at fixed rates: the booking requests and the OLTP
 transactions both open loop, each at a fixed arrival rate (the stage
 hybrid-ol-cross of task8_hybrid_ol_compare: hotspot:0.8, so four of five
-requests and four of five transactions want one date; d 5 s; a 300 s
+requests and four of five transactions want one date; d 5 s; a 100 s
 deadline; commits that do not wait for the log's flush; the database
 server at one processor). A run is one point (requests a minute, OLTP
 transactions a second) of a cross of five:
@@ -11,8 +11,8 @@ transactions a second) of a cross of five:
     A1 (4, 500)   A2 (4, 700)   A3 (4, 900)      the A-line: the requests at 4 a minute
     T1 (2, 700)   A2 (4, 700)   T3 (6, 700)      the T-line: the OLTP at 700 a second
 
-What a run gives is the pair measured in the 10 minutes after the 2 of
-warm-up: the requests completed a minute (booked or rejected; a request
+What a run gives is the pair measured in its 5 minutes of arrivals (no
+warm-up): the requests completed a minute (booked or rejected; a request
 that times out is not completed) and the OLTP transactions done a second
 (run to their end: committed, or a hold that found no seats).
 
@@ -25,12 +25,22 @@ method and set:
     Long-2PL    mssql-2pl-ulock  SQL Server, lock-based, one long transaction, the seat rows
                                  read under update locks
     Long-OCC    mssql-occ        SQL Server, memory-optimized tables, one long transaction
+    dory-facts(2PL)  mssql-2pl-ulock-dory
+                                 SQL Server as for Long-2PL, the method dory-facts (Dory's
+                                 short transactions); drawn at the points that were run
 
 and, for what each load does alone at the cross's rates, the directories
 results/hybrid-ol-cross-agents-<set>[-<rate>] (the requests alone at 2, 4
 and 6 a minute) and results/hybrid-ol-cross-oltp-<set> (the `oltp`
 command's oltp_alone.jsonl: the OLTP transactions alone at 500, 700 and
-900 a second),
+900 a second); with --hotspot 0.5 the sets of another share of the
+requests on the one date, results/hybrid-ol-cross-h0.5-..., whose files
+it names task8-hybrid-ol-cross-h0.5-..., and with --mix 50-0-50 the sets
+of another OLTP mix (the weights of seat_hold, price_change and
+ops_retime as the run script names them),
+results/hybrid-ol-cross-m50-0-50-..., whose files it names
+task8-hybrid-ol-cross-m50-0-50-.... Sets that hold the A-line only give
+Figures 1, 3 and 4,
 
 and writes
 
@@ -82,7 +92,7 @@ nothing to draw is not written.
 
 From tau-bench/ (needs numpy and matplotlib):
 
-    python plots/task8/plot_task8_hybrid_ol_cross.py [--results DIRECTORY]
+    python plots/task8/plot_task8_hybrid_ol_cross.py [--results DIRECTORY] [--hotspot SHARE] [--mix WEIGHTS]
 """
 
 from __future__ import annotations
@@ -101,7 +111,7 @@ import matplotlib.ticker  # noqa: E402
 import plot_task8_paper as paper  # noqa: E402
 from plot_task8_paper import plt  # noqa: E402
 
-DIRECTORY = re.compile(r"hybrid-ol-cross-r(\d+)-(pg|mssql-2pl-ulock|mssql-occ)")
+DIRECTORY = re.compile(r"hybrid-ol-cross-r(\d+)-(pg|mssql-2pl-ulock|mssql-occ|mssql-2pl-ulock-dory)")
 # Each load alone: the requests' directories (one a set, or one a set and rate) and the OLTP transactions'.
 AGENTS_ALONE = re.compile(r"hybrid-ol-cross-agents-(pg|mssql-2pl-ulock|mssql-occ)(?:-\d+)?")
 OLTP_ALONE = re.compile(r"hybrid-ol-cross-oltp-(pg|mssql-2pl-ulock|mssql-occ)")
@@ -116,6 +126,7 @@ LINES = (
     ("pg", "long-ssi", "Long-SSI", paper.COLOR["long-ssi"], paper.MARKER["long-ssi"]),
     ("mssql-2pl-ulock", "long-ssi", "Long-2PL", "#C0392B", "v"),
     ("mssql-occ", "long-ssi", "Long-OCC", "#566573", "X"),
+    ("mssql-2pl-ulock-dory", "dory-facts", "dory-facts(2PL)", paper.COLOR["dory-facts"], paper.MARKER["dory-facts"]),
 )
 # A point: its name, the requests a minute and the OLTP transactions a second asked for.
 CROSS = (("A1", 4, 500), ("A2", 4, 700), ("A3", 4, 900), ("T1", 2, 700), ("T3", 6, 700))
@@ -360,9 +371,13 @@ def axes(ax, xlabel: str, ylabel: str) -> None:
         spine.set_linewidth(1.2)
 
 
-def names_above(ax, shown: list[tuple], columns: int = 4) -> None:
-    """The lines' names above the panel, each beside its marker."""
+def names_above(ax, shown: list[tuple]) -> float:
+    """
+    The lines' names above the panel, each beside its marker: one row for up to four lines, two rows of three
+    columns for more. Returns how far above the panel the figure's heading starts (titled's `above`).
+    """
 
+    columns, rows = (4, 1) if len(shown) <= 4 else (3, -(-len(shown) // 3))
     handles = [
         matplotlib.lines.Line2D([], [], color=color, marker=marker, markersize=7.5, linewidth=1.8,
                                 markerfacecolor="white", markeredgewidth=1.6, label=name)
@@ -370,6 +385,7 @@ def names_above(ax, shown: list[tuple], columns: int = 4) -> None:
     ]
     ax.legend(handles=handles, fontsize=SIZE["name"], bbox_to_anchor=(0.5, 1.0), loc="lower center", ncol=columns,
               borderaxespad=0.3, frameon=False, columnspacing=1.2, handletextpad=0.4, handlelength=1.6)
+    return 1.13 + 0.075 * (rows - 1)
 
 
 def titled(ax, title: str, under: str, above: float) -> None:
@@ -448,11 +464,11 @@ def rate_line(averaged: dict, points: tuple[str, ...], across: str, up: str, xla
     """
 
     shown = [line for line in LINES if any((line[2], point) in averaged for point in points)]
-    if not shown:
+    ordered = sorted({of[across] for (_, point), of in averaged.items() if point in points})
+    if not shown or len(ordered) < 2:  # nothing was run, or one point only: no line to draw
         return
     fig, ax = plt.subplots(figsize=PANEL)
     axes(ax, xlabel, ylabel)
-    ordered = sorted({of[across] for (_, point), of in averaged.items() if point in points})
     at = {rate: rate for rate in ordered}
     step = ordered[1] - ordered[0] if len(ordered) > 1 else ordered[0] / 2
     ax.set_xlim(ordered[0] - step / 2, ordered[-1] + step / 2)
@@ -469,8 +485,7 @@ def rate_line(averaged: dict, points: tuple[str, ...], across: str, up: str, xla
         covered(ax, drawn, xs, ys, top / 200)
         drawn.append((xs, ys, color))
     ax.set_ylim(0, top * 1.12)
-    names_above(ax, shown)
-    titled(ax, title[0], title[1], 1.13)
+    titled(ax, title[0], title[1], names_above(ax, shown))
     paper.save(fig, name)
 
 
@@ -500,10 +515,25 @@ def limits(averaged: dict) -> tuple[float, float]:
 
     of_cross = [of for (_, point), of in averaged.items() if point in {name for name, _, _ in CROSS}]
     right = max([900.0] + [of["oltp_most"] for of in of_cross]) * 1.06
-    top = max([6.0] + [of["requests_most"] for of in of_cross]) * 1.08
+    asked = 6.0 if t_line_run(averaged) else 4.0  # the most requests a minute the points that were run ask for
+    top = max([asked] + [of["requests_most"] for of in of_cross]) * 1.08
     return right, top
 
 
+def t_line_run(averaged: dict) -> bool:
+    """Whether a point of the T-line beside the centre was run: sets may hold the A-line only."""
+
+    return any(point in T_LINE and point != CENTRE for _, point in averaged)
+
+
+def of_plane(averaged: dict) -> str:
+    """The line under the planes' title: the points that were run."""
+
+    return (OF_PLANE if t_line_run(averaged) else "Three operating points · A-line (A1, A2, A3) · filled: A2") + OF_MIX
+
+
+OF_SHARE = ""  # what a figure's heading says of the share on the one date, when the sets are named (of_sets)
+OF_MIX = ""  # and of the OLTP mix, when the sets are another mix's
 OF_PLANE = "Five operating points · solid: A-line (A1, A2, A3) · dashed: T-line (T1, A2, T3) · filled: A2/T2"
 
 
@@ -520,8 +550,7 @@ def one_plane(averaged: dict, name: str) -> None:
     ax.set_xlim(0, right)
     ax.set_ylim(0, top)
     axes(ax, "OLTP committed goodput (TPS)", "Agent committed goodput (workflows/min)")
-    names_above(ax, shown)
-    titled(ax, "Figure 4. Joint throughput comparison", OF_PLANE, 1.13)
+    titled(ax, "Figure 4. Joint throughput comparison" + OF_SHARE, of_plane(averaged), names_above(ax, shown))
     paper.save(fig, name)
 
 
@@ -541,15 +570,43 @@ def planes(averaged: dict, name: str) -> None:
         ax.set_title(line[2], fontsize=SIZE["name"], color=INK)
     fig.subplots_adjust(wspace=0.08)
     fig.supxlabel("OLTP committed goodput (TPS)", fontsize=SIZE["axis"], y=-0.04)  # one for the panels: they share it
-    titled(panels[0][0], "Figure 3. Hybrid throughput plane", OF_PLANE, 1.13)
+    titled(panels[0][0], "Figure 3. Hybrid throughput plane" + OF_SHARE, of_plane(averaged), 1.13)
     paper.save(fig, name)
+
+
+def of_sets(share: str | None, mix: str | None) -> None:
+    """Read the sets of another share on the one date (hybrid-ol-cross-h<share>-...), of another OLTP mix
+    (hybrid-ol-cross-m<weights>-..., the weights of seat_hold, price_change and ops_retime) or of both
+    (h<share>-m<weights>-), name the files after them and say them in the headings of the figures of results
+    (a mix by its price changes: the weight of price_change, of 100)."""
+    global DIRECTORY, AGENTS_ALONE, OLTP_ALONE, NAME, OF_SHARE, OF_MIX
+    parts = ([f"h{share}"] if share else []) + ([f"m{mix}"] if mix else [])
+    sets, tag = "(pg|mssql-2pl-ulock|mssql-occ)", re.escape("-".join(parts))
+    DIRECTORY = re.compile(rf"hybrid-ol-cross-{tag}-r(\d+)-(pg|mssql-2pl-ulock|mssql-occ|mssql-2pl-ulock-dory)")
+    AGENTS_ALONE = re.compile(rf"hybrid-ol-cross-{tag}-agents-{sets}(?:-\d+)?")
+    OLTP_ALONE = re.compile(rf"hybrid-ol-cross-{tag}-oltp-{sets}")
+    NAME = "-".join(["task8-hybrid-ol-cross", *parts])
+    OF_SHARE = f" · skewness h = {share or '0.8'}"  # another mix's figures say the stage's share too
+    price = mix.split("-")[1] if mix else None
+    OF_MIX = "" if price is None else " · no price change" if float(price) == 0 else f" · price change {price}%"
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="hybrid-ol: the hybrid at fixed rates, a cross of five points")
     parser.add_argument("--results", type=Path, default=paper.RESULTS,
                         help="the directory that holds the result sets (default: tau-bench/results)")
+    parser.add_argument("--hotspot", metavar="SHARE",
+                        help="the sets of another share of the requests on the one date, e.g. 0.5 (default: the "
+                        "stage's 0.8, whose sets have no share in their names)")
+    parser.add_argument("--mix", metavar="WEIGHTS",
+                        help="the sets of another OLTP mix, by the weights of seat_hold, price_change and ops_retime "
+                        "as their names have them, e.g. 50-0-50 (default: the sets with b_oltp's mix, which have "
+                        "none in their names)")
     args = parser.parse_args()
+    if args.mix and not re.fullmatch(r"[\d.]+-[\d.]+-[\d.]+", args.mix):
+        parser.error(f"--mix {args.mix}: three weights, e.g. 50-0-50")
+    if args.hotspot or args.mix:
+        of_sets(args.hotspot, args.mix)
     paper.OUT.mkdir(parents=True, exist_ok=True)
     each_alone = alone(args.results)
     for row in each_alone:
@@ -570,13 +627,16 @@ def main() -> None:
               f" {row['agent_timeout_ratio']}, P95 {row['agent_p95_s']} s, OLTP P99 {row['oltp_p99_ms']} ms")
     averaged = means(rows)
     tables(rows, averaged)
-    design(f"{NAME}-design")
+    if t_line_run(averaged):  # the design shows the five points: not for sets that hold the A-line only
+        design(f"{NAME}-design")
     rate_line(averaged, A_LINE, "oltp_offered_tps", "requests", "OLTP offered arrival rate (TPS)",
               "Agent committed goodput (workflows/min)", f"{NAME}-a-line",
-              ("Figure 1. Agent progress under increasing OLTP pressure", "Fixed Agent arrival = 4 workflows/min"), 4)
+              ("Figure 1. Agent progress under increasing OLTP pressure",
+               "Fixed Agent arrival = 4 workflows/min" + OF_SHARE + OF_MIX), 4)
     rate_line(averaged, T_LINE, "agent_offered_per_min", "oltp", "Agent offered arrival rate (workflows/min)",
               "OLTP committed goodput (TPS)", f"{NAME}-t-line",
-              ("Figure 2. OLTP throughput under increasing agent pressure", "Fixed OLTP arrival = 700 TPS"), 700)
+              ("Figure 2. OLTP throughput under increasing agent pressure",
+               "Fixed OLTP arrival = 700 TPS" + OF_SHARE + OF_MIX), 700)
     planes(averaged, f"{NAME}-planes")
     one_plane(averaged, f"{NAME}-plane")
 
