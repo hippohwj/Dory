@@ -1205,6 +1205,31 @@ Dory then counts its validations instead of reading the progress, with
 limits that contention does not reach, and the run's line has
 `"change_tracking": false` in `hybrid_ol`.
 
+The OLTP transactions alone at the settings of the sweep and the cross
+with no price change, at eight processors, are their baseline: the
+`oltp` command at 100, 200, 400, 500, 600, 700, 800, 900, 1000 and 1200
+transactions a second, 300 s each, with the database server on all
+eight of the machine's processors, on the three databases
+(`results/hybrid-ol-cross-m50-0-50-d3-cpu8-oltp-pg`,
+`...-d3-cpu8-oltp-mssql-2pl-ulock` and, with the procedures,
+`...-d3-proc-cpu8-oltp-mssql-occ`):
+
+```bash
+uv run python -m premise_bench.task8_hybrid_ol_compare oltp --stage hybrid-ol-cross \
+  --oltp-streams 10,20,40,50,60,70,80,90,100,120 --oltp-mix seat_hold:50,ops_retime:50 \
+  --reasoning-seconds 3 --oltp-durability relaxed --seconds 300 \
+  --output results/hybrid-ol-cross-m50-0-50-d3-cpu8-oltp-pg
+# on SQL Server: with TASK8_MSSQL_UPDATE_LOCKS=1 into ...-d3-cpu8-oltp-mssql-2pl-ulock, and with
+# TASK8_MSSQL_TABLES=memory and --oltp-procedures into ...-d3-proc-cpu8-oltp-mssql-occ
+```
+
+There is no request, so `--reasoning-seconds 3` sets only the request
+time of the exposure (4 d, 12 s) and the key's `d3`. `oltp_alone.md`
+has a row a rate (done a minute, the mean and P95 latency, the row
+wait, the exposure) and `timeline.csv` each run in 5 s steps. All three
+databases do every transaction that arrives, up to 1200 a second (at
+1200 PostgreSQL's client sent 99.9% of the arrivals in the 300 s).
+
 #### Other rates
 
 The first two stages keep the settings of the hybrid's closed-loop
