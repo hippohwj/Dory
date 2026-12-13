@@ -28,7 +28,16 @@ from dory import _runtime as dory
 from dory._binding import BusinessTx, DatabaseBinding
 from dory._errors import DoryError, Reason, RetryableDbError, ValidationConflict
 from dory._status import BudgetKind
-from dory._types import Invocation, Outcome, StepCall, StepKey, StepKind, StepResult, WorkflowStatus
+from dory._types import (
+    Invocation,
+    Outcome,
+    RetryPolicy,
+    StepCall,
+    StepKey,
+    StepKind,
+    StepResult,
+    WorkflowStatus,
+)
 
 Step = Callable[[Session], Any]
 
@@ -634,6 +643,50 @@ def test_a_business_error_cannot_be_committed_there(occ: tuple[DoryRuntime, sa.E
     with pytest.raises(DoryError) as failed:
         binding.rollback_to_savepoint(v, "start")
     assert failed.value.reason is Reason.UNSUPPORTED and v.active is False
+
+
+def test_a_handle_there_takes_effect_when_its_step_returns(
+    occ_url: str, occ: tuple[DoryRuntime, sa.Engine]
+) -> None:
+    """There is no savepoint to release there: a step's bindings take
+    effect when it returns. The first step keeps a's value under a handle,
+    another transaction moves a from 1 to 11 while the model runs, and the
+    second step writes the value its own transaction holds into b: 11 in
+    the transaction outside V and in V, which commits at once; the export
+    gives the caller V's value."""
+    runtime, own = occ
+    seen: list[int] = []
+
+    def read(session: Session, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        n = int(session.execute(sa.text(f"SELECT n FROM {COUNTERS} WHERE name = 'a'")).scalar_one())
+        seen.append(n)
+        handle_id = f"a_{dory.db_step_number()}"
+        dory.bind(handle_id, n)
+        return {"a": {"$ref": handle_id}}
+
+    def write(session: Session, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        value = dory.bound(args[0]["$ref"])
+        session.execute(sa.text(f"UPDATE {COUNTERS} SET n = :n WHERE name = 'b'"), {"n": value})
+        return {}
+
+    def model(ref: Any) -> Any:
+        if not seen[1:]:
+            with own.connect() as conn:
+                conn.exec_driver_sql("UPDATE dbo.counters_m SET n = n + 10 WHERE name = 'a'")
+        return ref
+
+    def workflow() -> str:
+        a = dory.run_db_step("read", read, (), {}, occ_url)
+        ref = dory.run_compute_step("model", {}, model, (a["a"],), {}, RetryPolicy())
+        dory.run_db_step("write", write, (ref,), {}, occ_url)
+        return "b is {{a_1}}"
+
+    def export(output: Any, env: Any) -> Any:
+        return output.replace("{{a_1}}", str(env["a_1"]))
+
+    assert runtime.run(wid(), uuid.uuid4().hex, "wf", workflow, (), {}, {"export": export}) == "b is 11"
+    assert seen == [1, 11, 11]  # prepare, the write's transaction, V
+    assert n_of(own, COUNTERS, "b") == 11
 
 
 def test_workflows_that_contend_there_lose_no_update(occ_url: str, occ: tuple[DoryRuntime, sa.Engine]) -> None:

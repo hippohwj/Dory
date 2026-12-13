@@ -6,6 +6,7 @@ requires-python = ">=3.10"
 readme = "README.md"
 dependencies = [
     "dory-core", # the Dory runtime, ../dory-core
+    "toolspec", # views and handles for @observed, ../toolspec
     "openai-agents>=0.24,<0.26", # the adapter replaces the SDK's default runner (_adapter.py)
 ]
 

@@ -11,9 +11,10 @@ SDK: dory_openai_agents in dory-openai-agents).
 
 From this module: DoryRuntime (for a host, or an application that sets up
 its host itself), stable_id, migrate, register_projection, the option and
-settings types, the errors a Dory workflow raises, and FakeLLMServer, an
-OpenAI-compatible fake model server for examples and tests (ChatReply and
-ToolCallReply script a reply that calls tools).
+settings types, the errors a Dory workflow raises (HandleError among them:
+a db step read a handle its transaction does not hold, or bound one twice),
+and FakeLLMServer, an OpenAI-compatible fake model server for examples and
+tests (ChatReply and ToolCallReply script a reply that calls tools).
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from ._binding import business_engine, migrate_engine
 from ._config import ComputeRetry, DorySettings
 from ._errors import CanonicalError, ComputeStepError, DoryError, Reason, StepError
 from ._fake_llm import ChatReply, ChatRequest, FakeLLMServer, ToolCallReply
+from ._handles import HandleError
 from ._ids import stable_id
 from ._runtime import DoryRuntime, projector
 from ._types import DoryStepOptions, DoryWorkflowOptions
@@ -58,6 +60,7 @@ __all__ = [
     "ChatRequest",
     "ComputeStepError",
     "FakeLLMServer",
+    "HandleError",
     "Reason",
     "StepError",
     "ToolCallReply",

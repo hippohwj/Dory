@@ -20,6 +20,9 @@ pip install -e toolspec       # imports as toolspec
 | `Variant(name, tools)` | the tools a run uses, one per name, such as raw or reduced; `table(wrap)` gives a host's table of tools |
 | `add_listener(fn)` | hooks: after each call, its name, arguments and a digest of the raw and of the returned result (`ToolCall`) |
 | `check_observation(projection, raw, observed)` | for a consistency check: is the observation the projection of the raw value the committing transaction read? |
+| `Observed(name, returns, read_only)` | a tool's declared result, for calls in which the model says what it reads: views (`observe`, `where`) and handles (`bind`, `{"$ref"}`, `{"$expr"}`); see Views and handles below |
+| `inspect_handles`, `render`, `request_environment()` | expressions over handles for an inspect tool; a reply's `{{...}}` filled in from the handles; handles for a request run without a runtime |
+| `reply_problem`, `handle_refs` | why a reply's `{{...}}` cannot be filled in from the handles the model was shown, checked before the values are there; the handle IDs a tool's result shows |
 
 `ToolSpec`'s fields follow the shape MCP and the OpenAI Agents SDK use for tool definitions. Only the shape is borrowed: the tool runs in the caller's process, on the caller's session.
 
@@ -44,6 +47,20 @@ The hooks show, across the executions of one call, when the raw result changed a
 
 A consistency check compares an observation with the projection of the value as the committing transaction read it (task 8: the booking's `seats_before`), not with the value at commit: a booking that takes the last two seats leaves none, and a search that said "seats for 2" was right.
 
+## Views and handles
+
+`Observed` lets the model choose what it reads of a declared result, in the call itself (hippo's design, "Observation Reduction for ReAct Agents: views and handles"). `returns` is the result's JSON Schema; for a list, `"key"` names the field that keys a row, and any field may be marked `"volatile": true`.
+
+- **observe:** named expressions over a row (or over the whole result, `this`), such as `{"name": "seats_for_2", "expr": "available_seats.economy >= 2"}`; the row is reduced to their values (and its key). Without observe the result comes whole, volatile fields replaced by a note.
+- **where:** for a list, the condition a row must meet to be returned.
+- **bind:** fields kept unread: `{"name": "fare", "path": "prices.economy"}` stores the value in the transaction's environment under `fare_<step number>[_<row key>]`, and the row shows `{"$ref": "fare_3_HAT271"}` in its place.
+- **handles in arguments:** `{"$ref": id}` or `{"$expr": "fare_3_HAT271 * 2"}` in place of any value; resolved in the call's transaction, then checked against the tool's parameter types.
+- **inspect, render:** `inspect_handles` evaluates expressions over handles; `render` fills a reply's `{{...}}` in.
+
+A volatile field can be compared or bound, never read: an expression is checked against the schema before the tool runs, and arithmetic and choice keep the mark while comparison, `in`, logic, `all` and `exists` drop it. The expressions are a CEL subset with an evaluator of its own (`_expression.py`): field paths and indexes, literals, `== != < <= > >=`, `in`, `+ - * / %` in decimal arithmetic, `&& || !`, `c ? a : b`, `list.all(x, ...)` and `list.exists(x, ...)`; at most 500 characters and 32 levels deep. A call written wrong (an unknown field, a volatile field read, an unknown handle, a handle of the wrong type) is refused before the tool runs and returns `{"error": ...}` as its result; an expression that fails on the data returns an error from a read-only tool and fails a tool that may write, its handles dropped with it.
+
+The handles live in the transaction the call runs in, given as a `StepEnvironment` (bind, bound, ids, step_number): Dory's db step (`dory.bind`, `bound`, `handle_ids`, `db_step_number`) through a host's adapter (`dory_openai_agents.observed`), or, without a runtime, `request_environment()`, whose steps are the wrapped calls of one request and publish their bindings when they succeed. `OBSERVATION_RULES` is the text an agent's instructions can add for the model.
+
 ## Hosts
 
 A host needs a small adapter that turns a `ToolSpec` into its own kind of tool:
@@ -51,6 +68,7 @@ A host needs a small adapter that turns a `ToolSpec` into its own kind of tool:
 | Host | The adapter |
 | --- | --- |
 | task 8 (`../tau-bench`) | builds its tool table from a variant, each tool a db step on Dory's session |
+| OpenAI Agents SDK, views and handles | `dory_openai_agents.observed` and `inspect`, on the application's own `@function_tool` `@db_step` tools (task 8's methods dory-c2a and dory-c2) |
 | OpenAI Agents SDK | a `FunctionTool` per `ToolSpec`: `params_json_schema`, `output_json_schema`, a handler that runs `spec` as one db step |
 | LangGraph | a db node per `ToolSpec`, marked `{"dory": "db"}`, that runs `spec` on `dory_langgraph.sql_session()` |
 
@@ -60,9 +78,9 @@ The adapter is all a tool needs; running an agent loop on Dory (recording model 
 
 ```bash
 cd toolspec
-PYTHONPATH=$PWD python -m pytest -q tests/test_toolspec.py           # no database
+PYTHONPATH=$PWD python -m pytest -q tests/test_toolspec.py tests/test_observed.py   # no database
 DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB \
     PYTHONPATH=$PWD:../dory-dbos:../dory-core python -m pytest -q tests
 ```
 
-`tests/test_toolspec.py` covers, without a database: a derived tool keeping the raw tool's name and every field its projection keeps, and composing; real outputs validating against the declared schemas; a projection applied twice giving equal results; the hooks' raw and returned digests; a procedure running its tools on its session and returning only its result; variants; `check_observation`. `tests/test_pushdown.py` runs an order through Dory (dory-dbos, PostgreSQL) while another order takes the next ID between prepare and V: with the ID returned to a model call, V finds a deviation and repair calls the model again; with one procedure tool that allocates the ID and inserts the order and returns no ID, V runs it again, allocates the next ID and matches, and the model is called once. Each test uses schemas of its own in the database, DBOS's system tables included, and drops them.
+`tests/test_observed.py` covers views and handles without a database: decimal arithmetic, equality that keeps booleans and numbers apart, choice, `in`, `all` and `exists`; errors on the data; what the parser refuses (chained comparisons, the length and depth limits); the static check against the schema and the volatile mark; a whole result with volatile fields hidden, where and observe, calls refused before the tool runs, a failing expression in a read-only and in a writing tool, a single value as `this`, the description; handles bound, resolved, inspected and rendered in a request environment, and a failed step publishing nothing. `tests/test_toolspec.py` covers, without a database: a derived tool keeping the raw tool's name and every field its projection keeps, and composing; real outputs validating against the declared schemas; a projection applied twice giving equal results; the hooks' raw and returned digests; a procedure running its tools on its session and returning only its result; variants; `check_observation`. `tests/test_pushdown.py` runs an order through Dory (dory-dbos, PostgreSQL) while another order takes the next ID between prepare and V: with the ID returned to a model call, V finds a deviation and repair calls the model again; with one procedure tool that allocates the ID and inserts the order and returns no ID, V runs it again, allocates the next ID and matches, and the model is called once. Each test uses schemas of its own in the database, DBOS's system tables included, and drops them.

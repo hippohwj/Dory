@@ -164,6 +164,50 @@ BOOKING_ARGS = {
 
 
 # ============================================================
+# The results as @observed declares them (views and handles)
+# ============================================================
+
+def _volatile(schema: dict[str, Any]) -> dict[str, Any]:
+    return {**schema, "volatile": True}
+
+
+# The search: rows keyed by flight number, the free seats volatile (they
+# move with every booking, so the model may only compare or bind them).
+SEARCH_RETURNS = {
+    **SEARCH_OUTPUT,
+    "key": "flight_number",
+    "items": {
+        **SEARCH_OUTPUT["items"],
+        "properties": {
+            **SEARCH_OUTPUT["items"]["properties"],
+            "available_seats": _volatile(SEARCH_OUTPUT["items"]["properties"]["available_seats"]),
+        },
+    },
+}
+# The booking: the reservation it made (or {"error": ...}), whose fare and
+# charge echo the fare it read, volatile too.
+_FLIGHTS = RESERVATION_OUTPUT["properties"]["flights"]
+_PAYMENTS = RESERVATION_OUTPUT["properties"]["payment_history"]
+BOOKING_RETURNS = {
+    **RESERVATION_OUTPUT,
+    "properties": {
+        **RESERVATION_OUTPUT["properties"],
+        "flights": {**_FLIGHTS, "items": {
+            **_FLIGHTS["items"],
+            "properties": {**_FLIGHTS["items"]["properties"], "price": _volatile(_FLIGHTS["items"]["properties"]["price"])},
+        }},
+        "payment_history": {**_PAYMENTS, "items": {
+            **_PAYMENTS["items"],
+            "properties": {
+                **_PAYMENTS["items"]["properties"], "amount": _volatile(_PAYMENTS["items"]["properties"]["amount"]),
+            },
+        }},
+        "error": {"type": "string"},
+    },
+}
+
+
+# ============================================================
 # The projection
 # ============================================================
 

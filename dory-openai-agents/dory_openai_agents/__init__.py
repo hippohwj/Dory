@@ -10,8 +10,14 @@ SQLAlchemy's own sessions in the tools. One run is one Dory workflow: every
 model call is a compute step, a call of a marked tool a db step whose
 sessions run in Dory's transaction, and any other tool call a compute step
 the SDK runs. _adapter.py has the mapping.
+
+A tool may also declare its result with @observed (under @db_step), so that
+the model reads only what it asks for (observe, where) and passes values on
+unread as handles (bind, {"$ref": ...}, {"$expr": ...}, the inspect tool,
+{{...}} in its reply): toolspec's views and handles, _observed.py.
 """
 
 from ._adapter import DoryRunner, db_step
+from ._observed import inspect, observed
 
-__all__ = ["DoryRunner", "db_step"]
+__all__ = ["DoryRunner", "db_step", "inspect", "observed"]

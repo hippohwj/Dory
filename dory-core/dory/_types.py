@@ -16,6 +16,7 @@ reaches it. The host converts its own data at its call sites (§6).
 from __future__ import annotations
 
 import enum
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal, Optional, TypedDict, Union
 
@@ -36,14 +37,29 @@ class WorkflowStatus(str, enum.Enum):
     CANCELLED = "CANCELLED"
 
 
+# The export hook: (the recorded output, V's environment) -> the output the
+# workflow commits and its caller gets.
+ExportHook = Callable[[Any, Mapping[str, Any]], Any]
+
+
 class DoryWorkflowOptions(TypedDict, total=False):
     """Options of a Dory workflow.
 
     business_errors: exception types that, raised by the workflow function
     and not handled, are committed as the workflow's ERROR outcome in V,
-    with its writes undone (§8.4)."""
+    with its writes undone (§8.4).
+
+    export: called inside V, after every entry of the memo has hit and
+    before the commit, with the workflow function's recorded output and V's
+    environment, the handles V's db steps bound (_handles.py); what it
+    returns is the output that commits, that the caller gets and that a
+    later execution of the workflow returns. The host turns references to
+    handles into the values V holds with it. Only an output is exported, not
+    a business error or a workflow error. When it raises, V is rolled back
+    and the workflow fails with WORKFLOW_ERROR: nothing commits."""
 
     business_errors: tuple[type[BaseException], ...]
+    export: ExportHook
 
 
 class DoryStepOptions(TypedDict, total=False):
@@ -110,8 +126,8 @@ class Invocation:
 @dataclass(frozen=True)
 class StepCall:
     """One call the workflow function made to a step function. Equality
-    ignores the invocation: two calls are the same when key, kind, name,
-    version and canonical input match."""
+    ignores the invocation and the db step's number: two calls are the same
+    when key, kind, name, version and canonical input match."""
 
     key: StepKey
     kind: StepKind
@@ -119,6 +135,10 @@ class StepCall:
     version: Optional[str]  # a compute step's contract version; None for db steps
     input_bytes: bytes  # canonical encoding of the projected input (§3.4, §7.2)
     invocation: Invocation = field(compare=False, repr=False)
+    # A db step's number in its run: 1 for the run's first db step, compute
+    # steps not counted. The same in every replay of the run, it makes the
+    # host's handle IDs stable (_handles.py). None for compute steps.
+    db_number: Optional[int] = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -162,12 +182,15 @@ class WorkflowSpec:
                      be async
     business_errors  from DoryWorkflowOptions (§8.4)
     loop             the event loop an async function runs on (§3.3);
-                     None for a sync function"""
+                     None for a sync function
+    export           from DoryWorkflowOptions; None: the output commits
+                     as recorded"""
 
     name: str
     function: Callable[..., Any]
     business_errors: tuple[type[BaseException], ...] = ()
     loop: Optional[asyncio.AbstractEventLoop] = None
+    export: Optional[ExportHook] = None
 
 
 @dataclass(frozen=True)

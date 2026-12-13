@@ -15,6 +15,11 @@ The program is written as dory-openai-agents' example is (build, dory_runner).
   booking per method;
 - the deadline ends requests cleanly;
 - the first call's own least time (TASK8_LOOKUP_SECONDS);
+- dory-c2a and dory-c2, views and handles (@observed): every request
+  booked; a booking right after the search costs neither a repair; a fare
+  changed there costs c2a the two calls after the search and c2 nothing,
+  its charge and reply being V's fare; plain and long-ssi calling the same
+  tools, and plain's handle keeping its own transaction's fare;
 - the runner (task8_openai_agents_compare): a small matrix, every run valid.
 
 The methods run in this process (no DBOS, so several can). On PostgreSQL
@@ -25,7 +30,7 @@ and its template, which they build the first time. On SQL Server's locks a
 booking cannot commit while a long transaction has read its row, so that
 case is left out there. From tau-bench/:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-dbos:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-dbos:../dory-core:../toolspec \\
         python -m pytest -q tests/test_task8_openai_agents.py
 """
 
@@ -408,11 +413,189 @@ def test_the_runner_runs_a_small_matrix(agents, tmp_path):
     )
     assert done.returncode == 0, f"{done.stdout}\n{done.stderr}"
     runs = [json.loads(line) for line in (output / "runs.jsonl").read_text().splitlines()]
-    assert sorted(run["method"] for run in runs) == sorted(VARIANTS)
+    assert sorted(run["method"] for run in runs) == sorted(agents.VARIANTS)
     for run in runs:
         assert run["valid"], (run["method"], run["problems"])
         assert run["llm"] == "fake"
         assert run["outcomes"] == {"booked": 2}
     requests = [json.loads(line) for line in (output / "requests.jsonl").read_text().splitlines()]
-    assert len(requests) == 2 * len(VARIANTS)
+    assert len(requests) == 2 * len(agents.VARIANTS)
     assert (output / "summary.md").exists() and (output / "sweep.csv").exists()
+
+
+# ============================================================
+# dory-c2a and dory-c2: views and handles (@observed)
+# ============================================================
+
+OBSERVED_VARIANTS = ("dory-c2a", "dory-c2")
+C2_FACTS = {
+    "flight_number": t8.TARGET_FLIGHT, "two_fares_fit": True, "seats_for_2": True, "seats_for_1": True,
+    "one_fare_fits": True, "fare": {"$ref": f"fare_3_{t8.TARGET_FLIGHT}"},
+}
+# What dory-c2a's search reads: the fare and the two seat facts.
+FACTS = {"flight_number": t8.TARGET_FLIGHT, "price": t8.TARGET_PRICE, "seats_for_2": True, "seats_for_1": True}
+
+
+def change_fare(date: str, step: int) -> None:
+    """The target flight's economy fare on date moved by step, committed in
+    a transaction of its own on a thread of its own (as book_directly)."""
+
+    def change() -> None:
+        engine = sa.create_engine(t8.database_url(t8.TASK8_DATABASE))
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "UPDATE flight_dates SET price_economy = price_economy + :step "
+                        "WHERE flight_number = :flight AND date = :date"
+                    ),
+                    {"step": step, "flight": t8.TARGET_FLIGHT, "date": date},
+                )
+        finally:
+            engine.dispose()
+
+    with ThreadPoolExecutor(max_workers=1) as other:
+        other.submit(change).result()
+
+
+def read_facts(variant: str, price: int = t8.TARGET_PRICE) -> dict:
+    """What the search's call reads: c2a the fare and the two seat facts, c2 the four conditions and the handle."""
+    return {**FACTS, "price": price} if variant == "dory-c2a" else C2_FACTS
+
+
+@pytest.mark.parametrize("variant", OBSERVED_VARIANTS)
+def test_views_and_handles_book_every_request(agents, variant):
+    manifest = t8.make_manifest(1, "private", seed=0, requests_per_worker=2)
+    outcome = agents.run(manifest, run_id(), variant=variant)
+    records = outcome["records"]
+
+    assert outcome["observing"] == variant.removeprefix("dory-")
+    assert [r["outcome"] for r in records] == ["booked"] * 2, records
+    for r in records:
+        assert r["reasoning"] == once_each(agents)
+        assert r["search_facts"] == read_facts(variant)
+        assert len(r["booking"]["passengers"]) == 2
+        assert f"${2 * t8.TARGET_PRICE} was charged to " in r["reply"], r["reply"]
+        assert (r["dory"]["validates"], r["dory"]["repairs"]) == (1, 0)
+    assert t8.business_check(t8.TASK8_DATABASE, manifest, records) == []
+    assert agents.consistency_check(t8.TASK8_DATABASE, records) == []
+
+
+@pytest.mark.parametrize("variant", OBSERVED_VARIANTS)
+def test_a_booking_after_the_search_costs_views_nothing(agents, variant):
+    """Another booking takes 2 seats right after the search: what the
+    search's call read stays as it was, and one validate commits."""
+
+    manifest = t8.make_manifest(1, "hotspot:1", seed=0, requests_per_worker=1)
+    extra = t8.make_manifest(40, "hotspot:1", seed=0)["requests"][39]
+    done = []
+
+    def after_search(request_id):
+        if not done:
+            done.append(book_directly(extra))
+
+    t8.INJECTIONS["after_search"] = after_search
+    outcome = agents.run(manifest, run_id(), variant=variant)
+    record = outcome["records"][0]
+
+    assert done
+    assert record["outcome"] == "booked", record
+    assert record["reasoning"] == once_each(agents)
+    assert record["search_facts"] == read_facts(variant)
+    assert (record["dory"]["validates"], record["dory"]["deviations"], record["dory"]["repairs"]) == (1, 0, 0)
+    assert agents.consistency_check(t8.TASK8_DATABASE, outcome["records"]) == []
+    assert t8.business_check(
+        t8.TASK8_DATABASE,
+        {"requests": manifest["requests"] + [extra]},
+        outcome["records"] + [{"request_id": extra["request_id"], "outcome": "booked"}],
+    ) == []
+
+
+@pytest.mark.parametrize("variant", OBSERVED_VARIANTS)
+def test_a_fare_change_after_the_search(agents, variant):
+    """The fare goes from $174 to $180 right after the search; two fares
+    still fit the budget. c2a read the fare: V misses, and repair makes
+    the two model calls after the search again. c2 read only the
+    conditions, which still hold: one validate commits, the charge (an
+    expression on the fare's handle) is V's $360, and so is the reply."""
+
+    manifest = t8.make_manifest(1, "hotspot:1", seed=0, requests_per_worker=1)
+    req = manifest["requests"][0]
+    done = []
+
+    def after_search(request_id):
+        if not done:
+            done.append(change_fare(req["date"], 6))
+
+    t8.INJECTIONS["after_search"] = after_search
+    outcome = agents.run(manifest, run_id(), variant=variant)
+    record = outcome["records"][0]
+
+    assert done
+    assert record["outcome"] == "booked", record
+    if variant == "dory-c2a":
+        assert record["dory"]["deviations"] >= 1 and record["dory"]["repairs"] >= 1
+        assert record["reasoning"] == {**once_each(agents), "confirm_booking": 2, "final_response": 2}
+        assert record["search_facts"] == read_facts(variant, t8.TARGET_PRICE + 6)
+    else:
+        assert (record["dory"]["validates"], record["dory"]["deviations"], record["dory"]["repairs"]) == (1, 0, 0)
+        assert record["reasoning"] == once_each(agents)
+        assert record["search_facts"] == C2_FACTS
+    assert record["booking"]["payment_history"][0]["amount"] == 2 * (t8.TARGET_PRICE + 6)
+    assert f"${2 * (t8.TARGET_PRICE + 6)} was charged to " in record["reply"], record["reply"]
+    assert agents.consistency_check(t8.TASK8_DATABASE, outcome["records"]) == []
+    assert t8.business_check(t8.TASK8_DATABASE, manifest, outcome["records"]) == []
+
+
+@pytest.mark.parametrize("observing", ("c2a", "c2"))
+@pytest.mark.parametrize("variant", ("plain", "long-ssi"))
+def test_the_baselines_call_the_same_tools(agents, variant, observing):
+    """plain and long-ssi run the declared tools too: the handles live in
+    a request environment of toolspec's (one for each attempt of
+    long-ssi), and the reply is filled in from it."""
+
+    manifest = t8.make_manifest(1, "private", seed=0, requests_per_worker=1)
+    outcome = agents.run(manifest, run_id(), variant=variant, observing=observing)
+    [record] = outcome["records"]
+
+    assert outcome["observing"] == observing
+    assert record["outcome"] == "booked", record
+    assert record["reasoning"] == once_each(agents)
+    assert record["search_facts"] == read_facts(f"dory-{observing}")
+    assert f"${2 * t8.TARGET_PRICE} was charged to " in record["reply"], record["reply"]
+    assert t8.business_check(t8.TASK8_DATABASE, manifest, outcome["records"]) == []
+    assert agents.consistency_check(t8.TASK8_DATABASE, outcome["records"]) == []
+
+
+@pytest.mark.parametrize("variant", ("plain", "long-ssi"))
+def test_a_fare_change_with_handles_but_no_dory(agents, variant):
+    """c2's calls, the fare changed right after the search. plain's handle
+    holds the fare its search's transaction read ($174), so the booking
+    pays $348 for a $180 fare and is rejected, as plain's raw calls are.
+    long-ssi's booking meets the serialization failure, and the attempt
+    again reads $180 into a new environment, so it pays $360."""
+
+    if MSSQL and variant == "long-ssi":
+        pytest.skip("under SQL Server's locks the fare change waits for the long transaction")
+    manifest = t8.make_manifest(1, "hotspot:1", seed=0, requests_per_worker=1)
+    req = manifest["requests"][0]
+    done = []
+
+    def after_search(request_id):
+        if not done:
+            done.append(change_fare(req["date"], 6))
+
+    t8.INJECTIONS["after_search"] = after_search
+    outcome = agents.run(manifest, run_id(), variant=variant, observing="c2")
+    record = outcome["records"][0]
+
+    assert done
+    if variant == "plain":
+        assert record["outcome"] == "rejected", record
+        assert "payment amount does not add up" in record["detail"]
+    else:
+        assert record["outcome"] == "booked", record
+        assert record["tool_attempts"]["attempt"] == 2
+        assert record["booking"]["payment_history"][0]["amount"] == 2 * (t8.TARGET_PRICE + 6)
+        assert f"${2 * (t8.TARGET_PRICE + 6)} was charged to " in record["reply"]
+    assert t8.business_check(t8.TASK8_DATABASE, manifest, outcome["records"]) == []

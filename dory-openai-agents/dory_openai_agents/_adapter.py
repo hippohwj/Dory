@@ -142,6 +142,7 @@ from agents.function_schema import FuncSchema, function_schema
 from agents.items import (
     HandoffCallItem,
     HandoffOutputItem,
+    ItemHelpers,
     MessageOutputItem,
     ReasoningItem,
     ToolCallItem,
@@ -490,6 +491,11 @@ def _outcome(result: RunResult, added: list[Any], start: int) -> dict[str, Any]:
     }
 
 
+def _but_output(outcome: dict[str, Any]) -> dict[str, Any]:
+    """An outcome without its final output, which the export may have changed."""
+    return {key: value for key, value in outcome.items() if key != "final_output"}
+
+
 def _item_data(item: Any) -> dict[str, Any]:
     """A run item of the outcome: its kind, its agent's name and its raw item."""
     raw = item.raw_item
@@ -601,7 +607,9 @@ class DoryRunner:
         if "database_url" in settings:
             raise ValueError("DoryRunner(database_url=...): the database is the engine's")
         self._settings = {"tenant_id": TENANT_ID, **settings, "database_url": self.database_url}
-        self._options: DoryWorkflowOptions = {}
+        from ._observed import export  # the {{...}} of a final output, filled in from V's handles
+
+        self._options: DoryWorkflowOptions = {"export": export}
         if business_errors:
             self._options["business_errors"] = tuple(business_errors)
         self._runtime: Optional[DoryRuntime] = None
@@ -801,8 +809,13 @@ class _Call:
         context is that run's copy of the caller's. When the workflow had
         committed before (the same workflow ID again): a result made from
         the outcome Dory recorded."""
-        if self._last is not None and self._last_outcome == outcome:
-            return _restored(self._last, self._originals)
+        last = self._last_outcome
+        if self._last is not None and last is not None and _but_output(last) == _but_output(outcome):
+            restored = _restored(self._last, self._originals)
+            if last["final_output"] != outcome["final_output"]:
+                # Exported in V: the reply with its {{...}} filled in.
+                restored.final_output = _final_output(restored.last_agent, outcome["final_output"])
+            return restored
         return _rebuilt(self, starting_agent, input, outcome, context)
 
     def named(self, name: Any) -> Optional[Agent[Any]]:
@@ -1123,31 +1136,50 @@ class DoryModel(Model):
         if kwargs.get("previous_response_id") is not None or kwargs.get("conversation_id") is not None:
             # The model would read what the server kept: not in the step's input.
             _refuse("a conversation kept on the server (previous_response_id, conversation_id)")
-        request = _request(
-            self.inner, system_instructions, input, model_settings, tools, output_schema, handoffs,
-            kwargs.get("prompt"),
-        )
 
-        async def call(_: dict[str, Any]) -> dict[str, Any]:
-            # The compute step's function: Dory calls it when the step
-            # executes, not when it takes the step's old result.
-            token = _inside.set(COMPUTE)
-            try:
-                response = await self.inner.get_response(
-                    system_instructions, input, model_settings, tools, output_schema, handoffs, tracing,
-                    **kwargs,
-                )
-            finally:
-                _inside.reset(token)
-            return _response_data(response)
+        async def ask(items: Any) -> dict[str, Any]:
+            """One model call on these input items, as a compute step."""
+            request = _request(
+                self.inner, system_instructions, items, model_settings, tools, output_schema, handoffs,
+                kwargs.get("prompt"),
+            )
 
-        data = await dory.run_compute_step(
-            self.step_name, {"version": MODEL_CALL_VERSION}, call, (request,), {},
-            _retry(model_settings.retry), run.readers(input),
-        )
-        steps = dory.sources_of(data)
-        data = plain(data)
-        run.wrote_response(data["output"], steps)
+            async def call(_: dict[str, Any]) -> dict[str, Any]:
+                # The compute step's function: Dory calls it when the step
+                # executes, not when it takes the step's old result.
+                token = _inside.set(COMPUTE)
+                try:
+                    response = await self.inner.get_response(
+                        system_instructions, items, model_settings, tools, output_schema, handoffs, tracing,
+                        **kwargs,
+                    )
+                finally:
+                    _inside.reset(token)
+                return _response_data(response)
+
+            data = await dory.run_compute_step(
+                self.step_name, {"version": MODEL_CALL_VERSION}, call, (request,), {},
+                _retry(model_settings.retry), run.readers(items),
+            )
+            steps = dory.sources_of(data)
+            data = plain(data)
+            run.wrote_response(data["output"], steps)
+            return data
+
+        data = await ask(input)
+        if output_schema is None or output_schema.is_plain_text():
+            # A final reply whose {{...}} cannot be filled in goes back to
+            # the model, with what is wrong; only the reply it ends with
+            # joins the conversation.
+            from ._observed import REPLY_RETRIES, correction
+
+            items = input
+            for _ in range(REPLY_RETRIES):
+                note = correction(_jsonable(items), data["output"])
+                if note is None:
+                    break
+                items = [*ItemHelpers.input_to_new_input_list(items), *data["output"], note]
+                data = await ask(items)
         return _response(data)
 
     def stream_response(self, *args: Any, **kwargs: Any) -> Any:

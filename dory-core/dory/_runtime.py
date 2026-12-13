@@ -12,6 +12,10 @@ of the host's own (its context, status types, decorators) crosses it.
     run_compute_step       a compute step the running workflow function called
     sources_of             the steps the objects in a value came from
     refuse                 any other host operation the function started
+    bind, bound            inside a db step: keep a value under a handle ID in
+                           the step's business transaction, and read one back
+    db_step_number         inside a db step: its number in the run, for
+                           handle IDs that are the same in every replay
 
 The host calls DoryRuntime.run in place of the workflow function. While the
 function runs, the host sends each step call it makes to run_db_step or
@@ -21,6 +25,14 @@ in a later call's arguments came from are that call's parents. Each host does th
 dbos/_dory_adapter.py in dory-dbos; LangGraph: dory_langgraph/_adapter.py
 in dory-langgraph; the OpenAI Agents SDK: dory_openai_agents/_adapter.py in
 dory-openai-agents).
+
+A db step can pass a value on to the later db steps of its transaction
+without returning it (_handles.py): it binds the value under a handle ID
+and returns only the ID, and a later step reads the value its own
+transaction holds. Each transaction's db steps bind their values from that
+transaction's reads, so V uses V's values, and only the IDs are compared.
+The workflow option export (DoryWorkflowOptions) turns the recorded output
+into the one that commits, with the values V holds.
 """
 
 from __future__ import annotations
@@ -32,6 +44,7 @@ from collections.abc import Iterable
 from typing import Any, Callable, Optional
 
 from ._attempt import Attempt, current_attempt
+from . import _handles as handles
 from . import _mssql as mssql
 from ._binding import DatabaseBinding, business_engine
 from ._codec import Canonicalizer, Projector, TaggedJsonCodec
@@ -111,7 +124,9 @@ class DoryRuntime:
         function      the workflow function
         args, kwargs  its arguments; their canonical encoding is bound to
                       workflow_id (another input under the same ID: INPUT_MISMATCH)
-        options       DoryWorkflowOptions: business_errors (§8.4)
+        options       DoryWorkflowOptions: business_errors (§8.4), and
+                      export, the hook that turns the recorded output
+                      into the one that commits, with V's handles
         cancelled     asked once, when this execution has taken the workflow:
                       whether the host has cancelled it. A host that marks
                       its own status before it calls cancel loses no cancel
@@ -171,7 +186,9 @@ class DoryRuntime:
         loop: Optional[asyncio.AbstractEventLoop],
     ) -> WorkflowSpec:
         options = options or {}
-        return WorkflowSpec(name, function, tuple(options.get("business_errors", ())), loop)
+        return WorkflowSpec(
+            name, function, tuple(options.get("business_errors", ())), loop, options.get("export")
+        )
 
     def _run(
         self,
@@ -279,6 +296,53 @@ def refuse(operation: str) -> None:
     """The workflow function started a host operation other than a step call
     (a child workflow, a message, a sleep, ...). Raises DoryError UNSUPPORTED."""
     _attempt().refuse(operation)
+
+
+# --- handles: calls made inside a db step's function ---------------------------
+
+
+def bind(handle_id: str, value: Any) -> None:
+    """Inside a db step: keep value under handle_id in the step's business
+    transaction, for the later db steps of that transaction (_handles.py).
+    It takes effect when the step ends with a result and is dropped when
+    the step fails. Nothing records the value; only what the step returns
+    is compared. An ID bound already in the transaction raises HandleError,
+    the step's error."""
+    _step_scope("bind").bind(handle_id, value)
+
+
+def bound(handle_id: str) -> Any:
+    """Inside a db step: the value bound under handle_id in this step's
+    business transaction, by an earlier db step of it or by this step. An ID
+    it does not hold raises HandleError, the step's error."""
+    return _step_scope("bound").bound(handle_id)
+
+
+def handle_ids() -> list[str]:
+    """Inside a db step: the handle IDs its business transaction holds, this
+    step's own new ones included, sorted (for a host's messages: never values)."""
+    return _step_scope("handle_ids").ids()
+
+
+def db_step_number() -> int:
+    """Inside a db step: its number in the run, 1 for the run's first db
+    step, compute steps not counted. It is the same in every execution of
+    the step, so a handle ID built from it is too."""
+    return _step_scope("db_step_number").step_number()
+
+
+def _step_scope(operation: str) -> handles.StepScope:
+    """The db step running in this context. Anywhere else (workflow code, a
+    compute step, outside any workflow) the operation is refused: DoryError
+    UNSUPPORTED, which fails the function's run even when it is caught."""
+    scope = handles.current()
+    if scope is not None:
+        return scope
+    message = f"{operation} outside a db step"
+    attempt = current_attempt()
+    if attempt is None:
+        raise DoryError(Reason.UNSUPPORTED, message)
+    attempt.fail_run(message)
 
 
 def _attempt() -> Attempt:

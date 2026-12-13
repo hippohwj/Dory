@@ -86,7 +86,8 @@ from collections.abc import Awaitable, Coroutine, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Callable, Optional, TypeVar
+from types import MappingProxyType
+from typing import Any, Callable, NoReturn, Optional, TypeVar
 
 from ._binding import CONFLICT, LOCK_TIMEOUT, BusinessTx, DatabaseBinding, StepRunner
 from ._codec import Canonicalizer
@@ -233,6 +234,7 @@ class Attempt:
         self._first = 0
         self._affected: set[int] = set()
         self._last_db: Optional[StepKey] = None  # the latest db step of this run
+        self._db_steps = 0  # db steps called in this run: the next one's number less 1
         self._origins = Origins()  # where the values of the running function's run came from
         self.v: Optional[BusinessTx] = None
         # The snapshots each db step last read on outside V, by step_id, and
@@ -534,10 +536,14 @@ class Attempt:
     def refuse(self, operation: str) -> None:
         """The workflow function started an operation of the host other than
         a step call: it would have effects outside V (Appendix A.4)."""
+        self.fail_run(f"{operation} inside a Dory workflow")
+
+    def fail_run(self, message: str) -> NoReturn:
+        """Raise DoryError UNSUPPORTED, which fails the function's run even
+        when the function catches it (§3.1)."""
         with self._failing_run():
-            raise DoryError(
-                Reason.UNSUPPORTED, f"{operation} inside a Dory workflow", attempt=self.attempt
-            )
+            raise DoryError(Reason.UNSUPPORTED, message, attempt=self.attempt)
+        raise AssertionError("unreachable")
 
     @contextmanager
     def _failing_run(self) -> Iterator[None]:
@@ -596,6 +602,7 @@ class Attempt:
         ends the run although the function caught it."""
         self.next_step_id = 0
         self._last_db = None
+        self._db_steps = 0
         self._origins = Origins()
         self._run_no += 1
         self._failure = None
@@ -912,9 +919,14 @@ class Attempt:
         the server, if that still runs: V has committed if it ran COMMIT, and
         is rolled back otherwise. Then it reads the workflow's row: the
         recorded outcome if V committed, or a ValidationConflict, so that
-        validate runs again on the same memo, if it did not."""
+        validate runs again on the same memo, if it did not.
+
+        An output goes through the workflow's export hook first (_export):
+        what commits is what the hook made of it with V's environment."""
         assert self.v is not None
         tx, self.v = self.v, None
+        if outcome.kind == "output" and self.spec.export is not None:
+            outcome = self._export(tx, outcome)
         self.event(VALIDATE, "commit")
         try:
             if outcome.kind == "business_error":
@@ -935,6 +947,35 @@ class Attempt:
             self.event(VALIDATE, "resolved: V committed")
             return Committed(recorded, self.attempt)
         return Committed(outcome, self.attempt)
+
+    def _export(self, tx: BusinessTx, outcome: Outcome) -> Outcome:
+        """Inside V, every entry of the memo having hit: the export hook gets
+        the recorded output and V's environment, the handles V's db steps
+        bound, and returns the output to commit. The memo keeps the output as
+        recorded, so a validate that runs again exports again, with its own
+        V. A hook that raises rolls V back and fails the workflow with
+        WORKFLOW_ERROR, as an error of the workflow function does once
+        validate has confirmed the memo (§8.4): nothing commits. What makes a
+        hook fail is mostly in the recorded output itself, such as a
+        reference to a handle no step bound, which another V would not
+        change."""
+        assert self.spec.export is not None
+        try:
+            output = self.spec.export(self.canon.decode(outcome.payload), MappingProxyType(tx.env))
+            exported = Outcome("output", self.canon.result_bytes(plain(output)))
+        except DoryError:
+            self.binding.rollback(tx)  # an output too large (SIZE_LIMIT), say
+            raise
+        except Exception as exc:
+            self.binding.rollback(tx)
+            self.event(VALIDATE, "export failed", detail=f"{type(exc).__name__}: {exc}")
+            raise DoryError(
+                Reason.WORKFLOW_ERROR,
+                f"export failed: {type(exc).__name__}: {exc}",
+                attempt=self.attempt,
+            ) from exc
+        self.event(VALIDATE, "exported")
+        return exported
 
     def event(
         self,
@@ -982,8 +1023,9 @@ class Attempt:
         if kind is StepKind.DB:
             # db steps are executed again later; keep a private copy of the arguments.
             inv = Invocation(fn, copy.deepcopy(args), copy.deepcopy(kwargs))
-        else:
-            inv = Invocation(fn, args, kwargs, retry)
+            self._db_steps += 1
+            return StepCall(key, kind, name, version, input_bytes, inv, self._db_steps)
+        inv = Invocation(fn, args, kwargs, retry)
         return StepCall(key, kind, name, version, input_bytes, inv)
 
     def _error_outcome(self, exc: BaseException) -> Outcome:

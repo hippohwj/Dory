@@ -42,6 +42,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine, NestedTransaction, Transaction
 from sqlalchemy.orm import Session
 
+from . import _handles as handles
 from . import _mssql as mssql
 from . import _progress as progress
 from ._codec import Canonicalizer
@@ -119,6 +120,9 @@ class BusinessTx:
     # SQL has ended that transaction since (_mssql.py).
     txid: Optional[int] = None
     lost: bool = False
+    # The handles the transaction's db steps bound, by ID (_handles.py):
+    # empty when it begins, cleared when it ends.
+    env: dict[str, Any] = field(default_factory=dict)
 
 
 class ControlledSession(Session):
@@ -573,11 +577,19 @@ class DatabaseBinding:
         connection errors raise RetryableDbError (§4.6). A step that broke
         the rules of its session (Appendix A.3) fails the workflow with
         UNSUPPORTED. SQL Server's memory-optimized tables have no savepoints
-        (_mssql.py): there the step runs in the transaction itself."""
+        (_mssql.py): there the step runs in the transaction itself.
+
+        While the function runs, the step can bind handles in tx's
+        environment and read the ones earlier steps of tx bound (_handles.py).
+        Its new bindings join the environment only when it ends with a
+        result, its savepoint released; an error result or a failure drops
+        them."""
         session = ControlledSession(
             bind=tx.connection,
             join_transaction_mode="rollback_only" if self.optimistic else "create_savepoint",
         )
+        scope = handles.StepScope(tx.env, call.db_number)
+        token = handles.enter(scope)
         info = tx.connection.info
         info[_IN_STEP] = True  # see _refuse_after_end
         try:
@@ -590,9 +602,12 @@ class DatabaseBinding:
                     pass  # the step failed already: keep its error
                 raise
             session._dory_close()
+            if not result.is_error:  # the savepoint was released
+                scope.publish()
             return result
         finally:
             info.pop(_IN_STEP, None)
+            handles.leave(token)
 
     def _run_step(
         self, tx: BusinessTx, session: ControlledSession, runner: StepRunner
@@ -697,6 +712,7 @@ class DatabaseBinding:
         if not tx.active:
             return
         tx.active = False
+        tx.env.clear()
         try:
             if tx.transaction.is_active:  # not after a COMMIT whose answer was lost
                 tx.transaction.rollback()
@@ -713,6 +729,7 @@ class DatabaseBinding:
         if not tx.active:
             return
         tx.active = False
+        tx.env.clear()
         try:
             tx.transaction.rollback()
         except Exception as exc:
@@ -778,6 +795,7 @@ class DatabaseBinding:
                 raise CommitOutcomeUnknown(str(exc)) from exc
             raise DoryError(Reason.COMMIT_FAILED, str(exc), sqlstate=sqlstate) from exc
         tx.active = False
+        tx.env.clear()
         tx.connection.close()
         for hook in tx.after_commit:
             hook()

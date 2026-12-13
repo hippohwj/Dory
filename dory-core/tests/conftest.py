@@ -1,17 +1,19 @@
-"""Tests of the Dory core on SQL Server (dory/_mssql.py), without a host.
+"""Tests of the Dory core without a host: on SQL Server (dory/_mssql.py,
+test_mssql.py), and handles with the export hook (test_handles.py), which
+also run on PostgreSQL with DORY_TEST_DATABASE_URL set.
 
 Set DORY_TEST_MSSQL_URL to the SQLAlchemy URL of a disposable SQL Server
 database, for example
 
     mssql+pyodbc://user:password@host:port/database?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=yes
 
-Without it every test here is skipped. The tests turn Change Tracking on in
-that database and leave it on, and some create and drop a database of their
-own (one with a memory-optimized filegroup), so the login needs the rights
-for that. Each test works in a schema and a tenant of its own.
+Without it every SQL Server test is skipped. The tests turn Change Tracking
+on in that database and leave it on, and some create and drop a database of
+their own (one with a memory-optimized filegroup), so the login needs the
+rights for that. Each test works in a schema and a tenant of its own.
 
-On PostgreSQL and SQLite the core is tested through its hosts (dory-dbos,
-dory-langgraph).
+Otherwise the core is tested on PostgreSQL through its hosts (dory-dbos,
+dory-langgraph, dory-openai-agents).
 """
 
 from __future__ import annotations

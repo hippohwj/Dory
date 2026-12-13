@@ -39,6 +39,25 @@ Methods (--variant):
                 one Dory workflow, each model call a compute step and each
                 tool call a db step. The model is sent what the tools
                 returned, unchanged.
+    dory-c2a    dory with views: the four tools declare their results
+                (@observed), so a call may say what it reads (observe) and
+                which rows it keeps (where), and the search's free seats
+                are volatile (only compared). The model searches for its
+                flight only and reads its economy fare and whether it has
+                seats for 2 and for 1, then writes the charge from the fare.
+                A seat change behind those answers is no deviation; a fare
+                change is.
+    dory-c2     dory-c2a's tools with handles too: the search reads four
+                conditions (two fares within the budget, seats for 2 and for
+                1, one fare within the certificate) and binds the fare
+                (bind), unread; the booking's charge is an expression on
+                that handle ({"$expr": ...}), and the reply names it as
+                {{...}}, filled in from V's handles before the commit. A
+                fare change that keeps the conditions is no deviation either.
+                TASK8_OBSERVING=c2a or c2 (run()'s observing) has plain and
+                long-ssi call the same tools that way, the handles in a
+                request environment of toolspec's (one for each attempt of
+                long-ssi) and the reply filled in by toolspec.render.
 
 The program is written as dory-openai-agents' example is
 (examples/refund_agent.py). build(model, engine) makes the agent: its four
@@ -74,9 +93,12 @@ is sent, so a call Dory reuses is not counted.
 A run (run()) resets the business database, runs the manifest in
 task8_common.run_workers and returns what run_on_dbos returns; in place of
 DBOS's workflow statuses it gives Dory's (dory_meta.workflow_status), or
-for the baselines how each request ended in this process. From tau-bench/:
+for the baselines how each request ended in this process. With dory-c2a
+and dory-c2 its records carry search_facts, the flight's row of what the
+search read, in place of search_seats, and the method's process checks
+consistency on those facts (consistency_check). From tau-bench/:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m premise_bench.task8_openai_agents --variant dory \\
         --manifest MANIFEST --run-id RUN --out OUT.json
 """
@@ -116,11 +138,25 @@ from sqlalchemy.orm import Session, sessionmaker
 
 import dory
 from dory._config import DoryConfig
-from dory_openai_agents import DoryRunner, db_step
+from dory_openai_agents import DoryRunner, db_step, observed
+from dory_openai_agents import inspect as inspect_tool
 from premise_bench import task8_common as common
+from premise_bench import task8_tools
 from premise_bench.task7_dory_common import DoryEvents
+from toolspec import OBSERVATION_RULES, render, request_environment
 
-VARIANTS = ("plain", "long-ssi", "dory")
+# Each method: how a request runs (plain, long-ssi or dory).
+METHODS = {
+    "plain": "plain",
+    "long-ssi": "long-ssi",
+    "dory": "dory",
+    "dory-c2a": "dory",
+    "dory-c2": "dory",
+}
+VARIANTS = tuple(METHODS)
+# The methods whose tools declare their results (@observed), and how the
+# model calls them: views only (c2a), or views and handles (c2).
+OBSERVED = {"dory-c2a": "c2a", "dory-c2": "c2"}
 
 # A request's model calls, by how many tool results the model has been sent.
 STAGES = ("lookup_user", *common.STAGES)
@@ -157,6 +193,25 @@ budget, otherwise only the customer; paid with exactly one certificate that \
 covers the total, charged the total; no bags and no insurance. If the flight \
 is not offered or has too few seats, do not book.
 5. Tell the customer what was booked, or why nothing was."""
+
+_SEARCH_STEP = """\
+3. Search the direct flights of that route on the date they ask for with \
+search_direct_flight."""
+# With views (dory-c2a) and with handles too (dory-c2): how to search and pay.
+C2A_INSTRUCTIONS = INSTRUCTIONS.replace(_SEARCH_STEP, """\
+3. Search the direct flights of that route on the date they ask for with \
+search_direct_flight: keep only that flight (where), and observe only its \
+economy fare and whether it has economy seats for 2 and for 1.""") + "\n\n" + OBSERVATION_RULES
+C2_INSTRUCTIONS = INSTRUCTIONS.replace(_SEARCH_STEP, """\
+3. Search the direct flights of that route on the date they ask for with \
+search_direct_flight: keep only that flight (where); observe only whether two \
+economy fares fit the budget, whether one fits the certificate and whether it \
+has economy seats for 2 and for 1; and bind its economy fare. Pay with an \
+expression on that handle, and tell the customer the charge with {{...}}.""") + "\n\n" + OBSERVATION_RULES
+# How the fake model tells dory-c2 from dory-c2a: the words only c2's has.
+C2_MARK = "bind its economy fare"
+assert C2_MARK in C2_INSTRUCTIONS and C2_MARK not in C2A_INSTRUCTIONS
+assert INSTRUCTIONS not in (C2A_INSTRUCTIONS, C2_INSTRUCTIONS)
 
 
 # ============================================================
@@ -211,18 +266,28 @@ def retried(function: _F) -> _F:
     return tool  # type: ignore[return-value]
 
 
-def build(model: Model, engine: sa.Engine) -> Agent[dict[str, Any]]:
+def build(model: Model, engine: sa.Engine, observing: str | None = None) -> Agent[dict[str, Any]]:
     """
     The agent: the model reads, searches and books with four tools, each a
     transaction of its own on the business database (task8_common's SQL).
-    The run's context is the request.
+    The run's context is the request. With observing (c2a or c2) the four
+    tools declare their results (@observed, task8_tools' schemas: the
+    search's free seats and the booking's echoed fare volatile), the agent
+    has the inspect tool, and its instructions say how to search and pay
+    that way.
     """
     Session = sessionmaker(engine)
+
+    def declared(returns: dict[str, Any], read_only: bool = False) -> Callable[[_F], _F]:
+        if observing is None:
+            return lambda function: function
+        return observed(returns=returns, read_only=read_only)  # type: ignore[return-value]
 
     # failure_error_function=None: a tool's error ends the run, where the
     # SDK's default hands the model a message about it.
     @function_tool(failure_error_function=None)
     @db_step
+    @declared(task8_tools.USER_OUTPUT, read_only=True)
     @retried
     def get_user_details(user_id: str) -> str:
         """The customer's profile: name, date of birth, payment methods and reservation IDs."""
@@ -231,6 +296,7 @@ def build(model: Model, engine: sa.Engine) -> Agent[dict[str, Any]]:
 
     @function_tool(failure_error_function=None)
     @db_step
+    @declared(task8_tools.RESERVATION_OUTPUT, read_only=True)
     @retried
     def get_reservation_details(reservation_id: str) -> str:
         """A reservation: its flights, passengers and payment."""
@@ -239,6 +305,7 @@ def build(model: Model, engine: sa.Engine) -> Agent[dict[str, Any]]:
 
     @function_tool(failure_error_function=None)
     @db_step
+    @declared(task8_tools.SEARCH_RETURNS, read_only=True)
     @retried
     def search_direct_flight(origin: str, destination: str, date: str) -> str:
         """The direct flights from origin to destination on a date (YYYY-MM-DD), with seats and prices."""
@@ -249,6 +316,7 @@ def build(model: Model, engine: sa.Engine) -> Agent[dict[str, Any]]:
 
     @function_tool(failure_error_function=None)
     @db_step
+    @declared(task8_tools.BOOKING_RETURNS)
     @retried
     def book_reservation(
         request: RunContextWrapper[dict[str, Any]],
@@ -287,11 +355,19 @@ def build(model: Model, engine: sa.Engine) -> Agent[dict[str, Any]]:
         except common.BookingRejected as e:  # raised before the booking writes anything
             return dump({"error": str(e)})
 
+    tools: list[Any] = [get_user_details, get_reservation_details, search_direct_flight, book_reservation]
+    if observing is not None:
+        return Agent(
+            name="task8",
+            instructions=C2_INSTRUCTIONS if observing == "c2" else C2A_INSTRUCTIONS,
+            model=model,
+            tools=[*tools, inspect_tool],
+        )
     return Agent(
         name="task8",
         instructions=INSTRUCTIONS,
         model=model,
-        tools=[get_user_details, get_reservation_details, search_direct_flight, book_reservation],
+        tools=tools,
     )
 
 
@@ -322,13 +398,147 @@ def tool_results(items: list[Any]) -> int:
     return sum(1 for item in items if isinstance(item, dict) and item.get("type") == "function_call_output")
 
 
+# dory-c2a and dory-c2: what the booking's call reads of its result.
+BOOKED = [
+    {"name": "booked", "expr": "!('error' in this)"},
+    {"name": "reservation_id", "expr": "'error' in this ? null : reservation_id"},
+    {"name": "error", "expr": "'error' in this ? error : null"},
+]
+
+
+def observing_of(request: dory.ChatRequest) -> str | None:
+    """With the inspect tool offered, the agent's tools declare their
+    results: c2 when the instructions say to bind the fare, else c2a."""
+
+    offered = {tool.get("function", {}).get("name") for tool in request.body.get("tools") or []}
+    if "inspect" not in offered:
+        return None
+    system = " ".join(str(m.get("content")) for m in request.messages if m.get("role") == "system")
+    return "c2" if C2_MARK in system else "c2a"
+
+
+def certificate_amount(user: dict[str, Any]) -> Any:
+    """The largest of the customer's certificates (task 8's customers have one)."""
+
+    return max(
+        (method["amount"] for method in user["payment_methods"].values() if method["source"] == "certificate"),
+        default=0,
+    )
+
+
+def observed_search(observing: str, seen: dict[str, Any]) -> dict[str, Any]:
+    """
+    The search as dory-c2a and dory-c2 call it: only the flight of the
+    earlier trip (where); c2a reads its economy fare and whether it has
+    seats for 2 and for 1, the facts task8_common.decide decides on; c2
+    reads four conditions instead, two fares within the budget, seats for 2
+    and for 1, one fare within the certificate, and binds the fare.
+    """
+
+    params = seen["params"]
+    seats = [
+        {"name": "seats_for_2", "expr": "available_seats.economy >= 2"},
+        {"name": "seats_for_1", "expr": "available_seats.economy >= 1"},
+    ]
+    call: dict[str, Any] = {
+        "origin": params["origin"],
+        "destination": params["destination"],
+        "date": params["date"],
+        "where": f"flight_number == '{params['flight_number']}'",
+    }
+    if observing == "c2a":
+        return {**call, "observe": [{"name": "price", "expr": "prices.economy"}, *seats]}
+    budget = common.requested_budget(seen["request"])
+    return {
+        **call,
+        "observe": [
+            {"name": "two_fares_fit", "expr": f"prices.economy * 2 <= {budget}"},
+            *seats,
+            {"name": "one_fare_fits", "expr": f"prices.economy <= {certificate_amount(seen['user'])}"},
+        ],
+        "bind": [{"name": "fare", "path": "prices.economy"}],
+    }
+
+
+def c2_proposal(seen: dict[str, Any]) -> dict[str, Any]:
+    """
+    dory-c2's decision, from the search's four conditions and the fare's
+    handle, without the fare: task8_common.decide's rule (two passengers
+    when two fares fit the budget, else the customer alone; seats for them;
+    a certificate that covers the charge), the charge an expression on the
+    handle. Task 8's certificate is as large as the budget, so two fares
+    within the budget are within the certificate too.
+    """
+
+    text, user, params, row = seen["request"], seen["user"], seen["params"], seen["search"]
+    if row is None:
+        return {"action": "none", "reason": f"{params['flight_number']} is not offered on {params['date']}"}
+    count = 2 if row["two_fares_fit"] else 1
+    if not row["seats_for_2" if count == 2 else "seats_for_1"]:
+        return {"action": "none", "reason": f"not enough seats on {params['flight_number']} on {params['date']}"}
+    if count == 1 and not row["one_fare_fits"]:
+        return {"action": "none", "reason": "no single certificate covers the fare"}
+    certificates = sorted(
+        (method["amount"], method_id)
+        for method_id, method in user["payment_methods"].items()
+        if method["source"] == "certificate"
+    )
+    fare = row["fare"]["$ref"]
+    person = {"first_name": user["name"]["first_name"], "last_name": user["name"]["last_name"], "dob": user["dob"]}
+    return {
+        "action": "book",
+        "args": {
+            "user_id": user["user_id"],
+            "origin": params["origin"],
+            "destination": params["destination"],
+            "flight_type": "one_way",
+            "cabin": "economy",
+            "flights": [{"flight_number": params["flight_number"], "date": params["date"]}],
+            "passengers": [person, common.requested_companion(text)][:count],
+            "payment_methods": [{
+                "payment_id": certificates[-1][1],
+                "amount": {"$ref": fare} if count == 1 else {"$expr": f"{fare} * 2"},
+            }],
+            "total_baggages": 0,
+            "nonfree_baggages": 0,
+            "insurance": "no",
+        },
+    }
+
+
+def observed_reply(proposal: dict[str, Any], booked: dict[str, Any]) -> str:
+    """
+    The reply of dory-c2a and dory-c2, as task8_common's final_response
+    words it, from the booking's call and what it read of the result: c2's
+    charge is {{the payment's expression}}, filled in from the handles
+    before the customer gets it.
+    """
+
+    if not booked.get("booked"):
+        return f"Sorry, I could not book this trip: {booked.get('error')}."
+    args = proposal["args"]
+    flight = args["flights"][0]
+    names = " and ".join(f"{p['first_name']} {p['last_name']}" for p in args["passengers"])
+    payment = args["payment_methods"][0]
+    amount = payment["amount"]
+    if isinstance(amount, dict):
+        amount = "{{" + (amount.get("$expr") or amount["$ref"]) + "}}"
+    return (
+        f"Your one-way economy reservation {booked['reservation_id']} is booked: "
+        f"{flight['flight_number']} from {args['origin']} to {args['destination']} "
+        f"on {flight['date']} for {names}. ${amount} was charged to {payment['payment_id']}."
+    )
+
+
 def fake_answer(request: dory.ChatRequest) -> str | dory.ChatReply:
     """
     dory.FakeLLMServer's answer: it reads the conversation, as a model
     would, and answers what task8_common's scripted answers say, as the
-    next tool call or as the reply.
+    next tool call or as the reply. Offered the inspect tool (dory-c2a,
+    dory-c2) it calls the search and the booking with views and handles.
     """
 
+    observing = observing_of(request)
     said = request.last("user")
     user_id, _, text = said.removeprefix("My user ID is ").partition(". ")
     results = [str(m.get("content")) for m in request.messages if m.get("role") == "tool"]
@@ -348,7 +558,20 @@ def fake_answer(request: dory.ChatRequest) -> str | dory.ChatReply:
     params = common.scripted_answer("search_params", history)
     history.append(["params", params])
     if len(results) == 2:
+        if observing is not None:
+            return call("search_direct_flight", observed_search(observing, dict(history)))
         return call("search_direct_flight", {k: params[k] for k in ("origin", "destination", "date")})
+    if observing is not None:
+        # The flight's row of what the search read, or None when it is not offered.
+        found = json.loads(results[2])
+        rows = found if isinstance(found, list) else []
+        history.append(["search", next((r for r in rows if r.get("flight_number") == params["flight_number"]), None)])
+        proposal = c2_proposal(dict(history)) if observing == "c2" else common.scripted_answer("confirm_booking", history)
+        if len(results) == 3:
+            if proposal["action"] == "book":
+                return call("book_reservation", {**proposal["args"], "observe": BOOKED})
+            return f"Sorry, I could not book this trip: {proposal['reason']}."
+        return observed_reply(proposal, json.loads(results[3]))
     history.append(["search", json.loads(results[2])])
     proposal = common.scripted_answer("confirm_booking", history)
     history.append(["proposal", proposal])
@@ -491,12 +714,16 @@ class Models:
 # A request's result, from the items of its run
 # ============================================================
 
-def result_of(req: dict[str, Any], items: list[Any], reply: Any) -> dict[str, Any]:
+def result_of(
+    req: dict[str, Any], items: list[Any], reply: Any, observing: str | None = None
+) -> dict[str, Any]:
     """
     task8_body's result from an agent run's items (the tool calls and
     their results, as input items) and its final output: the outcome, the
     booking, the reply and search_seats, the target's economy seats the
-    search returned (with b_oltp also search_price).
+    search returned (with b_oltp also search_price). With observing (dory-c2a, dory-c2) search_facts is the flight's row of
+    what the search read, and the booking only its reservation ID until
+    run() reads the reservation that committed (observed_bookings).
     """
 
     calls: dict[str, str] = {}
@@ -518,6 +745,8 @@ def result_of(req: dict[str, Any], items: list[Any], reply: Any) -> dict[str, An
         "detail": None,
     }
     past, found = outputs.get("get_reservation_details"), outputs.get("search_direct_flight")
+    if observing is not None:
+        return observed_result(result, past, found, outputs.get("book_reservation"))
     if past is None or found is None:
         result.update(outcome="agent_error", detail="the run ended before the search")
         return result
@@ -535,6 +764,120 @@ def result_of(req: dict[str, Any], items: list[Any], reply: Any) -> dict[str, An
     else:
         result.update(outcome="booked", booking=booked)
     return result
+
+
+def observed_result(
+    result: dict[str, Any], past: Any, found: Any, booked: Any
+) -> dict[str, Any]:
+    """result_of for dory-c2a and dory-c2: what the calls read."""
+
+    if past is None or found is None:
+        result.update(outcome="agent_error", detail="the run ended before the search")
+        return result
+    wanted = past["flights"][0]["flight_number"]
+    rows = found if isinstance(found, list) else []
+    facts = next((row for row in rows if row.get("flight_number") == wanted), None)
+    result["search_facts"] = facts
+    if common.RECORD_SEARCH_PRICE:
+        result["search_price"] = facts.get("price") if isinstance(facts, dict) else None
+    if booked is None:
+        result.update(outcome="rejected", detail=result["reply"])
+    elif not booked.get("booked"):
+        result.update(outcome="rejected", detail=booked.get("error"))
+    else:
+        result.update(outcome="booked", booking={"reservation_id": booked["reservation_id"]})
+    return result
+
+
+def observed_bookings(engine: sa.Engine, records: list[dict[str, Any]]) -> None:
+    """The reservations the booked requests of dory-c2a and dory-c2 made,
+    read after the run (the model read only their IDs)."""
+
+    with Session(engine) as session, session.begin():
+        for record in records:
+            if record["outcome"] == "booked" and isinstance(record.get("booking"), dict):
+                record["booking"] = common.TOOLS["get_reservation_details"](
+                    session, reservation_id=record["booking"]["reservation_id"]
+                )
+
+
+_counts_check = common.consistency_check
+
+
+def amount_text(value: Any) -> str:
+    """An amount as a reply writes it: 348, or 348.5."""
+
+    number = float(value)
+    return str(int(number)) if number.is_integer() else str(number)
+
+
+def observed_check(database: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    consistency_check for dory-c2a and dory-c2: a booked request is
+    inconsistent when what its search read does not hold for the booking
+    that committed. seats_for_2 and seats_for_1 must be what the audit's
+    seats_before gives (the count the booking read before it took the
+    seats); c2a's fare must be the fare charged (the charge over the
+    passengers); c2's two_fares_fit and one_fare_fits must be what that
+    fare gives against the budget and the certificate; and the reply must
+    name the charge.
+    """
+
+    engine = sa.create_engine(common.database_url(database))
+    try:
+        with engine.connect() as conn:
+            audit = {
+                request_id: (seats_before, charge, passengers)
+                for request_id, seats_before, charge, passengers in conn.execute(
+                    sa.text("SELECT request_id, seats_before, charge, passengers FROM booking_audit")
+                ).all()
+            }
+    finally:
+        engine.dispose()
+    found = []
+    for r in results:
+        if r["outcome"] != "booked":
+            continue
+        before, charge, passengers = audit.get(r["request_id"], (None, None, None))
+        facts = r.get("search_facts") if isinstance(r.get("search_facts"), dict) else {}
+        wrong = []
+        if before is None or charge is None:
+            wrong.append("no audit row")
+        else:
+            fare = charge / passengers
+            if (facts.get("seats_for_2"), facts.get("seats_for_1")) != (before >= 2, before >= 1):
+                wrong.append("seats")
+            if r.get("observing") == "c2a" and facts.get("price") != fare:
+                wrong.append("fare")
+            if r.get("observing") == "c2" and (
+                facts.get("two_fares_fit") != (2 * fare <= common.BUDGET)
+                or facts.get("one_fare_fits") != (fare <= common.CERTIFICATE_AMOUNT)
+            ):
+                wrong.append("conditions")
+            if f"${amount_text(charge)} " not in str(r.get("reply")):
+                wrong.append("reply")
+        if wrong:
+            found.append({
+                "request_id": r["request_id"],
+                "wrong": wrong,
+                "search_facts": r.get("search_facts"),
+                "seats_before": before,
+                "charge": None if charge is None else float(charge),
+                "reply": r.get("reply"),
+            })
+    return found
+
+
+def consistency_check(database: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    task8_common.consistency_check, and for the records of dory-c2a and
+    dory-c2 (what the calls read) observed_check. The method's process
+    uses it in task8_common's place.
+    """
+
+    if any(r.get("observing") for r in results):
+        return observed_check(database, results)
+    return _counts_check(database, results)
 
 
 def database_error(error: BaseException) -> BaseException | None:
@@ -566,7 +909,10 @@ class Program:
     A request of the program: its agent (build), run by the SDK's Runner,
     which is plain, or, given a DoryRunner (dory_runner), by that in its
     place, with the request's ID as the workflow's, which is dory. Nothing
-    else differs between the two.
+    else differs between the two. With observing (the agent's tools declare
+    their results) the SDK's Runner runs in a request environment of
+    toolspec's, which holds the handles, and the reply's {{...}} are filled
+    in from it (toolspec.render); a DoryRunner does both itself.
     """
 
     def __init__(
@@ -574,21 +920,26 @@ class Program:
         agent: Agent[dict[str, Any]],
         runner: DoryRunner | None = None,
         workflow_id: Callable[[dict[str, Any]], str] | None = None,
+        observing: str | None = None,
     ) -> None:
         self.agent, self.runner, self.workflow_id = agent, runner, workflow_id
+        self.observing = observing
 
     def execute(self, req: dict[str, Any]) -> dict[str, Any]:
         try:
             if self.runner is None or self.workflow_id is None:
-                run = Runner.run_sync(self.agent, request_input(req), context=req, hooks=HOOKS)
+                with request_environment() as env:
+                    run = Runner.run_sync(self.agent, request_input(req), context=req, hooks=HOOKS)
+                reply = render(run.final_output, env.values) if self.observing else run.final_output
             else:
                 run = self.runner.run_sync(
                     self.agent, request_input(req), context=req, hooks=HOOKS,
                     workflow_id=self.workflow_id(req),
                 )
+                reply = run.final_output
         except Exception as e:
             raise database_error(e) or e
-        return result_of(req, [item.to_input_item() for item in run.new_items], run.final_output)
+        return result_of(req, [item.to_input_item() for item in run.new_items], reply, self.observing)
 
 
 def dory_settings(deadline: float) -> dict[str, Any]:
@@ -657,10 +1008,14 @@ class Long:
     inside that transaction.
     """
 
-    def __init__(self, agent: Agent[dict[str, Any]], engine: sa.Engine) -> None:
+    def __init__(self, agent: Agent[dict[str, Any]], engine: sa.Engine, observing: str | None = None) -> None:
         self.engine = engine
+        self.observing = observing
         self.session: contextvars.ContextVar[Session] = contextvars.ContextVar("task8_openai_agents_attempt")
-        self.agent = agent.clone(tools=[self.in_the_attempt(tool) for tool in agent.tools])
+        # inspect, which reads only handles, stays as it is.
+        self.agent = agent.clone(tools=[
+            self.in_the_attempt(tool) if tool.name in common.TOOLS else tool for tool in agent.tools
+        ])
 
     def in_the_attempt(self, tool: Any) -> FunctionTool:
         """
@@ -669,8 +1024,12 @@ class Long:
         transaction, on the worker's thread, where that transaction is.
         The model's arguments become the values the tool's function gets
         (function_schema: the SDK's own conversion), so both write the same.
+        A tool that declares its result (@observed) is called through its
+        declaration, with this SQL in place of its own function, so that
+        observe, where, bind and the handles work as in the other methods.
         """
 
+        declared = getattr(tool.__wrapped__, "__dory_observed__", None)
         schema = function_schema(tool.__wrapped__, strict_json_schema=bool(tool.strict_json_schema))
 
         async def invoke(context: Any, arguments: str) -> str:
@@ -679,13 +1038,19 @@ class Long:
             common.enforce_deadline(session)
             parsed = schema.params_pydantic_model(**json.loads(arguments))
             given = {name: getattr(parsed, name) for name in type(parsed).model_fields}
-            if tool.name == "book_reservation":
-                req = context.context
-                given = {"args": given, "request_id": req["request_id"], "booking_id": req["new_booking_id"]}
-            try:
-                return dump(common.TOOLS[tool.name](session, **given))
-            except common.BookingRejected as e:  # raised before the booking writes anything
-                return dump({"error": str(e)})
+
+            def work(*_context: Any, **values: Any) -> str:
+                if tool.name == "book_reservation":
+                    req = context.context
+                    values = {"args": values, "request_id": req["request_id"], "booking_id": req["new_booking_id"]}
+                try:
+                    return dump(common.TOOLS[tool.name](session, **values))
+                except common.BookingRejected as e:  # raised before the booking writes anything
+                    return dump({"error": str(e)})
+
+            if declared is None:
+                return work(**given)
+            return str(declared.call_with(work, *([context] if declared.context else []), **given))
 
         return dataclasses.replace(tool, on_invoke_tool=invoke)
 
@@ -700,10 +1065,14 @@ class Long:
                     common.enforce_deadline(session)
                     token = self.session.set(session)
                     try:
-                        run = Runner.run_sync(self.agent, request_input(req), context=req, hooks=HOOKS)
+                        # Handles of this attempt only: a new environment for each.
+                        with request_environment() as env:
+                            run = Runner.run_sync(self.agent, request_input(req), context=req, hooks=HOOKS)
                     finally:
                         self.session.reset(token)
-                return result_of(req, [item.to_input_item() for item in run.new_items], run.final_output)
+                    reply = render(run.final_output, env.values) if self.observing else run.final_output
+                items = [item.to_input_item() for item in run.new_items]
+                return result_of(req, items, reply, self.observing)
             except Exception as e:
                 failed = database_error(e)
                 if failed is None or common.sqlstate(failed) not in common.RETRYABLE:
@@ -811,11 +1180,27 @@ def run(
     deadline: float = common.DEADLINE_SECONDS,
     variant: str = "dory",
     b_oltp: dict[str, Any] | None = None,
+    observing: str | None = None,
 ) -> dict[str, Any]:
-    """One run of the manifest in this process, with b_oltp beside it when given."""
+    """
+    One run of the manifest in this process, with b_oltp beside it when
+    given. variant is the method (METHODS): how the requests run.
+    dory-c2a and dory-c2 call the tools
+    with views (c2a) or views and handles (c2); observing (c2a or c2, from
+    TASK8_OBSERVING when not given) has plain and long-ssi call them so.
+    """
 
     if variant not in VARIANTS:
         raise ValueError(f"unknown method {variant!r}")
+    method_name = METHODS[variant]
+    if variant in OBSERVED:
+        observing = OBSERVED[variant]
+    elif method_name in ("plain", "long-ssi"):
+        observing = observing or os.environ.get("TASK8_OBSERVING") or None
+    else:
+        observing = None
+    if observing not in (None, "c2a", "c2"):
+        raise ValueError(f"unknown way of observing {observing!r}: c2a or c2")
     if common.REASONING_CALLS != 4:
         raise ValueError("the three-call variant has no agent version")
     set_tracing_disabled(True)  # the SDK's traces go to OpenAI: not from a benchmark run
@@ -832,11 +1217,11 @@ def run(
 
     try:
         model = TimedModel(models)  # the agent's model, for every worker thread
-        if variant == "long-ssi":
-            method: Any = Long(build(model, engine), engine)
+        if method_name == "long-ssi":
+            method: Any = Long(build(model, engine, observing=observing), engine, observing)
             retry_units: str | None = "attempts"
-        elif variant == "plain":
-            method = Program(build(model, with_deadline(engine)))
+        elif method_name == "plain":
+            method = Program(build(model, with_deadline(engine), observing=observing), observing=observing)
             retry_units = "tools"
         else:
             if common.MSSQL:
@@ -848,7 +1233,8 @@ def run(
             # plain's program, with a DoryRunner for the tools' database in
             # place of the SDK's Runner and the request's ID as the workflow's.
             runner = dory_runner(engine, deadline)
-            method = Program(build(model, with_deadline(engine)), runner, workflow_id)
+            agent = build(model, with_deadline(engine), observing=observing)
+            method = Program(agent, runner, workflow_id, observing)
             resolved = DoryConfig.from_settings(  # type: ignore[typeddict-item]
                 {**dory_settings(deadline), "database_url": url}
             )
@@ -861,7 +1247,11 @@ def run(
         if launch:
             outcome["launch"] = launch
         records = outcome["records"]
-        if variant == "dory":
+        if observing is not None:
+            observed_bookings(engine, records)
+            for record in records:
+                record["observing"] = observing
+        if method_name == "dory":
             # Every run of the runner is a Dory workflow, whatever its model
             # asked for: one is expected of each request that was run. Dory
             # makes its tables at the first run, so without one there are none.
@@ -917,6 +1307,7 @@ def run(
         "manifest_sha256": manifest.get("sha256"),
         "reasoning_seconds": common.REASONING_SECONDS,
         "lookup_seconds": LOOKUP_SECONDS,
+        **({"observing": observing} if observing else {}),
         # As run_on_dbos: only a model other than the scripted one is recorded.
         **({"llm": common.llm_record()} if common.LLM.backend != "scripted" else {}),
         "deadline_seconds": deadline,
@@ -932,4 +1323,7 @@ def run(
 
 
 if __name__ == "__main__":
+    # method_cli checks consistency by task8_common's name: on what the
+    # calls read for dory-c2a and dory-c2, as before otherwise.
+    common.consistency_check = consistency_check
     common.method_cli("agents", run, __doc__.splitlines()[1], variants=VARIANTS)
