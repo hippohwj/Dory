@@ -295,7 +295,8 @@ async def run_workflow_with_retry(
 
     import random
     metrics = {
-        "llm_calls" : 0
+        "llm_calls" : 0,
+        "place_new_order_calls": 0
     }
     for attempt in range(M + 1):
         try:
@@ -561,8 +562,6 @@ def thread_worker(
             f"[THREAD FINISHED] thread={thread_id}",
             flush=True,
         )
-
-        loop.close()
 
         
 def parse_args() -> argparse.Namespace:
