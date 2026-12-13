@@ -429,8 +429,8 @@ def test_the_runner_runs_a_small_matrix(agents, tmp_path):
 
 OBSERVED_VARIANTS = ("dory-c2a", "dory-c2")
 C2_FACTS = {
-    "flight_number": t8.TARGET_FLIGHT, "two_fares_fit": True, "seats_for_2": True, "seats_for_1": True,
-    "one_fare_fits": True, "fare": {"$ref": f"fare_3_{t8.TARGET_FLIGHT}"},
+    "flight_number": t8.TARGET_FLIGHT, "seats_for_2": True, "seats_for_1": True, "two_fares_fit": True,
+    "fare": {"$ref": f"fare_3_{t8.TARGET_FLIGHT}"},
 }
 # What dory-c2a's search reads: the fare and the two seat facts.
 FACTS = {"flight_number": t8.TARGET_FLIGHT, "price": t8.TARGET_PRICE, "seats_for_2": True, "seats_for_1": True}
@@ -459,7 +459,7 @@ def change_fare(date: str, step: int) -> None:
 
 
 def read_facts(variant: str, price: int = t8.TARGET_PRICE) -> dict:
-    """What the search's call reads: c2a the fare and the two seat facts, c2 the four conditions and the handle."""
+    """What the search's call reads: c2a the fare and the two seat facts, c2 the three conditions and the handle."""
     return {**FACTS, "price": price} if variant == "dory-c2a" else C2_FACTS
 
 
@@ -475,7 +475,7 @@ def test_views_and_handles_book_every_request(agents, variant):
         assert r["reasoning"] == once_each(agents)
         assert r["search_facts"] == read_facts(variant)
         assert len(r["booking"]["passengers"]) == 2
-        assert f"${2 * t8.TARGET_PRICE} was charged to " in r["reply"], r["reply"]
+        assert f"was charged ${2 * t8.TARGET_PRICE}." in r["reply"], r["reply"]
         assert (r["dory"]["validates"], r["dory"]["repairs"]) == (1, 0)
     assert t8.business_check(t8.TASK8_DATABASE, manifest, records) == []
     assert agents.consistency_check(t8.TASK8_DATABASE, records) == []
@@ -542,7 +542,7 @@ def test_a_fare_change_after_the_search(agents, variant):
         assert record["reasoning"] == once_each(agents)
         assert record["search_facts"] == C2_FACTS
     assert record["booking"]["payment_history"][0]["amount"] == 2 * (t8.TARGET_PRICE + 6)
-    assert f"${2 * (t8.TARGET_PRICE + 6)} was charged to " in record["reply"], record["reply"]
+    assert f"was charged ${2 * (t8.TARGET_PRICE + 6)}." in record["reply"], record["reply"]
     assert agents.consistency_check(t8.TASK8_DATABASE, outcome["records"]) == []
     assert t8.business_check(t8.TASK8_DATABASE, manifest, outcome["records"]) == []
 
@@ -562,7 +562,7 @@ def test_the_baselines_call_the_same_tools(agents, variant, observing):
     assert record["outcome"] == "booked", record
     assert record["reasoning"] == once_each(agents)
     assert record["search_facts"] == read_facts(f"dory-{observing}")
-    assert f"${2 * t8.TARGET_PRICE} was charged to " in record["reply"], record["reply"]
+    assert f"was charged ${2 * t8.TARGET_PRICE}." in record["reply"], record["reply"]
     assert t8.business_check(t8.TASK8_DATABASE, manifest, outcome["records"]) == []
     assert agents.consistency_check(t8.TASK8_DATABASE, outcome["records"]) == []
 
@@ -597,5 +597,5 @@ def test_a_fare_change_with_handles_but_no_dory(agents, variant):
         assert record["outcome"] == "booked", record
         assert record["tool_attempts"]["attempt"] == 2
         assert record["booking"]["payment_history"][0]["amount"] == 2 * (t8.TARGET_PRICE + 6)
-        assert f"${2 * (t8.TARGET_PRICE + 6)} was charged to " in record["reply"]
+        assert f"was charged ${2 * (t8.TARGET_PRICE + 6)}." in record["reply"]
     assert t8.business_check(t8.TASK8_DATABASE, manifest, outcome["records"]) == []

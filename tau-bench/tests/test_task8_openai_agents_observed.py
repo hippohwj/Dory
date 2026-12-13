@@ -5,10 +5,13 @@ same code @observed runs in the tools), and the decisions taken from what
 they read.
 
 - c2a's search reads exactly task8_common.search_facts;
-- c2's four conditions decide as task8_common.decide does, for fares and
+- c2's three conditions decide as task8_common.decide does, for fares and
   seat counts on either side of each threshold, and the charge written as
-  an expression on the fare's handle comes to decide's total;
-- c2's reply names the charge as {{...}}, which the handles fill in.
+  an expression on the fare's handle comes to decide's total; a fare that
+  no certificate covers, which decide refuses, c2 books and the booking
+  tool refuses;
+- c2's reply names the charge as {{...}}, which the handles fill in;
+- the booking's call reads only whether it booked.
 
 From tau-bench/:
 
@@ -107,6 +110,15 @@ def test_c2_decides_as_decide(price):
             assert row["fare"] == {"$ref": f"fare_3_{FLIGHT}"}
             assert "price" not in row and "available_seats" not in row
             proposal = agents.c2_proposal({**seen, "search": row})
+            if expected["action"] != "book" and "certificate" in expected["reason"]:
+                # decide refuses a fare no certificate covers before booking;
+                # c2 does not read the fare, so it books and the booking tool
+                # refuses the charge ("not enough balance").
+                assert proposal["action"] == "book", (price, seats, proposal)
+                [payment] = proposal["args"]["payment_methods"]
+                written = payment["amount"].get("$expr") or payment["amount"]["$ref"]
+                assert float(toolspec.render("{{" + written + "}}", env.values)) > t8.CERTIFICATE_AMOUNT
+                continue
             assert proposal["action"] == expected["action"], (price, seats, proposal, expected)
             if expected["action"] != "book":
                 continue
@@ -130,11 +142,11 @@ def test_c2_s_reply_names_the_charge_through_the_handle():
         with env.step() as step:
             [row] = searched(agents.observed_search("c2", seen), flights(174, 400), step)
         proposal = agents.c2_proposal({**seen, "search": row})
-        reply = agents.observed_reply(proposal, {"booked": True, "reservation_id": "R1", "error": None})
-        assert "${{fare_3_HAT271 * 2}} was charged" in reply
-        assert "$348 was charged to certificate_0001." in toolspec.render(reply, env.values)
-    refused = agents.observed_reply(proposal, {"booked": False, "reservation_id": None, "error": "no seats"})
-    assert refused == "Sorry, I could not book this trip: no seats."
+        reply = agents.observed_reply(proposal, {"booked": True})
+        assert "was charged ${{fare_3_HAT271 * 2}}." in reply
+        assert "Your certificate certificate_0001 was charged $348." in toolspec.render(reply, env.values)
+    refused = agents.observed_reply(proposal, {"booked": False})
+    assert refused == "Sorry, I could not book this trip."
 
 
 def test_the_booking_s_call_reads_whether_it_booked():
@@ -144,5 +156,14 @@ def test_the_booking_s_call_reads_whether_it_booked():
     run = lambda result: json.loads(declared.run(  # noqa: E731
         lambda **_: json.dumps(result), {}, observe=agents.BOOKED, text=True,
     ))
-    assert run(booked) == {"booked": True, "reservation_id": "R1", "error": None}
-    assert run({"error": "not enough seats"}) == {"booked": False, "reservation_id": None, "error": "not enough seats"}
+    assert run(booked) == {"booked": True}
+    assert run({"error": "not enough seats"}) == {"booked": False}
+
+
+def test_the_check_finds_the_charge_as_a_whole_amount():
+    assert agents.names_amount("Your certificate certificate_0001 was charged $348.", 348)
+    assert agents.names_amount("$348 was charged to certificate_0001.", 348.0)
+    assert agents.names_amount("charged $348.5 in all", 348.5)
+    assert not agents.names_amount("was charged $3480.", 348)
+    assert not agents.names_amount("was charged $348.5.", 348)
+    assert not agents.names_amount("was charged $34.", 348)

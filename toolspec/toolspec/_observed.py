@@ -76,21 +76,29 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 _KEY = re.compile(r"[A-Za-z0-9_]+\Z")
 
 OBSERVATION_RULES = """\
-Some tools take observe, where and bind, and return only what you ask for. \
-Read as little as you can.
-- A number you only compare: ask for the comparison, not the number, for \
-example observe [{"name": "seats_for_2", "expr": "available_seats.economy >= 2"}].
-- When you know which row you want, keep only it with where, for example \
-"flight_number == 'HAT271'".
-- A value you only pass on to another tool: keep it with bind, for example \
-[{"name": "fare", "path": "prices.economy"}], and pass the handle you get, \
-{"$ref": "<handle>"}, where the value goes; a value computed from handles: \
-{"$expr": "<handle> * 2"}.
-- A value the customer should hear and you do not need: write {{<handle>}} \
-or {{<expression over handles>}} in your reply.
+Other work changes the database while you work. A value a tool returns to you must
+still be the same when your work commits; if it changed, your steps after it are done
+again. So read as little as you can:
+- With observe, ask only for what you need to decide. Where you would only compare a
+  number, ask for the comparison: seats >= 2, not seats.
+- If you already know which row you want, select it with where.
+- A value you only pass on to another tool: do not read it. Keep it with bind and pass
+  its handle. To pass a value computed from it, write {"$expr": "..."}.
+- A value the customer must be told and you do not need: write {{handle}} in your answer.
+
+How to write them:
+- observe: a list of named expressions, for example \
+[{"name": "seats_for_2", "expr": "available_seats.economy >= 2"}]. observe null \
+returns the result as it is, with volatile fields hidden; observe [] returns only \
+row keys and handles.
+- where: a condition on a row, for example "flight_number == 'HAT271'".
+- bind: a list of fields to keep, for example [{"name": "fare", "path": \
+"prices.economy"}]; the result shows {"$ref": "<handle>"} in their place. Pass \
+{"$ref": "<handle>"} where the value goes, or {"$expr": "<handle> * 2"} for a \
+value computed from handles.
+- {{<handle>}} or {{<expression over handles>}} in your answer is filled in \
+before the customer gets it.
 - A field marked volatile can be compared or bound, never read.
-- observe null returns the result as it is, with volatile fields hidden; \
-observe [] returns only row keys and handles.
 - inspect evaluates expressions over handles, for example \
 [{"name": "needs_review", "expr": "order_id_1 >= 50"}].
 - Expressions are CEL: field paths (prices.economy, items[0]); this is the \

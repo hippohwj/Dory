@@ -47,10 +47,10 @@ Methods (--variant):
                 seats for 2 and for 1, then writes the charge from the fare.
                 A seat change behind those answers is no deviation; a fare
                 change is.
-    dory-c2     dory-c2a's tools with handles too: the search reads four
-                conditions (two fares within the budget, seats for 2 and for
-                1, one fare within the certificate) and binds the fare
-                (bind), unread; the booking's charge is an expression on
+    dory-c2     dory-c2a's tools with handles too: the search reads three
+                conditions (seats for 2 and for 1, two fares within the
+                budget) and binds the fare (bind), unread; the booking's
+                charge is an expression on
                 that handle ({"$expr": ...}), and the reply names it as
                 {{...}}, filled in from V's handles before the commit. A
                 fare change that keeps the conditions is no deviation either.
@@ -114,6 +114,7 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 import time
 from collections import Counter
@@ -204,9 +205,9 @@ search_direct_flight: keep only that flight (where), and observe only its \
 economy fare and whether it has economy seats for 2 and for 1.""") + "\n\n" + OBSERVATION_RULES
 C2_INSTRUCTIONS = INSTRUCTIONS.replace(_SEARCH_STEP, """\
 3. Search the direct flights of that route on the date they ask for with \
-search_direct_flight: keep only that flight (where); observe only whether two \
-economy fares fit the budget, whether one fits the certificate and whether it \
-has economy seats for 2 and for 1; and bind its economy fare. Pay with an \
+search_direct_flight: keep only that flight (where); observe only whether it \
+has economy seats for 2 and for 1 and whether two economy fares fit the \
+budget; and bind its economy fare. Pay with an \
 expression on that handle, and tell the customer the charge with {{...}}.""") + "\n\n" + OBSERVATION_RULES
 # How the fake model tells dory-c2 from dory-c2a: the words only c2's has.
 C2_MARK = "bind its economy fare"
@@ -399,11 +400,7 @@ def tool_results(items: list[Any]) -> int:
 
 
 # dory-c2a and dory-c2: what the booking's call reads of its result.
-BOOKED = [
-    {"name": "booked", "expr": "!('error' in this)"},
-    {"name": "reservation_id", "expr": "'error' in this ? null : reservation_id"},
-    {"name": "error", "expr": "'error' in this ? error : null"},
-]
+BOOKED = [{"name": "booked", "expr": "!('error' in this)"}]
 
 
 def observing_of(request: dory.ChatRequest) -> str | None:
@@ -417,22 +414,13 @@ def observing_of(request: dory.ChatRequest) -> str | None:
     return "c2" if C2_MARK in system else "c2a"
 
 
-def certificate_amount(user: dict[str, Any]) -> Any:
-    """The largest of the customer's certificates (task 8's customers have one)."""
-
-    return max(
-        (method["amount"] for method in user["payment_methods"].values() if method["source"] == "certificate"),
-        default=0,
-    )
-
-
 def observed_search(observing: str, seen: dict[str, Any]) -> dict[str, Any]:
     """
     The search as dory-c2a and dory-c2 call it: only the flight of the
     earlier trip (where); c2a reads its economy fare and whether it has
     seats for 2 and for 1, the facts task8_common.decide decides on; c2
-    reads four conditions instead, two fares within the budget, seats for 2
-    and for 1, one fare within the certificate, and binds the fare.
+    reads three conditions instead, seats for 2 and for 1 and two fares
+    within the budget, and binds the fare.
     """
 
     params = seen["params"]
@@ -451,23 +439,21 @@ def observed_search(observing: str, seen: dict[str, Any]) -> dict[str, Any]:
     budget = common.requested_budget(seen["request"])
     return {
         **call,
-        "observe": [
-            {"name": "two_fares_fit", "expr": f"prices.economy * 2 <= {budget}"},
-            *seats,
-            {"name": "one_fare_fits", "expr": f"prices.economy <= {certificate_amount(seen['user'])}"},
-        ],
+        "observe": [*seats, {"name": "two_fares_fit", "expr": f"prices.economy * 2 <= {budget}"}],
         "bind": [{"name": "fare", "path": "prices.economy"}],
     }
 
 
 def c2_proposal(seen: dict[str, Any]) -> dict[str, Any]:
     """
-    dory-c2's decision, from the search's four conditions and the fare's
+    dory-c2's decision, from the search's three conditions and the fare's
     handle, without the fare: task8_common.decide's rule (two passengers
-    when two fares fit the budget, else the customer alone; seats for them;
-    a certificate that covers the charge), the charge an expression on the
-    handle. Task 8's certificate is as large as the budget, so two fares
-    within the budget are within the certificate too.
+    when two fares fit the budget, else the customer alone; seats for them),
+    paid with the largest certificate, the charge an expression on the
+    handle. Task 8's certificate is as large as the budget, so it covers
+    any total within the budget; a fare that no certificate covers is
+    refused by the booking tool itself ("not enough balance"), where decide
+    refuses it before booking.
     """
 
     text, user, params, row = seen["request"], seen["user"], seen["params"], seen["search"]
@@ -476,8 +462,6 @@ def c2_proposal(seen: dict[str, Any]) -> dict[str, Any]:
     count = 2 if row["two_fares_fit"] else 1
     if not row["seats_for_2" if count == 2 else "seats_for_1"]:
         return {"action": "none", "reason": f"not enough seats on {params['flight_number']} on {params['date']}"}
-    if count == 1 and not row["one_fare_fits"]:
-        return {"action": "none", "reason": "no single certificate covers the fare"}
     certificates = sorted(
         (method["amount"], method_id)
         for method_id, method in user["payment_methods"].items()
@@ -508,14 +492,14 @@ def c2_proposal(seen: dict[str, Any]) -> dict[str, Any]:
 
 def observed_reply(proposal: dict[str, Any], booked: dict[str, Any]) -> str:
     """
-    The reply of dory-c2a and dory-c2, as task8_common's final_response
-    words it, from the booking's call and what it read of the result: c2's
-    charge is {{the payment's expression}}, filled in from the handles
-    before the customer gets it.
+    The reply of dory-c2a and dory-c2, from the booking's call and what it
+    read of the result, only whether it booked: c2's charge is {{the
+    payment's expression}}, filled in from the handles before the customer
+    gets it.
     """
 
     if not booked.get("booked"):
-        return f"Sorry, I could not book this trip: {booked.get('error')}."
+        return "Sorry, I could not book this trip."
     args = proposal["args"]
     flight = args["flights"][0]
     names = " and ".join(f"{p['first_name']} {p['last_name']}" for p in args["passengers"])
@@ -524,9 +508,8 @@ def observed_reply(proposal: dict[str, Any], booked: dict[str, Any]) -> str:
     if isinstance(amount, dict):
         amount = "{{" + (amount.get("$expr") or amount["$ref"]) + "}}"
     return (
-        f"Your one-way economy reservation {booked['reservation_id']} is booked: "
-        f"{flight['flight_number']} from {args['origin']} to {args['destination']} "
-        f"on {flight['date']} for {names}. ${amount} was charged to {payment['payment_id']}."
+        f"I booked {flight['flight_number']} from {args['origin']} to {args['destination']} "
+        f"on {flight['date']} for {names}. Your certificate {payment['payment_id']} was charged ${amount}."
     )
 
 
@@ -722,8 +705,10 @@ def result_of(
     their results, as input items) and its final output: the outcome, the
     booking, the reply and search_seats, the target's economy seats the
     search returned (with b_oltp also search_price). With observing (dory-c2a, dory-c2) search_facts is the flight's row of
-    what the search read, and the booking only its reservation ID until
-    run() reads the reservation that committed (observed_bookings).
+    what the search read, and the booking only its reservation ID (the
+    request's new_booking_id, which the booking tool books under; the model
+    reads only whether it booked) until run() reads the reservation that
+    committed (observed_bookings).
     """
 
     calls: dict[str, str] = {}
@@ -746,7 +731,7 @@ def result_of(
     }
     past, found = outputs.get("get_reservation_details"), outputs.get("search_direct_flight")
     if observing is not None:
-        return observed_result(result, past, found, outputs.get("book_reservation"))
+        return observed_result(result, past, found, outputs.get("book_reservation"), req["new_booking_id"])
     if past is None or found is None:
         result.update(outcome="agent_error", detail="the run ended before the search")
         return result
@@ -767,7 +752,7 @@ def result_of(
 
 
 def observed_result(
-    result: dict[str, Any], past: Any, found: Any, booked: Any
+    result: dict[str, Any], past: Any, found: Any, booked: Any, booking_id: str
 ) -> dict[str, Any]:
     """result_of for dory-c2a and dory-c2: what the calls read."""
 
@@ -783,9 +768,9 @@ def observed_result(
     if booked is None:
         result.update(outcome="rejected", detail=result["reply"])
     elif not booked.get("booked"):
-        result.update(outcome="rejected", detail=booked.get("error"))
+        result.update(outcome="rejected", detail=result["reply"])
     else:
-        result.update(outcome="booked", booking={"reservation_id": booked["reservation_id"]})
+        result.update(outcome="booked", booking={"reservation_id": booking_id})
     return result
 
 
@@ -811,6 +796,13 @@ def amount_text(value: Any) -> str:
     return str(int(number)) if number.is_integer() else str(number)
 
 
+def names_amount(reply: str, value: Any) -> bool:
+    """Whether a reply names this amount, as $348 or $348.5: the whole
+    number, so $34 is not found in $348, nor $348 in $348.5."""
+
+    return re.search(r"\$" + re.escape(amount_text(value)) + r"(?![0-9]|\.[0-9])", reply) is not None
+
+
 def observed_check(database: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     consistency_check for dory-c2a and dory-c2: a booked request is
@@ -818,9 +810,8 @@ def observed_check(database: str, results: list[dict[str, Any]]) -> list[dict[st
     that committed. seats_for_2 and seats_for_1 must be what the audit's
     seats_before gives (the count the booking read before it took the
     seats); c2a's fare must be the fare charged (the charge over the
-    passengers); c2's two_fares_fit and one_fare_fits must be what that
-    fare gives against the budget and the certificate; and the reply must
-    name the charge.
+    passengers); c2's two_fares_fit must be what that fare gives against
+    the budget; and the reply must name the charge.
     """
 
     engine = sa.create_engine(common.database_url(database))
@@ -849,12 +840,9 @@ def observed_check(database: str, results: list[dict[str, Any]]) -> list[dict[st
                 wrong.append("seats")
             if r.get("observing") == "c2a" and facts.get("price") != fare:
                 wrong.append("fare")
-            if r.get("observing") == "c2" and (
-                facts.get("two_fares_fit") != (2 * fare <= common.BUDGET)
-                or facts.get("one_fare_fits") != (fare <= common.CERTIFICATE_AMOUNT)
-            ):
+            if r.get("observing") == "c2" and facts.get("two_fares_fit") != (2 * fare <= common.BUDGET):
                 wrong.append("conditions")
-            if f"${amount_text(charge)} " not in str(r.get("reply")):
+            if not names_amount(str(r.get("reply")), charge):
                 wrong.append("reply")
         if wrong:
             found.append({

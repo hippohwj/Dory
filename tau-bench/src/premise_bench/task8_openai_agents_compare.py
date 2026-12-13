@@ -14,7 +14,7 @@ The three-call variant (--calls 3) has no counterpart, and neither has
 dory-facts: the model is sent what the tools returned. Two methods with
 views and handles, dory-c2a and dory-c2: dory whose tools declare their
 results (@observed), the model reading only the facts its decision needs
-(c2a: the fare and the seat facts; c2: four conditions, the fare kept as a
+(c2a: the fare and the seat facts; c2: three conditions, the fare kept as a
 handle that the charge and the reply use); their consistency check is on
 what the calls read.
 TASK8_OBSERVING=c2a or c2 has plain and long-ssi call the tools so too.
