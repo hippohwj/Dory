@@ -80,7 +80,7 @@ async def _model_turn(
     }
 
 
-
+@DBOS.step(dory={"version": "mini-dory-tool-message-v1"})
 def _tool_message(
     call_id: str,
     result: Any,

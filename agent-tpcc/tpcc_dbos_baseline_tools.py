@@ -36,12 +36,10 @@ def query_all(conn, sql, params=()):
     cursor = conn.cursor(dictionary=True)
 
     try:
-        cursor.execute(sql, params)
+        cursor.execute(sql.replace("?", "%s"), params)
         return cursor.fetchall()
-    
-    except BaseException:
-        raise
-
+    finally:
+        cursor.close()
 
 
 def execute_read(query_fn, conn, *args):

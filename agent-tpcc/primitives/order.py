@@ -6,16 +6,29 @@ from decimal import Decimal
 from typing import Any
 
 from connect import connect_db
-
+import traceback
+import sys
 
 class NewOrderSQLError(RuntimeError):
     def __init__(self, operation, params):
         self.failed_operation = operation
         self.failed_params = params
 
-        super().__init__(
-            f"NewOrder failed at {operation}, params={params}"
+        original_error = sys.exc_info()[1]
+
+        sqlstate = (
+            getattr(original_error, "sqlstate", None)
+            or getattr(original_error, "pgcode", None)
         )
+
+        super().__init__(
+            f"NewOrder failed at {operation}, "
+            f"params={params}, "
+            f"sqlstate={sqlstate}, "
+            f"original_error={original_error!r}"
+        )
+
+        traceback.print_exc()
 
 
 def traced_execute(cur, sql, params, operation):

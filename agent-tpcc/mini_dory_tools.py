@@ -375,6 +375,13 @@ def find_alternative_warehouses_step(
     ))
 
     if not candidate_ids:
+        print(
+            f"[EMPTY CANDIDATES] "
+            f"item={item_id} "
+            f"home={excluded_warehouse_id} "
+            f"requested={warehouse_ids}",
+            flush=True,
+        )
         return {"warehouses": []}
 
     rows = (
@@ -426,7 +433,7 @@ def find_alternative_warehouses_step(
     }
 
 
-@function_tool
+@function_tool(failure_error_function=None)
 async def find_alternative_warehouses(
     ctx: RunContextWrapper[TPCCContext],
     item_id: int,
