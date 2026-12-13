@@ -127,20 +127,14 @@ set_default_openai_api("chat_completions")
 set_tracing_disabled(True)
 
 
-from mock_llm import create_mock_client
-
-
 def create_client() -> AsyncOpenAI:
-
-    if os.getenv("MOCK_LLM", "0") == "1":
-        return create_mock_client()
-
     return AsyncOpenAI(
         api_key=os.environ["OPENROUTER_API_KEY"],
         base_url=os.environ["OPENAI_BASE_URL"],
         timeout=60.0,
         max_retries=0,
     )
+
 
 # ============================================================
 # 3. Agent
@@ -258,7 +252,7 @@ async def run_one_attempt(
     }
 
 
-BASE_BACKOFF_SECONDS = 1
+BASE_BACKOFF_SECONDS = 0.25
 MAX_BACKOFF_SECONDS = 8.0
 
 
@@ -280,7 +274,6 @@ async def run_workflow_with_retry(
 
     metrics = {
         "llm_calls": 0,
-        "place_new_order_calls": 0,
     }
 
     for attempt in range(M + 1):
@@ -392,7 +385,7 @@ async def supply_chain_workflow(
 
     conn = connect_db(autocommit=False)
     conn.begin_serializable()
-    client = None
+
     try:
         ctx = TPCCContext(
             conn=conn,
@@ -443,8 +436,7 @@ async def supply_chain_workflow(
 
     finally:
         conn.close()
-        if client is not None:
-            await client.close()
+        await client.close()
 
 
 # ============================================================

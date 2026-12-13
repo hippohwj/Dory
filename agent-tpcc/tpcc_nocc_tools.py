@@ -1,4 +1,3 @@
-import os
 from decimal import Decimal
 
 from agents import function_tool, RunContextWrapper, RunHooks
@@ -9,15 +8,7 @@ from connect import connect_db
 from primitives.order import new_order
 from tpcc_context import TPCCContext
 
-from sqlalchemy.pool import QueuePool
 
-NOCC_POOL = QueuePool(
-    creator=lambda: connect_db(autocommit=False),
-    pool_size=128,
-    max_overflow=0,
-    timeout=200,
-    reset_on_return="rollback",
-)
 # ============================================================
 # Debug Hooks
 # ============================================================
@@ -53,7 +44,12 @@ def query_all(conn, sql, params=()):
 
 
 def execute_read(query_fn, *args):
-    conn = NOCC_POOL.connect()
+    """
+    Execute a read in its own short-lived DB transaction.
+
+    No transaction is held across LLM calls.
+    """
+    conn = connect_db(autocommit=False)
 
     try:
         result = query_fn(conn, *args)
@@ -383,13 +379,7 @@ def place_new_order_step(
     PostgreSQL transaction, committed before returning.
     """
 
-    if os.getenv("SKIP_NEW_ORDER", "0") == "1":
-        return {
-            "status": "COMMITTED",
-            "result": "SIMULATED_NEW_ORDER",
-        }
-
-    conn = NOCC_POOL.connect()
+    conn = connect_db(autocommit=False)
 
     try:
         result = new_order(

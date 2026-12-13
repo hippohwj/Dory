@@ -375,13 +375,6 @@ def find_alternative_warehouses_step(
     ))
 
     if not candidate_ids:
-        print(
-            f"[EMPTY CANDIDATES] "
-            f"item={item_id} "
-            f"home={excluded_warehouse_id} "
-            f"requested={warehouse_ids}",
-            flush=True,
-        )
         return {"warehouses": []}
 
     rows = (
@@ -433,7 +426,7 @@ def find_alternative_warehouses_step(
     }
 
 
-@function_tool(failure_error_function=None)
+@function_tool
 async def find_alternative_warehouses(
     ctx: RunContextWrapper[TPCCContext],
     item_id: int,
@@ -1070,43 +1063,24 @@ def new_order_step(
         ),
     )
 
-    # return {
-    #     "order_id": order_id,
-    #     "warehouse_id": warehouse_id,
-    #     "district_id": district_id,
-    #     "customer_id": customer_id,
-    #     "customer_last_name": (
-    #         customer["customer_last_name"]
-    #     ),
-    #     "customer_credit": (
-    #         customer["customer_credit"]
-    #     ),
-    #     "all_local": all_local,
-    #     "order_line_count": len(
-    #         normalized_items
-    #     ),
-    #     "subtotal": totals["subtotal"],
-    #     "total": totals["total"],
-    #     "order_lines": order_lines,
-    # }
     return {
+        "order_id": order_id,
         "warehouse_id": warehouse_id,
         "district_id": district_id,
         "customer_id": customer_id,
-        "customer_last_name": customer["customer_last_name"],
-        "customer_credit": customer["customer_credit"],
+        "customer_last_name": (
+            customer["customer_last_name"]
+        ),
+        "customer_credit": (
+            customer["customer_credit"]
+        ),
         "all_local": all_local,
-        "order_line_count": len(normalized_items),
+        "order_line_count": len(
+            normalized_items
+        ),
         "subtotal": totals["subtotal"],
         "total": totals["total"],
-        "order_lines": [
-            {
-                key: value
-                for key, value in line.items()
-                if key != "stock_quantity_after"
-            }
-            for line in order_lines
-        ],
+        "order_lines": order_lines,
     }
 
 
@@ -1181,9 +1155,6 @@ async def place_new_order(
     # commits on the district or the stock rows, and a model
     # call whose input changed must run again before Dory can
     # commit. The workflow returns the whole result.
-    # return {
-    # "status": "PLACED",
-    # }
     return {
         key: value
         for key, value in result.items()
@@ -1199,24 +1170,7 @@ async def place_new_order(
             for line in result["order_lines"]
         ],
     }
-    # state.order_created = True
-    # state.new_order_result = result
 
-    # return {
-    #     "status": "PLACED",
-    #     **result,
-    # }
-#     return {
-#     "order_lines": [
-#         {
-#             "item_id": item["item_id"],
-#             "quantity": item["quantity"],
-#             "supply_warehouse_id": item["supply_warehouse_id"],
-#         }
-#         for item in normalized_items
-#     ],
-# }
-    
 # ============================================================
 # Get Latest Order (regardless of pending status)
 # ============================================================

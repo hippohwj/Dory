@@ -67,10 +67,7 @@ class MySQLConnectionCompat:
         self._conn = conn
 
     def cursor(self, dictionary: bool = False):
-        return self._conn.cursor(
-            dictionary=dictionary,
-            buffered=True,
-        )
+        return self._conn.cursor(dictionary=dictionary)
 
     def begin_serializable(self):
         self._conn.start_transaction(
