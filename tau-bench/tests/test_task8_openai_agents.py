@@ -571,8 +571,9 @@ def test_the_baselines_call_the_same_tools(agents, variant, observing):
 def test_a_fare_change_with_handles_but_no_dory(agents, variant):
     """c2's calls, the fare changed right after the search. plain's handle
     holds the fare its search's transaction read ($174), so the booking
-    pays $348 for a $180 fare and is rejected, as plain's raw calls are.
-    long-ssi's booking meets the serialization failure, and the attempt
+    pays $348 for a $180 fare and is rejected, as plain's raw calls are;
+    the model reads only that it did not book, and its reply is the
+    record's detail. long-ssi's booking meets the serialization failure, and the attempt
     again reads $180 into a new environment, so it pays $360."""
 
     if MSSQL and variant == "long-ssi":
@@ -592,7 +593,7 @@ def test_a_fare_change_with_handles_but_no_dory(agents, variant):
     assert done
     if variant == "plain":
         assert record["outcome"] == "rejected", record
-        assert "payment amount does not add up" in record["detail"]
+        assert record["detail"] == record["reply"] == "Sorry, I could not book this trip.", record
     else:
         assert record["outcome"] == "booked", record
         assert record["tool_attempts"]["attempt"] == 2

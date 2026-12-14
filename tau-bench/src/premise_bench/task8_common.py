@@ -1053,15 +1053,43 @@ def search_direct_flight(
     origin: str,
     destination: str,
     date: str,
+    flight_number: str | None = None,
 ) -> list[dict[str, Any]]:
-    """The colleague's search SQL, its flights sorted by number."""
+    """
+    The colleague's search SQL, its flights sorted by number. With a
+    flight number the same query has one condition more and returns only
+    that flight, so that it reads only that flight's rows.
+    """
 
     from premise_bench.task7_dory_common import to_json_value
 
-    flights = to_json_value(
-        _tools(session).search_direct_flight(origin, destination, date)
-    )
+    tools = _tools(session)
+    if flight_number is not None:
+        tools.conn = _OneFlight(tools.conn, flight_number)
+    flights = to_json_value(tools.search_direct_flight(origin, destination, date))
     return sorted(flights, key=lambda flight: flight["flight_number"])
+
+
+class _OneFlight:
+    """The tools' connection, its search query asking for one flight only
+    (the colleague's query ends with its conditions)."""
+
+    def __init__(self, conn: Any, flight_number: str) -> None:
+        self._conn = conn
+        self._flight_number = flight_number
+
+    def cursor(self, dictionary: bool = False) -> Any:
+        cursor = self._conn.cursor(dictionary=dictionary)
+        execute = cursor.execute
+        flight_number = self._flight_number
+
+        def one_flight(query: str, params: Any = ()) -> None:
+            if "FROM flights AS f" not in query:
+                raise AssertionError("_OneFlight serves the search query only")
+            execute(query + " AND f.flight_number = %s", (*params, flight_number))
+
+        cursor.execute = one_flight
+        return cursor
 
 
 def canonical_arguments(args: dict[str, Any]) -> str:

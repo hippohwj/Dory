@@ -40,10 +40,9 @@ Methods (--variant):
                 tool call a db step. The model is sent what the tools
                 returned, unchanged.
     dory-c2a    dory with views: the four tools declare their results
-                (@observed), so a call may say what it reads (observe) and
-                which rows it keeps (where), and the search's free seats
-                are volatile (only compared). The model searches for its
-                flight only and reads its economy fare and whether it has
+                (@observed), so a call may say what it reads (observe).
+                The model asks the search for its flight only (the
+                search's flight_number) and reads its economy fare and whether it has
                 seats for 2 and for 1, then writes the charge from the fare.
                 A seat change behind those answers is no deviation; a fare
                 change is.
@@ -201,12 +200,12 @@ search_direct_flight."""
 # With views (dory-c2a) and with handles too (dory-c2): how to search and pay.
 C2A_INSTRUCTIONS = INSTRUCTIONS.replace(_SEARCH_STEP, """\
 3. Search the direct flights of that route on the date they ask for with \
-search_direct_flight: keep only that flight (where), and observe only its \
-economy fare and whether it has economy seats for 2 and for 1.""") + "\n\n" + OBSERVATION_RULES
+search_direct_flight: ask for that flight only (flight_number), and observe \
+only its economy fare and whether it has economy seats for 2 and for 1.""") + "\n\n" + OBSERVATION_RULES
 C2_INSTRUCTIONS = INSTRUCTIONS.replace(_SEARCH_STEP, """\
 3. Search the direct flights of that route on the date they ask for with \
-search_direct_flight: keep only that flight (where); observe only whether it \
-has economy seats for 2 and for 1 and whether two economy fares fit the \
+search_direct_flight: ask for that flight only (flight_number); observe only \
+whether it has economy seats for 2 and for 1 and whether two economy fares fit the \
 budget; and bind its economy fare. Pay with an \
 expression on that handle, and tell the customer the charge with {{...}}.""") + "\n\n" + OBSERVATION_RULES
 # How the fake model tells dory-c2 from dory-c2a: the words only c2's has.
@@ -273,8 +272,8 @@ def build(model: Model, engine: sa.Engine, observing: str | None = None) -> Agen
     transaction of its own on the business database (task8_common's SQL).
     The run's context is the request. With observing (c2a or c2) the four
     tools declare their results (@observed, task8_tools' schemas: the
-    search's free seats and the booking's echoed fare volatile), the agent
-    has the inspect tool, and its instructions say how to search and pay
+    search's free seats and the booking's echoed fare volatile, hidden from
+    a call without observe), the agent has the inspect tool, and its instructions say how to search and pay
     that way.
     """
     Session = sessionmaker(engine)
@@ -308,12 +307,13 @@ def build(model: Model, engine: sa.Engine, observing: str | None = None) -> Agen
     @db_step
     @declared(task8_tools.SEARCH_RETURNS, read_only=True)
     @retried
-    def search_direct_flight(origin: str, destination: str, date: str) -> str:
-        """The direct flights from origin to destination on a date (YYYY-MM-DD), with seats and prices."""
+    def search_direct_flight(origin: str, destination: str, date: str, flight_number: str | None = None) -> str:
+        """The direct flights from origin to destination on a date (YYYY-MM-DD), with seats and prices;
+        with a flight number, only that flight."""
         with Session.begin() as session:
-            return dump(
-                common.TOOLS["search_direct_flight"](session, origin=origin, destination=destination, date=date)
-            )
+            return dump(common.TOOLS["search_direct_flight"](
+                session, origin=origin, destination=destination, date=date, flight_number=flight_number,
+            ))
 
     @function_tool(failure_error_function=None)
     @db_step
@@ -400,7 +400,7 @@ def tool_results(items: list[Any]) -> int:
 
 
 # dory-c2a and dory-c2: what the booking's call reads of its result.
-BOOKED = [{"name": "booked", "expr": "!('error' in this)"}]
+BOOKED = [{"name": "booked", "expr": "error == null"}]
 
 
 def observing_of(request: dory.ChatRequest) -> str | None:
@@ -417,7 +417,7 @@ def observing_of(request: dory.ChatRequest) -> str | None:
 def observed_search(observing: str, seen: dict[str, Any]) -> dict[str, Any]:
     """
     The search as dory-c2a and dory-c2 call it: only the flight of the
-    earlier trip (where); c2a reads its economy fare and whether it has
+    earlier trip (the search's flight_number); c2a reads its economy fare and whether it has
     seats for 2 and for 1, the facts task8_common.decide decides on; c2
     reads three conditions instead, seats for 2 and for 1 and two fares
     within the budget, and binds the fare.
@@ -432,7 +432,7 @@ def observed_search(observing: str, seen: dict[str, Any]) -> dict[str, Any]:
         "origin": params["origin"],
         "destination": params["destination"],
         "date": params["date"],
-        "where": f"flight_number == '{params['flight_number']}'",
+        "flight_number": params["flight_number"],
     }
     if observing == "c2a":
         return {**call, "observe": [{"name": "price", "expr": "prices.economy"}, *seats]}
@@ -1014,7 +1014,7 @@ class Long:
         (function_schema: the SDK's own conversion), so both write the same.
         A tool that declares its result (@observed) is called through its
         declaration, with this SQL in place of its own function, so that
-        observe, where, bind and the handles work as in the other methods.
+        observe, bind and the handles work as in the other methods.
         """
 
         declared = getattr(tool.__wrapped__, "__dory_observed__", None)

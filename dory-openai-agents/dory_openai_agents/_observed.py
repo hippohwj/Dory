@@ -11,11 +11,11 @@ function for @function_tool to read:
 
 - its signature has the tool's parameters, each type (nested TypedDict and
   pydantic fields and list items too) widened to accept {"$ref": "<handle>"}
-  and {"$expr": "<expression>"}, and three more, observe, where and bind,
-  so the SDK's schema and its argument checks accept them as they are;
+  and {"$expr": "<expression>"}, and two more, observe and bind, so the
+  SDK's schema and its argument checks accept them as they are;
 - its docstring ends with a sentence on the shape of the result, volatile
   fields marked (toolspec.Observed.describe);
-- a call runs toolspec's Observed.run: observe, where and bind are checked
+- a call runs toolspec's Observed.run: observe and bind are checked
   against returns, the handles and expressions resolved, the values checked
   against the tool's own parameter types, the tool called, and the result
   reduced as the model asked.
@@ -23,8 +23,8 @@ function for @function_tool to read:
 The handles are those of the transaction the call runs in: in a db step of
 a Dory run, the core's (dory.bind, bound, handle_ids, db_step_number);
 elsewhere the request environment toolspec.request_environment() set up, if
-any. In neither, observe and where work and bind, handles and inspect are
-refused with a message. A DoryRunner gives Dory an export hook: when the
+any. In neither, observe works and bind, handles and inspect are refused
+with a message. A DoryRunner gives Dory an export hook: when the
 run's transaction holds handles, the {{...}} of a final output that is text
 are filled in from V's handles before the commit (toolspec.render). A
 final reply whose {{...}} does not parse or names a handle the tools have
@@ -85,20 +85,20 @@ _OBSERVE = Annotated[
     "What to read of the result: named expressions over a row (or the result). "
     "null: the result as it is, volatile fields hidden; []: only row keys and handles.",
 ]
-_WHERE = Annotated[Optional[str], "For a list: the condition a row must meet to be returned. null: every row."]
 _BIND = Annotated[
     Optional[list[Bind]],
     "Fields to keep as handles instead of reading them: each a name and a field path "
     "(null: the field of that name). The result has {\"$ref\": <handle ID>} in their place.",
 ]
-_EXTRA = ("observe", "where", "bind")
+_EXTRA = ("observe", "bind")
 
 
 def observed(returns: Mapping[str, Any], *, read_only: bool = False) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    """Declare a tool's result, so that the model can call it with observe,
-    where and bind and pass handles to it. returns is the JSON Schema of
-    the result (for a list, "key" names the field that keys a row; any field
-    may be marked "volatile": true); read_only says that the tool only
+    """Declare a tool's result, so that the model can call it with observe
+    and bind and pass handles to it. returns is the JSON Schema of
+    the result (for a list, "key" names the field that keys a row; a field
+    marked "volatile": true is hidden from a call without observe);
+    read_only says that the tool only
     reads, so that an expression that fails on the data is the call's
     result rather than its failure."""
 
@@ -138,7 +138,7 @@ class _Wrapped:
             self.adapters[param.name] = pydantic.TypeAdapter(annotation)
             annotations[param.name] = _widen(annotation)
             widened.append(param.replace(annotation=annotations[param.name]))
-        for name, annotation in zip(_EXTRA, (_OBSERVE, _WHERE, _BIND)):
+        for name, annotation in zip(_EXTRA, (_OBSERVE, _BIND)):
             annotations[name] = annotation
             widened.append(_inspect.Parameter(name, _inspect.Parameter.KEYWORD_ONLY, default=None, annotation=annotation))
         if "return" in hints:
@@ -167,7 +167,7 @@ class _Wrapped:
         given = self.signature.bind(*args, **kwargs)
         given.apply_defaults()
         values = dict(given.arguments)
-        observe, where, bind = (values.pop(name) for name in _EXTRA)
+        observe, bind = (values.pop(name) for name in _EXTRA)
         context = values.pop(self.context) if self.context is not None else None
         arguments = {name: _data(value) for name, value in values.items()}
 
@@ -181,7 +181,6 @@ class _Wrapped:
                 run,
                 arguments,
                 observe=_data(observe),
-                where=where,
                 bind=_data(bind),
                 env=env,
                 validate=self.validate,
@@ -302,8 +301,7 @@ def correction(input: Any, output: list[Any]) -> Optional[dict[str, Any]]:
 @db_step
 def _inspect_tool(observe: list[Observe]) -> str:
     """Evaluate expressions over handles and return their values by name,
-    such as [{"name": "needs_review", "expr": "order_id_1 >= 50"}]. A handle
-    bound from a volatile field can only be compared."""
+    such as [{"name": "needs_review", "expr": "order_id_1 >= 50"}]."""
     with environment() as env:
         return json.dumps(toolspec.inspect_handles([dict(item) for item in observe], env), sort_keys=True)
 

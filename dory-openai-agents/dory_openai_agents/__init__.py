@@ -12,7 +12,7 @@ sessions run in Dory's transaction, and any other tool call a compute step
 the SDK runs. _adapter.py has the mapping.
 
 A tool may also declare its result with @observed (under @db_step), so that
-the model reads only what it asks for (observe, where) and passes values on
+the model reads only what it asks for (observe) and passes values on
 unread as handles (bind, {"$ref": ...}, {"$expr": ...}, the inspect tool,
 {{...}} in its reply): toolspec's views and handles, _observed.py.
 """

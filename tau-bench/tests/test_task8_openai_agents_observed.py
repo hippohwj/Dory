@@ -71,13 +71,17 @@ def flights(price: int, seats: int) -> list[dict]:
 
 
 def searched(call: dict, found: list[dict], step) -> list[dict]:
-    """The search's call as the model made it, run on found."""
+    """The search's call as the model made it, run on found as the search
+    tool runs: asked for one flight number, it returns only that flight."""
 
     declared = toolspec.Observed("search_direct_flight", task8_tools.SEARCH_RETURNS, read_only=True)
-    arguments = {key: call[key] for key in ("origin", "destination", "date")}
+    arguments = {key: call[key] for key in ("origin", "destination", "date", "flight_number")}
+
+    def search(origin, destination, date, flight_number):
+        return json.dumps([row for row in found if flight_number in (None, row["flight_number"])])
+
     return json.loads(declared.run(
-        lambda **_: json.dumps(found), arguments,
-        observe=call.get("observe"), where=call.get("where"), bind=call.get("bind"), env=step, text=True,
+        search, arguments, observe=call.get("observe"), bind=call.get("bind"), env=step, text=True,
     ))
 
 

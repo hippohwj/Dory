@@ -9,7 +9,7 @@
     check_observation  an observation against the projection of the raw
                        value the committing transaction read
     Observed           a tool's declared result, and its calls reduced as
-                       the model asks: observe, where, bind, {"$ref"},
+                       the model asks: observe, bind, {"$ref"},
                        {"$expr"} (views and handles)
     inspect_handles    expressions over handles, for an inspect tool
     render             a reply's {{...}} filled in from the handles
@@ -19,7 +19,7 @@
     request_environment
                        handles for a request run without Dory
     OBSERVATION_RULES  what an agent's instructions say about them
-    VOLATILE_NOTE      what a volatile field reads as in a whole result
+    VOLATILE_NOTE      what a volatile field reads as in a call without observe
 
 The package imports no runtime, no agent framework and no application:
 an application declares its tools and variants with it, and a thin
@@ -40,7 +40,6 @@ from ._observed import (
     ToolInputError,
     current_environment,
     handle_refs,
-    handle_value,
     inspect_handles,
     render,
     reply_problem,
@@ -69,7 +68,6 @@ __all__ = [
     "derive",
     "digest",
     "handle_refs",
-    "handle_value",
     "inspect_handles",
     "render",
     "reply_problem",

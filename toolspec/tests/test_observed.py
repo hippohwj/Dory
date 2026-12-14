@@ -51,8 +51,7 @@ def value(text: str, this=None, handles=None):
 
 def test_arithmetic_is_decimal() -> None:
     assert value("0.1 + 0.2 == 0.3", {}) is True
-    assert value("174.5 * 2", {}) == 349
-    assert value("7 % 3", {}) == 1 and value("-2 * 3", {}) == -6
+    assert value("174.5 * 2", {}) == 349 and value("7 / 2", {}) == 3.5 and value("2 - 5", {}) == -3
     assert value("prices.economy * 2 <= 500", FOUND[0]) is True
     assert text_of(evaluate(parse("174 * 2"), Values(dict().__getitem__))) == "348"
 
@@ -61,29 +60,43 @@ def test_equality_keeps_kinds_apart() -> None:
     assert equal(decimal.Decimal(1), 1.0) and not equal(True, 1)
     assert value("1 == 1.0", {}) is True and value("true == 1", {}) is False
     assert value("'a' != 'b'", {}) is True and value("null == null", {}) is True
+    assert value("""\"HAT271\" == 'HAT271'""", {}) is True  # either quote mark
+    assert value("prices == prices", FOUND[0]) is True and value("1 == '1'", {}) is False
 
 
-def test_choice_in_logic_and_tests() -> None:
-    row = {"error": "no seats"}
-    assert value("'error' in this ? error : null", row) == "no seats"
-    assert value("'error' in this ? error : null", {"ok": 1}) is None  # the other branch is not evaluated
-    assert value("'HAT271' in ['HAT271', 'HAT001']", {}) is True
-    assert value("legs.all(l, l.minutes < 100)", FOUND[0]) is True
-    assert value("legs.exists(l, l.minutes > 60)", FOUND[0]) is True
-    assert value("legs.exists(l, l.minutes > 60)", FOUND[1]) is False
-    assert value("false && (1 / 0 == 1)", {}) is False  # short-circuit
+def test_fields_and_logic() -> None:
+    assert value("prices.economy", FOUND[0]) == 174 and value("this.prices.economy", FOUND[0]) == 174
+    assert value("error == null", {"error": "no seats"}) is False
+    assert value("error == null", {"booking_id": "B1"}) is True  # a field the row does not have is null
+    assert value("'2024-05-26' < '2024-06-01'", {}) is True
+    assert value("!(prices.economy > 200) && flight_number == 'HAT271'", FOUND[0]) is True
+    assert value("false && (1 / 0 == 1)", {}) is False and value("true || (1 / 0 == 1)", {}) is True  # short-circuit
+    assert value("fare_1_HAT271 * 2", handles={"fare_1_HAT271": 174}) == 348
 
 
 def test_errors_on_the_data() -> None:
-    for text, row in (("1 / 0", {}), ("5 % 0", {}), ("legs[5].minutes", FOUND[0]), ("'a' * 2", {})):
+    for text, row in (
+        ("1 / 0", {}),
+        ("'a' * 2", {}),
+        ("1 < 'a'", {}),
+        ("!1", {}),
+        ("error.code", {"error": None}),
+        ("prices.economy", {"prices": 5}),
+    ):
         with pytest.raises(toolspec.EvaluationError):
             value(text, row)
 
 
 def test_what_the_parser_refuses() -> None:
-    for text in ("1 < 2 < 3", "a +", "import os", "x[", "'open", "a = 1"):
+    for text in (
+        "1 < 2 < 3", "a +", "a.", "(1", "a = 1", "'open", "import os", "1e3",
+        "items[0]", "[1, 2]", "x in [1, 2]", "'error' in this", "c ? a : b", "7 % 3", "-2", "f(x)",
+        "legs.all(l, l.minutes < 100)",
+    ):
         with pytest.raises(toolspec.ExpressionError):
             parse(text)
+    with pytest.raises(toolspec.ExpressionError, match="unexpected '\\[' at 5 .*an expression has field paths"):
+        parse("items[0]")
     with pytest.raises(toolspec.ExpressionError):
         parse("1 + " * (MAX_LENGTH // 4) + "1")
     with pytest.raises(toolspec.ExpressionError):
@@ -91,18 +104,22 @@ def test_what_the_parser_refuses() -> None:
     with pytest.raises(toolspec.ExpressionError):
         parse("!" * (MAX_DEPTH + 1) + "true")
     assert parse_path("prices.economy") == ("prices", "economy") and parse_path("this") == ()
+    assert parse_path("this.prices") == ("prices",)
+    with pytest.raises(toolspec.ExpressionError):
+        parse_path("prices.economy * 2")
 
 
-def test_the_static_check_follows_the_schema_and_the_volatile_mark() -> None:
-    scope = Scope.of_row(ROW, {})
-    assert check(parse("prices.economy * 2 <= 500"), scope).volatile is None
-    assert check(parse("available_seats.economy"), scope).volatile == "available_seats"
-    assert check(parse("available_seats.economy + 1"), scope).volatile == "available_seats"  # arithmetic keeps it
-    assert check(parse("available_seats.economy >= 2"), scope).volatile is None  # a comparison drops it
+def test_the_static_check_follows_the_schema() -> None:
+    scope = Scope.of_row(ROW, frozenset())
+    assert check(parse("prices.economy * 2 <= 500"), scope) == {"type": "boolean"}
+    assert check(parse("available_seats.economy"), scope) == {"type": "integer"}
     with pytest.raises(toolspec.ExpressionError, match="no field price"):
         check(parse("price"), scope)
-    assert check(parse("fare_3_HAT271 * 2"), Scope(handles={"fare_3_HAT271": None})).volatile is None
-    assert check(parse("seats_3_HAT271"), Scope(handles={"seats_3_HAT271": "available_seats"})).volatile
+    with pytest.raises(toolspec.ExpressionError, match="not an object with field minutes"):
+        check(parse("legs.minutes"), scope)
+    assert check(parse("fare_3_HAT271 * 2"), Scope(handles={"fare_3_HAT271"})) is None
+    with pytest.raises(toolspec.ExpressionError, match="no handle fare_9; the handles are fare_3_HAT271"):
+        check(parse("fare_9"), Scope(handles={"fare_3_HAT271"}))
 
 
 # --- a declared result -----------------------------------------------------------------
@@ -111,22 +128,51 @@ def test_the_static_check_follows_the_schema_and_the_volatile_mark() -> None:
 SEARCH = toolspec.Observed("search_direct_flight", FLIGHTS, read_only=True)
 
 
-def search(**given):
-    return SEARCH.run(lambda **_: json.dumps(FOUND), {"date": "2024-06-01"}, text=True, **given)
+def search(flight_number=None, **given):
+    """The search as the tool runs it: asked for one flight, it returns only that one."""
+    rows = [row for row in FOUND if flight_number in (None, row["flight_number"])]
+    return SEARCH.run(lambda **_: json.dumps(rows), {"date": "2024-06-01"}, text=True, **given)
 
 
 def test_without_observe_the_result_comes_whole_but_for_volatile_fields() -> None:
     [first, _] = json.loads(search())
     assert first["available_seats"] == toolspec.VOLATILE_NOTE and first["prices"] == {"economy": 174}
+    assert first["legs"] == FOUND[0]["legs"]
 
 
-def test_where_and_observe() -> None:
-    got = json.loads(search(where="flight_number == 'HAT271'", observe=[
+def test_a_handle_bound_inside_a_volatile_field_still_shows() -> None:
+    with toolspec.request_environment() as env:
+        with env.step() as step:
+            [row] = json.loads(search("HAT271", bind=[{"name": "seats", "path": "available_seats.economy"}], env=step))
+    assert row["available_seats"] == {"economy": {"$ref": "seats_1_HAT271"}}
+    assert row["prices"] == {"economy": 174}
+    assert toolspec.inspect_handles([{"name": "n", "expr": "seats_1_HAT271"}], step) == {"n": 9}
+
+
+def test_observe_may_read_a_volatile_field() -> None:
+    observe = [{"name": "seats", "expr": "available_seats.economy"}]
+    assert json.loads(search("HAT271", observe=observe)) == [{"flight_number": "HAT271", "seats": 9}]
+
+
+def test_observe_on_each_row() -> None:
+    observe = [
         {"name": "fare", "expr": "prices.economy"},
         {"name": "seats_for_2", "expr": "available_seats.economy >= 2"},
-    ]))
-    assert got == [{"flight_number": "HAT271", "fare": 174, "seats_for_2": True}]
+    ]
+    assert json.loads(search(observe=observe)) == [
+        {"flight_number": "HAT271", "fare": 174, "seats_for_2": True},
+        {"flight_number": "HAT001", "fare": 99, "seats_for_2": False},
+    ]
+    assert json.loads(search("HAT271", observe=observe)) == [
+        {"flight_number": "HAT271", "fare": 174, "seats_for_2": True}
+    ]
     assert json.loads(search(observe=[]))[1] == {"flight_number": "HAT001"}
+
+
+def test_a_call_has_no_row_filter() -> None:
+    """Which rows a list holds is the tool's: a call takes no condition on them."""
+    with pytest.raises(TypeError):
+        SEARCH.run(lambda **_: FOUND, {}, where="flight_number == 'HAT271'")
 
 
 def test_calls_refused_before_the_tool_runs() -> None:
@@ -137,7 +183,6 @@ def test_calls_refused_before_the_tool_runs() -> None:
         return json.dumps(FOUND)
 
     for given, message in (
-        ({"observe": [{"name": "s", "expr": "available_seats.economy"}]}, "available_seats is volatile"),
         ({"observe": [{"name": "p", "expr": "price.economy"}]}, "no field price"),
         ({"bind": [{"name": "fare", "path": "prices.economy"}]}, "handles need an environment"),
         ({"observe": [{"name": "a b", "expr": "1"}]}, "a b"),
@@ -148,10 +193,10 @@ def test_calls_refused_before_the_tool_runs() -> None:
 
 
 def test_a_tool_that_writes_fails_on_an_expression_that_fails() -> None:
-    book = toolspec.Observed("book", {"type": "object", "properties": {"items": {"type": "array"}}})
+    book = toolspec.Observed("book", {"type": "object", "properties": {"count": {"type": "integer"}}})
     with pytest.raises(toolspec.ObservationError):
-        book.run(lambda **_: {"items": []}, {}, observe=[{"name": "first", "expr": "items[0]"}])
-    assert "error" in SEARCH.run(lambda **_: FOUND, {}, observe=[{"name": "x", "expr": "legs[3].minutes"}])
+        book.run(lambda **_: {"count": 0}, {}, observe=[{"name": "each", "expr": "100 / count"}])
+    assert "error" in SEARCH.run(lambda **_: FOUND, {}, observe=[{"name": "x", "expr": "prices.economy / 0"}])
 
 
 def test_a_single_value_is_this() -> None:
@@ -164,7 +209,7 @@ def test_a_single_value_is_this() -> None:
 
 def test_describe() -> None:
     assert SEARCH.describe().startswith("Returns rows keyed by flight_number: {flight_number, prices: {economy}")
-    assert "available_seats (volatile)" in SEARCH.describe()
+    assert "available_seats (volatile): {economy}" in SEARCH.describe()
     assert toolspec.Observed("n", {"type": "integer"}).describe() == "Returns an integer."
 
 
@@ -174,7 +219,7 @@ def test_describe() -> None:
 def test_handles_bound_resolved_and_inspected() -> None:
     with toolspec.request_environment() as env:
         with env.step() as step:
-            [row] = json.loads(search(where="flight_number == 'HAT271'", observe=[],
+            [row] = json.loads(search("HAT271", observe=[],
                                       bind=[{"name": "fare", "path": "prices.economy"},
                                             {"name": "seats", "path": "available_seats.economy"}], env=step))
         assert row == {"flight_number": "HAT271", "fare": {"$ref": "fare_1_HAT271"},
@@ -185,7 +230,7 @@ def test_handles_bound_resolved_and_inspected() -> None:
             with pytest.raises(toolspec.ToolInputError, match="no handle fare_9; the handles are fare_1_HAT271"):
                 SEARCH.resolve({"$ref": "fare_9"}, step)
             assert toolspec.inspect_handles([{"name": "two", "expr": "seats_1_HAT271 >= 2"}], step) == {"two": True}
-            assert "volatile" in toolspec.inspect_handles([{"name": "n", "expr": "seats_1_HAT271"}], step)["error"]
+            assert toolspec.inspect_handles([{"name": "n", "expr": "seats_1_HAT271"}], step) == {"n": 9}
         assert toolspec.render("Charged ${{fare_1_HAT271 * 2}}.", env.values) == "Charged $348."
         with pytest.raises(toolspec.RenderError):
             toolspec.render("{{nope_1}}", env.values)
@@ -196,16 +241,16 @@ def test_a_step_that_fails_publishes_nothing_and_values_are_copies() -> None:
     with toolspec.request_environment() as env:
         with pytest.raises(RuntimeError):
             with env.step() as step:
-                step.bind("x_1", toolspec._observed.stored([1], None))
-                assert step.bound("x_1")["value"] == [1]
+                step.bind("x_1", [1])
+                assert step.bound("x_1") == [1]
                 raise RuntimeError
         assert dict(env.values) == {}
         with env.step() as step:
             assert step.step_number() == 2  # the failed call counts
             kept = [1]
-            step.bind("y_2", toolspec._observed.stored(kept, None))
+            step.bind("y_2", kept)
             kept.append(2)
-        assert toolspec.handle_value(env.values["y_2"]) == [1]
+        assert env.values["y_2"] == [1]
 
 
 def test_a_reply_is_checked_against_the_handles_the_model_was_shown() -> None:

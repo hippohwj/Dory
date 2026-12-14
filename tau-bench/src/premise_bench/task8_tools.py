@@ -172,7 +172,7 @@ def _volatile(schema: dict[str, Any]) -> dict[str, Any]:
 
 
 # The search: rows keyed by flight number, the free seats volatile (they
-# move with every booking, so the model may only compare or bind them).
+# move with every booking, so a call without observe does not show them).
 SEARCH_RETURNS = {
     **SEARCH_OUTPUT,
     "key": "flight_number",

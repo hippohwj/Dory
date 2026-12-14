@@ -1,16 +1,18 @@
 """Observation reduction written by the model in each tool call: views
-(observe, where), handles (bind, {"$ref": ...}, {"$expr": ...}, inspect)
-and exports ({{...}} in the reply).
+(observe), handles (bind, {"$ref": ...}, {"$expr": ...}, inspect) and
+exports ({{...}} in the reply).
 
 A tool declares the JSON Schema of its result once (Observed: returns, the
-row key of a list, fields marked "volatile": true, whether it only reads).
-Each call may then carry three more arguments, chosen by the model before it
+row key of a list, whether it only reads). A field may be marked "volatile":
+true, a field that changes often: a call without observe gets a note in its
+place, so that a model that forgets observe does not read it. observe,
+inspect and handles read such a field like any other.
+Each call may then carry two more arguments, chosen by the model before it
 reads anything:
 
     observe  [{"name": ..., "expr": ...}]  the named values it reads; null:
              the result as it is, volatile fields hidden; []: only row keys
              and handles
-    where    a condition: the rows of a list it keeps
     bind     [{"name": ..., "path": ...}]  fields kept as handles, passed on
              unread: the model gets {"$ref": "<name>_<step>[_<row key>]"}
 
@@ -18,19 +20,20 @@ and any argument of the tool, nested ones too, may be {"$ref": "<handle>"}
 or {"$expr": "<expression over handles>"}, resolved in the transaction the
 call runs in. Everything happens inside the call, so whoever records the
 call (Dory's memo) and validates it again (V) sees only what the model saw.
+Which rows a list holds is the tool's own business: a model that wants one
+row asks the tool for it through the tool's own parameters (a flight
+number, an ID), so that the query itself reads only that row.
 
 Where the handles live is the host's: an environment, one per business
 transaction (StepEnvironment: bind, bound, ids, step_number). Dory's core
 has one per transaction; without Dory, request_environment() gives one per
-request. A value is stored with the volatile field it came from, so inspect
-cannot show it raw either. render(text, env) puts handles' values into a
-reply's {{...}}.
+request. render(text, env) puts handles' values into a reply's {{...}}.
 
-The order of a call (Observed.run): check observe, where and bind against
-the declared schema; resolve the arguments' handles and expressions; let the
-host check them against the tool's own parameter types; call the tool; keep
-the rows where says; evaluate observe and bind; return the result in the
-tool's own form (JSON text for a tool that returns text). A check that fails
+The order of a call (Observed.run): check observe and bind against the
+declared schema; resolve the arguments' handles and expressions; let the
+host check them against the tool's own parameter types; call the tool;
+evaluate observe and bind on each row; return the result in the tool's own
+form (JSON text for a tool that returns text). A check that fails
 before the tool runs returns {"error": ...} without running it. An
 expression that fails on the data returns {"error": ...} from a tool that
 only reads, and raises ObservationError from one that writes, so that the
@@ -48,7 +51,7 @@ import re
 import threading
 from collections.abc import Iterable, Iterator, Mapping
 from types import MappingProxyType
-from typing import Any, Callable, Optional, Protocol, Union
+from typing import Any, Callable, Optional, Protocol
 
 from ._expression import (
     EvaluationError,
@@ -67,10 +70,8 @@ from ._expression import (
 
 REF = "$ref"
 EXPR = "$expr"
-# What a volatile field reads as, where the result is returned as it is.
-VOLATILE_NOTE = "(volatile: compare it in observe, or bind it)"
-# The mark of a stored handle: its value and the volatile field it came from.
-_STORED = "toolspec.handle"
+# What a volatile field reads as where a call without observe returns the result.
+VOLATILE_NOTE = "(volatile: it changes often; ask for it in observe, as a comparison if you can, or bind it)"
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 _KEY = re.compile(r"[A-Za-z0-9_]+\Z")
@@ -81,7 +82,8 @@ still be the same when your work commits; if it changed, your steps after it are
 again. So read as little as you can:
 - With observe, ask only for what you need to decide. Where you would only compare a
   number, ask for the comparison: seats >= 2, not seats.
-- If you already know which row you want, select it with where.
+- If you already know which row you want and the tool can be asked for it (a flight
+  number or an ID among its parameters), ask for that row only.
 - A value you only pass on to another tool: do not read it. Keep it with bind and pass
   its handle. To pass a value computed from it, write {"$expr": "..."}.
 - A value the customer must be told and you do not need: write {{handle}} in your answer.
@@ -89,22 +91,21 @@ again. So read as little as you can:
 How to write them:
 - observe: a list of named expressions, for example \
 [{"name": "seats_for_2", "expr": "available_seats.economy >= 2"}]. observe null \
-returns the result as it is, with volatile fields hidden; observe [] returns only \
-row keys and handles.
-- where: a condition on a row, for example "flight_number == 'HAT271'".
+returns the result as it is, fields marked volatile hidden; observe [] returns \
+only row keys and handles.
 - bind: a list of fields to keep, for example [{"name": "fare", "path": \
 "prices.economy"}]; the result shows {"$ref": "<handle>"} in their place. Pass \
 {"$ref": "<handle>"} where the value goes, or {"$expr": "<handle> * 2"} for a \
 value computed from handles.
 - {{<handle>}} or {{<expression over handles>}} in your answer is filled in \
 before the customer gets it.
-- A field marked volatile can be compared or bound, never read.
 - inspect evaluates expressions over handles, for example \
 [{"name": "needs_review", "expr": "order_id_1 >= 50"}].
-- Expressions are CEL: field paths (prices.economy, items[0]); this is the \
-whole row or result; 'strings', numbers, true, false, null, [lists]; \
-== != < <= > >=; in; + - * / %; && || !; c ? a : b; \
-list.all(x, <condition>) and list.exists(x, <condition>)."""
+- Expressions have only field paths (prices.economy; this is the whole row \
+or result; a field the row does not have is null), 'strings', numbers, \
+true, false, null, == != < <= > >=, + - * /, && || ! and parentheses. \
+For example: available_seats.economy >= 2, prices.economy * 2 <= 500, \
+error == null."""
 
 
 class ToolInputError(ValueError):
@@ -134,63 +135,18 @@ class StepEnvironment(Protocol):
     def step_number(self) -> int: ...
 
 
-# --- stored handles ------------------------------------------------------------
+# --- handles in an environment -------------------------------------------------
 
 
-def stored(value: Any, volatile: Optional[str]) -> dict[str, Any]:
-    """What an environment holds for a handle: the value and the volatile
-    field it was read from (None when it carries no mark)."""
-    return {_STORED: 1, "value": value, "volatile": volatile}
-
-
-def handle_value(held: Any) -> Any:
-    """The value of a stored handle (a value bound by other code as itself)."""
-    if isinstance(held, Mapping) and held.get(_STORED) == 1:
-        return held.get("value")
-    return held
-
-
-def handle_mark(held: Any) -> Optional[str]:
-    if isinstance(held, Mapping) and held.get(_STORED) == 1:
-        mark = held.get("volatile")
-        return mark if isinstance(mark, str) else None
-    return None
-
-
-class _Marks(Mapping[str, Optional[str]]):
-    """The handles of an environment, each with its volatile mark, read only
-    when an expression names one."""
-
-    def __init__(self, ids: list[str], read: Callable[[str], Any]) -> None:
-        self._ids = ids
-        self._read = read
-
-    def __getitem__(self, handle_id: str) -> Optional[str]:
-        if handle_id not in self._ids:
-            raise KeyError(handle_id)
-        return handle_mark(self._read(handle_id))
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._ids)
-
-    def __len__(self) -> int:
-        return len(self._ids)
-
-    def __contains__(self, handle_id: object) -> bool:
-        return handle_id in self._ids
-
-
-def _marks(env: Optional[StepEnvironment]) -> Mapping[str, Optional[str]]:
-    if env is None:
-        return {}
-    return _Marks(env.ids(), env.bound)
+def _ids(env: Optional[StepEnvironment]) -> frozenset[str]:
+    return frozenset() if env is None else frozenset(env.ids())
 
 
 def _lookup(env: Optional[StepEnvironment]) -> Callable[[str], Any]:
     def handle(handle_id: str) -> Any:
         if env is None:
             raise LookupError(handle_id)
-        return handle_value(env.bound(handle_id))
+        return env.bound(handle_id)
 
     return handle
 
@@ -280,8 +236,7 @@ def current_environment() -> Optional[RequestEnvironment]:
 @dataclasses.dataclass(frozen=True)
 class _Plan:
     observe: Optional[tuple[tuple[str, Node], ...]]
-    where: Optional[Node]
-    bind: tuple[tuple[str, tuple[str, ...], Optional[str]], ...]  # name, path, volatile mark
+    bind: tuple[tuple[str, tuple[str, ...]], ...]  # name, path
 
 
 def _pairs(given: Any, value_key: str, what: str) -> Optional[list[tuple[str, Optional[str]]]]:
@@ -314,7 +269,7 @@ class Observed:
         name       the tool's name, for messages
         returns    the JSON Schema of the result: for a list, "key" names
                    the field that keys a row; any field may be marked
-                   "volatile": true
+                   "volatile": true (hidden from a call without observe)
         read_only  whether the tool only reads: an expression that fails
                    on the data is then the call's result, not its failure
     """
@@ -350,16 +305,15 @@ class Observed:
         if _kinds(self.returns) - {"object"} and not _properties_of(self.returns):
             kind = " or ".join(sorted(_kinds(self.returns))) or "value"
             article = "an" if kind[0] in "aeiou" else "a"
-            return f"Returns {article} {kind}{' (volatile)' if self.returns.get('volatile') else ''}."
+            return f"Returns {article} {kind}{' (volatile)' if self.returns.get('volatile') is True else ''}."
         return f"Returns {_shape(self.returns)}."
 
     # --- a call ---------------------------------------------------------------
 
-    def plan(self, observe: Any, where: Any, bind: Any, env: Optional[StepEnvironment]) -> _Plan:
-        """observe, where and bind checked against the declared result and
+    def plan(self, observe: Any, bind: Any, env: Optional[StepEnvironment]) -> _Plan:
+        """observe and bind checked against the declared result and
         the handles there are; ExpressionError when one cannot be used."""
-        marks = _marks(env)
-        scope = Scope.of_row(self.row, marks)
+        scope = Scope.of_row(self.row, _ids(env))
         names: set[str] = set()
 
         def named(name: str, what: str) -> str:
@@ -378,19 +332,9 @@ class Observed:
             observed = []
             for name, text in pairs:
                 node = _parsed(text, "observe")
-                mark = _checked(node, scope, "observe")
-                if mark is not None:
-                    raise ExpressionError(f"{mark} is volatile: compare it (for example >= 2) or bind it")
+                _checked(node, scope, "observe")
                 observed.append((named(name, "observe"), node))
-        condition: Optional[Node] = None
-        if where is not None:
-            if not self.is_list:
-                raise ExpressionError("where: the result is not a list")
-            condition = _parsed(where, "where")
-            mark = _checked(condition, scope, "where")
-            if mark is not None:
-                raise ExpressionError(f"{mark} is volatile: compare it (for example >= 2) or bind it")
-        kept: list[tuple[str, tuple[str, ...], Optional[str]]] = []
+        kept: list[tuple[str, tuple[str, ...]]] = []
         for name, path in _pairs(bind, "path", "bind") or []:
             if env is None:
                 raise ExpressionError("bind: handles need an environment (a Dory run, or request_environment())")
@@ -401,9 +345,9 @@ class Observed:
                 steps = parse_path(text)
             except ExpressionError as exc:
                 raise ExpressionError(f"bind: {exc}") from None
-            mark = _path_mark(self.row, steps, text)
-            kept.append((named(name, "bind"), steps, mark))
-        return _Plan(None if observed is None else tuple(observed), condition, tuple(kept))
+            _check_path(self.row, steps, text)
+            kept.append((named(name, "bind"), steps))
+        return _Plan(None if observed is None else tuple(observed), tuple(kept))
 
     def resolve(self, value: Any, env: Optional[StepEnvironment]) -> Any:
         """An argument with its handles and expressions replaced by their
@@ -415,14 +359,14 @@ class Observed:
                 if env is None:
                     raise ToolInputError(f"no handle {handle_id}: handles need an environment")
                 try:
-                    return handle_value(env.bound(str(handle_id)))
+                    return env.bound(str(handle_id))
                 except LookupError:
                     ids = ", ".join(env.ids()) or "none"
                     raise ToolInputError(f"no handle {handle_id}; the handles are {ids}") from None
             if keys == {EXPR}:
                 try:
                     node = _parsed(value[EXPR], "$expr")
-                    _checked(node, Scope(handles=_marks(env)), "$expr")
+                    _checked(node, Scope(handles=_ids(env)), "$expr")
                     return plain(evaluate(node, Values(_lookup(env))))
                 except (ExpressionError, EvaluationError) as exc:
                     raise ToolInputError(f"$expr {value[EXPR]!r}: {exc}") from None
@@ -432,19 +376,16 @@ class Observed:
         return value
 
     def reduce(self, plan: _Plan, result: Any, env: Optional[StepEnvironment]) -> Any:
-        """What the model gets of the tool's result: the rows where keeps,
-        each reduced to observe's values and bind's handles (or, without
-        observe, as it is with volatile fields hidden). EvaluationError when
-        an expression fails on the data."""
+        """What the model gets of the tool's result: each row (or the one
+        result) reduced to observe's values and bind's handles (or, without
+        observe, as it is but for the bound fields, and volatile fields
+        hidden). EvaluationError when an expression fails on the data."""
         if self.is_list:
             if not isinstance(result, list):
                 if isinstance(result, Mapping) and "error" in result:
                     return self._row(plan, result, env, keyed=False)  # the tool's own error
                 raise EvaluationError(f"{self.name} returned {type(result).__name__}, not a list")
-            rows = result
-            if plan.where is not None:
-                rows = [row for row in rows if self._keeps(plan.where, row, env)]
-            return [self._row(plan, row, env, keyed=True) for row in rows]
+            return [self._row(plan, row, env, keyed=True) for row in result]
         return self._row(plan, result, env, keyed=False)
 
     def run(
@@ -453,7 +394,6 @@ class Observed:
         arguments: Mapping[str, Any],
         *,
         observe: Any = None,
-        where: Any = None,
         bind: Any = None,
         env: Optional[StepEnvironment] = None,
         validate: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
@@ -465,7 +405,7 @@ class Observed:
         and may convert them (ToolInputError when they do not fit); text:
         the tool returns JSON text, and so does the call."""
         try:
-            plan = self.plan(observe, where, bind, env)
+            plan = self.plan(observe, bind, env)
             resolved = {name: self.resolve(value, env) for name, value in arguments.items()}
             if validate is not None:
                 resolved = validate(resolved)
@@ -484,12 +424,6 @@ class Observed:
 
     # --- inside ---------------------------------------------------------------
 
-    def _keeps(self, where: Node, row: Any, env: Optional[StepEnvironment]) -> bool:
-        kept = evaluate(where, Values(_lookup(env), this=row))
-        if not isinstance(kept, bool):
-            raise EvaluationError("where gives true or false")
-        return kept
-
     def _row(self, plan: _Plan, row: Any, env: Optional[StepEnvironment], keyed: bool) -> Any:
         refs: dict[str, dict[str, str]] = {}
         paths: dict[tuple[str, ...], dict[str, str]] = {}
@@ -501,12 +435,12 @@ class Observed:
                     f"row key {key!r}: a handle ID takes a key of letters, digits and _ only"
                 )
             number = env.step_number()
-            for name, steps, mark in plan.bind:
+            for name, steps in plan.bind:
                 handle_id = f"{name}_{number}" + (f"_{key}" if keyed else "")
-                env.bind(handle_id, stored(_at(row, steps), mark))
+                env.bind(handle_id, _at(row, steps))
                 refs[name] = paths[steps] = {REF: handle_id}
         if plan.observe is None:
-            return _masked(row, self.row, (), paths)
+            return _shown(row, self.row, (), paths)
         out: dict[str, Any] = {}
         if keyed and self.key is not None:
             out[self.key] = key
@@ -527,49 +461,59 @@ def _parsed(text: Any, what: str) -> Node:
         raise ExpressionError(f"{what}: {exc}") from None
 
 
-def _checked(node: Node, scope: Scope, what: str) -> Optional[str]:
+def _checked(node: Node, scope: Scope, what: str) -> None:
     try:
-        return check(node, scope).volatile
+        check(node, scope)
     except ExpressionError as exc:
         raise ExpressionError(f"{what}: {exc}") from None
 
 
-def _path_mark(schema: Optional[Mapping[str, Any]], steps: tuple[str, ...], text: str) -> Optional[str]:
-    """The volatile mark of a field path in the declared schema;
-    ExpressionError when the schema says it has no such field."""
-    mark = "this" if schema is not None and schema.get("volatile") is True else None
+def _check_path(schema: Optional[Mapping[str, Any]], steps: tuple[str, ...], text: str) -> None:
+    """ExpressionError when the declared schema has no such field path."""
     walked: list[str] = []
     for step in steps:
-        where = ".".join(walked) or "the result"
-        if step.isdigit():
-            items = schema.get("items") if schema is not None else None
-            schema = items if isinstance(items, Mapping) else None
-        else:
-            try:
-                schema = field_schema(schema, step, where)
-            except ExpressionError as exc:
-                raise ExpressionError(f"bind {text}: {exc}") from None
+        try:
+            schema = field_schema(schema, step, ".".join(walked) or "the result")
+        except ExpressionError as exc:
+            raise ExpressionError(f"bind {text}: {exc}") from None
         walked.append(step)
-        if mark is None and schema is not None and schema.get("volatile") is True:
-            mark = ".".join(walked)
-    return mark
 
 
 def _at(value: Any, steps: tuple[str, ...]) -> Any:
     for step in steps:
-        if isinstance(value, list) and step.isdigit() and int(step) < len(value):
-            value = value[int(step)]
-        elif isinstance(value, Mapping) and step in value:
-            value = value[step]
-        else:
+        if not (isinstance(value, Mapping) and step in value):
             raise EvaluationError(f"no field {'.'.join(steps)} in the result")
+        value = value[step]
     return value
 
 
-def _child(schema: Optional[Mapping[str, Any]], step: Union[str, int]) -> Optional[Mapping[str, Any]]:
+def _shown(
+    value: Any,
+    schema: Optional[Mapping[str, Any]],
+    path: tuple[str, ...],
+    refs: Mapping[tuple[str, ...], Any],
+    hidden: bool = False,
+) -> Any:
+    """The value as it is, but for bound fields (their handles in their place)
+    and fields marked volatile (a note in their place; a handle bound inside
+    one still shows)."""
+    if path in refs:
+        return refs[path]
+    hidden = hidden or (schema is not None and schema.get("volatile") is True)
+    if hidden and not any(len(ref) > len(path) and ref[: len(path)] == path for ref in refs):
+        return VOLATILE_NOTE
+    if isinstance(value, Mapping):
+        return {k: _shown(v, _child(schema, k), (*path, k), refs, hidden) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_shown(v, _child(schema, None), (*path, str(i)), refs, hidden) for i, v in enumerate(value)]
+    return VOLATILE_NOTE if hidden else value
+
+
+def _child(schema: Optional[Mapping[str, Any]], step: Optional[str]) -> Optional[Mapping[str, Any]]:
+    """The declared schema of a field (step), or of a list's items (None)."""
     if schema is None:
         return None
-    if isinstance(step, int):
+    if step is None:
         items = schema.get("items")
         return items if isinstance(items, Mapping) else None
     props = _properties_of(schema)
@@ -577,22 +521,6 @@ def _child(schema: Optional[Mapping[str, Any]], step: Union[str, int]) -> Option
         return props[step]
     extra = schema.get("additionalProperties")
     return extra if isinstance(extra, Mapping) else None
-
-
-def _masked(
-    value: Any, schema: Optional[Mapping[str, Any]], path: tuple[str, ...], refs: Mapping[tuple[str, ...], Any]
-) -> Any:
-    """The value as it is, but for volatile fields (a note in their place)
-    and bound fields (their handles)."""
-    if path in refs:
-        return refs[path]
-    if schema is not None and schema.get("volatile") is True:
-        return VOLATILE_NOTE
-    if isinstance(value, Mapping):
-        return {k: _masked(v, _child(schema, k), (*path, k), refs) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_masked(v, _child(schema, i), (*path, str(i)), refs) for i, v in enumerate(value)]
-    return value
 
 
 def _kinds(schema: Mapping[str, Any]) -> set[str]:
@@ -642,13 +570,12 @@ def _shape(schema: Optional[Mapping[str, Any]], depth: int = 0) -> str:
 
 def inspect_handles(observe: Any, env: Optional[StepEnvironment]) -> dict[str, Any]:
     """inspect's result: each named expression over handles evaluated in
-    the call's transaction, or {"error": ...}. A handle bound from a
-    volatile field cannot be shown raw here either."""
+    the call's transaction, or {"error": ...}."""
     if env is None:
         return {"error": "inspect: handles need an environment (a Dory run, or request_environment())"}
     try:
         pairs = _pairs(observe, "expr", "inspect")
-        scope = Scope(handles=_marks(env))
+        scope = Scope(handles=_ids(env))
         out: dict[str, Any] = {}
         seen: set[str] = set()
         for name, text in pairs or []:
@@ -656,9 +583,7 @@ def inspect_handles(observe: Any, env: Optional[StepEnvironment]) -> dict[str, A
                 raise ExpressionError(f"inspect: {name!r} is not a name, or is used twice")
             seen.add(name)
             node = _parsed(text, "inspect")
-            mark = _checked(node, scope, "inspect")
-            if mark is not None:
-                raise ExpressionError(f"{mark} is volatile: compare it (for example >= 2)")
+            _checked(node, scope, "inspect")
             out[name] = plain(evaluate(node, Values(_lookup(env))))
         return out
     except (ExpressionError, EvaluationError) as exc:
@@ -670,21 +595,21 @@ _TEMPLATE = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
 
 def render(text: str, env: Mapping[str, Any]) -> str:
     """A reply with each {{expression over handles}} replaced by its value
-    in env (handle ID -> stored value). With no handles at all the text
+    in env (handle ID -> value). With no handles at all the text
     stays as it is; with some, any {{...}} that cannot be resolved raises
     RenderError."""
     if not env or not isinstance(text, str):
         return text
-    marks = {handle_id: handle_mark(held) for handle_id, held in env.items()}
+    ids = frozenset(env)
 
     def handle(handle_id: str) -> Any:
-        return handle_value(env[handle_id])
+        return env[handle_id]
 
     def one(match: re.Match[str]) -> str:
         source = match.group(1).strip()
         try:
             node = parse(source)
-            check(node, Scope(handles=marks))
+            check(node, Scope(handles=ids))
             return text_of(evaluate(node, Values(handle)))
         except (ExpressionError, EvaluationError) as exc:
             raise RenderError(f"{{{{{source}}}}}: {exc}") from None
@@ -720,7 +645,7 @@ def reply_problem(text: str, handle_ids: Iterable[str]) -> Optional[str]:
     can then fail only on the data (a division by zero, say)."""
     if not isinstance(text, str):
         return None
-    scope = Scope(handles={handle_id: None for handle_id in handle_ids})
+    scope = Scope(handles=frozenset(handle_ids))
     for match in _TEMPLATE.finditer(text):
         source = match.group(1).strip()
         try:

@@ -1,7 +1,7 @@
 """Views and handles in the tools of a Dory run (@observed, inspect).
 
-A tool that declares its result (@observed, under @db_step) takes observe,
-where and bind beside its own parameters, and handles ({"$ref": ...},
+A tool that declares its result (@observed, under @db_step) takes observe
+and bind beside its own parameters, and handles ({"$ref": ...},
 {"$expr": ...}) in place of values; the model reads only what it asks for.
 Dory's memo holds what the model read, so a change that leaves it as it
 was costs no model call, and V passes the handles' own values on.
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 import pytest
 import toolspec
@@ -64,12 +64,13 @@ def call(name: str, arguments: dict[str, Any]) -> dory.ChatReply:
 @function_tool
 @db_step
 @observed(FLIGHTS, read_only=True)
-def offline_search(date: str) -> str:
-    """The flights on a date."""
-    return json.dumps([
+def offline_search(date: str, flight_number: Optional[str] = None) -> str:
+    """The flights on a date, or only the one with that flight number."""
+    rows = [
         {"flight_number": "HAT271", "price": 174, "seats": 9},
         {"flight_number": "HAT001", "price": 99, "seats": 1},
-    ])
+    ]
+    return json.dumps([row for row in rows if flight_number in (None, row["flight_number"])])
 
 
 @function_tool
@@ -81,9 +82,9 @@ def offline_book(request: RunContextWrapper[dict[str, Any]], flight_number: str,
     return json.dumps({"booking_id": "B1", "charged": amount})
 
 
-def test_the_schema_takes_handles_and_the_three_parameters() -> None:
+def test_the_schema_takes_handles_and_the_two_parameters() -> None:
     schema = offline_book.params_json_schema
-    assert set(schema["properties"]) == {"flight_number", "amount", "observe", "where", "bind"}
+    assert set(schema["properties"]) == {"flight_number", "amount", "observe", "bind"}
     assert set(schema["required"]) == set(schema["properties"])  # strict: every one, nullable
     kinds = schema["properties"]["amount"]["anyOf"]
     assert {"type": "number"} in kinds
@@ -110,7 +111,7 @@ def test_the_sdk_s_runner_with_a_request_environment(fake_model: Callable[..., F
         if not results:
             return call("offline_search", {
                 "date": "2024-06-01",
-                "where": "flight_number == 'HAT271'",
+                "flight_number": "HAT271",
                 "observe": [{"name": "two_fit", "expr": "price * 2 <= 500"},
                             {"name": "seats_for_2", "expr": "seats >= 2"}],
                 "bind": [{"name": "fare", "path": "price"}],
@@ -118,7 +119,7 @@ def test_the_sdk_s_runner_with_a_request_environment(fake_model: Callable[..., F
         if len(results) == 1:
             return call("offline_book", {
                 "flight_number": "HAT271", "amount": {"$expr": "fare_1_HAT271 * 2"},
-                "observe": [{"name": "ok", "expr": "!('error' in this)"}],
+                "observe": [{"name": "ok", "expr": "error == null"}],
             })
         if len(results) == 2:
             return call("inspect", {"observe": [{"name": "cheap", "expr": "fare_1_HAT271 < 200"}]})
@@ -186,12 +187,15 @@ def shop(business: Business) -> Shop:
     @function_tool
     @db_step
     @observed(FLIGHTS, read_only=True)
-    def search(date: str) -> str:
-        """The flights on a date, with their fares and free seats."""
+    def search(date: str, flight_number: Optional[str] = None) -> str:
+        """The flights on a date, with their fares and free seats; with a
+        flight number, only that flight."""
+        sql = f"SELECT flight_number, price, seats FROM {flights}"
+        given = {} if flight_number is None else {"f": flight_number}
+        if given:
+            sql += " WHERE flight_number = :f"
         with sessions.begin() as session:
-            rows = session.execute(
-                text(f"SELECT flight_number, price, seats FROM {flights} ORDER BY flight_number")
-            ).all()
+            rows = session.execute(text(sql + " ORDER BY flight_number"), given).all()
         return json.dumps([{"flight_number": f, "price": p, "seats": s} for f, p, s in rows])
 
     @function_tool
@@ -234,21 +238,20 @@ def shop(business: Business) -> Shop:
 
     @function_tool
     @db_step
-    @observed({"type": "object", "properties": {"value": {"type": "integer"},
-                                                "items": {"type": "array", "items": {"type": "integer"}}}})
+    @observed({"type": "object", "properties": {"value": {"type": "integer"}, "items": {"type": "integer"}}})
     def lookup(key: str) -> str:
-        """A value and its items."""
+        """A value and how many items it has."""
         with sessions.begin() as session:
             n = session.execute(text(f"SELECT n FROM {counters} WHERE name = 'order'")).scalar_one()
-        return json.dumps({"value": int(n) + 5, "items": []})
+        return json.dumps({"value": int(n) + 5, "items": 0})
 
     tools = {t.name: t for t in (search, book, next_order, create_order, lookup)}
     tools["inspect"] = inspect
     return Shop(business, flights, bookings, counters, orders, tools)
 
 
-SEARCH_HAT271 = {"date": "2024-06-01", "where": "flight_number == 'HAT271'"}
-OK = [{"name": "ok", "expr": "!('error' in this)"}]
+SEARCH_HAT271 = {"date": "2024-06-01", "flight_number": "HAT271"}
+OK = [{"name": "ok", "expr": "error == null"}]
 
 
 def committed_once(events: Events) -> bool:
@@ -427,7 +430,7 @@ def test_a_failed_step_leaves_no_handle(
     def script(request: dory.ChatRequest) -> Any:
         results = tool_results(request)
         if not results:
-            return call("lookup", {"key": "k", "observe": [{"name": "first", "expr": "items[0]"}],
+            return call("lookup", {"key": "k", "observe": [{"name": "per_item", "expr": "value / items"}],
                                    "bind": [{"name": "value", "path": None}]})
         if len(results) == 1:
             return call("inspect", {"observe": [{"name": "v", "expr": "value_1"}]})
@@ -440,7 +443,7 @@ def test_a_failed_step_leaves_no_handle(
     assert json.loads(inspected) == {"error": "inspect: no handle value_1; the handles are none"}
 
 
-def test_a_volatile_field_is_never_read_raw(
+def test_a_volatile_field_is_hidden_without_observe(
     business: Business, dory_runner: Runners, fake_model: Callable[..., FakeModel]
 ) -> None:
     app = shop(business)
@@ -448,18 +451,16 @@ def test_a_volatile_field_is_never_read_raw(
     def script(request: dory.ChatRequest) -> Any:
         results = tool_results(request)
         if not results:
-            return call("search", {**SEARCH_HAT271, "observe": [{"name": "seats", "expr": "seats"}]})
-        if len(results) == 1:
             return call("search", {**SEARCH_HAT271, "observe": None})
+        if len(results) == 1:
+            return call("search", {**SEARCH_HAT271, "observe": [{"name": "seats", "expr": "seats"}]})
         return " | ".join(results)
 
     fake = fake_model(script)
     result = dory_runner().run_sync(app.agent(fake.model, "search"), "Seats?")
-    refused, whole = result.final_output.split(" | ")
-    assert json.loads(refused) == {"error": "seats is volatile: compare it (for example >= 2) or bind it"}
-    assert json.loads(whole) == [{"flight_number": "HAT271", "price": 174,
-                                  "seats": toolspec.VOLATILE_NOTE}]
-    assert '"seats": 9' not in json.dumps([m.get("content") for m in fake.server.requests[-1].messages])
+    whole, observed = result.final_output.split(" | ")
+    assert json.loads(whole) == [{"flight_number": "HAT271", "price": 174, "seats": toolspec.VOLATILE_NOTE}]
+    assert json.loads(observed) == [{"flight_number": "HAT271", "seats": 9}]
 
 
 def reply_script(app: Shop, replies: Callable[[dory.ChatRequest], str]) -> Callable[[dory.ChatRequest], Any]:
@@ -525,7 +526,7 @@ def test_every_expression_gives_the_same_value_each_time(
 ) -> None:
     """The steps run several times (prepare, each later step's transaction,
     V): each expression of the run is evaluated more than once, always to
-    the same value on the same row (a where is evaluated on each row)."""
+    the same value on the same row."""
 
     import toolspec._observed as observing
 
@@ -559,5 +560,5 @@ def test_every_expression_gives_the_same_value_each_time(
     result = dory_runner().run_sync(app.agent(fake.model, "search", "book"), "Two seats.",
                                     context={"booking_id": "B1"})
     assert result.final_output == "Charged $348."
-    assert len(values) >= 4  # the search's where and observe, the payment's expression
+    assert len(values) >= 3  # the search's observe, the payment's expression
     assert all(len(seen) >= 2 and len(set(seen)) == 1 for seen in values.values()), values

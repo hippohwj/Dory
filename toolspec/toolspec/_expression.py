@@ -1,30 +1,43 @@
-"""Expressions: the small language a model writes in observe, where, $expr,
-inspect and {{...}} (observation reduction with views and handles).
+"""Expressions: the small language a model writes in observe, $expr, inspect
+and {{...}} (observation reduction with views and handles).
 
-The spelling is a subset of CEL:
+The grammar, whole (EBNF; spaces may stand between any two tokens):
 
-    field paths and indexes   prices.economy, payment_history[0].amount, this
-    literals                  2, 1.5, 'HAT271', "x", true, false, null, [1, 2]
-    comparison and membership ==  !=  <  <=  >  >=, x in [...], 'error' in this
-    arithmetic                +  -  *  /  %  and unary -
-    logic and choice          &&  ||  !  c ? a : b
-    a row's lists             order_lines.all(l, l.quantity <= 10), .exists(...)
+    expr    = and { "||" and } ;
+    and     = compare { "&&" compare } ;
+    compare = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
+    sum     = product { ( "+" | "-" ) product } ;
+    product = unary { ( "*" | "/" ) unary } ;
+    unary   = "!" unary | primary ;
+    primary = number | string | "true" | "false" | "null" | path | "(" expr ")" ;
+    path    = name { "." name } ;
+    name    = ( letter | "_" ) { letter | digit | "_" } ;   (* not true, false or null *)
+    number  = digit { digit } [ "." digit { digit } ] ;
+    string  = "'" { any character but "'" } "'" | '"' { any character but '"' } '"' ;
 
-Nothing else: no assignment, loop, function definition, I/O, clock or
+What it means:
+
+    a name     in observe: a field of the row (of the result when it is no
+               list), this for the whole of it, else a handle; in $expr,
+               inspect and {{...}}: a handle
+    a.b        field b of the object a; null when a has no field b; an error
+               when a is no object
+    == !=      any two values: numbers by value (1 == 1.0), values of two
+               kinds never equal, lists and objects member by member
+    < <= > >=  two numbers, or two strings by character
+    + - * /    two numbers, in decimal arithmetic (an error when / divides by 0)
+    ! && ||    true and false; && and || do not evaluate their right side when
+               the left decides
+
+Nothing else: no index, list, function, assignment, loop, I/O, clock or
 randomness, so an expression is a pure function of the values it names. An
 expression is at most MAX_LENGTH characters and MAX_DEPTH levels deep.
 Numbers are decimals (Decimal): integers and fractions mix exactly, and an
 integral result comes out as an int.
 
 Two layers: parse() turns text into a tree, and both check() (before a tool
-runs: names, fields against the declared output schema, volatile marks) and
-evaluate() (on the data) work on the tree only. Another spelling would be
-another parser over the same tree.
-
-check() follows the volatile marks of the schema: a value read from a field
-marked "volatile": true carries the mark, arithmetic and choice keep it, and
-comparison, membership, logic and the list tests drop it. The caller decides
-what a marked result means (a tool wrapper refuses to show one to the model).
+runs: names and fields against the declared output schema) and evaluate()
+(on the data) work on the tree only.
 """
 
 from __future__ import annotations
@@ -33,7 +46,7 @@ import dataclasses
 import decimal
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, Callable, Optional, Union
 
 MAX_LENGTH = 500
@@ -41,16 +54,20 @@ MAX_DEPTH = 32
 
 _CONTEXT = decimal.Context(prec=34, traps=[decimal.InvalidOperation, decimal.DivisionByZero, decimal.Overflow])
 
+# What an expression may hold, for the message of one that holds something else.
+_GRAMMAR = "an expression has field paths, literals, == != < <= > >=, + - * /, && || ! and parentheses"
+
 
 class ExpressionError(ValueError):
     """An expression that cannot be used as written: its syntax, a name or
-    field it does not have, a size past the limits, or (from the caller) a
-    volatile value shown raw. Found before any data is read."""
+    field it does not have, a size past the limits. Found before any data
+    is read."""
 
 
 class EvaluationError(ValueError):
-    """An expression that failed on the data: a missing field, an index out
-    of range, a division by zero, a comparison of things that do not compare."""
+    """An expression that failed on the data: a field of something that is
+    no object, a division by zero, an operator given values of the wrong
+    kind."""
 
 
 # --- the tree ------------------------------------------------------------------
@@ -68,24 +85,13 @@ class Name:
 
 @dataclasses.dataclass(frozen=True)
 class Field:
-    target: Node
+    target: Union[Name, Field]
     name: str
 
 
 @dataclasses.dataclass(frozen=True)
-class Index:
-    target: Node
-    index: Node
-
-
-@dataclasses.dataclass(frozen=True)
-class ListOf:
-    items: tuple[Node, ...]
-
-
-@dataclasses.dataclass(frozen=True)
 class Unary:
-    op: str  # "!" or "-"
+    op: str  # "!"
     operand: Node
 
 
@@ -96,71 +102,47 @@ class Binary:
     right: Node
 
 
-@dataclasses.dataclass(frozen=True)
-class Choice:
-    test: Node
-    then: Node
-    other: Node
+Node = Union[Literal, Name, Field, Unary, Binary]
 
-
-@dataclasses.dataclass(frozen=True)
-class Test:
-    """target.all(var, body) or target.exists(var, body)."""
-
-    target: Node
-    kind: str
-    var: str
-    body: Node
-
-
-Node = Union[Literal, Name, Field, Index, ListOf, Unary, Binary, Choice, Test]
-
-_ARITHMETIC = ("+", "-", "*", "/", "%")
+_ARITHMETIC = ("+", "-", "*", "/")
 _COMPARISON = ("==", "!=", "<", "<=", ">", ">=")
 _LOGIC = ("&&", "||")
 _KEYWORDS = {"true": True, "false": False, "null": None}
-_TESTS = ("all", "exists")
 
 # --- parsing -------------------------------------------------------------------
 
 _TOKEN = re.compile(
     r"""
     (?P<space>\s+)
-  | (?P<number>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)
-  | (?P<string>'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")
+  | (?P<number>\d+(?:\.\d+)?)
+  | (?P<string>'[^']*'|"[^"]*")
   | (?P<name>[A-Za-z_][A-Za-z0-9_]*)
-  | (?P<op>==|!=|<=|>=|&&|\|\||[<>+\-*/%!?:.,()\[\]])
+  | (?P<op>==|!=|<=|>=|&&|\|\||[<>+\-*/!.()])
     """,
     re.VERBOSE,
 )
-_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "'": "'", '"': '"'}
 
 
-def _tokens(text: str) -> list[tuple[str, Any, int]]:
-    found: list[tuple[str, Any, int]] = []
+def _tokens(text: str) -> list[tuple[str, Any, int, str]]:
+    """Each token as (kind, value, position, its text)."""
+    found: list[tuple[str, Any, int, str]] = []
     at = 0
     while at < len(text):
         match = _TOKEN.match(text, at)
         if match is None:
-            raise ExpressionError(f"unexpected {text[at]!r} at {at} in {text!r}")
+            raise ExpressionError(f"unexpected {text[at]!r} at {at} in {text!r}: {_GRAMMAR}")
         kind = match.lastgroup
         word = match.group()
         if kind == "number":
-            found.append(("value", decimal.Decimal(word), at))
+            found.append(("value", decimal.Decimal(word), at, word))
         elif kind == "string":
-            body = word[1:-1]
-            found.append(("value", re.sub(r"\\(.)", lambda m: _ESCAPES.get(m.group(1), m.group(1)), body), at))
+            found.append(("value", word[1:-1], at, word))
         elif kind == "name":
-            if word in _KEYWORDS:
-                found.append(("value", _KEYWORDS[word], at))
-            elif word == "in":
-                found.append(("op", "in", at))
-            else:
-                found.append(("name", word, at))
+            found.append(("value", _KEYWORDS[word], at, word) if word in _KEYWORDS else ("name", word, at, word))
         elif kind == "op":
-            found.append(("op", word, at))
+            found.append(("op", word, at, word))
         at = match.end()
-    found.append(("end", None, len(text)))
+    found.append(("end", None, len(text), ""))
     return found
 
 
@@ -171,22 +153,23 @@ class _Parser:
         self.at = 0
         self.depth = 0
 
-    def peek(self) -> tuple[str, Any, int]:
+    def peek(self) -> tuple[str, Any, int, str]:
         return self.tokens[self.at]
 
-    def take(self) -> tuple[str, Any, int]:
+    def take(self) -> tuple[str, Any, int, str]:
         token = self.tokens[self.at]
         self.at += 1
         return token
 
     def is_op(self, *ops: str) -> bool:
-        kind, value, _ = self.peek()
+        kind, value, _, _ = self.peek()
         return kind == "op" and value in ops
 
-    def expect(self, op: str) -> None:
-        kind, value, at = self.take()
-        if kind != "op" or value != op:
-            raise ExpressionError(f"expected {op!r} at {at} in {self.text!r}")
+    def unexpected(self, token: tuple[str, Any, int, str]) -> ExpressionError:
+        kind, _, at, word = token
+        if kind == "end":
+            return ExpressionError(f"{self.text!r} ends too early")
+        return ExpressionError(f"unexpected {word!r} at {at} in {self.text!r}: {_GRAMMAR}")
 
     def deeper(self) -> None:
         self.depth += 1
@@ -194,40 +177,35 @@ class _Parser:
             raise ExpressionError(f"an expression nests at most {MAX_DEPTH} levels deep")
 
     def parse(self) -> Node:
-        node = self.choice()
-        kind, value, at = self.peek()
-        if kind != "end":
-            raise ExpressionError(f"unexpected {value!r} at {at} in {self.text!r}")
+        node = self.expr()
+        if self.peek()[0] != "end":
+            raise self.unexpected(self.peek())
         return node
 
-    def choice(self) -> Node:
+    def expr(self) -> Node:
         self.deeper()
         try:
-            test = self.logic("||")
-            if not self.is_op("?"):
-                return test
-            self.take()
-            then = self.choice()
-            self.expect(":")
-            other = self.choice()
-            return Choice(test, then, other)
+            node = self.conjunction()
+            while self.is_op("||"):
+                self.take()
+                node = Binary("||", node, self.conjunction())
+            return node
         finally:
             self.depth -= 1
 
-    def logic(self, op: str) -> Node:
-        lower = (lambda: self.logic("&&")) if op == "||" else self.relation
-        node = lower()
-        while self.is_op(op):
+    def conjunction(self) -> Node:
+        node = self.compare()
+        while self.is_op("&&"):
             self.take()
-            node = Binary(op, node, lower())
+            node = Binary("&&", node, self.compare())
         return node
 
-    def relation(self) -> Node:
+    def compare(self) -> Node:
         node = self.sum()
-        if self.is_op(*_COMPARISON, "in"):
+        if self.is_op(*_COMPARISON):
             op = self.take()[1]
             node = Binary(op, node, self.sum())
-            if self.is_op(*_COMPARISON, "in"):
+            if self.is_op(*_COMPARISON):
                 raise ExpressionError(f"put comparisons in parentheses or join them with && in {self.text!r}")
         return node
 
@@ -240,77 +218,42 @@ class _Parser:
 
     def product(self) -> Node:
         node = self.unary()
-        while self.is_op("*", "/", "%"):
+        while self.is_op("*", "/"):
             op = self.take()[1]
             node = Binary(op, node, self.unary())
         return node
 
     def unary(self) -> Node:
-        if self.is_op("!", "-"):
-            op = self.take()[1]
+        if self.is_op("!"):
+            self.take()
             self.deeper()
             try:
-                return Unary(op, self.unary())
+                return Unary("!", self.unary())
             finally:
                 self.depth -= 1
-        return self.member()
-
-    def member(self) -> Node:
-        node = self.primary()
-        while True:
-            if self.is_op("."):
-                self.take()
-                kind, name, at = self.take()
-                if kind != "name":
-                    raise ExpressionError(f"expected a field name at {at} in {self.text!r}")
-                if self.is_op("("):
-                    node = self.test(node, name, at)
-                else:
-                    node = Field(node, name)
-            elif self.is_op("["):
-                self.take()
-                index = self.choice()
-                self.expect("]")
-                node = Index(node, index)
-            else:
-                return node
-
-    def test(self, target: Node, kind: str, at: int) -> Node:
-        if kind not in _TESTS:
-            raise ExpressionError(f"unknown function {kind!r} at {at} in {self.text!r}: only all and exists")
-        self.expect("(")
-        name_kind, var, var_at = self.take()
-        if name_kind != "name":
-            raise ExpressionError(f"{kind}( takes a variable name first, at {var_at} in {self.text!r}")
-        self.expect(",")
-        body = self.choice()
-        self.expect(")")
-        return Test(target, kind, var, body)
+        return self.primary()
 
     def primary(self) -> Node:
-        kind, value, at = self.take()
+        token = self.take()
+        kind, value, _, _ = token
         if kind == "value":
             return Literal(value)
         if kind == "name":
-            if self.is_op("("):
-                raise ExpressionError(f"unknown function {value!r} at {at} in {self.text!r}")
-            return Name(value)
-        if kind == "op" and value == "(":
-            node = self.choice()
-            self.expect(")")
+            node: Union[Name, Field] = Name(value)
+            while self.is_op("."):
+                self.take()
+                name_kind, name, _, _ = after = self.take()
+                if name_kind != "name":
+                    raise self.unexpected(after)
+                node = Field(node, name)
             return node
-        if kind == "op" and value == "[":
-            items: list[Node] = []
-            if not self.is_op("]"):
-                items.append(self.choice())
-                while self.is_op(","):
-                    self.take()
-                    items.append(self.choice())
-            self.expect("]")
-            return ListOf(tuple(items))
-        if kind == "end":
-            raise ExpressionError(f"{self.text!r} ends too early")
-        raise ExpressionError(f"unexpected {value!r} at {at} in {self.text!r}")
+        if kind == "op" and value == "(":
+            node = self.expr()
+            if not self.is_op(")"):
+                raise self.unexpected(self.peek())
+            self.take()
+            return node
+        raise self.unexpected(token)
 
 
 def parse(text: str) -> Node:
@@ -323,24 +266,18 @@ def parse(text: str) -> Node:
 
 
 def parse_path(text: str) -> tuple[str, ...]:
-    """A field path (prices.economy, flights[0].price, this) as its steps,
-    an index as a str of digits; () for this. ExpressionError for anything
-    that is not a plain path."""
+    """A field path (prices.economy, this) as its steps; () for this.
+    ExpressionError for anything that is not a plain path."""
     node = parse(text)
     steps: list[str] = []
-    while True:
-        if isinstance(node, Field):
-            steps.append(node.name)
-            node = node.target
-        elif isinstance(node, Index) and isinstance(node.index, Literal) and _is_number(node.index.value):
-            steps.append(str(node.index.value))
-            node = node.target
-        elif isinstance(node, Name):
-            if node.name != "this":
-                steps.append(node.name)
-            return tuple(reversed(steps))
-        else:
-            raise ExpressionError(f"{text!r} is not a field path")
+    while isinstance(node, Field):
+        steps.append(node.name)
+        node = node.target
+    if not isinstance(node, Name):
+        raise ExpressionError(f"{text!r} is not a field path")
+    if node.name != "this":
+        steps.append(node.name)
+    return tuple(reversed(steps))
 
 
 # --- names ---------------------------------------------------------------------
@@ -348,63 +285,32 @@ def parse_path(text: str) -> tuple[str, ...]:
 
 def names(node: Node) -> set[str]:
     """The free names an expression uses (fields, handles, this)."""
-    found: set[str] = set()
-
-    def walk(n: Node, bound: frozenset[str]) -> None:
-        if isinstance(n, Name):
-            if n.name not in bound:
-                found.add(n.name)
-        elif isinstance(n, Field):
-            walk(n.target, bound)
-        elif isinstance(n, Index):
-            walk(n.target, bound)
-            walk(n.index, bound)
-        elif isinstance(n, ListOf):
-            for item in n.items:
-                walk(item, bound)
-        elif isinstance(n, Unary):
-            walk(n.operand, bound)
-        elif isinstance(n, Binary):
-            walk(n.left, bound)
-            walk(n.right, bound)
-        elif isinstance(n, Choice):
-            walk(n.test, bound)
-            walk(n.then, bound)
-            walk(n.other, bound)
-        elif isinstance(n, Test):
-            walk(n.target, bound)
-            walk(n.body, bound | {n.var})
-
-    walk(node, frozenset())
-    return found
+    if isinstance(node, Name):
+        return {node.name}
+    if isinstance(node, Field):
+        return names(node.target)
+    if isinstance(node, Unary):
+        return names(node.operand)
+    if isinstance(node, Binary):
+        return names(node.left) | names(node.right)
+    return set()
 
 
 # --- the static check ----------------------------------------------------------
 
 
 @dataclasses.dataclass(frozen=True)
-class Static:
-    """What check() knows of a value before the data: its schema, when the
-    declared output gives one, and the path of the volatile field it was
-    read from, when it carries the mark."""
-
-    schema: Optional[Mapping[str, Any]]
-    volatile: Optional[str] = None
-
-
-@dataclasses.dataclass(frozen=True)
 class Scope:
     """The names an expression may use. row: the declared schema of this
     (None: an expression over handles only, as in $expr, inspect and
-    {{...}}); handles: the handle IDs there are, each with the volatile
-    field it was bound from, if any."""
+    {{...}}); handles: the handle IDs there are."""
 
     row: Optional[Mapping[str, Any]] = None
-    handles: Mapping[str, Optional[str]] = dataclasses.field(default_factory=dict)
+    handles: Collection[str] = frozenset()
     has_row: bool = False
 
     @classmethod
-    def of_row(cls, row: Optional[Mapping[str, Any]], handles: Mapping[str, Optional[str]]) -> Scope:
+    def of_row(cls, row: Optional[Mapping[str, Any]], handles: Collection[str]) -> Scope:
         return cls(row=row, handles=handles, has_row=True)
 
 
@@ -426,14 +332,6 @@ def _types(schema: Optional[Mapping[str, Any]]) -> set[str]:
     return set()
 
 
-def _mark(schema: Optional[Mapping[str, Any]], path: str, outer: Optional[str]) -> Optional[str]:
-    if outer is not None:
-        return outer
-    if schema is not None and schema.get("volatile") is True:
-        return path
-    return None
-
-
 def field_schema(schema: Optional[Mapping[str, Any]], name: str, where: str) -> Optional[Mapping[str, Any]]:
     """The declared schema of a field; ExpressionError when the schema
     declares its fields and this is not one of them."""
@@ -453,83 +351,50 @@ def field_schema(schema: Optional[Mapping[str, Any]], name: str, where: str) -> 
     return None
 
 
-def check(node: Node, scope: Scope) -> Static:
-    """What the expression gives, as far as the schema says, and whether it
-    carries a volatile mark; ExpressionError for a name or field it does
-    not have."""
-    return _check(node, scope, {})
-
-
-def _check(node: Node, scope: Scope, local: dict[str, Static]) -> Static:
+def check(node: Node, scope: Scope) -> Optional[Mapping[str, Any]]:
+    """The declared schema of what the expression gives, as far as the
+    schema says (None when it does not); ExpressionError for a name or
+    field it does not have."""
     if isinstance(node, Literal):
-        return Static(None)
+        return None
     if isinstance(node, Name):
-        if node.name in local:
-            return local[node.name]
-        if scope.has_row and node.name == "this":
-            return Static(scope.row, _mark(scope.row, "this", None))
-        if scope.has_row:
-            props = _properties(scope.row)
-            extra = scope.row.get("additionalProperties") if scope.row is not None else None
-            if props is not None and node.name in props:
-                child = props[node.name]
-                return Static(child, _mark(child, node.name, _mark(scope.row, "this", None)))
-            if isinstance(extra, Mapping) and node.name not in scope.handles:
-                return Static(extra, _mark(extra, node.name, _mark(scope.row, "this", None)))
-        if node.name in scope.handles:
-            return Static(None, scope.handles[node.name])
-        if scope.has_row:
-            props = _properties(scope.row)
-            kinds = _types(scope.row)
-            if props is None and kinds and "object" not in kinds:
-                raise ExpressionError(f"no field {node.name}: the result is {' or '.join(sorted(kinds))}; use this")
-            if props is None:
-                return Static(None, _mark(scope.row, "this", None))  # fields not declared
-            fields = ", ".join(props) or "none"
-            handles = f"; the handles are {', '.join(sorted(scope.handles))}" if scope.handles else ""
-            raise ExpressionError(f"no field {node.name}; the fields are {fields}{handles}")
-        handles = ", ".join(sorted(scope.handles)) or "none"
-        raise ExpressionError(f"no handle {node.name}; the handles are {handles}")
+        return _check_name(node.name, scope)
     if isinstance(node, Field):
-        target = _check(node.target, scope, local)
-        child = field_schema(target.schema, node.name, _describe(node.target))
-        return Static(child, _mark(child, _describe(node), target.volatile))
-    if isinstance(node, Index):
-        target = _check(node.target, scope, local)
-        _check(node.index, scope, local)
-        child = None
-        if target.schema is not None:
-            items = target.schema.get("items")
-            extra = target.schema.get("additionalProperties")
-            child = items if isinstance(items, Mapping) else extra if isinstance(extra, Mapping) else None
-        return Static(child, _mark(child, _describe(node), target.volatile))
-    if isinstance(node, ListOf):
-        marks = [_check(item, scope, local).volatile for item in node.items]
-        return Static(None, next((m for m in marks if m is not None), None))
+        return field_schema(check(node.target, scope), node.name, _describe(node.target))
     if isinstance(node, Unary):
-        operand = _check(node.operand, scope, local)
-        return Static(None, operand.volatile if node.op == "-" else None)
+        check(node.operand, scope)
+        return {"type": "boolean"}
     if isinstance(node, Binary):
-        left = _check(node.left, scope, local)
-        right = _check(node.right, scope, local)
-        if node.op in _ARITHMETIC:
-            return Static(None, left.volatile or right.volatile)
-        return Static({"type": "boolean"})
-    if isinstance(node, Choice):
-        test = _check(node.test, scope, local)
-        then = _check(node.then, scope, local)
-        other = _check(node.other, scope, local)
-        return Static(None, then.volatile or other.volatile or test.volatile)
-    if isinstance(node, Test):
-        target = _check(node.target, scope, local)
-        kinds = _types(target.schema)
-        if kinds and "array" not in kinds:
-            raise ExpressionError(f"{_describe(node.target)} is not a list: {node.kind} needs one")
-        items = target.schema.get("items") if target.schema is not None else None
-        item = Static(items if isinstance(items, Mapping) else None, target.volatile)
-        _check(node.body, scope, {**local, node.var: item})
-        return Static({"type": "boolean"})
+        check(node.left, scope)
+        check(node.right, scope)
+        return None if node.op in _ARITHMETIC else {"type": "boolean"}
     raise ExpressionError(f"unknown expression {node!r}")
+
+
+def _check_name(name: str, scope: Scope) -> Optional[Mapping[str, Any]]:
+    if scope.has_row and name == "this":
+        return scope.row
+    if scope.has_row:
+        props = _properties(scope.row)
+        extra = scope.row.get("additionalProperties") if scope.row is not None else None
+        if props is not None and name in props:
+            return props[name]
+        if isinstance(extra, Mapping) and name not in scope.handles:
+            return extra
+    if name in scope.handles:
+        return None
+    if scope.has_row:
+        props = _properties(scope.row)
+        kinds = _types(scope.row)
+        if props is None and kinds and "object" not in kinds:
+            raise ExpressionError(f"no field {name}: the result is {' or '.join(sorted(kinds))}; use this")
+        if props is None:
+            return None  # fields not declared
+        fields = ", ".join(props) or "none"
+        handles = f"; the handles are {', '.join(sorted(scope.handles))}" if scope.handles else ""
+        raise ExpressionError(f"no field {name}; the fields are {fields}{handles}")
+    handles = ", ".join(sorted(scope.handles)) or "none"
+    raise ExpressionError(f"no handle {name}; the handles are {handles}")
 
 
 def _describe(node: Node) -> str:
@@ -537,9 +402,6 @@ def _describe(node: Node) -> str:
         return node.name
     if isinstance(node, Field):
         return f"{_describe(node.target)}.{node.name}"
-    if isinstance(node, Index):
-        index = node.index.value if isinstance(node.index, Literal) else "..."
-        return f"{_describe(node.target)}[{index}]"
     return "the value"
 
 
@@ -566,79 +428,48 @@ def evaluate(node: Node, values: Values) -> Any:
     """The expression's value on the data, numbers as Decimal;
     EvaluationError when it fails there."""
     with decimal.localcontext(_CONTEXT):
-        return _eval(node, values, {})
+        return _eval(node, values)
 
 
-def _eval(node: Node, values: Values, local: dict[str, Any]) -> Any:
+def _eval(node: Node, values: Values) -> Any:
     if isinstance(node, Literal):
         return node.value
     if isinstance(node, Name):
-        if node.name in local:
-            return local[node.name]
-        if values.has_row:
-            if node.name == "this":
-                return values.this
-            if isinstance(values.this, Mapping) and node.name in values.this:
-                return values.this[node.name]
-        try:
-            return values.handle(node.name)
-        except LookupError:
-            pass
-        if values.has_row:
-            raise EvaluationError(f"no field {node.name}")
-        raise EvaluationError(f"no handle {node.name}")
+        return _eval_name(node.name, values)
     if isinstance(node, Field):
-        target = _eval(node.target, values, local)
+        target = _eval(node.target, values)
         if not isinstance(target, Mapping):
             raise EvaluationError(f"{_describe(node.target)} is {_kind(target)}, not an object with field {node.name}")
-        if node.name not in target:
-            raise EvaluationError(f"no field {node.name} in {_describe(node.target)}")
-        return target[node.name]
-    if isinstance(node, Index):
-        target = _eval(node.target, values, local)
-        index = _eval(node.index, values, local)
-        if isinstance(target, list):
-            if not _is_number(index) or _number(index) != _number(index).to_integral_value():
-                raise EvaluationError(f"{_describe(node.target)} is a list: its index is a whole number")
-            at = int(_number(index))
-            if at < 0 or at >= len(target):
-                raise EvaluationError(f"index {at} out of range: {_describe(node.target)} has {len(target)}")
-            return target[at]
-        if isinstance(target, Mapping):
-            if not isinstance(index, str):
-                raise EvaluationError(f"{_describe(node.target)} is an object: its index is a string")
-            if index not in target:
-                raise EvaluationError(f"no field {index} in {_describe(node.target)}")
-            return target[index]
-        raise EvaluationError(f"{_describe(node.target)} is {_kind(target)}: it has no index")
-    if isinstance(node, ListOf):
-        return [_eval(item, values, local) for item in node.items]
+        return target.get(node.name)  # null when the object has no such field
     if isinstance(node, Unary):
-        operand = _eval(node.operand, values, local)
-        if node.op == "!":
-            return not _boolean(operand, "!")
-        return -_numeric(operand, "-")
+        return not _boolean(_eval(node.operand, values), "!")
     if isinstance(node, Binary):
         if node.op in _LOGIC:
-            left = _boolean(_eval(node.left, values, local), node.op)
+            left = _boolean(_eval(node.left, values), node.op)
             if node.op == "&&" and not left:
                 return False
             if node.op == "||" and left:
                 return True
-            return _boolean(_eval(node.right, values, local), node.op)
-        left = _eval(node.left, values, local)
-        right = _eval(node.right, values, local)
-        return _binary(node.op, left, right)
-    if isinstance(node, Choice):
-        test = _boolean(_eval(node.test, values, local), "?")
-        return _eval(node.then if test else node.other, values, local)
-    if isinstance(node, Test):
-        target = _eval(node.target, values, local)
-        if not isinstance(target, list):
-            raise EvaluationError(f"{_describe(node.target)} is {_kind(target)}: {node.kind} needs a list")
-        results = (_boolean(_eval(node.body, values, {**local, node.var: item}), node.kind) for item in target)
-        return all(results) if node.kind == "all" else any(results)
+            return _boolean(_eval(node.right, values), node.op)
+        return _binary(node.op, _eval(node.left, values), _eval(node.right, values))
     raise EvaluationError(f"unknown expression {node!r}")
+
+
+def _eval_name(name: str, values: Values) -> Any:
+    if values.has_row:
+        if name == "this":
+            return values.this
+        if isinstance(values.this, Mapping) and name in values.this:
+            return values.this[name]
+    try:
+        return values.handle(name)
+    except LookupError:
+        pass
+    if values.has_row and isinstance(values.this, Mapping):
+        return None  # a field this row does not have
+    if values.has_row:
+        raise EvaluationError(f"no field {name}: the result is {_kind(values.this)}; use this")
+    raise EvaluationError(f"no handle {name}")
 
 
 def _binary(op: str, left: Any, right: Any) -> Any:
@@ -646,14 +477,6 @@ def _binary(op: str, left: Any, right: Any) -> Any:
         return equal(left, right)
     if op == "!=":
         return not equal(left, right)
-    if op == "in":
-        if isinstance(right, list):
-            return any(equal(left, item) for item in right)
-        if isinstance(right, Mapping):
-            if not isinstance(left, str):
-                raise EvaluationError(f"'in' an object takes a string key, not {_kind(left)}")
-            return left in right
-        raise EvaluationError(f"'in' takes a list or an object, not {_kind(right)}")
     if op in ("<", "<=", ">", ">="):
         if _is_number(left) and _is_number(right):
             a, b = _number(left), _number(right)
@@ -662,11 +485,6 @@ def _binary(op: str, left: Any, right: Any) -> Any:
         else:
             raise EvaluationError(f"cannot compare {_kind(left)} {op} {_kind(right)}")
         return {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
-    if op == "+":
-        if isinstance(left, str) and isinstance(right, str):
-            return left + right
-        if isinstance(left, list) and isinstance(right, list):
-            return left + right
     a, b = _numeric(left, op), _numeric(right, op)
     try:
         if op == "+":
@@ -675,9 +493,7 @@ def _binary(op: str, left: Any, right: Any) -> Any:
             return a - b
         if op == "*":
             return a * b
-        if op == "/":
-            return a / b
-        return a % b
+        return a / b
     except ZeroDivisionError:
         raise EvaluationError("division by zero") from None
     except decimal.DecimalException as exc:
@@ -687,7 +503,7 @@ def _binary(op: str, left: Any, right: Any) -> Any:
 
 
 def equal(left: Any, right: Any) -> bool:
-    """CEL's equality on JSON values: numbers by value (1 == 1.0), a boolean
+    """Equality on JSON values: numbers by value (1 == 1.0), a boolean
     never equal to a number, lists and objects member by member."""
     if _is_number(left) and _is_number(right):
         return _number(left) == _number(right)
