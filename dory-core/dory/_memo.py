@@ -2,8 +2,9 @@
 
 The memo has one entry per step call of the workflow function, by step_id,
 db and compute steps alike: its key, kind, function name, version,
-canonical input, canonical result and parent steps; and the function's
-outcome once a run reached the end.
+canonical input, canonical result (with whether a db step's execution
+changed rows or bound handles) and parent steps; and the function's outcome
+once a run reached the end.
 
 prepare starts from an empty memo and writes an entry for every call.
 validate checks it entry by entry: a db step hits when V re-executes it
@@ -49,7 +50,8 @@ class MemoEntry:
     result: StepResult
     # The earlier steps whose results or database writes the call reads
     # (§3.1): those its arguments came from and those the host gave, and for
-    # a db step the run's previous db step.
+    # a db step the run's latest earlier db step that changed rows or bound
+    # handles.
     parents: tuple[StepKey, ...] = ()
 
     def depends_on(self, affected: Collection[int]) -> bool:
@@ -123,13 +125,14 @@ class Memo:
         assert entry.result is PENDING, entry.call.key
         self._entries[step_id] = dataclasses.replace(entry, result=result)
 
-    def db_steps(self) -> list[StepCall]:
-        """The db step calls in the memo, in call order; a db step outside V
-        re-executes them first (§4.5). These are always this run's earlier
-        db steps, executed or claimed."""
-        return [e.call for e in self._entries if e.call.kind is StepKind.DB]
-
-    def db_entries(self) -> list[MemoEntry]:
-        """The db step entries of db_steps, with the results the run took:
-        what early validation compares the re-executed steps with (§4.5)."""
-        return [e for e in self._entries if e.call.kind is StepKind.DB]
+    def effect_entries(self) -> list[MemoEntry]:
+        """The entries of the db steps in the memo whose execution changed
+        rows or bound handles (StepResult.has_effect), in call order: a db
+        step outside V re-executes them first, so that it reads what they
+        left (§4.5); a db step that left nothing is not re-executed. These
+        are always this run's earlier db steps, executed or claimed, with
+        the results the run took: what early validation compares the
+        re-executed steps with."""
+        return [
+            e for e in self._entries if e.call.kind is StepKind.DB and e.result.has_effect
+        ]

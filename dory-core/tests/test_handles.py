@@ -375,7 +375,8 @@ def test_a_step_reads_its_own_bindings_and_binds_an_id_once(db: Db) -> None:
 def test_db_steps_are_numbered_the_same_in_every_execution(db: Db) -> None:
     """compute, db, compute, db, db: the db steps are 1, 2 and 3 in prepare,
     in each transaction that re-executes them, in V and in repair (the
-    counter moves before V, so the first db step misses)."""
+    counter moves before V, so the first db step misses). Each writes a row,
+    so each transaction outside V re-executes the ones before it."""
     rt = db.runtime()
     seen: list[tuple[str, int]] = []
     later = Calls(lambda: db.others_order(1))
@@ -383,6 +384,10 @@ def test_db_steps_are_numbered_the_same_in_every_execution(db: Db) -> None:
     def numbered(name: str) -> DbStep:
         def step(session: Session, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
             seen.append((name, dory.db_step_number()))
+            session.execute(
+                sa.text(f"INSERT INTO {db.t('orders')} (id, note) VALUES (:id, :name)"),
+                {"id": 100 + ord(name), "name": name},
+            )
             return int(session.execute(sa.text(f"SELECT n FROM {db.t('counter')} WHERE name = 'order'")).scalar_one())
 
         return step
@@ -397,7 +402,7 @@ def test_db_steps_are_numbered_the_same_in_every_execution(db: Db) -> None:
 
     assert run(rt, workflow) == "done"
     assert set(seen) == {("a", 1), ("b", 2), ("c", 3)}
-    assert len(seen) > 10  # prepare 1 + 2 + 3, V, repair and V again
+    assert len(seen) == 16  # prepare 1 + 2 + 3, V 1, repair 1 + 2 + 3, V 3
 
 
 @pytest.mark.parametrize("where", ["workflow", "compute", "no workflow"])

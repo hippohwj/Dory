@@ -18,10 +18,11 @@ The workflow function calls two kinds of step, and Dory handles each call:
 
 prepare runs the function from the top and writes every call into a new,
 empty memo. Each db step runs outside V: in a new SERIALIZABLE database
-transaction that first re-executes this run's earlier db steps, so it sees
-the run's own writes, and is then rolled back (§4.5). Every business
-transaction Dory opens is SERIALIZABLE; V differs only in that it commits.
-Compute steps execute.
+transaction that first re-executes this run's earlier db steps that changed
+rows or bound handles, so it sees the run's own writes and handles, and is
+then rolled back (§4.5); an earlier db step that left nothing is not
+re-executed. Every business transaction Dory opens is SERIALIZABLE; V
+differs only in that it commits. Compute steps execute.
 
 Each step call has parents: the earlier steps whose results or database
 writes it reads (§3.1). A step call returns its result as a plain value,
@@ -30,15 +31,19 @@ _origins.py); the steps the objects in a call's arguments came from are its
 parents, as an RDD's parent is the RDD it was made from. A value the
 function computes from results is a new object, with no steps. A host may
 add parents (LangGraph: the steps that wrote the state a node reads). A db
-step also has the run's previous db step as a parent, since it may read the
-rows that step wrote. A step is affected when it deviated, or when one of
-its parents is affected.
+step also has as a parent the run's latest earlier db step that changed rows
+or bound handles (its effect, measured when it runs outside V), since it may
+read those; that step has the one before it as a parent in turn, so a db
+step descends from every earlier db step with an effect. A db step that
+left nothing is a parent only of the steps its results reach. A step is
+affected when it deviated, or when one of its parents is affected.
 
 validate opens V and checks the memo entry by entry: a db step hits when V
 re-executes it with the recorded input and gets the recorded result; a
 compute step is taken as recorded. An entry that misses is a deviation: its
-descendants, every later db step among them, are skipped, and validate goes
-on with the other entries. When every entry hits and the function ran to the end, it commits
+descendants are skipped (a db step with an effect is a parent of every later
+db step, one that left nothing only of the steps its results reach), and
+validate goes on with the other entries. When every entry hits and the function ran to the end, it commits
 V with the workflow's outcome. Otherwise it rolls V back and reports the
 deviations.
 
@@ -233,7 +238,8 @@ class Attempt:
         self._deviations: frozenset[int] = frozenset()
         self._first = 0
         self._affected: set[int] = set()
-        self._last_db: Optional[StepKey] = None  # the latest db step of this run
+        # The latest db step of this run that changed rows or bound handles.
+        self._last_effect: Optional[StepKey] = None
         self._db_steps = 0  # db steps called in this run: the next one's number less 1
         self._origins = Origins()  # where the values of the running function's run came from
         self.v: Optional[BusinessTx] = None
@@ -288,6 +294,7 @@ class Attempt:
         self.binding.savepoint(v, VALIDATE_START)  # for business errors (§8.4)
         affected: set[int] = set()
         deviations: list[int] = []
+        missed_db = False  # a db step of this V gave another result
 
         def deviate(i: int, why: str = "") -> None:
             deviations.append(i)
@@ -328,7 +335,14 @@ class Attempt:
                 progressed = self.binding.committed_since(self._read_on.get(call.key.step_id))
                 if progressed:
                     self.event(VALIDATE, "others committed since it read", call)
+                elif missed_db:
+                    # An earlier db step of this V gave another result, and here
+                    # it may have changed rows that its recorded run did not;
+                    # this step need not descend from it (§3.1) and may read
+                    # them, so the miss tells nothing about this step.
+                    progressed = None
                 self.deviations.record(call, progressed)
+                missed_db = True
                 deviate(i)
         if memo.outcome is None:
             self.event(VALIDATE, f"the memo ends early at step {len(memo)}")
@@ -482,8 +496,9 @@ class Attempt:
         """A step call reaches the running function's run: check that it may
         run here, find its parent steps, and give it the next step key. The
         parents are the steps the objects in its arguments came from and
-        those the host gave; a db step's also the run's previous db step
-        (§3.1). The step function gets its arguments as plain values."""
+        those the host gave; a db step's also the run's latest earlier db
+        step with an effect (§3.1). The step function gets its arguments as
+        plain values."""
         executing = _executing.get()
         if executing is not None:
             raise DoryError(
@@ -506,11 +521,9 @@ class Attempt:
             )
         keys |= self._origins.sources_of((args, kwargs))
         args, kwargs = plain((args, kwargs))
-        if kind is StepKind.DB and self._last_db is not None:
-            keys.add(self._last_db)
+        if kind is StepKind.DB and self._last_effect is not None:
+            keys.add(self._last_effect)
         call = self._new_call(kind, name, version, fn, args, kwargs, retry)
-        if kind is StepKind.DB:
-            self._last_db = call.key
         return call, tuple(sorted(keys))
 
     def _hand(self, call: StepCall, result: StepResult) -> Any:
@@ -601,7 +614,7 @@ class Attempt:
         exception becomes the outcome. A DoryError raised into the function
         ends the run although the function caught it."""
         self.next_step_id = 0
-        self._last_db = None
+        self._last_effect = None
         self._db_steps = 0
         self._origins = Origins()
         self._run_no += 1
@@ -720,14 +733,18 @@ class Attempt:
 
     def _handle(self, call: StepCall, parents: tuple[StepKey, ...]) -> StepResult:
         """Take the call's result from the old memo, or execute it and write
-        it into the memo."""
+        it into the memo. A db step whose execution changed rows or bound
+        handles, executed now or claimed, is a parent of the run's later db
+        steps (§3.1)."""
         taken = self._from_memo(call, parents)
-        if taken is not None:
-            return taken
-        if call.kind is StepKind.DB:
+        if taken is None and call.kind is StepKind.DB:
             result = self._run_outside_v(call)
             self.event(self.phase, "run outside V", call, _show(result))
-            return self.memo.add(call, result, parents).result
+            taken = self.memo.add(call, result, parents).result
+        if taken is not None:
+            if call.kind is StepKind.DB and taken.has_effect:
+                self._last_effect = call.key
+            return taken
         # An error is recorded too, and never reused (§7.3).
         result = self._execute_compute_step(call)
         self.event(self.phase, "result", call, _show(result))
@@ -735,13 +752,14 @@ class Attempt:
 
     def _run_outside_v(self, call: StepCall) -> StepResult:
         """Run a db step of prepare or repair outside V, after this run's
-        earlier db steps (§4.5). A conflict or timing error is tried again
-        once; a second one ends the run early. After a conflict or a lock
-        wait that was given up the attempt waits before either
+        earlier db steps that changed rows or bound handles (§4.5); its own
+        result says whether it did. A conflict or timing error is tried
+        again once; a second one ends the run early. After a conflict or a
+        lock wait that was given up the attempt waits before either
         (_backoff_outside_v). With early_validation on, the re-executed
         earlier steps are compared with the memo (_check_early)."""
         mode = self.config.early_validation
-        entries = self.memo.db_entries()
+        entries = self.memo.effect_entries()
         prior = [e.call for e in entries]
         for try_no in range(2):
             misses: list[tuple[MemoEntry, StepResult]] = []
@@ -774,8 +792,8 @@ class Attempt:
         self, call: StepCall, matched: int, misses: list[tuple[MemoEntry, StepResult]]
     ) -> None:
         """Early validation (§4.5): the transaction outside V for call
-        re-executed the run's earlier db steps; log what it found. In
-        observe mode that is all. In repair mode the first miss goes
+        re-executed the run's earlier db steps with an effect; log what it
+        found. In observe mode that is all. In repair mode the first miss goes
         through the progress rule as a miss in V does: nothing committed
         since the step read fails the workflow with NONDETERMINISTIC_STEP;
         otherwise the run ends here (EarlyDeviation) and repair starts from

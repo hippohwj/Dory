@@ -144,14 +144,26 @@ class StepCall:
 @dataclass(frozen=True)
 class StepResult:
     """Canonical result of one execution. Equality of results is byte
-    equality of output and error (§3.4)."""
+    equality of output and error (§3.4).
+
+    effect: whether the db step's execution that gave the result changed
+    rows or bound handles, which later db steps of its transaction may read
+    (§3.1, §4.5). Measured when a db step runs outside V; None where it was
+    not measured or could not be, which counts as an effect."""
 
     output: Optional[bytes] = None
     error: Optional[CanonicalError] = None
+    effect: Optional[bool] = field(default=None, compare=False)
 
     @property
     def is_error(self) -> bool:
         return self.error is not None
+
+    @property
+    def has_effect(self) -> bool:
+        """Whether later db steps may read what the execution left: rows it
+        changed or handles it bound. Unknown counts as yes."""
+        return self.effect is not False
 
     def same_as(self, other: StepResult) -> bool:
         return self.output == other.output and self.error == other.error
