@@ -1,0 +1,38 @@
+{
+  "method": "dory-c2",
+  "mode": "closed_loop",
+  "model": "mock-tpcc",
+  "concurrency": 20,
+  "workflows_per_thread": 3,
+  "skewness": 1.5,
+  "logical_workflow_count": 60,
+  "completed_count": 60,
+  "success_count": 60,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "wall_seconds": 154.9453263889991,
+  "latency_seconds": {
+    "mean": 41.70051927614989,
+    "p50": 23.278112658500504,
+    "p95": 104.80634294694973,
+    "p99": 119.08650859452999,
+    "max": 122.59355215799951
+  },
+  "throughput": 0.38723336416980125,
+  "total_model_calls": 425,
+  "model_calls_per_request": 7.083333333333333,
+  "loop_runs_per_request": 2.2,
+  "place_new_order_calls": 132,
+  "dory": {
+    "validates": 588,
+    "commits": 60,
+    "conflicts": 456,
+    "deviations": 72,
+    "repairs": 72,
+    "attempts": 60,
+    "model_runs": 425,
+    "model_reused": 0
+  },
+  "dory_errors": {},
+  "replies_with_the_order_id": 60
+}

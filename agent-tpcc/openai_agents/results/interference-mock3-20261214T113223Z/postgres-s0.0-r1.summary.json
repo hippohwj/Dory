@@ -1,0 +1,32 @@
+{
+  "method": "postgres",
+  "mode": "closed_loop",
+  "model": "mock-tpcc",
+  "concurrency": 20,
+  "workflows_per_thread": 3,
+  "skewness": 0.0,
+  "logical_workflow_count": 60,
+  "completed_count": 60,
+  "success_count": 20,
+  "failure_count": 40,
+  "no_order_count": 0,
+  "wall_seconds": 144.61341820000007,
+  "latency_seconds": {
+    "mean": 43.04632321458335,
+    "p50": 55.531418750499824,
+    "p95": 58.67644070765016,
+    "p99": 58.7088739231801,
+    "max": 58.73607492800011
+  },
+  "throughput": 0.1382997528786716,
+  "total_model_calls": 745,
+  "model_calls_per_request": 12.416666666666666,
+  "loop_runs_per_request": 3.0166666666666666,
+  "place_new_order_calls": 181,
+  "max_retries": 3,
+  "total_retries": 121,
+  "attempt_errors": {
+    "UserError:40001": 160,
+    "OperationalError:40001": 1
+  }
+}

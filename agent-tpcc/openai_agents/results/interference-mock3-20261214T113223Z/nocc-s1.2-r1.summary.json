@@ -1,0 +1,29 @@
+{
+  "method": "nocc",
+  "mode": "closed_loop",
+  "model": "mock-tpcc",
+  "concurrency": 20,
+  "workflows_per_thread": 3,
+  "skewness": 1.2,
+  "logical_workflow_count": 60,
+  "completed_count": 60,
+  "success_count": 60,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "wall_seconds": 48.74815472199998,
+  "latency_seconds": {
+    "mean": 15.928290066599954,
+    "p50": 15.797755950000237,
+    "p95": 16.996933146350035,
+    "p99": 17.07995677591989,
+    "max": 17.081598044999737
+  },
+  "throughput": 1.230815819432896,
+  "total_model_calls": 300,
+  "model_calls_per_request": 5.0,
+  "loop_runs_per_request": 1.0,
+  "place_new_order_calls": 60,
+  "max_retries": 3,
+  "total_retries": 0,
+  "attempt_errors": {}
+}

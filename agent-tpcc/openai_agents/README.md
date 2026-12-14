@@ -57,6 +57,26 @@ his scripts. `run_interference.sh` takes its settings from the environment
 `METHODS`, `RESET=1` to reload the database before every run) and writes
 each run's summary, records and logs into `openai_agents/results/`.
 
+## Results
+
+`results/` keeps the result data of three runs of the interference experiment
+(his settings, his mock model at 3 s a call; each directory's `config.json`
+says how it ran and `run.sh` runs it again): each run's summary and records,
+and `summary.csv` and `gotpc.jsonl`, which `summarize_interference.py` wrote
+from the summaries and go-tpc's logs; the logs are not kept.
+
+| directory | methods | Dory |
+|---|---|---|
+| `interference-mock3-20261214T113223Z` | postgres, nocc, dory | before a2e4940 |
+| `interference-mock3-c2-20261214T130257Z` | dory-c2 | before a2e4940 |
+| `interference-mock3-effects-20261214T144320Z` | dory, dory-c2 | a2e4940: outside V only the db steps that changed rows or bound handles are re-executed |
+
+Mean latency in seconds at skewness 0, 1.2, 1.5 and 2.0 (every request
+succeeded but postgres's 20, 18, 17 and 11 of 60): nocc 15.9, 15.9, 15.8,
+15.8; postgres 43.0, 46.9, 48.9, 52.5; dory 22.7, 23.3, 25.9, 64.3 (50.6,
+46.5, 49.6, 87.9 before a2e4940); dory-c2 25.9, 35.2, 41.7, 29.7 (52.2,
+50.8, 56.4, 92.8 before).
+
 ## Test
 
 ```bash
