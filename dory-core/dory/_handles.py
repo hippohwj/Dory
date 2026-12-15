@@ -6,9 +6,8 @@ Each business transaction, V or one outside V, has an environment: a map
 from handle ID to value, in memory, empty when the transaction begins and
 gone when it ends (BusinessTx.env). A db step binds values in it and reads
 the values earlier steps of the same transaction bound. Dory's replay
-rebuilds it: a transaction outside V re-executes in order the run's earlier
-db steps that changed rows or bound handles (a step that binds one is among
-them), and V re-executes all of them, so a producer runs once in every
+rebuilds it: a transaction outside V re-executes the run's earlier db steps
+in order, and V re-executes all of them, so a producer runs once in every
 transaction, at its recorded place, and binds the value that transaction
 reads; a consumer gets that value, never one carried over from another
 transaction. Only what a step returns is recorded and compared; a bound

@@ -137,44 +137,6 @@ def test_outside_v_nothing_is_committed(runtime: DoryRuntime, engine: sa.Engine,
     assert n_of(engine, counters, "a") == 1
 
 
-def test_a_step_outside_v_says_whether_it_changed_rows(
-    runtime: DoryRuntime, engine: sa.Engine, counters: str
-) -> None:
-    """The binding counts the transaction's log records around the step,
-    after its savepoint is set: a read under an update lock and an update of
-    no row change nothing, an update does (StepResult.effect)."""
-    binding = runtime._binding
-
-    def effect(statement: str) -> object:
-        return binding.run_outside_v([], call(0), lambda c: sql(statement)).result.effect
-
-    assert effect(f"SELECT n FROM {counters} WITH (UPDLOCK) WHERE name = 'a'") is False
-    assert effect(f"UPDATE {counters} SET n = 0 WHERE name = 'none'") is False
-    assert effect(f"UPDATE {counters} SET n = n + 1 WHERE name = 'a'") is True
-
-    def nested(statement: str, rollback: bool = False) -> Step:
-        """The statement in a savepoint of the step's own, as an application
-        session that joins the step sets: SQL Server logs a record for
-        SAVE TRANSACTION, and for a rollback to it, which do not count."""
-
-        def step(session: Session) -> Any:
-            savepoint = session.begin_nested()
-            session.execute(sa.text(statement))
-            savepoint.rollback() if rollback else savepoint.commit()
-            return "done"
-
-        return step
-
-    def effect_of(step: Step) -> object:
-        return binding.run_outside_v([], call(0), lambda c: step).result.effect
-
-    read = f"SELECT n FROM {counters} WHERE name = 'a'"
-    assert effect_of(nested(read)) is False
-    assert effect_of(nested(read, rollback=True)) is False
-    assert effect_of(nested(f"UPDATE {counters} SET n = n + 1 WHERE name = 'a'")) is True
-    assert n_of(engine, counters, "a") == 1
-
-
 # --- errors -------------------------------------------------------------------
 
 
@@ -625,21 +587,6 @@ def test_outside_v_nothing_is_committed_there(occ: tuple[DoryRuntime, sa.Engine]
         [call(0)], call(1), lambda c: earlier if c.key.step_id == 0 else sql(f"SELECT n FROM {COUNTERS} WHERE name = 'a'")
     )
     assert value_of(runtime, result) == [[11]]
-    assert n_of(own, COUNTERS, "a") == 1
-
-
-def test_a_step_outside_v_says_whether_it_changed_rows_there(occ: tuple[DoryRuntime, sa.Engine]) -> None:
-    """Memory-optimized tables log only at commit: the binding counts the
-    transaction's write set there."""
-    runtime, own = occ
-    binding = runtime._binding
-
-    def effect(statement: str) -> object:
-        return binding.run_outside_v([], call(0), lambda c: sql(statement)).result.effect
-
-    assert effect(f"SELECT n FROM {COUNTERS} WHERE name = 'a'") is False
-    assert effect(f"UPDATE {COUNTERS} SET n = 0 WHERE name = 'none'") is False
-    assert effect(f"UPDATE {COUNTERS} SET n = n + 1 WHERE name = 'a'") is True
     assert n_of(own, COUNTERS, "a") == 1
 
 

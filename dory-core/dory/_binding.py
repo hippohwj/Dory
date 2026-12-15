@@ -6,8 +6,7 @@ It works on its own SQLAlchemy engine for the business database (the
 database_url setting). Every business transaction it opens is
 SERIALIZABLE. V is one of them. In prepare and repair each db step runs
 outside V, in a business transaction of its own that first re-executes this
-run's earlier db steps that changed rows or bound handles (§4.5); there the
-binding also measures whether the step itself changed rows (rows_written). The two differ only in how they end: V
+run's earlier db steps (§4.5). The two differ only in how they end: V
 commits, a transaction outside V is always rolled back. Every db step runs
 in a savepoint of one of them.
 
@@ -34,8 +33,6 @@ the one it began.
 
 from __future__ import annotations
 
-import dataclasses
-import logging
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -68,8 +65,6 @@ from ._types import (
     StepCall,
     StepResult,
 )
-
-_log = logging.getLogger("dory")
 
 # Runs the db step's function with its controlled session (see
 # Attempt.execute_db_step).
@@ -438,8 +433,6 @@ class DatabaseBinding:
         if self._mssql:
             mssql.listen(engine)
         self._tracking: Optional[bool] = None  # SQL Server: is Change Tracking on
-        self._writes: Optional[str] = None  # the query rows_written asks
-        self._writes_asked = False  # whether writes_query has tried it
         self._memory_optimized: Optional[bool] = None  # SQL Server: see optimistic
         if not sa.event.contains(engine, "before_cursor_execute", _refuse_after_end):
             sa.event.listen(engine, "before_cursor_execute", _refuse_after_end)
@@ -556,18 +549,15 @@ class DatabaseBinding:
         stop: Optional[Callable[[int, StepResult], bool]] = None,
     ) -> OutsideV:
         """Run a db step of prepare or repair outside V (§4.5): in a new
-        SERIALIZABLE transaction, re-execute prior in order (the attempt
-        gives the run's earlier db steps that changed rows or bound handles)
-        so that their writes and handles are there, run the call, then roll
-        everything back. Returns the call's result, with whether it changed
-        rows or bound handles (StepResult.effect), the snapshot it read on
+        SERIALIZABLE transaction, re-execute this run's earlier db steps in
+        order so that their writes are visible, run the call, then roll
+        everything back. Returns the call's result, the snapshot it read on
         and the re-executed results, which early validation compares with
         the memo; validate checks the memo in any case. stop, when given,
         sees each re-executed result with its index in prior as it comes;
         when it says so the transaction is rolled back without running the
         call, and the result is None. Conflict and timing errors raise
         RetryableDbError."""
-        self.writes_query()  # asked once, before any transaction is open
         tx = self.begin(outside_v=True)
         try:
             earlier: list[StepResult] = []
@@ -575,56 +565,12 @@ class DatabaseBinding:
                 earlier.append(self.run_in_savepoint(tx, step, runner_for(step)))
                 if stop is not None and stop(i, earlier[-1]):
                     return OutsideV(None, tx.snapshot, earlier)
-            result = self.run_in_savepoint(tx, call, runner_for(call), measure=True)
-            return OutsideV(result, tx.snapshot, earlier)
+            return OutsideV(self.run_in_savepoint(tx, call, runner_for(call)), tx.snapshot, earlier)
         finally:
             self.rollback(tx)
 
-    def writes_query(self) -> Optional[str]:
-        """The query that counts the rows the current transaction changed so
-        far (rows_written), or None where the database cannot be asked.
-        Tried once, on a connection of its own: on SQL Server the dynamic
-        management views it reads need VIEW SERVER STATE (VIEW DATABASE
-        STATE for memory-optimized tables). Without it every db step counts
-        as one that changed rows, and a transaction outside V re-executes
-        all the earlier ones."""
-        if not self._writes_asked:
-            name = self.engine.dialect.name
-            sql = {"postgresql": _PG_WRITES, "sqlite": _SQLITE_WRITES, mssql.NAME: mssql.WRITES}.get(name)
-            if sql is not None:
-                try:
-                    with self.engine.connect() as conn:
-                        conn.exec_driver_sql(sql).scalar()
-                        conn.rollback()
-                except Exception as exc:
-                    _log.warning(
-                        "Dory cannot count a db step's writes on %s (%s): every db step"
-                        " counts as one that writes",
-                        name,
-                        type(exc).__name__,
-                    )
-                    sql = None
-            self._writes = sql
-            self._writes_asked = True
-        return self._writes
-
-    def rows_written(self, tx: BusinessTx) -> Optional[int]:
-        """How many rows tx changed so far: inserted, updated and deleted
-        (PostgreSQL: the transaction's tuple counters, which a row lock
-        leaves alone; SQL Server: the transaction's log records and its
-        write set on memory-optimized tables; SQLite: the connection's
-        changes; a savepoint statement, which logs a record there, left
-        out). Only the difference between two counts means anything.
-        None where it cannot be asked (writes_query)."""
-        sql = self.writes_query()
-        if sql is None:
-            return None
-        if self._mssql:
-            return mssql.rows_written(tx.connection)
-        return int(tx.connection.exec_driver_sql(sql).scalar() or 0)
-
     def run_in_savepoint(
-        self, tx: BusinessTx, call: StepCall, runner: StepRunner, *, measure: bool = False
+        self, tx: BusinessTx, call: StepCall, runner: StepRunner
     ) -> StepResult:
         """Run one db step in its own savepoint. Its errors roll back the
         savepoint and come back as error results; conflict, timing and
@@ -637,13 +583,7 @@ class DatabaseBinding:
         environment and read the ones earlier steps of tx bound (_handles.py).
         Its new bindings join the environment only when it ends with a
         result, its savepoint released; an error result or a failure drops
-        them.
-
-        With measure, the result says whether the step changed rows or
-        bound handles (StepResult.effect): the rows it changed are counted
-        inside its savepoint (rows_written), from after the savepoint is set
-        to before Dory's own check of deferred constraints. An error result
-        left nothing."""
+        them."""
         session = ControlledSession(
             bind=tx.connection,
             join_transaction_mode="rollback_only" if self.optimistic else "create_savepoint",
@@ -654,7 +594,7 @@ class DatabaseBinding:
         info[_IN_STEP] = True  # see _refuse_after_end
         try:
             try:
-                result = self._run_step(tx, session, runner, measure)
+                result = self._run_step(tx, session, runner)
             except BaseException:
                 try:
                     session._dory_close()
@@ -662,19 +602,15 @@ class DatabaseBinding:
                     pass  # the step failed already: keep its error
                 raise
             session._dory_close()
-            bound = bool(scope.new)
             if not result.is_error:  # the savepoint was released
                 scope.publish()
-            if measure:
-                effect = False if result.is_error else bound or result.effect
-                result = dataclasses.replace(result, effect=effect)
             return result
         finally:
             info.pop(_IN_STEP, None)
             handles.leave(token)
 
     def _run_step(
-        self, tx: BusinessTx, session: ControlledSession, runner: StepRunner, measure: bool = False
+        self, tx: BusinessTx, session: ControlledSession, runner: StepRunner
     ) -> StepResult:
         try:
             session._dory_begin()
@@ -684,13 +620,11 @@ class DatabaseBinding:
                 raise RetryableDbError(sqlstate, str(exc)) from exc
             raise
         try:
-            before = self.rows_written(tx) if measure else None
             value = runner(session)
             violation = session._dory_violation()
             if violation is not None:
                 raise DoryError(Reason.UNSUPPORTED, violation)
             session.flush()  # unflushed ORM writes are invisible to SQL (Appendix A.3)
-            wrote = None if before is None else self.rows_written(tx) != before
             self._check_deferred_constraints(tx)
             payload = self._canon.result_bytes(value)
         except (DorySignal, DoryError):
@@ -712,7 +646,7 @@ class DatabaseBinding:
                 raise DoryError(Reason.UNSUPPORTED, why, sqlstate=sqlstate) from exc
             return StepResult(error=canonical_error(exc, sqlstate))
         self._end_step(tx, session, release=True)
-        return StepResult(output=payload, effect=wrote)
+        return StepResult(output=payload)
 
     def _end_step(self, tx: BusinessTx, session: ControlledSession, *, release: bool) -> None:
         """Release the step's savepoint, or roll back to it. When that fails
@@ -914,15 +848,6 @@ _CREATE_GUARD = (
     f"CONSTRAINT {_GUARD_CONSTRAINT} UNIQUE (k) DEFERRABLE INITIALLY DEFERRED)"
 )
 _ARM_GUARD = "INSERT INTO pg_temp.dory_commit_guard VALUES (0), (0)"
-# The rows the current transaction changed so far (rows_written). PostgreSQL's
-# per-transaction tuple counters include its live savepoints' and also hold
-# the session's counts not yet reported, so only a difference means anything.
-_PG_WRITES = (
-    "SELECT coalesce(sum(pg_stat_get_xact_tuples_inserted(c.oid)"
-    " + pg_stat_get_xact_tuples_updated(c.oid) + pg_stat_get_xact_tuples_deleted(c.oid)), 0)"
-    " FROM pg_catalog.pg_class c WHERE c.relkind IN ('r', 't', 'm', 'p')"
-)
-_SQLITE_WRITES = "SELECT total_changes()"
 _LIFT_GUARD = "DELETE FROM pg_temp.dory_commit_guard"
 # Keys in Connection.info, which belongs to the physical connection.
 _GUARD_CREATED = "dory_commit_guard"
