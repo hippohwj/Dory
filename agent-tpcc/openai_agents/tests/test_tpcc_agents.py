@@ -63,8 +63,8 @@ def test_open_loop_plan_is_fixed_by_its_seed() -> None:
 
 
 class FakeTools:
-    """The six tools' SQL, as fakes: a latest order of six items, stock levels by warehouse;
-    and the whole results dory-c2's tools return."""
+    """The tools' SQL, as fakes: a latest order of six items, stock quantities by warehouse.
+    find_alternative_warehouses and place_new_order stay the program's own, over these."""
 
     LEVELS = {HOME + 1: "low", HOME + 2: "high"}
     QUANTITIES = {"low": 5, "medium": 30, "high": 80}
@@ -74,7 +74,8 @@ class FakeTools:
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         for name in ta.TOOLS:
-            monkeypatch.setitem(ta.TOOLS, name, getattr(self, name))
+            if hasattr(self, name):
+                monkeypatch.setitem(ta.TOOLS, name, getattr(self, name))
 
     def get_latest_pending_order(self, session: Any, req: ta.Request) -> dict[str, Any]:
         self.calls.append(("get_latest_pending_order", {}))
@@ -96,23 +97,6 @@ class FakeTools:
     def get_item_details(self, session: Any, req: ta.Request, item_id: int) -> dict[str, Any]:
         self.calls.append(("get_item_details", {"item_id": item_id}))
         return {"item": {"item_id": item_id, "item_name": f"item {item_id}", "unit_price": "1.00"}}
-
-    def find_alternative_warehouses(
-        self, session: Any, req: ta.Request, item_id: int, warehouse_ids: list[int]
-    ) -> dict[str, Any]:
-        self.calls.append(("find_alternative_warehouses", {"item_id": item_id, "warehouse_ids": warehouse_ids}))
-        return {"warehouses": [
-            {"warehouse_id": w, "item_id": item_id, "stock_level": self.LEVELS.get(w, "medium")}
-            for w in warehouse_ids
-        ]}
-
-    def place_new_order(
-        self, session: Any, req: ta.Request, items: list[ta.OrderItem], call_id: Any = None
-    ) -> dict[str, Any]:
-        self.calls.append(("place_new_order", {"items": [item.model_dump() for item in items]}))
-        req.order_created = True
-        req.new_order = {"order_id": 3001}
-        return {"status": "PLACED", "order_line_count": len(items)}
 
     def alternative_stock(
         self, session: Any, req: ta.Request, item_id: int, warehouse_ids: list[int]
@@ -183,6 +167,35 @@ def test_nocc_runs_his_mock_to_the_order(monkeypatch: pytest.MonkeyPatch, mock_m
     req = ta.Request(warehouse_id=HOME, district_id=1, customer_id=132)
     counts = run_attempt(ta.NoCC(ta.build(mock_model, None)), req)
     check_order(tools, req, counts)
+
+
+def test_the_model_gets_whole_results(monkeypatch: pytest.MonkeyPatch, mock_model: ta.CountedModel) -> None:
+    """The program's tools hide nothing: the stock quantities, the new
+    order's ID and the stock left reach the model as the SQL returned them."""
+
+    tools = FakeTools()
+    tools.install(monkeypatch)
+    req = ta.Request(warehouse_id=HOME, district_id=1, customer_id=132)
+    method = ta.NoCC(ta.build(mock_model, None))
+
+    async def attempt() -> tuple[Counter[str], Any]:
+        counts: Counter[str] = Counter()
+        ta.COUNTS.set(counts)
+        result = await ta.Runner.run(
+            method.agent, req.input(), context=req, hooks=ta.HOOKS, max_turns=ta.MAX_TURNS, run_config=ta.RUN_CONFIG
+        )
+        return counts, result
+
+    counts, result = asyncio.run(attempt())
+    check_order(tools, req, counts)
+    outputs = [json.loads(item.output) for item in result.new_items if item.type == "tool_call_output_item"]
+    assert outputs[3] == {"warehouses": [
+        {"warehouse_id": HOME + 1, "item_id": 101, "stock_quantity": 5},
+        {"warehouse_id": HOME + 2, "item_id": 101, "stock_quantity": 80},
+    ]}
+    placed = outputs[-1]
+    assert placed["status"] == "PLACED" and placed["order_id"] == 3001
+    assert all(line["stock_quantity_after"] == 70 for line in placed["order_lines"])
 
 
 def test_postgres_hands_the_tools_the_models_arguments(

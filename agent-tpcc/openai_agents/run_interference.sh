@@ -11,6 +11,11 @@
 # warehouses, as ../reset_tpcc.sh loads it. Like his script this one does
 # not reload it between runs; RESET=1 does, before every run.
 #
+# METHODS takes tpcc_agents.py's methods and dory-dbos, his Dory agent on
+# DBOS (../mini_dory_agent1_history.py through dbos_dory_mock.py, with
+# ../dory-dbos; DBOS's system database DORY_SYSTEM_DATABASE_URL), which
+# writes no records.
+#
 # Each run writes into OUT (results/interference-<time>):
 #   <method>-s<skewness>-r<repeat>.summary.json   the agent's summary
 #   <method>-s<skewness>-r<repeat>.records.jsonl  one record a request
@@ -36,6 +41,8 @@ PY="${PY:-python}"
 
 PGDATABASE="${PGDATABASE:-tpcc}"
 export TPCC_DATABASE_URL="${TPCC_DATABASE_URL:-postgresql+psycopg:///$PGDATABASE}"
+# dory-dbos (his Dory agent on DBOS, dbos_dory_mock.py): DBOS's system database
+export DORY_SYSTEM_DATABASE_URL="${DORY_SYSTEM_DATABASE_URL:-postgresql+psycopg:///dbos_system_tpcc}"
 export PYTHONPATH="../dory-openai-agents:../dory-core:../toolspec${PYTHONPATH:+:$PYTHONPATH}"
 
 OUT="${OUT:-openai_agents/results/interference-$(date -u '+%Y%m%dT%H%M%SZ')}"
@@ -94,10 +101,16 @@ for repeat in $REPEATS; do
             fi
 
             echo "[AGENT START] $(now) $run" | tee -a "$LOG"
-            "$PY" -u openai_agents/tpcc_agents.py --method "$method" --k "$K" \
-                --concurrency "$AGENT_THREADS" --skewness "$skewness" \
-                --out "$OUT/$run.summary.json" --records "$OUT/$run.records.jsonl" \
-                > "$OUT/$run.agent.log" 2>&1 &
+            if [ "$method" = dory-dbos ]; then
+                PYTHONPATH="../dory-dbos:$PYTHONPATH" "$PY" -u openai_agents/dbos_dory_mock.py --k "$K" \
+                    --concurrency "$AGENT_THREADS" --skewness "$skewness" \
+                    --out "$OUT/$run.summary.json" > "$OUT/$run.agent.log" 2>&1 &
+            else
+                "$PY" -u openai_agents/tpcc_agents.py --method "$method" --k "$K" \
+                    --concurrency "$AGENT_THREADS" --skewness "$skewness" \
+                    --out "$OUT/$run.summary.json" --records "$OUT/$run.records.jsonl" \
+                    > "$OUT/$run.agent.log" 2>&1 &
+            fi
             AGENT_PID=$!
             if wait "$AGENT_PID"; then agent_exit=0; else agent_exit=$?; fi
             AGENT_PID=""

@@ -1,0 +1,516 @@
+diff --git a/cmd/go-tpc/main.go b/cmd/go-tpc/main.go
+index 369d888..62a963c 100644
+--- a/cmd/go-tpc/main.go
++++ b/cmd/go-tpc/main.go
+@@ -227,6 +227,9 @@ func main() {
+ 	rootCmd.PersistentFlags().IntVar(&totalCount, "count", 0, "Total execution count, 0 means infinite")
+ 	rootCmd.PersistentFlags().BoolVar(&dropData, "dropdata", false, "Cleanup data before prepare")
+ 	rootCmd.PersistentFlags().BoolVar(&ignoreError, "ignore-error", false, "Ignore error when running workload")
++	rootCmd.PersistentFlags().Float64Var(&arrivalRate, "arrival-rate", 0, "Open loop, TPC-C run only: transactions a second, "+
++		"sent at a fixed interval whatever the database does; the threads (-T) take them in arrival order and an arrival "+
++		"waits while all are busy (0: closed loop)")
+ 	rootCmd.PersistentFlags().BoolVar(&silence, "silence", false, "Don't print error when running workload")
+ 	rootCmd.PersistentFlags().DurationVar(&outputInterval, "interval", 10*time.Second, "Output interval time")
+ 	rootCmd.PersistentFlags().IntVar(&isolationLevel, "isolation", 0, `Isolation Level 0: Default, 1: ReadUncommitted,
+diff --git a/cmd/go-tpc/misc.go b/cmd/go-tpc/misc.go
+index 2e8288c..60f5b76 100644
+--- a/cmd/go-tpc/misc.go
++++ b/cmd/go-tpc/misc.go
+@@ -3,6 +3,7 @@ package main
+ import (
+ 	"context"
+ 	"fmt"
++	"os"
+ 	"sync"
+ 	"time"
+ 
+@@ -102,8 +103,11 @@ func execute(timeoutCtx context.Context, w workload.Workloader, action string, t
+ }
+ 
+ func executeWorkload(ctx context.Context, w workload.Workloader, threads int, action string) {
++	if action == "run" && arrivalRate > 0 && openLoopRun == nil {
++		fmt.Println("--arrival-rate is for the TPC-C run only")
++		os.Exit(1)
++	}
+ 	var wg sync.WaitGroup
+-	wg.Add(threads)
+ 
+ 	outputCtx, outputCancel := context.WithCancel(ctx)
+ 	ch := make(chan struct{}, 1)
+@@ -118,6 +122,9 @@ func executeWorkload(ctx context.Context, w workload.Workloader, threads int, ac
+ 				return
+ 			case <-ticker.C:
+ 				w.OutputStats(false)
++				if openLoopRun != nil {
++					openLoopRun.output(false, outputStyle)
++				}
+ 			}
+ 		}
+ 	}()
+@@ -170,21 +177,27 @@ func executeWorkload(ctx context.Context, w workload.Workloader, threads int, ac
+ 		}()
+ 	}
+ 
+-	for i := 0; i < threads; i++ {
+-		go func(index int) {
+-			defer wg.Done()
+-			if err := execute(ctx, w, action, threads, index); err != nil {
+-				if action == "prepare" {
+-					panic(fmt.Sprintf("a fatal occurred when preparing data: %v", err))
++	if action == "run" && openLoopRun != nil {
++		// Open loop (open_loop.go): the dispatcher and the threads in place
++		// of the closed loop.
++		openLoopRun.run(ctx, w, threads)
++	} else {
++		wg.Add(threads)
++		for i := 0; i < threads; i++ {
++			go func(index int) {
++				defer wg.Done()
++				if err := execute(ctx, w, action, threads, index); err != nil {
++					if action == "prepare" {
++						panic(fmt.Sprintf("a fatal occurred when preparing data: %v", err))
++					}
++					fmt.Printf("execute %s failed, err %v\n", action, err)
++					return
+ 				}
+-				fmt.Printf("execute %s failed, err %v\n", action, err)
+-				return
+-			}
+-		}(i)
++			}(i)
++		}
++		wg.Wait()
+ 	}
+ 
+-	wg.Wait()
+-
+ 	if action == "prepare" {
+ 		// For prepare, we must check the data consistency after all prepare finished
+ 		checkPrepare(ctx, w)
+diff --git a/cmd/go-tpc/open_loop.go b/cmd/go-tpc/open_loop.go
+new file mode 100644
+index 0000000..615daac
+--- /dev/null
++++ b/cmd/go-tpc/open_loop.go
+@@ -0,0 +1,229 @@
++package main
++
++// Open loop (go-tpc-open). With --arrival-rate R the run phase sends R
++// transactions a second, one every 1/R seconds from the start, whatever the
++// database does, in place of the closed loop, where each thread runs its next
++// transaction when its last one ends. The threads (-T) are the connections
++// that serve the arrivals: a free one takes the oldest waiting arrival, and
++// an arrival waits in the queue while all are busy. Which transaction an
++// arrival runs is drawn as in the closed loop (--weight). --time stops the
++// arrivals; a transaction running then ends as in the closed loop, and the
++// arrivals still queued are reported as unfinished. --count is the number of
++// arrivals; the run then ends when the last of them is done.
++//
++// Besides go-tpc's own lines (each transaction's time from its start), every
++// interval prints QUEUE_WAIT (from an arrival to its start) and RESPONSE
++// (from an arrival to its end, every transaction type together) in the same
++// format, and OPEN_LOOP: arrivals and starts in the interval, the queue and
++// the running transactions at its end, and how late the dispatcher sent an
++// arrival at most.
++
++import (
++	"context"
++	"fmt"
++	"math"
++	"sync"
++	"sync/atomic"
++	"time"
++
++	"github.com/pingcap/go-tpc/pkg/measurement"
++	"github.com/pingcap/go-tpc/pkg/util"
++	"github.com/pingcap/go-tpc/pkg/workload"
++)
++
++// The queue holds at most this many arrivals; past it the dispatcher waits,
++// which shows as its lag.
++const openLoopMaxQueue = 1 << 20
++
++var (
++	arrivalRate float64
++	// The finished run's open loop, for the summary after go-tpc's own.
++	openLoopRun *openLoop
++)
++
++type openLoop struct {
++	rate     float64
++	limit    int64      // arrivals in all, 0: until the context ends
++	arrivals chan int64 // arrival times, Unix nanoseconds, in arrival order
++	begin    time.Time
++
++	arrived atomic.Int64
++	started atomic.Int64
++	done    atomic.Int64
++	lagMax  atomic.Int64 // nanoseconds, since the last output
++	lagAll  atomic.Int64 // nanoseconds, the whole run
++
++	mu          sync.Mutex
++	lastOutput  time.Time
++	lastArrived int64
++	lastStarted int64
++
++	m *measurement.Measurement // QUEUE_WAIT and RESPONSE
++}
++
++func newOpenLoop(rate float64, total time.Duration, count int) *openLoop {
++	capacity := openLoopMaxQueue
++	if count > 0 && count < capacity {
++		capacity = count
++	}
++	if seconds := total.Seconds(); seconds*rate+1 < float64(capacity) {
++		capacity = int(seconds*rate) + 1
++	}
++	return &openLoop{
++		rate:     rate,
++		limit:    int64(count),
++		arrivals: make(chan int64, capacity),
++		m: measurement.NewMeasurement(func(m *measurement.Measurement) {
++			m.MinLatency = time.Microsecond
++			m.MaxLatency = time.Hour
++			m.SigFigs = 2
++		}),
++	}
++}
++
++// dispatch sends the k-th arrival at begin + k/rate, late ones at once,
++// until the limit or the context's end.
++func (o *openLoop) dispatch(ctx context.Context) {
++	defer close(o.arrivals)
++	for k := int64(0); o.limit == 0 || k < o.limit; k++ {
++		due := o.begin.Add(time.Duration(float64(k) * float64(time.Second) / o.rate))
++		if wait := time.Until(due); wait > 0 {
++			timer := time.NewTimer(wait)
++			select {
++			case <-timer.C:
++			case <-ctx.Done():
++				timer.Stop()
++				return
++			}
++		}
++		select {
++		case o.arrivals <- due.UnixNano():
++			o.arrived.Add(1)
++		case <-ctx.Done():
++			return
++		}
++		lag := int64(time.Since(due))
++		for cur := o.lagMax.Load(); lag > cur && !o.lagMax.CompareAndSwap(cur, lag); cur = o.lagMax.Load() {
++		}
++		for cur := o.lagAll.Load(); lag > cur && !o.lagAll.CompareAndSwap(cur, lag); cur = o.lagAll.Load() {
++		}
++	}
++}
++
++// serve is one thread: it takes arrivals in order and runs a transaction
++// for each, with go-tpc's error handling.
++func (o *openLoop) serve(ctx context.Context, w workload.Workloader, index int) error {
++	ctx = w.InitThread(ctx, index)
++	defer w.CleanupThread(ctx, index)
++	for {
++		if ctx.Err() != nil {
++			return nil
++		}
++		var arrival int64
++		select {
++		case <-ctx.Done():
++			return nil
++		case a, ok := <-o.arrivals:
++			if !ok {
++				return nil
++			}
++			arrival = a
++		}
++		start := time.Now()
++		o.started.Add(1)
++		o.m.Measure("QUEUE_WAIT", start.Sub(time.Unix(0, arrival)), nil)
++		err := w.Run(ctx, index)
++		if ctx.Err() != nil {
++			// Cut short at the end of the run: go-tpc's own line counts it as
++			// an error, as in the closed loop; RESPONSE leaves it out.
++			return nil
++		}
++		o.done.Add(1)
++		o.m.Measure("RESPONSE", time.Since(time.Unix(0, arrival)), err)
++		if err != nil {
++			if !silence {
++				fmt.Printf("[%s] execute run failed, err %v\n", time.Now().Format("2006-01-02 15:04:05"), err)
++			}
++			if !ignoreError {
++				return err
++			}
++		}
++	}
++}
++
++// run starts the dispatcher and the threads and waits for them.
++func (o *openLoop) run(ctx context.Context, w workload.Workloader, threads int) {
++	o.begin = time.Now()
++	o.mu.Lock()
++	o.lastOutput = o.begin
++	o.mu.Unlock()
++	go o.dispatch(ctx)
++	var wg sync.WaitGroup
++	wg.Add(threads)
++	for i := 0; i < threads; i++ {
++		go func(index int) {
++			defer wg.Done()
++			if err := o.serve(ctx, w, index); err != nil {
++				fmt.Printf("execute run failed, err %v\n", err)
++			}
++		}(i)
++	}
++	wg.Wait()
++}
++
++func renderOpenLoop(style string, headers []string, lines [][]string) {
++	switch style {
++	case util.OutputStylePlain:
++		util.RenderString("%s%-6s - %s\n", headers, lines)
++	case util.OutputStyleTable:
++		util.RenderTable(headers, lines)
++	case util.OutputStyleJson:
++		util.RenderJson(headers, lines)
++	}
++}
++
++func outputOpenLoopHistograms(style string, prefix string, hists map[string]*measurement.Histogram) {
++	lines := [][]string{}
++	for _, op := range []string{"QUEUE_WAIT", "RESPONSE", "RESPONSE_ERR"} {
++		if hist, ok := hists[op]; ok && !hist.Empty() {
++			lines = append(lines, append([]string{prefix, op}, hist.Summary()...))
++		}
++	}
++	renderOpenLoop(style, []string{"Prefix", "Operation", "Takes(s)", "Count", "TPM", "Sum(ms)", "Avg(ms)",
++		"50th(ms)", "90th(ms)", "95th(ms)", "99th(ms)", "99.9th(ms)", "Max(ms)"}, lines)
++}
++
++func ms(ns int64) string {
++	return util.FloatToOneString(float64(ns) / float64(time.Millisecond))
++}
++
++// output prints the interval's lines, or with summary the whole run's.
++func (o *openLoop) output(summary bool, style string) {
++	o.m.Output(summary, style, outputOpenLoopHistograms)
++	arrived, started, done := o.arrived.Load(), o.started.Load(), o.done.Load()
++	now := time.Now()
++	if summary {
++		renderOpenLoop(style, []string{"Prefix", "Operation", "Takes(s)", "Rate", "Arrived", "Started", "Done",
++			"Unfinished", "Lag max(ms)"}, [][]string{{"[Summary] ", "OPEN_LOOP",
++			util.FloatToOneString(now.Sub(o.begin).Seconds()), util.FloatToOneString(o.rate),
++			util.IntToString(arrived), util.IntToString(started), util.IntToString(done),
++			util.IntToString(arrived - started), ms(o.lagAll.Load())}})
++		return
++	}
++	o.mu.Lock()
++	takes := now.Sub(o.lastOutput).Seconds()
++	inArrived, inStarted := arrived-o.lastArrived, started-o.lastStarted
++	o.lastOutput, o.lastArrived, o.lastStarted = now, arrived, started
++	o.mu.Unlock()
++	renderOpenLoop(style, []string{"Prefix", "Operation", "Takes(s)", "Arrived", "Started", "Queue", "Running",
++		"Lag max(ms)"}, [][]string{{"[Current] ", "OPEN_LOOP", util.FloatToOneString(takes),
++		util.IntToString(inArrived), util.IntToString(inStarted), util.IntToString(arrived - started),
++		util.IntToString(started - done), ms(o.lagMax.Swap(0))}})
++}
++
++func checkArrivalRate() error {
++	if arrivalRate < 0 || math.IsNaN(arrivalRate) || math.IsInf(arrivalRate, 0) {
++		return fmt.Errorf("--arrival-rate must be a number of transactions a second, 0 or more")
++	}
++	return nil
++}
+diff --git a/cmd/go-tpc/open_loop_test.go b/cmd/go-tpc/open_loop_test.go
+new file mode 100644
+index 0000000..34ecd21
+--- /dev/null
++++ b/cmd/go-tpc/open_loop_test.go
+@@ -0,0 +1,146 @@
++package main
++
++import (
++	"context"
++	"errors"
++	"io"
++	"os"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++// fakeWorkload runs no SQL: each Run takes runTime and returns err.
++type fakeWorkload struct {
++	runTime time.Duration
++	err     error
++	runs    atomic.Int64
++}
++
++func (f *fakeWorkload) Name() string                                          { return "tpcc" }
++func (f *fakeWorkload) InitThread(ctx context.Context, _ int) context.Context { return ctx }
++func (f *fakeWorkload) CleanupThread(context.Context, int)                    {}
++func (f *fakeWorkload) Prepare(context.Context, int) error                    { return nil }
++func (f *fakeWorkload) CheckPrepare(context.Context, int) error               { return nil }
++func (f *fakeWorkload) Cleanup(context.Context, int) error                    { return nil }
++func (f *fakeWorkload) Check(context.Context, int) error                      { return nil }
++func (f *fakeWorkload) OutputStats(bool)                                      {}
++func (f *fakeWorkload) DBName() string                                        { return "test" }
++func (f *fakeWorkload) IsPlanReplayerDumpEnabled() bool                       { return false }
++func (f *fakeWorkload) PreparePlanReplayerDump() error                        { return nil }
++func (f *fakeWorkload) FinishPlanReplayerDump() error                         { return nil }
++func (f *fakeWorkload) Exec(string) error                                     { return nil }
++func (f *fakeWorkload) Run(ctx context.Context, _ int) error {
++	f.runs.Add(1)
++	if f.runTime > 0 {
++		select {
++		case <-time.After(f.runTime):
++		case <-ctx.Done():
++			return ctx.Err()
++		}
++	}
++	return f.err
++}
++
++func runFor(t *testing.T, o *openLoop, w *fakeWorkload, threads int, d time.Duration) {
++	t.Helper()
++	ctx, cancel := context.WithTimeout(context.Background(), d)
++	defer cancel()
++	o.run(ctx, w, threads)
++}
++
++func TestTheArrivalsKeepTheRate(t *testing.T) {
++	silence = true
++	o := newOpenLoop(2000, time.Hour, 0)
++	runFor(t, o, &fakeWorkload{}, 4, 500*time.Millisecond)
++	arrived, started := o.arrived.Load(), o.started.Load()
++	// One at 0 s and every 0.5 ms after, the timer's end a little late.
++	if arrived < 900 || arrived > 1003 {
++		t.Fatalf("2000 a second for 0.5 s: %d arrivals", arrived)
++	}
++	if arrived-started > 4 {
++		t.Fatalf("4 free threads left %d arrivals waiting", arrived-started)
++	}
++}
++
++func TestArrivalsWaitWhileTheThreadsAreBusy(t *testing.T) {
++	silence = true
++	o := newOpenLoop(1000, time.Hour, 0)
++	w := &fakeWorkload{runTime: 10 * time.Millisecond}
++	runFor(t, o, w, 1, 500*time.Millisecond)
++	arrived, started := o.arrived.Load(), o.started.Load()
++	// One thread does about 100 a second; the arrivals do not slow down.
++	if arrived < 450 {
++		t.Fatalf("the dispatcher was held back: %d arrivals in 0.5 s at 1000 a second", arrived)
++	}
++	if started > 60 {
++		t.Fatalf("one thread of 10 ms a transaction started %d in 0.5 s", started)
++	}
++	if arrived-started < 380 {
++		t.Fatalf("unfinished %d, want the backlog", arrived-started)
++	}
++	wait := o.m.OpSumMeasurement["QUEUE_WAIT"].GetInfo()
++	if wait.Max < 200 {
++		t.Fatalf("the last started arrival waited %.1f ms, want the backlog's wait", wait.Max)
++	}
++}
++
++func TestCountEndsTheRun(t *testing.T) {
++	silence = true
++	o := newOpenLoop(1000, time.Hour, 50)
++	w := &fakeWorkload{}
++	begin := time.Now()
++	runFor(t, o, w, 2, 10*time.Second)
++	if took := time.Since(begin); took > 2*time.Second {
++		t.Fatalf("50 arrivals at 1000 a second took %v", took)
++	}
++	if o.arrived.Load() != 50 || o.started.Load() != 50 || o.done.Load() != 50 || w.runs.Load() != 50 {
++		t.Fatalf("arrived %d, started %d, done %d, runs %d; want 50 each",
++			o.arrived.Load(), o.started.Load(), o.done.Load(), w.runs.Load())
++	}
++}
++
++func TestErrorsWithAndWithoutIgnoreError(t *testing.T) {
++	silence = true
++	defer func() { ignoreError = false }()
++
++	ignoreError = true
++	o := newOpenLoop(1000, time.Hour, 20)
++	runFor(t, o, &fakeWorkload{err: errors.New("conflict")}, 2, 10*time.Second)
++	if o.done.Load() != 20 || o.m.OpSumMeasurement["RESPONSE_ERR"].GetInfo().Count != 20 {
++		t.Fatalf("with --ignore-error every arrival runs: done %d", o.done.Load())
++	}
++
++	ignoreError = false
++	o = newOpenLoop(1000, time.Hour, 20)
++	runFor(t, o, &fakeWorkload{err: errors.New("conflict")}, 2, 300*time.Millisecond)
++	if o.done.Load() != 2 {
++		t.Fatalf("without --ignore-error each thread stops at its first error: done %d", o.done.Load())
++	}
++}
++
++func TestTheOutputLines(t *testing.T) {
++	silence = true
++	o := newOpenLoop(1000, time.Hour, 30)
++	runFor(t, o, &fakeWorkload{}, 2, 10*time.Second)
++
++	stdout := os.Stdout
++	r, wr, _ := os.Pipe()
++	os.Stdout = wr
++	o.output(false, "plain")
++	o.output(true, "plain")
++	wr.Close()
++	os.Stdout = stdout
++	out, _ := io.ReadAll(r)
++	text := string(out)
++	for _, want := range []string{
++		"[Current] QUEUE_WAIT - Takes(s):", "[Current] RESPONSE - Takes(s):",
++		"[Current] OPEN_LOOP - Takes(s):", "Arrived: 30, Started: 30, Queue: 0, Running: 0",
++		"[Summary] RESPONSE - Takes(s):", "Rate: 1000.0, Arrived: 30, Started: 30, Done: 30, Unfinished: 0",
++	} {
++		if !strings.Contains(text, want) {
++			t.Fatalf("missing %q in:\n%s", want, text)
++		}
++	}
++}
+diff --git a/cmd/go-tpc/tpcc.go b/cmd/go-tpc/tpcc.go
+index fb6c746..530a7d4 100644
+--- a/cmd/go-tpc/tpcc.go
++++ b/cmd/go-tpc/tpcc.go
+@@ -39,6 +39,14 @@ func startHTTPServer(name, addr string, handler http.Handler) {
+ }
+ 
+ func executeTpcc(action string) {
++	if err := checkArrivalRate(); err != nil {
++		fmt.Println(err)
++		os.Exit(1)
++	}
++	if action == "run" && arrivalRate > 0 && tpccConfig.Wait {
++		fmt.Println("--arrival-rate and --wait cannot be used together: in the open loop the arrivals are the waits")
++		os.Exit(1)
++	}
+ 	if pprofAddr != "" {
+ 		mux := http.NewServeMux()
+ 		// Use a private mux so /debug/pprof/cmdline stays disabled by default,
+@@ -96,6 +104,10 @@ func executeTpcc(action string) {
+ 		os.Exit(1)
+ 	}
+ 
++	if action == "run" && arrivalRate > 0 {
++		openLoopRun = newOpenLoop(arrivalRate, totalTime, totalCount)
++	}
++
+ 	timeoutCtx, cancel := context.WithTimeout(globalCtx, totalTime)
+ 	defer cancel()
+ 
+@@ -103,6 +115,9 @@ func executeTpcc(action string) {
+ 
+ 	fmt.Println("Finished")
+ 	w.OutputStats(true)
++	if openLoopRun != nil {
++		openLoopRun.output(true, outputStyle)
++	}
+ }
+ 
+ func registerTpcc(root *cobra.Command) {

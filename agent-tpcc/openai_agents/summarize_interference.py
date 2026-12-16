@@ -8,6 +8,8 @@ results without the logs:
 
 From agent-tpcc/:  python openai_agents/summarize_interference.py openai_agents/results/<directory>
 It reads <run>.summary.json and <run>.gotpc.log, so run it where the logs are.
+dory-dbos's summaries (dbos_dory_mock.py, his program's summary) have no
+records and no Dory counts; their model calls are a total.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ SUMMARY = re.compile(
     r" Max\(ms\): (?P<max_ms>[\d.]+))?"
 )
 RUN = re.compile(r"^(?P<method>.+)-s(?P<skewness>[\d.]+)-r(?P<repeat>\d+)$")
-ORDER = {"postgres": 0, "nocc": 1, "dory": 2, "dory-c2": 3}
+ORDER = {"postgres": 0, "nocc": 1, "dory-dbos": 2, "dory": 3, "dory-c2": 4}
 
 
 def gotpc_lines(path: str) -> list[dict[str, Any]]:
@@ -50,6 +52,9 @@ def main(directory: str) -> None:
         name = RUN.match(run)
         s = json.load(open(path))
         lat = s.get("latency_seconds") or {}
+        calls = s.get("model_calls_per_request")
+        if calls is None and s.get("model_calls") is not None and s.get("completed_count"):
+            calls = s["model_calls"] / s["completed_count"]  # dory-dbos (dbos_dory_mock.py): a total
         dory = s.get("dory") or {}
         lines = gotpc_lines(os.path.join(directory, run + ".gotpc.log"))
         gotpc += [{"run": run, **line} for line in lines]
@@ -70,7 +75,7 @@ def main(directory: str) -> None:
             "latency_p99_s": round(lat.get("p99", 0), 2),
             "latency_max_s": round(lat.get("max", 0), 2),
             "succeeded_per_minute": round(60 * s.get("throughput", 0), 2),
-            "model_calls_per_request": round(s.get("model_calls_per_request", 0), 3),
+            "model_calls_per_request": round(calls or 0, 3),
             "loop_runs_per_request": s.get("loop_runs_per_request"),
             "dory_validates": dory.get("validates"),
             "dory_conflicts": dory.get("conflicts"),

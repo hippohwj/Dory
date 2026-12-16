@@ -32,17 +32,20 @@ program runs:
               in before the commit)
 
 Taken from his code unchanged: the instructions and the request (those of
-his PostgreSQL baseline, which dory_open_loop.py has too), the tools' names,
-descriptions and SQL (mini_dory_tools.py: the model sees stock levels, not
-quantities, and the NewOrder's result without its order ID or the stock
-left), the customers drawn (the same seeds and Zipf weights, closed loop
-and open loop), the model (his mock_llm.py with MOCK_LLM=1, else the model
-OPENAI_MODEL at OPENAI_BASE_URL with the key OPENROUTER_API_KEY), and the
-summary's fields. What differs: one program and one prompt for all three
-methods (his three scripts each had a prompt and tool results of their
-own), SQLAlchemy with psycopg in place of pyodbc for the baselines, and the
-counts the summary adds (model calls, tool calls, runs of the run loop, and
-Dory's validates, conflicts, deviations and repairs).
+his PostgreSQL baseline, which dory_open_loop.py has too), the tools' names
+and SQL (mini_dory_tools.py), the customers drawn (the same seeds and Zipf
+weights, closed loop and open loop), the model (his mock_llm.py with
+MOCK_LLM=1, else the model OPENAI_MODEL at OPENAI_BASE_URL with the key
+OPENROUTER_API_KEY), and the summary's fields. What differs: every tool
+returns its whole result (his tools gave the model stock levels in place of
+the quantities and the NewOrder's result without its order ID and the stock
+left; here what the model reads is reduced only by dory-c2's views and
+handles, and the two tools' descriptions say what they return), one program
+and one prompt for all three methods (his three scripts each had a prompt
+and tool results of their own), SQLAlchemy with psycopg in place of pyodbc
+for the baselines, and the counts the summary adds (model calls, tool
+calls, runs of the run loop, and Dory's validates, conflicts, deviations
+and repairs).
 
 A tool's error ends the run (failure_error_function=None), so that a
 conflict fails the attempt in the baselines, as his NewOrder did; under
@@ -112,6 +115,10 @@ set_tracing_disabled(True)
 
 TPCC_DATABASE_URL = os.environ.get("TPCC_DATABASE_URL", "postgresql+psycopg:///tpcc")
 POOL_SIZE = int(os.environ.get("TPCC_POOL_SIZE", "128"))  # his NOCC_POOL's size
+# Dory's setting early_validation for dory and dory-c2 (off, observe or
+# repair), in place of the loop's own: off in the closed loop, repair in the
+# open loop, as in his two scripts.
+EARLY_VALIDATION = os.environ.get("TPCC_EARLY_VALIDATION") or None
 
 METHODS = ("postgres", "nocc", "dory", "dory-c2")
 
@@ -333,17 +340,6 @@ def item_details(session: Session, req: Request, item_id: int) -> dict[str, Any]
     return {"item": item}
 
 
-STOCK_LEVELS = ("high", "medium", "low")
-
-
-def stock_level(quantity: int) -> str:
-    if quantity >= 50:
-        return "high"
-    if quantity >= 20:
-        return "medium"
-    return "low"
-
-
 def alternative_stock(
     session: Session, req: Request, item_id: int, warehouse_ids: list[int]
 ) -> Any:
@@ -366,36 +362,20 @@ def alternative_stock(
 
 def alternative_warehouses(
     session: Session, req: Request, item_id: int, warehouse_ids: list[int]
-) -> dict[str, Any]:
-    """His find_alternative_warehouses: the stock rows with a level in place of the quantity, healthiest first."""
+) -> Any:
+    """find_alternative_warehouses: the item's stock rows as they are
+    (alternative_stock), under "warehouses", where his mock reads them."""
 
     rows = TOOLS["alternative_stock"](session, req, item_id, warehouse_ids)
-    if isinstance(rows, dict):
-        return rows
-    warehouses = [
-        {"warehouse_id": r["warehouse_id"], "item_id": r["item_id"], "stock_level": stock_level(r["stock_quantity"])}
-        for r in rows
-    ]
-    warehouses.sort(key=lambda w: (STOCK_LEVELS.index(w["stock_level"]), w["warehouse_id"]))
-    return {"warehouses": warehouses}
+    return rows if isinstance(rows, dict) else {"warehouses": rows}
 
 
 def new_order(
     session: Session, req: Request, items: list[OrderItem], call_id: Optional[str] = None
 ) -> dict[str, Any]:
-    """
-    place_new_order as his tool has it: the NewOrder (place_order), then
-    what the model is told: the order without its ID and the stock left,
-    which every concurrent NewOrder on the district or the stock rows
-    changes.
-    """
+    """place_new_order: the NewOrder (place_order) and its whole result."""
 
-    result = TOOLS["place_order"](session, req, items, call_id)
-    if result["status"] != "PLACED":
-        return {k: v for k, v in result.items() if k != "order_id"}
-    return {k: v for k, v in result.items() if k not in ("order_id", "order_lines")} | {
-        "order_lines": [{k: v for k, v in line.items() if k != "stock_quantity_after"} for line in result["order_lines"]],
-    }
+    return TOOLS["place_order"](session, req, items, call_id)
 
 
 def place_order(
@@ -538,8 +518,10 @@ def place_order(
 
 
 # Each tool's SQL, by the tool's name: what the tools run on their own
-# session, and what postgres runs on the attempt's; then the whole results
-# that two of them reduce, which dory-c2's tools return.
+# session, and what postgres runs on the attempt's. Every tool returns its
+# whole result: what the model reads is reduced only by dory-c2's views and
+# handles. Then the two that dory-c2's tools run themselves: the same SQL,
+# the stock rows as a list.
 TOOLS: dict[str, Callable[..., Any]] = {
     "get_latest_pending_order": latest_pending_order,
     "get_order_lines": order_lines,
@@ -591,8 +573,8 @@ def build(model: Model, engine: Optional[Engine]) -> Agent[Request]:
         """
         Check stock availability for an item in selected
         alternative warehouses. Returns each warehouse's
-        stock level for the item, healthiest first: high
-        (50 or more), medium (20 to 49) or low (under 20).
+        stock quantity for the item. A stock level is high
+        at 50 or more, medium at 20 to 49 and low under 20.
 
         Args:
             item_id: The item to investigate.
@@ -605,11 +587,7 @@ def build(model: Model, engine: Optional[Engine]) -> Agent[Request]:
     @function_tool(failure_error_function=None)
     @db_step
     def place_new_order(ctx: RunContextWrapper[Request], items: list[OrderItem]) -> str:
-        """
-        Place a new order through the TPC-C NewOrder
-        transaction. The result leaves out the order ID,
-        which is assigned when the workflow commits.
-        """
+        """Place a new order through the TPC-C NewOrder transaction."""
         return run("place_new_order", ctx, items=items, call_id=getattr(ctx, "tool_call_id", None))
 
     @function_tool(failure_error_function=None)
@@ -778,6 +756,8 @@ def build_observed(model: Model, engine: Optional[Engine]) -> Agent[Request]:
 # Counter per request, set before its run. The SDK and Dory copy the
 # context into the tasks and threads they make; the Counter is shared.
 COUNTS: contextvars.ContextVar[Optional[Counter[str]]] = contextvars.ContextVar("tpcc_counts", default=None)
+# The open loop with --deadline: when the request must have ended (time.perf_counter()), counted from its arrival.
+REQUEST_DEADLINE: contextvars.ContextVar[Optional[float]] = contextvars.ContextVar("tpcc_deadline", default=None)
 
 
 def count(name: str) -> None:
@@ -889,6 +869,10 @@ class NoOrder(RuntimeError):
     """A baseline's run ended without placing the order."""
 
 
+class DeadlineExceeded(RuntimeError):
+    """A baseline's request reached its deadline (--deadline) before an attempt placed the order."""
+
+
 class Method:
     """How a request runs; execute gives its record."""
 
@@ -903,6 +887,8 @@ class Retried(Method):
     His run_workflow_with_retry: an attempt, and after a failure (any
     error, or no order) up to MAX_RETRIES more, each after min(1 * 2**n,
     8) s; each attempt cut at AGENT_TIMEOUT and run on a fresh request.
+    With a deadline (REQUEST_DEADLINE) an attempt is also cut there and no
+    attempt starts after it; the record then says timed_out.
     """
 
     async def attempt(self, req: Request) -> Any:
@@ -910,19 +896,28 @@ class Retried(Method):
 
     async def execute(self, req: Request, label: str) -> dict[str, Any]:
         history = []
+        deadline = REQUEST_DEADLINE.get()
         for n in range(MAX_RETRIES + 1):
             fresh = dataclasses.replace(req)
+            timeout = AGENT_TIMEOUT if deadline is None else min(AGENT_TIMEOUT, deadline - time.perf_counter())
             try:
-                await asyncio.wait_for(self.attempt(fresh), AGENT_TIMEOUT)
+                if timeout <= 0:
+                    raise DeadlineExceeded("the request's deadline passed before this attempt")
+                await asyncio.wait_for(self.attempt(fresh), timeout)
                 if not fresh.order_created:
                     raise NoOrder("the run ended without placing the order")
                 return {"status": "SUCCESS", "attempts": n + 1, "attempt_history": history,
                         "new_order": fresh.new_order}
             except Exception as e:
                 history.append({"attempt": n, **error_info(e)})
-                if n >= MAX_RETRIES:
-                    return {"status": "FAILED", "attempts": n + 1, "attempt_history": history, **error_info(e)}
-                await asyncio.sleep(min(BASE_BACKOFF_SECONDS * 2 ** n, MAX_BACKOFF_SECONDS))
+                late = deadline is not None and time.perf_counter() >= deadline
+                if n >= MAX_RETRIES or late:
+                    return {"status": "FAILED", "attempts": n + 1, "attempt_history": history,
+                            "timed_out": late, **error_info(e)}
+                pause = min(BASE_BACKOFF_SECONDS * 2 ** n, MAX_BACKOFF_SECONDS)
+                if deadline is not None:
+                    pause = min(pause, max(0.0, deadline - time.perf_counter()))
+                await asyncio.sleep(pause)
         raise AssertionError("unreachable")
 
 
@@ -998,7 +993,8 @@ class Dory(Method):
                 self.agent, req.input(), context=req, hooks=HOOKS, max_turns=MAX_TURNS, workflow_id=workflow_id
             )
         except Exception as e:
-            return {"status": "FAILED", "workflow_id": workflow_id, **error_info(e)}
+            return {"status": "FAILED", "workflow_id": workflow_id,
+                    "timed_out": "DEADLINE_EXCEEDED" in str(e), **error_info(e)}
         committed: Request = result.context_wrapper.context
         record = {
             "status": "SUCCESS" if committed.order_created else "NO_ORDER",
@@ -1022,6 +1018,8 @@ class DoryEvents(logging.Handler):
         "attempts": r" a\d+ PREPARE run the function$",
         "model_runs": r" (PREPARE|REPAIR) execute \d+:model:\S*$",
         "model_reused": r" REPAIR reuse \d+:model:\S*:",
+        "early_repairs": r" (PREPARE|REPAIR) early repair: deviation at step \d+$",
+        "early_ends": r" (PREPARE|REPAIR) early end: ",
     }
 
     def __init__(self) -> None:
@@ -1044,8 +1042,9 @@ class DoryEvents(logging.Handler):
             return {name: counts[name] for name in self.PATTERNS}
 
 
-def make_method(name: str, model: Model, open_loop: bool) -> tuple[Method, Callable[[], None]]:
-    """The method and what closes it."""
+def make_method(name: str, model: Model, open_loop: bool,
+                deadline: Optional[float] = None) -> tuple[Method, Callable[[], None]]:
+    """The method and what closes it; deadline (--deadline) becomes Dory's deadline_seconds."""
 
     engine = create_engine(TPCC_DATABASE_URL, pool_size=POOL_SIZE, max_overflow=0, pool_timeout=200)
     agent = build_observed(model, engine) if name == "dory-c2" else build(model, engine)
@@ -1054,7 +1053,12 @@ def make_method(name: str, model: Model, open_loop: bool) -> tuple[Method, Calla
     if name == "postgres":
         return Postgres(agent, engine), engine.dispose
     if name in ("dory", "dory-c2"):
-        runner = DoryRunner(engine, **(DORY_OPEN_LOOP if open_loop else DORY_CLOSED_LOOP))
+        settings = dict(DORY_OPEN_LOOP if open_loop else DORY_CLOSED_LOOP)
+        if EARLY_VALIDATION is not None:
+            settings["early_validation"] = EARLY_VALIDATION
+        if deadline is not None:
+            settings["deadline_seconds"] = deadline
+        runner = DoryRunner(engine, **settings)
 
         def close() -> None:
             runner.close()
@@ -1189,6 +1193,55 @@ def closed_loop(method: Method, customers: Customers, concurrency: int, k: int,
     return results, time.perf_counter() - started
 
 
+_TRANSACTIONS: list[tuple[float, float, str]] = []
+_TRANSACTIONS_LOCK = threading.Lock()
+
+
+def watch_transactions() -> None:
+    """
+    --transactions: time every transaction this process runs, from
+    SQLAlchemy's begin to its commit or rollback (a savepoint is no
+    transaction of its own), as tau-bench's task8_hybrid_ol does: a tool
+    call's (nocc), an attempt's long one (postgres), Dory's own (outside V
+    and V, and its bookkeeping in dory_meta).
+    """
+
+    from sqlalchemy import event
+
+    def begun(conn: Any) -> None:
+        conn.info["tpcc_begun"] = time.perf_counter()
+
+    def ended(how: str) -> Callable[[Any], None]:
+        def end(conn: Any) -> None:
+            began = conn.info.pop("tpcc_begun", None)
+            if began is not None:
+                with _TRANSACTIONS_LOCK:
+                    _TRANSACTIONS.append((began, time.perf_counter() - began, how))
+
+        return end
+
+    event.listen(Engine, "begin", begun)
+    event.listen(Engine, "commit", ended("commit"))
+    event.listen(Engine, "rollback", ended("rollback"))
+
+
+def transactions_in(t0: float, duration: float, path: str) -> dict[str, Any]:
+    """The watched transactions, written to path as CSV (began_s after t0, ms, how); the stats of those begun in the window."""
+
+    with _TRANSACTIONS_LOCK:
+        rows = sorted(_TRANSACTIONS)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("began_s,ms,how\n")
+        for began, seconds, how in rows:
+            f.write(f"{began - t0:.3f},{seconds * 1000:.3f},{how}\n")
+    kept = [seconds * 1000 for began, seconds, _ in rows if 0 <= began - t0 <= duration]
+    return {
+        "count": len(kept),
+        "commits": sum(1 for began, _, how in rows if 0 <= began - t0 <= duration and how == "commit"),
+        "ms": latency_stats(kept),
+    }
+
+
 def open_loop(method: Method, customers: Customers, args: argparse.Namespace,
               events: Optional[DoryEvents]) -> tuple[list[dict[str, Any]], float, dict[str, Any]]:
     """His run_open_loop: arrivals at a fixed rate for a fixed window, then the drain."""
@@ -1203,7 +1256,11 @@ def open_loop(method: Method, customers: Customers, args: argparse.Namespace,
         if not hasattr(local, "loop"):
             local.loop = asyncio.new_event_loop()
             asyncio.set_event_loop(local.loop)
-        record = local.loop.run_until_complete(run_request(method, req, f"a{arrival_id}", events))
+        token = REQUEST_DEADLINE.set(None if args.deadline is None else scheduled + args.deadline)
+        try:
+            record = local.loop.run_until_complete(run_request(method, req, f"a{arrival_id}", events))
+        finally:
+            REQUEST_DEADLINE.reset(token)
         finished = time.perf_counter()
         record.update({
             "arrival_id": arrival_id,
@@ -1271,6 +1328,8 @@ def open_loop(method: Method, customers: Customers, args: argparse.Namespace,
         "end_to_end_latency_seconds": latency_stats([r["end_to_end_latency_s"] for r in results]),
         "drain_seconds": max(0.0, elapsed - duration),
     }
+    if args.transactions:
+        stats["transactions_in_window"] = transactions_in(t0, duration, args.transactions)
     return results, elapsed, stats
 
 
@@ -1292,6 +1351,8 @@ def summarize(method: str, model: str, records: list[dict[str, Any]], wall_secon
         "success_count": success,
         "failure_count": sum(r["status"] == "FAILED" for r in records),
         "no_order_count": sum(r["status"] == "NO_ORDER" for r in records),
+        "deadline_seconds": getattr(args, "deadline", None),
+        "timed_out_count": sum(bool(r.get("timed_out")) for r in records),
         "wall_seconds": wall_seconds,
         "latency_seconds": latency_stats([r["latency_seconds"] for r in records]),
         "throughput": success / wall_seconds if wall_seconds > 0 else 0,
@@ -1313,6 +1374,9 @@ def summarize(method: str, model: str, records: list[dict[str, Any]], wall_secon
         for r in records:
             totals.update(r.get("dory", {}))
         summary["dory"] = dict(totals)
+        summary["early_validation"] = EARLY_VALIDATION or (
+            DORY_OPEN_LOOP if summary.get("mode") == "open_loop" else DORY_CLOSED_LOOP
+        ).get("early_validation", "off")
         summary["dory_errors"] = dict(Counter(
             f"{r['error_type']}:{r['error'][:80]}" for r in records if r["status"] == "FAILED"
         ).most_common())
@@ -1341,12 +1405,21 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--duration", type=float, default=300.0, help="open loop: the arrival window in seconds")
     parser.add_argument("--max-inflight", type=int, default=128, help="open loop: requests run at once")
     parser.add_argument("--seed", type=int, default=42, help="open loop: the arrival plan's seed")
+    parser.add_argument("--transactions", default=None,
+                        help="open loop: time every transaction (SQLAlchemy's begin to commit or rollback) into "
+                             "this CSV; the summary has those begun in the window")
+    parser.add_argument("--deadline", type=float, default=None,
+                        help="open loop: seconds a request has from its arrival (Dory: from its start, as its "
+                             "deadline_seconds); default: the methods' own limits")
     parser.add_argument("--out", default=None, help="the summary, as JSON")
     parser.add_argument("--records", default=None, help="one record a request, as JSON lines")
     parser.add_argument("--dory-log", default=None, help="dory: every Dory event, with its time, into this file")
     args = parser.parse_args(argv)
     if args.k <= 0 or args.concurrency <= 0 or args.max_inflight <= 0:
         parser.error("--k, --concurrency and --max-inflight must be positive")
+    if args.deadline is not None and (args.arrival_rate is None or not math.isfinite(args.deadline)
+                                      or args.deadline <= 0):
+        parser.error("--deadline is for the open loop and must be finite and positive")
     if not math.isfinite(args.skewness):
         parser.error("--skewness must be finite")
     if args.arrival_rate is not None:
@@ -1373,8 +1446,10 @@ def main(argv: Optional[list[str]] = None) -> dict[str, Any]:
             trace = logging.FileHandler(args.dory_log, mode="w")
             trace.setFormatter(logging.Formatter("%(asctime)s.%(msecs)03d %(threadName)s %(message)s", "%H:%M:%S"))
             logger.addHandler(trace)
+    if args.transactions:
+        watch_transactions()
     model = CountedModel(model_name(), observing=args.method == "dory-c2")
-    method, close = make_method(args.method, model, open_mode)
+    method, close = make_method(args.method, model, open_mode, args.deadline)
     try:
         if open_mode:
             records, wall, open_stats = open_loop(method, customers, args, events)
