@@ -1,0 +1,30 @@
+{
+ "set": "interference-mock3-default-20261215T122544Z",
+ "methods": [
+  "dory",
+  "dory-c2"
+ ],
+ "started_utc": "2026-12-15T12:25:44Z",
+ "ended_utc": "2026-12-15T13:01:58Z",
+ "dory_core": "replay_writers_only off (Dory's default): a db step's chain parent is the previous db step, and a transaction outside V re-executes every earlier db step",
+ "code": "38f047b with uncommitted changes: the setting replay_writers_only in dory-core (off by default), tools that return their whole results in every method",
+ "experiment": "his OLTP interference experiment (../../benchmark_agent_oltp1.sh) on the OpenAI Agents SDK: go-tpc's TPC-C beside the agent's closed loop",
+ "runner": "openai_agents/run_interference.sh",
+ "agent_threads": 20,
+ "requests_per_thread": 3,
+ "requests_per_run": 60,
+ "go_tpc_threads": 8,
+ "go_tpc_time": "120s",
+ "warmup_seconds": 5,
+ "skewnesses": [
+  0.0,
+  1.2,
+  1.5,
+  2.0
+ ],
+ "repeats": 1,
+ "database": "PostgreSQL 16, go-tpc's TPC-C with 20 warehouses, loaded once and not reset between runs (RESET=0)",
+ "model": "his mock model (MOCK_LLM=1, mock_llm.py; dory-c2: mock_llm_observed.py), 3 s a call (MOCK_LLM_DELAY=3)",
+ "files": "per run <method>-s<skewness>-r<repeat>.summary.json and .records.jsonl; summary.csv and gotpc.jsonl by summarize_interference.py; no logs",
+ "tools": "whole results (the stock quantities, the new order's ID and the stock left); reduction only through dory-c2's views and handles"
+}

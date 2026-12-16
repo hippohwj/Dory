@@ -1,0 +1,73 @@
+{
+  "method": "nocc",
+  "mode": "open_loop",
+  "model": "mock-tpcc",
+  "concurrency": 128,
+  "workflows_per_thread": null,
+  "skewness": 1.5,
+  "logical_workflow_count": 600,
+  "completed_count": 600,
+  "success_count": 600,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "wall_seconds": 314.83018307501334,
+  "latency_seconds": {
+    "mean": 15.140180883373736,
+    "p50": 15.136071670989622,
+    "p95": 15.181745145538297,
+    "p99": 15.295595595815685,
+    "max": 15.327467914001318
+  },
+  "throughput": 1.9057893183546522,
+  "total_model_calls": 3000,
+  "model_calls_per_request": 5.0,
+  "loop_runs_per_request": 1.0,
+  "place_new_order_calls": 600,
+  "max_retries": 3,
+  "total_retries": 0,
+  "attempt_errors": {},
+  "open_loop": {
+    "arrival_rate_target": 2.0,
+    "measurement_duration_s": 300.0,
+    "measurement_start_epoch": 1797394929.755781,
+    "measurement_end_epoch": 1797395229.755781,
+    "seed": 42,
+    "planned_arrivals": 600,
+    "submitted_arrivals": 600,
+    "missed_arrivals": 0,
+    "actual_submission_rate": 2.0,
+    "started_in_window": 600,
+    "completed_in_window": 570,
+    "successful_in_window": 570,
+    "failed_in_window": 0,
+    "goodput_in_window": 1.9,
+    "queued_at_cutoff": 0,
+    "running_at_cutoff": 30,
+    "peak_active_in_window": 31,
+    "mean_active_in_window": 29.54079514699794,
+    "queue_wait_seconds": {
+      "mean": 0.00019633381360714946,
+      "p50": 0.0001819975150283426,
+      "p95": 0.0004021926026325672,
+      "p99": 0.000519985413411632,
+      "max": 0.0008189679938368499
+    },
+    "dispatch_lag_seconds": {
+      "mean": 0.00015794538136105986,
+      "p50": 0.0001612925116205588,
+      "p95": 0.0002277141000377014,
+      "p99": 0.00025700805155793205,
+      "max": 0.0002817900094669312
+    },
+    "end_to_end_latency_seconds": {
+      "mean": 15.140716254561024,
+      "p50": 15.136564450513106,
+      "p95": 15.182150548866776,
+      "p99": 15.296139213666901,
+      "max": 15.328581837005913
+    },
+    "drain_seconds": 14.830183075013338
+  },
+  "cohort_success_rate": 1.0,
+  "counter_scope": "all submitted workflows, including drain"
+}

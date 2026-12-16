@@ -1,0 +1,75 @@
+{
+  "method": "postgres",
+  "mode": "open_loop",
+  "model": "mock-tpcc",
+  "concurrency": 128,
+  "workflows_per_thread": null,
+  "skewness": 0.0,
+  "logical_workflow_count": 120,
+  "completed_count": 120,
+  "success_count": 0,
+  "failure_count": 120,
+  "no_order_count": 0,
+  "wall_seconds": 174.41677410899138,
+  "latency_seconds": {
+    "mean": 55.540181906692546,
+    "p50": 55.52758927750256,
+    "p95": 55.738435496599415,
+    "p99": 55.88381409460649,
+    "max": 55.90519083700201
+  },
+  "throughput": 0.0,
+  "total_model_calls": 1920,
+  "model_calls_per_request": 16.0,
+  "loop_runs_per_request": 4.0,
+  "place_new_order_calls": 480,
+  "max_retries": 3,
+  "total_retries": 360,
+  "attempt_errors": {
+    "UserError:40001": 480
+  },
+  "open_loop": {
+    "arrival_rate_target": 1.0,
+    "measurement_duration_s": 120.0,
+    "measurement_start_epoch": 1797354975.3658662,
+    "measurement_end_epoch": 1797355095.3658662,
+    "seed": 42,
+    "planned_arrivals": 120,
+    "submitted_arrivals": 120,
+    "missed_arrivals": 0,
+    "actual_submission_rate": 1.0,
+    "started_in_window": 120,
+    "completed_in_window": 65,
+    "successful_in_window": 0,
+    "failed_in_window": 65,
+    "goodput_in_window": 0.0,
+    "queued_at_cutoff": 0,
+    "running_at_cutoff": 55,
+    "peak_active_in_window": 56,
+    "mean_active_in_window": 42.92828363872759,
+    "queue_wait_seconds": {
+      "mean": 0.00027992759957366314,
+      "p50": 0.0001749834991642274,
+      "p95": 0.0005599780517513862,
+      "p99": 0.0008973684329248501,
+      "max": 0.004149540996877477
+    },
+    "dispatch_lag_seconds": {
+      "mean": 9.003731211123522e-05,
+      "p50": 8.788400009507313e-05,
+      "p95": 0.00011771690114983356,
+      "p99": 0.00015967042316333393,
+      "max": 0.00016704299196135253
+    },
+    "end_to_end_latency_seconds": {
+      "mean": 55.54086913767909,
+      "p50": 55.52812054099195,
+      "p95": 55.7400686668967,
+      "p99": 55.884215910189376,
+      "max": 55.90594564798812
+    },
+    "drain_seconds": 54.416774108991376
+  },
+  "cohort_success_rate": 0.0,
+  "counter_scope": "all submitted workflows, including drain"
+}

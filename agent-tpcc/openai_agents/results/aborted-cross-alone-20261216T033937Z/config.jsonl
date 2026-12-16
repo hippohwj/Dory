@@ -1,0 +1,1 @@
+{"time": "2026-12-16T03:39:37Z", "template": "tpcc_cross_tpl", "database": "tpcc_cross", "warehouses": 20, "rates": [200.0, 400.0, 800.0, 1200.0, 1600.0, 2000.0, 2400.0, 3200.0], "threads": 32, "seconds": 120}

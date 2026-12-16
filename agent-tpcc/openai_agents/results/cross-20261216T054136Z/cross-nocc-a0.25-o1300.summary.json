@@ -1,0 +1,86 @@
+{
+  "method": "nocc",
+  "mode": "open_loop",
+  "model": "mock-tpcc",
+  "concurrency": 128,
+  "workflows_per_thread": null,
+  "skewness": 1.5,
+  "logical_workflow_count": 75,
+  "completed_count": 75,
+  "success_count": 75,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "deadline_seconds": 100.0,
+  "timed_out_count": 0,
+  "wall_seconds": 311.1456185349962,
+  "latency_seconds": {
+    "mean": 15.172131402108741,
+    "p50": 15.172935220005456,
+    "p95": 15.205964157899142,
+    "p99": 15.296325828037808,
+    "max": 15.531238145020325
+  },
+  "throughput": 0.2410446926848316,
+  "total_model_calls": 375,
+  "model_calls_per_request": 5.0,
+  "loop_runs_per_request": 1.0,
+  "place_new_order_calls": 75,
+  "max_retries": 3,
+  "total_retries": 0,
+  "attempt_errors": {},
+  "open_loop": {
+    "arrival_rate_target": 0.25,
+    "measurement_duration_s": 300.0,
+    "measurement_start_epoch": 1797403901.8398604,
+    "measurement_end_epoch": 1797404201.8398604,
+    "seed": 42,
+    "planned_arrivals": 75,
+    "submitted_arrivals": 75,
+    "missed_arrivals": 0,
+    "actual_submission_rate": 0.25,
+    "started_in_window": 75,
+    "completed_in_window": 72,
+    "successful_in_window": 72,
+    "failed_in_window": 0,
+    "goodput_in_window": 0.24,
+    "queued_at_cutoff": 0,
+    "running_at_cutoff": 3,
+    "peak_active_in_window": 4,
+    "mean_active_in_window": 3.7218343004500882,
+    "queue_wait_seconds": {
+      "mean": 0.00014410494593903423,
+      "p50": 0.00012457501725293696,
+      "p95": 0.0002815985004417595,
+      "p99": 0.00039313022105488956,
+      "max": 0.00043886000639759004
+    },
+    "dispatch_lag_seconds": {
+      "mean": 9.207522341360648e-05,
+      "p50": 9.221700020134449e-05,
+      "p95": 0.0001057081070030108,
+      "p99": 0.00012839471630286448,
+      "max": 0.00016013701679185033
+    },
+    "end_to_end_latency_seconds": {
+      "mean": 15.172561102796656,
+      "p50": 15.17331198102329,
+      "p95": 15.2063049157121,
+      "p99": 15.296882559490625,
+      "max": 15.532195934996707
+    },
+    "drain_seconds": 11.145618534996174,
+    "transactions_in_window": {
+      "count": 1725,
+      "commits": 1725,
+      "ms": {
+        "mean": 1.7841483899088495,
+        "p50": 0.7325549959205091,
+        "p95": 2.2801304119639063,
+        "p99": 27.314797234721482,
+        "max": 65.7089060114231
+      }
+    }
+  },
+  "cohort_success_rate": 1.0,
+  "counter_scope": "all submitted workflows, including drain"
+}
