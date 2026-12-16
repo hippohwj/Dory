@@ -85,13 +85,19 @@ from it before every run (`synchronous_commit` off on it), runs each load
 alone (`oltp`, `agents`) and the points (`point AGENT_RATE OLTP_RATE`: both
 loads for 5 minutes, no warm-up), and after each point checks TPC-C's
 consistency conditions 2 to 4 and the stock counters. `plot_cross.py OUT`
-draws the figures into `OUT/figures`. The agent's rates are given per second
-on the command line and per minute in the tables and figures.
+draws the figures into `OUT/figures`, each load alone among them: the points
+are the A-line at the middle of three agent rates across five OLTP rates and
+the T-line at the middle OLTP rate across the agent rates (`--agents`, requests
+a minute, default 6,15,30; `--oltp`, default 200,500,800,1100,1400;
+`--figures` names the directory). The agent's rates are given per second on
+the command line and per minute in the tables and figures.
 
 ```bash
 python openai_agents/cross.py template
 python openai_agents/cross.py point 0.25 800        # 15 requests a minute beside 800 transactions a second
+python openai_agents/cross.py agents dory-c2 0.0333333333 0.0666666667 0.1   # the agent alone at 2, 4 and 6 a minute
 python openai_agents/cross.py summarize OUT && python openai_agents/plot_cross.py OUT
+python openai_agents/plot_cross.py OUT --agents 2,4,6 --figures figures-a4   # the cross centred on 4 a minute
 ```
 
 ## Results
