@@ -1,0 +1,5 @@
+method,point,agent_offered_per_min,oltp_offered_tps,agent_placed_per_min,agent_completed_per_min,agent_placed,agent_submitted,agent_timed_out,agent_avg_s,agent_p95_s,agent_p99_s,agent_backlog_growth,model_calls_per_placed,tool_calls_per_placed,aborts_per_placed,agent_transactions_per_placed,agent_txn_avg_ms,agent_txn_p95_ms,oltp_done_tps,oltp_committed_tps,oltp_unfinished,oltp_avg_ms,oltp_p95_ms,oltp_p99_ms,oltp_queue_max,oltp_backlog_growth,agent_cores,go_tpc_cores,db_cores,machine_busy
+nocc,A3,6.0,800.0,5.8,5.8,30,30,0,15.16,15.18,15.49,-0.0049,5.0,22.03,0.0,22.66,1.6,2.1,800.0,800.0,0,2.7,4.6,6.2,131,-0.0,0.02,0.96,1.16,0.267
+postgres,A3,6.0,800.0,0.0,5.0,4,30,0,54.28,55.74,58.45,-0.0049,,,,,9088.8,9113.8,800.0,800.0,0,2.8,4.8,6.9,183,-0.0,0.04,0.87,1.1,0.251
+dory,A3,6.0,800.0,0.2,4.2,9,30,17,84.86,100.0,100.0,0.0839,473.0,6860.0,343.0,4916.0,114.6,477.4,800.0,800.0,0,2.8,5.1,7.1,0,0.0,0.7,0.99,1.39,0.389
+dory-c2,A3,6.0,800.0,5.8,5.8,30,30,0,16.57,17.33,17.94,-0.0049,5.0,24.72,0.62,35.48,36.1,96.4,800.0,800.0,0,2.5,4.6,6.1,0,0.0,0.13,0.97,1.21,0.282

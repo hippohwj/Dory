@@ -13,5 +13,16 @@ done
 $PY -u openai_agents/cross.py oltp 200 500 800 1100 1400 --seconds 300 --out $OUT
 for m in nocc postgres dory dory-c2; do $PY -u openai_agents/cross.py agents $m 0.1 --out $OUT; done
 $PY -u openai_agents/cross.py agents postgres 0.5 --out $OUT
+# The centre then moved to 6 requests a minute (A-line at 6, T-line 3, 6, 12 at 800): the agent alone at 3 and 12,
+# and the A-line's first two runs at OLTP 200 (nocc, postgres) before that plan was dropped.
+for m in nocc postgres dory dory-c2; do $PY -u openai_agents/cross.py agents $m 0.05 0.2 --out $OUT; done
+$PY -u openai_agents/cross.py point 0.1 200 nocc postgres --out $OUT
+# Last, task 8's agent rates: T-line 2, 4, 6 a minute at OLTP 800, A-line 4 a minute at 200-1400 ((6, 800) above).
+R2=0.0333333333 R4=0.0666666667
+for m in nocc postgres dory dory-c2; do $PY -u openai_agents/cross.py agents $m $R2 $R4 --out $OUT; done
+for p in "$R4 200" "$R4 500" "$R4 800" "$R4 1100" "$R4 1400" "$R2 800"; do
+    $PY -u openai_agents/cross.py point $p --out $OUT
+done
 $PY openai_agents/cross.py summarize $OUT
 $PY openai_agents/plot_cross.py $OUT
+$PY openai_agents/plot_cross.py $OUT --agents 2,4,6 --figures figures-a4
