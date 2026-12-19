@@ -1,0 +1,40 @@
+{
+  "method": "nocc",
+  "mode": "closed_loop",
+  "model": "gpt-4o",
+  "concurrency": 10,
+  "workflows_per_thread": 10,
+  "skewness": 0.0,
+  "logical_workflow_count": 100,
+  "completed_count": 100,
+  "success_count": 100,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "deadline_seconds": null,
+  "timed_out_count": 0,
+  "wall_seconds": 107.88205171196023,
+  "latency_seconds": {
+    "mean": 10.406066641102662,
+    "p50": 10.374675828992622,
+    "p95": 13.147058332565939,
+    "p99": 14.578725482187004,
+    "max": 15.061261002032552
+  },
+  "throughput": 0.9269382479580114,
+  "total_model_calls": 503,
+  "model_calls_per_request": 5.03,
+  "loop_runs_per_request": 1.0,
+  "place_new_order_calls": 100,
+  "model_usage": {
+    "calls": 503,
+    "model_seconds": 1031.891387,
+    "seconds": 1034.656434,
+    "prompt_tokens": 853778,
+    "cached_tokens": 105984,
+    "completion_tokens": 103916,
+    "errors": 0
+  },
+  "max_retries": 3,
+  "total_retries": 0,
+  "attempt_errors": {}
+}
