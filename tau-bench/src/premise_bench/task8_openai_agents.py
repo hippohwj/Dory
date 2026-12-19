@@ -204,6 +204,9 @@ CACHED = ("long-cache",)
 
 # A request's model calls, by how many tool results the model has been sent.
 STAGES = ("lookup_user", *common.STAGES)
+# The most model calls a run of the agent may make (the SDK's max_turns, its default: five more than STAGES);
+# task8_openai_agents_history raises it with the calls a task makes.
+MAX_TURNS = 10
 
 # The least time of the first call, in which the model only asks for the
 # profile: there is nothing to reason about, and a model answers such a call
@@ -1083,11 +1086,13 @@ class Program:
         try:
             if self.runner is None or self.workflow_id is None:
                 with request_environment() as env:
-                    run = Runner.run_sync(self.agent, request_input(req), context=req, hooks=HOOKS)
+                    run = Runner.run_sync(
+                        self.agent, request_input(req), context=req, hooks=HOOKS, max_turns=MAX_TURNS,
+                    )
                 reply = render(run.final_output, env.values) if self.observing else run.final_output
             else:
                 run = self.runner.run_sync(
-                    self.agent, request_input(req), context=req, hooks=HOOKS,
+                    self.agent, request_input(req), context=req, hooks=HOOKS, max_turns=MAX_TURNS,
                     workflow_id=self.workflow_id(req),
                 )
                 reply = run.final_output
@@ -1237,7 +1242,9 @@ class Long:
                     try:
                         # Handles of this attempt only: a new environment for each.
                         with request_environment() as env:
-                            run = Runner.run_sync(self.agent, request_input(req), context=req, hooks=HOOKS)
+                            run = Runner.run_sync(
+                                self.agent, request_input(req), context=req, hooks=HOOKS, max_turns=MAX_TURNS,
+                            )
                     finally:
                         self.session.reset(token)
                     reply = render(run.final_output, env.values) if self.observing else run.final_output

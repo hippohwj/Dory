@@ -69,8 +69,13 @@ STAGES: dict[str, dict[str, Any]] = {
     },
 }
 
-# The methods that never call a model again: their completed requests make exactly K + 3 calls.
+# The methods that never call a model again: their completed requests make exactly K + CALLS_BEYOND_K calls.
 EXACT_CALLS = ("plain", "dory-facts")
+# A task's reasoning calls beyond its K reviews of reservations: N = K + 3.
+CALLS_BEYOND_K = 3
+# Model calls a task makes that N does not count (task8_openai_agents_history's runner: the first call,
+# which only asks for the profile).
+UNCOUNTED_STAGES: tuple[str, ...] = ()
 
 MODEL_CALL_FIELDS = (*compare.MODEL_CALL_FIELDS, "cached_tokens")
 
@@ -178,16 +183,18 @@ def run_line(
         if method in EXACT_CALLS:
             off = [
                 r["request_id"] for r in records
-                if r["outcome"] in ("booked", "rejected") and sum(r["reasoning"].values()) != history + 3
+                if r["outcome"] in ("booked", "rejected")
+                and sum(n for stage, n in r["reasoning"].items() if stage not in UNCOUNTED_STAGES)
+                != history + CALLS_BEYOND_K
             ]
             if off:
-                problems.append(f"{len(off)} requests did not make {history + 3} reasoning calls")
+                problems.append(f"{len(off)} requests did not make {history + CALLS_BEYOND_K} reasoning calls")
     ordered: dict[str, Any] = {}
     for name, value in line.items():
         ordered[name] = value
         if name == "reasoning_seconds":
             ordered["history"] = history
-            ordered["calls_per_task"] = history + 3
+            ordered["calls_per_task"] = history + CALLS_BEYOND_K
     ordered["config"] = key
     ordered["problems"] = problems
     ordered["valid"] = not problems
@@ -371,7 +378,7 @@ def write_summary(
         ids = {r["run_id"] for r in groups[key]}
         row = {
             "history": key[0],
-            "calls_per_task": key[0] + 3,
+            "calls_per_task": key[0] + CALLS_BEYOND_K,
             **compare.metrics(groups[key], [r for r in requests if r["run_id"] in ids]),
         }
         reported = [c for c in calls if c["run_id"] in ids and "cached_tokens" in c]
@@ -423,8 +430,8 @@ def write_summary(
         lines += [f"- {r['method']} {r['run_id']}: {'; '.join(r['problems'])}" for r in invalid]
         lines.append("")
     lines += [
-        "K: the earlier reservations each customer holds, all opened; N = K + 3 LLM calls a task "
-        "needs. batch s: the barrier's release to the last task's end. Latency: booked and rejected "
+        f"K: the earlier reservations each customer holds, all opened; N = K + {CALLS_BEYOND_K} LLM calls "
+        "a task needs. batch s: the barrier's release to the last task's end. Latency: booked and rejected "
         "tasks, start to end, retries, repairs and waits included. LLM calls / task: reasoning "
         "executions (a call Dory reused is not one). tokens / task: prompt and completion tokens of "
         "the task's model calls; cached prompt share: the prompt tokens the API served from its "

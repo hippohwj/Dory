@@ -24,6 +24,14 @@
 #               point of the rate curve), hotspot:0 to 1
 #   e5          E5 (Figure 7a): closed loop, 30 workers x 3 requests,
 #               hotspot:0.9, d 0.25, 0.5, 1, 2, 4, 5 and 8 s (no calibration)
+#   e6          E6 (Figure 7c): the history family
+#               (task8_openai_agents_history_compare), K = 1, 3, 5 and 7
+#               earlier reservations (N = K + 3 reasoning calls a task, the
+#               paper's x-axis 4, 6, 8 and 10; the profile's call on top), closed
+#               loop, 16 workers x 3 requests, hotspot:0.9, a 5400 s deadline,
+#               the calls drawn from the family's calibration
+#               (HISTORY_CALIBRATION, by default
+#               results/eval-calibration-gpt-4o/history.json)
 #   e8-A1 .. e8-A3, e8-T1, e8-T3
 #               E8 (Figure 9): hybrid-ol's cross, no price change
 #               (seat_hold 50, ops_retime 50), hotspot:0.8, relaxed
@@ -80,6 +88,11 @@ case "$POINT" in
     SAMPLED=()
     ARGS=(--workers 30 --requests-per-worker 3 --policies hotspot:0.9 --reasoning-seconds 0.25,0.5,1,2,4,5,8
           --llm fake) ;;
+  e6)
+    EXPERIMENT=e6
+    EVAL=(-m premise_bench.task8_openai_agents_history_compare)
+    SAMPLED=(--sampled-latency "${HISTORY_CALIBRATION:-results/eval-calibration-gpt-4o/history.json}")
+    ARGS=(--stage eval-complexity) ;;
   e8-A1 | e8-A2 | e8-A3 | e8-T1 | e8-T3)
     EXPERIMENT=e8
     case "$POINT" in

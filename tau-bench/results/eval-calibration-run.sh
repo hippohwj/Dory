@@ -22,8 +22,21 @@
 #             find_alternative_warehouses), 6 calls a request, so the build
 #             joins a request's consecutive c2/inspect_items calls into one
 #             sample, their seconds and tokens summed
+#   history   E6's: task 8's history family on the SDK
+#             (task8_openai_agents_history_compare, stage eval-calibration)
+#             at K = 7, dory-c2's tools, plain on PostgreSQL, hotspot:0, 10
+#             workers x 10 requests: 11 calls a request, 1,100 calls
+#             (classes lookup_user, pick_history, review_history_1 ..
+#             review_history_6, search_params, confirm_booking,
+#             final_response)
 #   check     the three with 2 requests each (30 calls), to see the model
 #             agree before the rest is spent
+#   history-check
+#             the history part with 1 request (11 calls)
+#   build-history
+#             OUT/history.json from the history part's calls, and beside it
+#             history.calls.jsonl, history.requests.jsonl and
+#             history.exchanges.jsonl.gz, as build does for task 8
 #   build     the calibration files from the parts' calls (no model call):
 #             OUT/task8.json and TPCC_OUT/tpcc.json, and beside them what
 #             they were built from: each call (*.calls.jsonl: class, times,
@@ -41,13 +54,13 @@
 # TPCC_PY, the Python with agent-tpcc's packages, default PY). No base URL or
 # key goes into a file.
 #
-# usage: results/eval-calibration-run.sh task8|tpcc-raw|tpcc-c2|check CAP
-#        results/eval-calibration-run.sh build
+# usage: results/eval-calibration-run.sh task8|tpcc-raw|tpcc-c2|history|check|history-check CAP
+#        results/eval-calibration-run.sh build|build-history
 #   OUT       task 8's directory, default results/eval-calibration-gpt-4o
 #   TPCC_OUT  TPC-C's, default ../agent-tpcc/results/eval-calibration-gpt-4o
 PY=${PY:-uv run python}
 TPCC_PY=${TPCC_PY:-$PY}
-USAGE="usage: $0 task8|tpcc-raw|tpcc-c2|check CAP, or $0 build"
+USAGE="usage: $0 task8|tpcc-raw|tpcc-c2|history|check|history-check CAP, or $0 build|build-history"
 PART=${1:?$USAGE}
 OUT=${OUT:-results/eval-calibration-gpt-4o}
 HERE=$(pwd)
@@ -61,6 +74,36 @@ task8() {  # workers, requests a worker, output
     --llm real --llm-model "${TASK8_LLM_MODEL:?set TASK8_LLM_MODEL}" --methods plain --workers "$1" \
     --requests-per-worker "$2" --policies hotspot:0 --reasoning-seconds 0 --deadline 300 \
     --output "$3" >> "$3.runner.log" 2>&1 < /dev/null
+}
+
+history_run() {  # workers, requests a worker, output
+  TASK8_OBSERVING=c2 TASK8_LLM_CALL_CAP=$CAP $PY -m premise_bench.task8_openai_agents_history_compare run \
+    --stage eval-calibration --llm-model "${TASK8_LLM_MODEL:?set TASK8_LLM_MODEL}" --methods plain \
+    --workers "$1" --requests-per-worker "$2" --output "$3" >> "$3.runner.log" 2>&1 < /dev/null
+}
+
+copy() {  # name: OUT/<name>-run's calls, requests and exchanges as OUT/<name>.*
+  $PY - "$OUT" "$1" <<'EOF'
+import json, sys
+from pathlib import Path
+
+out, name = Path(sys.argv[1]), sys.argv[2]
+# The calls as the runner wrote them, one a line; the fields a calibration keeps.
+keep = ("method", "run_id", "request_id", "stage", "start", "seconds", "model_seconds", "prompt_tokens",
+        "cached_tokens", "completion_tokens", "served_model", "agreed", "exact", "shadow_error", "retries", "error",
+        "answer", "scripted", "exchanges")
+run = out / f"{name}-run"
+with (out / f"{name}.calls.jsonl").open("w") as f:
+    for line in (run / "model_calls.jsonl").read_text().splitlines():
+        call = json.loads(line)
+        f.write(json.dumps({k: call[k] for k in keep if k in call}) + "\n")
+(out / f"{name}.requests.jsonl").write_text((run / "requests.jsonl").read_text())
+# The run's exchanges (one method process: one file); gzip members joined are one gzip file.
+found = sorted((run / "runs").glob("*.model_exchanges.jsonl.gz"))
+if len(found) != 1:
+    raise SystemExit(f"{run / 'runs'}: {len(found)} exchanges files, not one")
+(out / f"{name}.exchanges.jsonl.gz").write_bytes(found[0].read_bytes())
+EOF
 }
 
 tpcc() {  # method, threads, requests a thread, name
@@ -82,8 +125,8 @@ print(db.agent_url())') || return 1
 }
 
 case "$PART" in
-  task8 | tpcc-raw | tpcc-c2 | check) CAP=${2:?$USAGE} ;;
-  build) ;;
+  task8 | tpcc-raw | tpcc-c2 | history | check | history-check) CAP=${2:?$USAGE} ;;
+  build | build-history) ;;
   *) echo "$USAGE" >&2; exit 1 ;;
 esac
 note "begin: $PART${CAP:+, cap $CAP}, output $OUT and $TPCC_OUT"
@@ -91,33 +134,15 @@ case "$PART" in
   task8) task8 10 10 "$OUT/task8-run" ;;
   tpcc-raw) tpcc nocc 10 10 tpcc-raw ;;
   tpcc-c2) tpcc dory-c2 10 10 tpcc-c2 ;;
+  history) history_run 10 10 "$OUT/history-run" ;;
+  history-check) history_run 1 1 "$OUT/check-history-run" ;;
   check)
     task8 2 1 "$OUT/check-task8-run"
     tpcc nocc 2 1 check-tpcc-raw
     tpcc dory-c2 2 1 check-tpcc-c2 ;;
   build)
     DATE=$(date -u +%F)
-    $PY - "$OUT" <<'EOF' || exit 1
-import json, sys
-from pathlib import Path
-
-out = Path(sys.argv[1])
-# task 8's calls as the runner wrote them, one a line; the fields a calibration keeps.
-keep = ("method", "run_id", "request_id", "stage", "start", "seconds", "model_seconds", "prompt_tokens",
-        "cached_tokens", "completion_tokens", "served_model", "agreed", "exact", "shadow_error", "retries", "error",
-        "answer", "scripted", "exchanges")
-run = out / "task8-run"
-with (out / "task8.calls.jsonl").open("w") as f:
-    for line in (run / "model_calls.jsonl").read_text().splitlines():
-        call = json.loads(line)
-        f.write(json.dumps({k: call[k] for k in keep if k in call}) + "\n")
-(out / "task8.requests.jsonl").write_text((run / "requests.jsonl").read_text())
-# The run's exchanges (one method process: one file); gzip members joined are one gzip file.
-found = sorted((run / "runs").glob("*.model_exchanges.jsonl.gz"))
-if len(found) != 1:
-    raise SystemExit(f"{run / 'runs'}: {len(found)} exchanges files, not one")
-(out / "task8.exchanges.jsonl.gz").write_bytes(found[0].read_bytes())
-EOF
+    copy task8 || exit 1
     $PY -m premise_bench.sampled_model build "$OUT/task8.calls.jsonl" --workload task8-openai-agents-c2 \
       --model gpt-4o --class-field stage --seconds-field model_seconds --date "$DATE" \
       --classes lookup_user,pick_history,search_params,confirm_booking,final_response --out "$OUT/task8.json" &&
@@ -127,5 +152,14 @@ EOF
       --join c2/inspect_items --out "$TPCC_OUT/tpcc.json" &&
     $PY -m premise_bench.sampled_model show "$OUT/task8.json" &&
     $PY -m premise_bench.sampled_model show "$TPCC_OUT/tpcc.json" ;;
+  build-history)
+    DATE=$(date -u +%F)
+    copy history || exit 1
+    $PY -m premise_bench.sampled_model build "$OUT/history.calls.jsonl" \
+      --workload task8-openai-agents-history-c2-k7 --model gpt-4o --class-field stage \
+      --seconds-field model_seconds --date "$DATE" \
+      --classes lookup_user,pick_history,review_history_1,review_history_2,review_history_3,review_history_4,review_history_5,review_history_6,search_params,confirm_booking,final_response \
+      --out "$OUT/history.json" &&
+    $PY -m premise_bench.sampled_model show "$OUT/history.json" ;;
 esac
 note "end: $PART exit=$?"
