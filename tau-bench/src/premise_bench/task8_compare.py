@@ -440,7 +440,12 @@ def request_lines(run: dict[str, Any], result: dict[str, Any]) -> list[dict[str,
     return lines
 
 
-MODEL_CALL_FIELDS = ("model_seconds", "prompt_tokens", "completion_tokens", "retries", "error", "served_model")
+MODEL_CALL_FIELDS = (
+    "model_seconds", "prompt_tokens", "completion_tokens", "retries", "error", "served_model",
+    # Where a run records them (task8_openai_agents): a calibration's and a sampled run's fields.
+    "cached_tokens", "agreed", "exact", "shadow_error", "sampled_seconds", "sampled_n", "answer", "scripted",
+    "exchanges",
+)
 
 
 def model_call_lines(run: dict[str, Any], result: dict[str, Any]) -> list[dict[str, Any]]:

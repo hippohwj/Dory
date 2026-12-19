@@ -46,7 +46,7 @@ METHODS: dict[str, tuple[str, list[str]]] = {
 
 def main() -> None:
     compare.METHODS = METHODS
-    compare.PROTECTED = (*compare.PROTECTED, "dory-c2a", "dory-c2")
+    compare.PROTECTED = (*compare.PROTECTED, "long-cache", "dory-c2a", "dory-c2")
     if len(sys.argv) > 1 and sys.argv[1] == "run":
         given = {argument.split("=", 1)[0] for argument in sys.argv[2:]}
         if "--llm" not in given:

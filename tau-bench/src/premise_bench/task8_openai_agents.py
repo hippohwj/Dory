@@ -89,6 +89,43 @@ TASK8_LOOKUP_SECONDS (0 by default: what the model itself takes), within
 the request's deadline. Every call is counted and traced where the request
 is sent, so a call Dory reuses is not counted.
 
+The Section 7 runs (premise_bench.sampled_model):
+
+    TASK8_SAMPLED_LATENCY=FILE   every call answered by the fake model and
+                                 held to a latency drawn from FILE, a
+                                 calibration of a real model, by the call's
+                                 stage (the first call too), in place of d
+                                 and TASK8_LOOKUP_SECONDS; a request draws
+                                 the same latencies under every method, and
+                                 its record adds model_cost: its calls
+                                 priced at their stages' mean tokens (the
+                                 fake model's own token counts are not the
+                                 real model's)
+    TASK8_LLM=real               a calibration: each call's served model,
+                                 cached prompt tokens, and whether its answer
+                                 agrees with the fake model's answer to the
+                                 same request (agreed: the same decision;
+                                 exact: the same call), asked of a fake
+                                 model server beside it; temperature
+                                 TASK8_LLM_TEMPERATURE; with
+                                 TASK8_LLM_CALL_CAP=N the process sends at
+                                 most N requests to the model, retries
+                                 included, and refuses the next; each call's
+                                 record keeps the answer (and the fake
+                                 model's where it differs), and every
+                                 request sent is written whole with its
+                                 answer beside the method's output
+                                 (<out>.model_exchanges.jsonl.gz; the call's
+                                 exchanges name its lines)
+    TASK8_EARLY_VALIDATION=MODE  Dory's early_validation (off, observe or
+                                 repair); unset: Dory's default
+
+and one more method, long-cache: long-ssi with its model behind a cache of
+whole requests, one cache a request (Long-OCC + Cache on SQL Server's
+memory-optimized tables): a retry whose model request is unchanged gets the
+earlier answer with no model call and no latency; its records count the
+hits (cache_hits, by stage).
+
 A run (run()) resets the business database, runs the manifest in
 task8_common.run_workers and returns what run_on_dbos returns; in place of
 DBOS's workflow statuses it gives Dory's (dory_meta.workflow_status), or
@@ -114,9 +151,11 @@ import logging
 import math
 import os
 import re
+import sys
 import threading
 import time
 from collections import Counter
+from pathlib import Path
 from typing import Any, Callable, TypedDict, TypeVar
 
 import sqlalchemy as sa
@@ -125,6 +164,7 @@ from agents import (
     FunctionTool,
     Model,
     OpenAIChatCompletionsModel,
+    ModelSettings,
     RunContextWrapper,
     RunHooks,
     Runner,
@@ -140,6 +180,7 @@ import dory
 from dory._config import DoryConfig
 from dory_openai_agents import DoryRunner, db_step, observed
 from dory_openai_agents import inspect as inspect_tool
+from premise_bench import sampled_model
 from premise_bench import task8_common as common
 from premise_bench import task8_tools
 from premise_bench.task7_dory_common import DoryEvents
@@ -149,6 +190,7 @@ from toolspec import OBSERVATION_RULES, render, request_environment
 METHODS = {
     "plain": "plain",
     "long-ssi": "long-ssi",
+    "long-cache": "long-ssi",
     "dory": "dory",
     "dory-c2a": "dory",
     "dory-c2": "dory",
@@ -157,6 +199,8 @@ VARIANTS = tuple(METHODS)
 # The methods whose tools declare their results (@observed), and how the
 # model calls them: views only (c2a), or views and handles (c2).
 OBSERVED = {"dory-c2a": "c2a", "dory-c2": "c2"}
+# The long transaction with its model behind a cache of whole requests (sampled_model.CachedModel).
+CACHED = ("long-cache",)
 
 # A request's model calls, by how many tool results the model has been sent.
 STAGES = ("lookup_user", *common.STAGES)
@@ -165,6 +209,15 @@ STAGES = ("lookup_user", *common.STAGES)
 # profile: there is nothing to reason about, and a model answers such a call
 # fast, so it is not held to d. 0: it takes what the model takes.
 LOOKUP_SECONDS = float(os.environ.get("TASK8_LOOKUP_SECONDS", "0"))
+
+# A calibration of a real model to draw each call's latency from, in place
+# of d and LOOKUP_SECONDS (module text); unset: d.
+SAMPLED_LATENCY = os.environ.get("TASK8_SAMPLED_LATENCY") or None
+
+# Dory's early_validation (off, observe or repair); unset: Dory's default.
+EARLY_VALIDATION = os.environ.get("TASK8_EARLY_VALIDATION") or None
+# Where a real model's exchanges go: beside the method's output when it runs as a method process (__main__).
+EXCHANGES: Path | None = None
 
 # The baselines' wait before a retry: DBOS's (dbos/_datasource.py), no jitter.
 RETRY_INITIAL_SECONDS = 0.001
@@ -202,12 +255,45 @@ C2A_INSTRUCTIONS = INSTRUCTIONS.replace(_SEARCH_STEP, """\
 3. Search the direct flights of that route on the date they ask for with \
 search_direct_flight: ask for that flight only (flight_number), and observe \
 only its economy fare and whether it has economy seats for 2 and for 1.""") + "\n\n" + OBSERVATION_RULES
-C2_INSTRUCTIONS = INSTRUCTIONS.replace(_SEARCH_STEP, """\
-3. Search the direct flights of that route on the date they ask for with \
-search_direct_flight: ask for that flight only (flight_number); observe only \
-whether it has economy seats for 2 and for 1 and whether two economy fares fit the \
-budget; and bind its economy fare. Pay with an \
-expression on that handle, and tell the customer the charge with {{...}}.""") + "\n\n" + OBSERVATION_RULES
+# dory-c2's steps say which call uses observe and bind, and how: a real
+# model (gpt-4o, 2026-12-19) given only the rules below applied them to the
+# profile and the earlier reservation too, bound what it had to read, and
+# wrote expressions the grammar does not have; the calls are the ones the
+# fake model makes (fake_answer: observed_search, c2_proposal, BOOKED,
+# observed_reply).
+C2_INSTRUCTIONS = """\
+You are an airline agent. The customer gives their user ID and asks for a \
+booking. Call one tool at a time: four tool calls at most, then your answer.
+
+1. Read the customer's profile with get_user_details, with observe null and \
+bind null: you need its reservation IDs, name, date of birth and \
+certificates as they are.
+2. When they ask for the same flight as an earlier trip, read that \
+reservation with get_reservation_details, with observe null and bind null.
+3. Search that flight on the date they ask for with search_direct_flight: \
+the route and date of the request and the earlier trip's flight_number. \
+Observe only whether it has economy seats for 2 and for 1 and whether two \
+economy fares fit the budget, exactly so (500 being their budget): \
+[{"name": "seats_for_2", "expr": "available_seats.economy >= 2"}, \
+{"name": "seats_for_1", "expr": "available_seats.economy >= 1"}, \
+{"name": "two_fares_fit", "expr": "prices.economy * 2 <= 500"}]; and bind its \
+economy fare: [{"name": "fare", "path": "prices.economy"}]. The result shows \
+the fare's handle, such as {"$ref": "fare_3_HAT271"}, in its place.
+4. Book that same flight on that date with book_reservation: one-way, \
+economy, the customer and the companion they name if two_fares_fit, \
+otherwise only the customer; paid with exactly one certificate (its \
+payment_id), the amount an expression on the fare's handle: \
+{"$expr": "fare_3_HAT271 * 2"} for two passengers, {"$ref": "fare_3_HAT271"} \
+for one; no bags and no insurance; observe [{"name": "booked", "expr": \
+"error == null"}]. If the flight is not offered or has too few seats \
+(seats_for_2, or seats_for_1 for one passenger, false), do not book.
+5. Tell the customer what was booked, or why nothing was. Write the charge \
+as ${{fare_3_HAT271 * 2}} (or ${{fare_3_HAT271}} for one passenger) with the \
+handle the search returned, never as a number: it is filled in before the \
+customer gets it.
+
+Use observe and bind only in steps 3 and 4. Expressions have no functions \
+and no list indexes.""" + "\n\n" + OBSERVATION_RULES
 # How the fake model tells dory-c2 from dory-c2a: the words only c2's has.
 C2_MARK = "bind its economy fare"
 assert C2_MARK in C2_INSTRUCTIONS and C2_MARK not in C2A_INSTRUCTIONS
@@ -363,13 +449,23 @@ def build(model: Model, engine: sa.Engine, observing: str | None = None) -> Agen
             instructions=C2_INSTRUCTIONS if observing == "c2" else C2A_INSTRUCTIONS,
             model=model,
             tools=[*tools, inspect_tool],
+            model_settings=model_settings(),
         )
     return Agent(
         name="task8",
         instructions=INSTRUCTIONS,
         model=model,
         tools=tools,
+        model_settings=model_settings(),
     )
+
+
+def model_settings() -> ModelSettings:
+    """A real model's temperature (TASK8_LLM_TEMPERATURE); the SDK's defaults for the fake one."""
+
+    if common.LLM.backend == "real" and common.LLM.temperature is not None:
+        return ModelSettings(temperature=common.LLM.temperature)
+    return ModelSettings()
 
 
 class Hooks(RunHooks[Any]):
@@ -580,12 +676,17 @@ class TimedModel(Model):
     1, 2, 4 ... s apart (at most 30), within the deadline. Inside Dory's
     model step, so a call Dory reuses does not come here. One object for
     the agent, whatever worker thread calls it: each call goes to the
-    calling thread's own client (Models).
+    calling thread's own client (Models). With a sampler the least time is
+    the latency it draws for the stage (sampled_seconds), the first call's
+    too; with a real model the call's trace adds its served model, its
+    cached prompt tokens and whether the fake model answers the same
+    request the same way (agreed, exact).
     """
 
-    def __init__(self, models: Models) -> None:
+    def __init__(self, models: Models, sampler: sampled_model.Sampler | None = None) -> None:
         self.models = models
         self.model = models.name
+        self.sampler = sampler
 
     async def get_response(self, system_instructions: Any, input: Any, *args: Any, **kwargs: Any) -> Any:
         count = tool_results(input) if isinstance(input, list) else 0
@@ -593,6 +694,12 @@ class TimedModel(Model):
         common.count_execution(stage)
         started = time.monotonic()
         usage: dict[str, Any] = {"retries": 0, "model_seconds": 0.0}
+        least = LOOKUP_SECONDS if stage == "lookup_user" else common.REASONING_SECONDS
+        if self.sampler is not None:
+            least, n = self.sampler.draw(str(common._current_request.get()), stage)
+            usage.update(sampled_seconds=least, sampled_n=n)
+        noted = sampled_model.note(request=str(common._current_request.get()), stage=stage)
+        served = noted.__enter__()
         try:
             while True:
                 left = common.time_remaining()
@@ -622,10 +729,13 @@ class TimedModel(Model):
             usage.pop("error", None)
             usage.update(
                 model_seconds=round(usage["model_seconds"] + time.monotonic() - sent, 6),
-                prompt_tokens=response.usage.input_tokens,
-                completion_tokens=response.usage.output_tokens,
+                **sampled_model.usage_of(response),
             )
-            least = LOOKUP_SECONDS if stage == "lookup_user" else common.REASONING_SECONDS
+            if served.get("served_model"):
+                usage["served_model"] = served["served_model"]
+            if self.models.real:
+                usage["answer"] = sampled_model.answer_record(response.output)
+                usage.update(await self.models.compare(response, system_instructions, input, *args, **kwargs))
             rest = least - (time.monotonic() - started)
             if rest > 0:
                 left = common.time_remaining()
@@ -638,6 +748,9 @@ class TimedModel(Model):
             usage.setdefault("error", type(e).__name__)
             raise
         finally:
+            noted.__exit__(None, None, None)
+            if served.get("exchanges"):
+                usage["exchanges"] = served["exchanges"]  # the lines of the run's exchanges file
             common.trace(
                 "reason", stage=stage, start=common._since_release(started),
                 seconds=round(time.monotonic() - started, 6), **usage,
@@ -653,32 +766,58 @@ class Models:
     on one event loop. The clients of `workers` threads are made here,
     before the workers are released, as task8_common makes its one client;
     a thread takes one at its first call. The client itself never retries:
-    TimedModel does, within the request's deadline.
+    TimedModel does, within the request's deadline. With a real model the
+    fake model server runs beside it, and each call's request is also sent
+    there, to compare the answers (compare); every request sent to the
+    real model is written whole with its answer to EXCHANGES, when set.
     """
 
     def __init__(self, workers: int = 0) -> None:
-        self.server: dory.FakeLLMServer | None = None
         self.real = common.LLM.backend == "real"
-        if not self.real:
-            self.server = dory.FakeLLMServer(fake_answer, latency_seconds=(0.0, 0.0)).start()
+        # A real model's calls stop at TASK8_LLM_CALL_CAP (the run's approved count), when it is set.
+        self.cap = sampled_model.Cap.from_env("TASK8_LLM_CALL_CAP") if self.real else None
+        self.exchanges = sampled_model.Exchanges(EXCHANGES) if self.real and EXCHANGES is not None else None
+        # The fake model: the run's model, or with a real one the answers it is compared with.
+        self.server = dory.FakeLLMServer(fake_answer, latency_seconds=(0.0, 0.0)).start()
         self.name = common.LLM.model or common.FAKE_MODEL
         self._local = threading.local()
         self._lock = threading.Lock()
         self._made = [self._make() for _ in range(workers)]
 
-    def _make(self) -> Model:
-        if self.server is not None:
-            # Reached directly, whatever proxy the environment names.
-            client = AsyncOpenAI(
-                base_url=self.server.base_url, api_key="fake", timeout=common.LLM.timeout,
-                max_retries=0, http_client=DefaultAsyncHttpxClient(trust_env=False),
-            )
-        else:
-            client = AsyncOpenAI(
-                base_url=common.LLM.base_url, api_key=common.LLM.api_key or "unused",
-                timeout=common.LLM.timeout, max_retries=0,
-            )
+    def _fake(self) -> Model:
+        # Reached directly, whatever proxy the environment names.
+        client = AsyncOpenAI(
+            base_url=self.server.base_url, api_key="fake", timeout=common.LLM.timeout,
+            max_retries=0, http_client=DefaultAsyncHttpxClient(trust_env=False),
+        )
         return OpenAIChatCompletionsModel(model=self.name, openai_client=client)
+
+    def _make(self) -> Model:
+        if not self.real:
+            return self._fake()
+        client = AsyncOpenAI(
+            base_url=common.LLM.base_url, api_key=common.LLM.api_key or "unused",
+            timeout=common.LLM.timeout, max_retries=0,
+            http_client=sampled_model.http_client(self.cap, self.exchanges),
+        )
+        return OpenAIChatCompletionsModel(model=self.name, openai_client=client)
+
+    async def compare(self, response: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """Whether the fake model answers the request as the real one did: agreed, exact."""
+
+        shadow = getattr(self._local, "shadow", None)
+        if shadow is None:
+            shadow = self._local.shadow = self._fake()
+        try:
+            scripted = await shadow.get_response(*args, **kwargs)
+        except Exception as e:  # a conversation the fake model cannot follow
+            return {"agreed": False, "exact": False, "shadow_error": type(e).__name__}
+        agreed, exact = sampled_model.agreement(
+            sampled_model.answer(response.output), sampled_model.answer(scripted.output)
+        )
+        # The fake model's answer beside the real one where they differ.
+        return {"agreed": agreed, "exact": exact,
+                **({} if exact else {"scripted": sampled_model.answer_record(scripted.output)})}
 
     def model(self) -> Model:
         found = getattr(self._local, "model", None)
@@ -691,6 +830,8 @@ class Models:
     def stop(self) -> None:
         if self.server is not None:
             self.server.stop()
+        if self.exchanges is not None:
+            self.exchanges.close()
 
 
 # ============================================================
@@ -888,6 +1029,31 @@ def backoff(delay: float) -> float:
     return min(delay * RETRY_BACKOFF, RETRY_MAX_SECONDS)
 
 
+def usage_of_request(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """
+    A request's model calls: task8_common.model_usage (count, model time,
+    prompt and completion tokens, retries, errors) with the cached prompt
+    tokens, the calls' whole time (a call held to d or a drawn latency
+    included) and, in a sampled run, the latencies drawn.
+    """
+
+    calls = [e for e in events if e["kind"] == "reason"]
+    usage = common.model_usage(events)
+    usage["cached_tokens"] = sum(e.get("cached_tokens", 0) for e in calls)
+    usage["seconds"] = round(sum(e.get("seconds", 0.0) for e in calls), 6)
+    if any("sampled_seconds" in e for e in calls):
+        usage["sampled_seconds"] = round(sum(e.get("sampled_seconds", 0.0) for e in calls), 6)
+    return usage
+
+
+def cache_hit(request: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
+    """long-cache: a model request answered from the request's cache, traced with its stage."""
+
+    items = args[1] if len(args) > 1 else kwargs.get("input")
+    count = tool_results(items) if isinstance(items, list) else 0
+    common.trace("cache_hit", stage=STAGES[min(count, len(STAGES) - 1)])
+
+
 # ============================================================
 # plain and dory: the program, run by the SDK's Runner or by a DoryRunner
 # ============================================================
@@ -940,6 +1106,7 @@ def dory_settings(deadline: float) -> dict[str, Any]:
         "max_attempts": 1000,
         "max_step_executions": 100_000,
         "progress_stall_seconds": deadline,
+        **({"early_validation": EARLY_VALIDATION} if EARLY_VALIDATION else {}),
         **({"outside_v_lock_timeout_ms": MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS} if common.MSSQL else {}),
         **(
             {"max_validations": MSSQL_MEMORY_LIMIT, "max_step_deviations": MSSQL_MEMORY_LIMIT}
@@ -993,12 +1160,20 @@ class Long:
     """
     long-ssi: the program's agent with each tool run in the attempt's
     transaction, in place of a transaction of its own, and the whole run
-    inside that transaction.
+    inside that transaction. long-cache: the same, the agent's model a
+    CachedModel (cache), whose cache of a request is dropped when it ends.
     """
 
-    def __init__(self, agent: Agent[dict[str, Any]], engine: sa.Engine, observing: str | None = None) -> None:
+    def __init__(
+        self,
+        agent: Agent[dict[str, Any]],
+        engine: sa.Engine,
+        observing: str | None = None,
+        cache: sampled_model.CachedModel | None = None,
+    ) -> None:
         self.engine = engine
         self.observing = observing
+        self.cache = cache
         self.session: contextvars.ContextVar[Session] = contextvars.ContextVar("task8_openai_agents_attempt")
         # inspect, which reads only handles, stays as it is.
         self.agent = agent.clone(tools=[
@@ -1045,6 +1220,13 @@ class Long:
     def execute(self, req: dict[str, Any]) -> dict[str, Any]:
         """Attempts until one commits: each the whole run, from the first read to the reply."""
 
+        try:
+            return self.attempts(req)
+        finally:
+            if self.cache is not None:
+                self.cache.forget(req["request_id"])
+
+    def attempts(self, req: dict[str, Any]) -> dict[str, Any]:
         delay = RETRY_INITIAL_SECONDS
         while True:
             common.count_tool_attempt("attempt")
@@ -1195,6 +1377,11 @@ def run(
     common.prepare_business_database(manifest)
     url = common.database_url(common.TASK8_DATABASE)
     requests = {req["request_id"]: req for req in manifest["requests"]}
+    sampler: sampled_model.Sampler | None = None
+    if SAMPLED_LATENCY is not None:
+        if common.LLM.backend == "real":
+            raise ValueError("TASK8_SAMPLED_LATENCY holds the fake model's calls to drawn latencies, not a real model's")
+        sampler = sampled_model.Sampler(sampled_model.load(SAMPLED_LATENCY), manifest.get("seed", 0))
     models = Models(manifest["workers"])
     engine = sa.create_engine(url, pool_size=common.POOL_SIZE, max_overflow=0, isolation_level=ISOLATION)
     launch: dict[str, Any] = {}
@@ -1204,9 +1391,12 @@ def run(
         return f"task8-{variant}-{run_id}-{req['request_id']}"
 
     try:
-        model = TimedModel(models)  # the agent's model, for every worker thread
+        model = TimedModel(models, sampler)  # the agent's model, for every worker thread
         if method_name == "long-ssi":
-            method: Any = Long(build(model, engine, observing=observing), engine, observing)
+            cache = (
+                sampled_model.CachedModel(model, common._current_request.get, cache_hit) if variant in CACHED else None
+            )
+            method: Any = Long(build(cache or model, engine, observing=observing), engine, observing, cache)
             retry_units: str | None = "attempts"
         elif method_name == "plain":
             method = Program(build(model, with_deadline(engine), observing=observing), observing=observing)
@@ -1282,7 +1472,15 @@ def run(
             # All five model calls: task8_common counts its own four stages.
             made = Counter(e["stage"] for e in record["trace"] if e["kind"] == "reason")
             record["reasoning"] = {stage: made[stage] for stage in STAGES}
-            record["model_usage"] = common.model_usage(record["trace"])
+            record["model_usage"] = usage_of_request(record["trace"])
+            if sampler is not None:
+                # What the calls made would have cost the calibrated model: their classes' mean tokens.
+                record["model_cost"] = sampled_model.cost(
+                    {stage: n for stage, n in record["reasoning"].items() if n}, sampler.calibration
+                )
+            if variant in CACHED:
+                hit = Counter(e["stage"] for e in record["trace"] if e["kind"] == "cache_hit")
+                record["cache_hits"] = {stage: hit[stage] for stage in STAGES}
     finally:
         models.stop()
         if runner is not None:
@@ -1296,6 +1494,7 @@ def run(
         "reasoning_seconds": common.REASONING_SECONDS,
         "lookup_seconds": LOOKUP_SECONDS,
         **({"observing": observing} if observing else {}),
+        **({"sampled": sampled_model.describe(sampler.calibration)} if sampler is not None else {}),
         # As run_on_dbos: only a model other than the scripted one is recorded.
         **({"llm": common.llm_record()} if common.LLM.backend != "scripted" else {}),
         "deadline_seconds": deadline,
@@ -1310,7 +1509,22 @@ def run(
     }
 
 
+def exchanges_beside(argv: list[str]) -> Path | None:
+    """The exchanges file beside the method's output (--out FILE): FILE's name, .model_exchanges.jsonl.gz."""
+
+    for i, arg in enumerate(argv):
+        if arg == "--out" and i + 1 < len(argv):
+            out = Path(argv[i + 1])
+        elif arg.startswith("--out="):
+            out = Path(arg.split("=", 1)[1])
+        else:
+            continue
+        return out.with_name(f"{out.stem}.model_exchanges.jsonl.gz")
+    return None
+
+
 if __name__ == "__main__":
+    EXCHANGES = exchanges_beside(sys.argv[1:])
     # method_cli checks consistency by task8_common's name: on what the
     # calls read for dory-c2a and dory-c2, as before otherwise.
     common.consistency_check = consistency_check
