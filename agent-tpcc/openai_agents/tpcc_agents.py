@@ -62,6 +62,48 @@ eligible_customers.json lists the customers that may be drawn):
 TPCC_DATABASE_URL names the database (default: database tpcc, reached as
 psql reaches it). --arrival-rate R --duration S runs open loop, as his
 *_open_loop.py do.
+
+A mssql+pyodbc URL runs it on SQL Server (cross.py's lines Long-2PL and
+Long-OCC run postgres there): the tools' SQL takes TOP 1 for LIMIT 1, an
+update lock for FOR UPDATE and 1 and 0 for TRUE and FALSE (sql()). On
+disk-based tables SERIALIZABLE is lock-based (two-phase locking). On
+memory-optimized tables, each <name>_m behind a view <name> that reads it
+WITH (SERIALIZABLE) (go-tpc-open prepare --mssql-tables memory), the
+transactions run optimistically: the session stays at READ COMMITTED, as
+SQL Server wants it for such tables, and no update lock is taken, SQL
+Server having none there. make_method reads which kind the database has.
+
+For the Section 7 runs (tau-bench's premise_bench.sampled_model, loaded by
+its path in this repository):
+
+    postgres-cache  postgres with the agent's model behind a cache of whole
+                    requests, one cache a request (Long-OCC + Cache on the
+                    memory-optimized tables): an attempt whose model
+                    request is unchanged gets the earlier answer with no
+                    model call; the record counts the hits (cache_hits)
+    TPCC_SAMPLED_LATENCY=FILE
+                    with MOCK_LLM=1: the mock answers at once and each call
+                    is held to a latency drawn from FILE, a calibration of a
+                    real model, by its class (CALL_CLASSES: the turn, named
+                    by what the mock does in it; dory-c2's calls, whose tools
+                    differ, have classes of their own, c2/<turn>) and the
+                    request's label, with --seed: a request draws the same
+                    latencies under every method
+    a real model    each call's record adds its served model, its cached
+                    prompt tokens, its answer and whether the mock answers
+                    the same request the same way (agreed, exact; the
+                    mock's answer beside it where it differs); temperature
+                    TPCC_TEMPERATURE (0 by default); with
+                    TPCC_LLM_CALL_CAP=N the process sends the model at most
+                    N requests and refuses the next; --exchanges FILE
+                    writes every request sent whole with its answer (the
+                    call's exchanges name its lines)
+
+Each record lists its model calls (calls: class, seconds, tokens, ...)
+and their totals (model_usage), with a sampled latency also what they
+would have cost the calibrated model (model_cost: the classes' mean
+tokens; the mock's own token counts are not a model's); --calls FILE
+writes the calls one a line, for a calibration.
 """
 
 from __future__ import annotations
@@ -76,6 +118,7 @@ import logging
 import math
 import os
 import re
+import sys
 import threading
 import time
 import uuid
@@ -90,6 +133,7 @@ import numpy as np
 from agents import (
     Agent,
     Model,
+    ModelSettings,
     OpenAIChatCompletionsModel,
     RunConfig,
     RunContextWrapper,
@@ -110,20 +154,61 @@ from sqlalchemy.orm import Session, sessionmaker
 
 AGENT_TPCC = Path(__file__).resolve().parent.parent
 
+
+def _load_sampled_model() -> Any:
+    """tau-bench's premise_bench.sampled_model, by its path in this repository (it imports nothing of tau-bench)."""
+
+    path = AGENT_TPCC.parent / "tau-bench" / "src" / "premise_bench" / "sampled_model.py"
+    if "tpcc_sampled_model" in sys.modules:  # one copy, whichever module loads it first
+        return sys.modules["tpcc_sampled_model"]
+    spec = importlib.util.spec_from_file_location("tpcc_sampled_model", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # its dataclasses look their module up there
+    spec.loader.exec_module(module)
+    return module
+
+
+sm = _load_sampled_model()
+
 # As his scripts: the SDK's traces would go to OpenAI.
 set_tracing_disabled(True)
 
 TPCC_DATABASE_URL = os.environ.get("TPCC_DATABASE_URL", "postgresql+psycopg:///tpcc")
+MSSQL = TPCC_DATABASE_URL.startswith("mssql")
+# SQL Server with memory-optimized tables (see the module text); set by make_method.
+MEMORY_OPTIMIZED = False
 POOL_SIZE = int(os.environ.get("TPCC_POOL_SIZE", "128"))  # his NOCC_POOL's size
 # Dory's setting early_validation for dory and dory-c2 (off, observe or
 # repair), in place of the loop's own: off in the closed loop, repair in the
 # open loop, as in his two scripts.
 EARLY_VALIDATION = os.environ.get("TPCC_EARLY_VALIDATION") or None
 
-METHODS = ("postgres", "nocc", "dory", "dory-c2")
+METHODS = ("postgres", "nocc", "dory", "dory-c2", "postgres-cache")
+
+# A calibration of a real model to draw each call's latency from (module text); unset: the mock's own delay.
+SAMPLED_LATENCY = os.environ.get("TPCC_SAMPLED_LATENCY") or None
+SAMPLER: Any = None  # main's Sampler of that calibration
+# The most requests a real model gets from the process (TPCC_LLM_CALL_CAP, the run's approved count).
+LLM_CAP = sm.Cap.from_env("TPCC_LLM_CALL_CAP")
+EXCHANGES: Any = None  # main's sm.Exchanges (--exchanges) for a real model
+# A real model's temperature; "none" leaves it to the model.
+TEMPERATURE = os.environ.get("TPCC_TEMPERATURE", "0")
+# A model call's class: the turn, named by what the mock does in it. A turn
+# is told by the tools the conversation has called so far.
+CALL_CLASSES = ("get_latest_order", "get_order_lines", "inspect_items", "place_new_order", "reply")
+# dory-c2's model sees other tools (views and handles), so its calls are classes of their own.
+C2_CALL_CLASSES = tuple(f"c2/{name}" for name in CALL_CLASSES)
+_CLASS_TOOLS = (
+    ("get_latest_order", "get_latest_order"),
+    ("get_order_lines", "get_order_lines"),
+    ("inspect_items", "find_alternative_warehouses"),
+    ("place_new_order", "place_new_order"),
+)
 
 # His settings (dbos_agent_multi_*_thread_history.py, mini_dory_agent1_history.py).
-WAREHOUSE_IDS = tuple(range(1, 21))
+# The warehouses the requests are drawn from: go-tpc's load (TPCC_WAREHOUSES, 20 by default).
+WAREHOUSE_IDS = tuple(range(1, int(os.environ.get("TPCC_WAREHOUSES", "20")) + 1))
 DISTRICT_IDS = tuple(range(1, 11))
 MAX_TURNS = 20
 AGENT_TIMEOUT = 180.0  # an attempt of the baselines
@@ -197,6 +282,37 @@ their current inventory before placing a new order.
 
 """
 
+# dory-c2's turns, after INSTRUCTIONS: which call reads what (observe) and
+# passes what on unread (bind), as mock_llm_observed makes them. A real model
+# (gpt-4o, 2026-12-19) given only toolspec's rules bound whole orders and
+# line lists, bound fields the results do not have and read the stock
+# quantities, in 5 to 11 calls a request.
+C2_STEPS = """
+With these tools, work in five turns:
+
+1. Call get_latest_order with
+   observe [{"name": "warehouse_id", "expr": "order.warehouse_id"}] and
+   bind [{"name": "order_id", "path": "order.order_id"}].
+2. Call get_order_lines with order_id the handle get_latest_order returned,
+   such as {"$ref": "order_id_1"}, and
+   observe [{"name": "item_id", "expr": "item_id"}, {"name": "quantity", "expr": "quantity"}].
+3. For each distinct item of those lines (at most 15), call
+   get_item_details with observe [{"name": "found", "expr": "item != null"}],
+   then find_alternative_warehouses with the two warehouses after the
+   customer's (for warehouse 1: [2, 3]) and
+   observe [{"name": "high", "expr": "stock_quantity >= 50"}, {"name": "medium", "expr": "stock_quantity >= 20"}].
+4. Call place_new_order with each item once, supplied by the warehouse of
+   its healthiest stock row (high, then medium, then low; ties to the lower
+   warehouse ID), the quantity of its line capped at 10, and
+   observe [{"name": "status", "expr": "status"}] and
+   bind [{"name": "order_id", "path": "order_id"}].
+5. Answer: Follow-up order {{order_id_21}} placed successfully.
+   Write the handle place_new_order returned in place of order_id_21,
+   never a number.
+
+Call no other tool. Expressions have no functions and no list indexes.
+"""
+
 REQUEST = """
 You are an internal supply chain operations agent
 for a wholesale distribution company.
@@ -260,9 +376,25 @@ def dump(value: Any) -> str:
 # The tools' SQL (mini_dory_tools.py), on a session
 # ============================================================
 
+def sql(statement: str) -> str:
+    """A statement as the database takes it: PostgreSQL's as written, SQL Server's rewritten (module text)."""
+
+    if not MSSQL:
+        return statement
+    for_update = re.search(r"\s+FOR UPDATE\s*$", statement)
+    if for_update:
+        statement = statement[: for_update.start()]
+        if not MEMORY_OPTIMIZED:
+            statement = re.sub(r"\bFROM (\w+)", r"FROM \1 WITH (UPDLOCK)", statement, count=1)
+    limit = re.search(r"\s+LIMIT 1\s*$", statement)
+    if limit:
+        statement = re.sub(r"^(\s*)SELECT\b", r"\1SELECT TOP 1", statement[: limit.start()], count=1)
+    return statement.replace("THEN TRUE ELSE FALSE", "THEN 1 ELSE 0")
+
+
 def latest_pending_order(session: Session, req: Request) -> dict[str, Any]:
     row = session.execute(
-        text(
+        text(sql(
             """
             SELECT o.o_w_id AS warehouse_id, o.o_d_id AS district_id,
                    o.o_id AS order_id, o.o_c_id AS customer_id
@@ -273,7 +405,7 @@ def latest_pending_order(session: Session, req: Request) -> dict[str, Any]:
             ORDER BY o.o_id DESC
             LIMIT 1
             """
-        ),
+        )),
         {"w": req.warehouse_id, "d": req.district_id, "c": req.customer_id},
     ).mappings().one_or_none()
     return {"order": dict(row) if row is not None else None}
@@ -281,7 +413,7 @@ def latest_pending_order(session: Session, req: Request) -> dict[str, Any]:
 
 def latest_order(session: Session, req: Request) -> dict[str, Any]:
     row = session.execute(
-        text(
+        text(sql(
             """
             SELECT o.o_w_id AS warehouse_id, o.o_d_id AS district_id,
                    o.o_id AS order_id, o.o_c_id AS customer_id,
@@ -294,12 +426,13 @@ def latest_order(session: Session, req: Request) -> dict[str, Any]:
             ORDER BY o.o_id DESC
             LIMIT 1
             """
-        ),
+        )),
         {"w": req.warehouse_id, "d": req.district_id, "c": req.customer_id},
     ).mappings().one_or_none()
     if row is None:
         return {"order": None}
     order = dict(row)
+    order["is_pending"] = bool(order["is_pending"])  # SQL Server's 1 or 0
     if order["entry_date"] is not None:
         order["entry_date"] = str(order["entry_date"])
     return {"order": order}
@@ -343,11 +476,16 @@ def item_details(session: Session, req: Request, item_id: int) -> dict[str, Any]
 def alternative_stock(
     session: Session, req: Request, item_id: int, warehouse_ids: list[int]
 ) -> Any:
-    """The item's stock rows in the warehouses asked for (not the home one), as they are."""
+    """The item's stock rows in the warehouses asked for (not the home one), as they are.
+    With one warehouse there is no other, so the home warehouse's row: it is
+    the only supplier, as in go-tpc's NewOrder at one warehouse."""
 
     if not 1 <= len(warehouse_ids) <= 2:
         return {"error": "Choose 1 or 2 warehouse IDs."}
-    candidates = list(dict.fromkeys(w for w in warehouse_ids if w != req.warehouse_id))
+    if WAREHOUSE_IDS == (req.warehouse_id,):
+        candidates = [req.warehouse_id]
+    else:
+        candidates = list(dict.fromkeys(w for w in warehouse_ids if w != req.warehouse_id))
     if not candidates:
         return []
     rows = session.execute(
@@ -414,7 +552,7 @@ def place_order(
     if customer is None:
         raise ValueError(f"Customer {c} not found")
     district = session.execute(
-        text("SELECT d_tax, d_next_o_id FROM district WHERE d_w_id = :w AND d_id = :d FOR UPDATE"),
+        text(sql("SELECT d_tax, d_next_o_id FROM district WHERE d_w_id = :w AND d_id = :d FOR UPDATE")),
         {"w": w, "d": d},
     ).mappings().one_or_none()
     if district is None:
@@ -445,11 +583,11 @@ def place_order(
         if found is None:
             raise ValueError(f"Invalid item ID: {item.item_id}")
         stock = session.execute(
-            text(
+            text(sql(
                 "SELECT s_quantity, s_data, s_dist_01, s_dist_02, s_dist_03, s_dist_04, s_dist_05,"
                 " s_dist_06, s_dist_07, s_dist_08, s_dist_09, s_dist_10"
                 " FROM stock WHERE s_w_id = :sw AND s_i_id = :i FOR UPDATE"
-            ),
+            )),
             {"sw": item.supply_warehouse_id, "i": item.item_id},
         ).mappings().one_or_none()
         if stock is None:
@@ -668,7 +806,8 @@ def build_observed(model: Model, engine: Optional[Engine]) -> Agent[Request]:
     stock quantities and the new order's ID as they are) and declaring it
     with @observed, so the model reads what it asks for in observe and
     passes on as handles what it binds; inspect beside them; the
-    instructions followed by toolspec's rules for the model.
+    instructions, then how dory-c2 makes each of its five calls (C2_STEPS),
+    then toolspec's rules for the model.
     """
 
     Session = sessionmaker(engine)
@@ -734,7 +873,7 @@ def build_observed(model: Model, engine: Optional[Engine]) -> Agent[Request]:
 
     return Agent(
         name="TPC-C Supply Chain Agent",
-        instructions=INSTRUCTIONS + "\n" + toolspec.OBSERVATION_RULES,
+        instructions=INSTRUCTIONS + C2_STEPS + "\n" + toolspec.OBSERVATION_RULES,
         model=model,
         tools=[
             get_latest_pending_order,
@@ -756,6 +895,9 @@ def build_observed(model: Model, engine: Optional[Engine]) -> Agent[Request]:
 # Counter per request, set before its run. The SDK and Dory copy the
 # context into the tasks and threads they make; the Counter is shared.
 COUNTS: contextvars.ContextVar[Optional[Counter[str]]] = contextvars.ContextVar("tpcc_counts", default=None)
+# The request's label (t<thread>-<seq>, a<arrival>) and its model calls, for the run's records.
+LABEL: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("tpcc_label", default=None)
+CALLS: contextvars.ContextVar[Optional[list[dict[str, Any]]]] = contextvars.ContextVar("tpcc_calls", default=None)
 # The open loop with --deadline: when the request must have ended (time.perf_counter()), counted from its arrival.
 REQUEST_DEADLINE: contextvars.ContextVar[Optional[float]] = contextvars.ContextVar("tpcc_deadline", default=None)
 
@@ -779,6 +921,47 @@ def load_mock_llm(observing: bool = False) -> Any:
     return module
 
 
+def model_usage(calls: list[dict[str, Any]]) -> dict[str, Any]:
+    """A request's model calls in total: count, the model's time and the calls' whole time, tokens, errors."""
+
+    usage: dict[str, Any] = {
+        "calls": len(calls),
+        "model_seconds": round(sum(c.get("model_seconds", 0.0) for c in calls), 6),
+        "seconds": round(sum(c.get("seconds", 0.0) for c in calls), 6),
+        "prompt_tokens": sum(c.get("prompt_tokens", 0) for c in calls),
+        "cached_tokens": sum(c.get("cached_tokens", 0) for c in calls),
+        "completion_tokens": sum(c.get("completion_tokens", 0) for c in calls),
+        "errors": sum(1 for c in calls if "error" in c),
+    }
+    if any("sampled_seconds" in c for c in calls):
+        usage["sampled_seconds"] = round(sum(c.get("sampled_seconds", 0.0) for c in calls), 6)
+    return usage
+
+
+def call_class(items: Any, observing: bool = False) -> str:
+    """A model call's class (CALL_CLASSES, or C2_CALL_CLASSES for dory-c2's tools), by the tools its
+    conversation has called."""
+
+    called = {
+        item.get("name") for item in (items if isinstance(items, list) else [])
+        if isinstance(item, dict) and item.get("type") == "function_call"
+    }
+    name = next((name for name, tool in _CLASS_TOOLS if tool not in called), "reply")
+    return f"c2/{name}" if observing else name
+
+
+def real_model() -> bool:
+    return os.environ.get("MOCK_LLM", "0") != "1"
+
+
+def model_settings() -> ModelSettings:
+    """A real model's temperature (TPCC_TEMPERATURE); the SDK's defaults for the mock."""
+
+    if real_model() and TEMPERATURE.strip().lower() not in ("", "none"):
+        return ModelSettings(temperature=float(TEMPERATURE))
+    return ModelSettings()
+
+
 def model_name() -> str:
     """OPENAI_MODEL, which a real model needs; the mock answers to any name (his scripts: mock-tpcc)."""
 
@@ -797,6 +980,7 @@ def create_client(observing: bool = False) -> AsyncOpenAI:
         base_url=os.environ["OPENAI_BASE_URL"],
         timeout=60.0,
         max_retries=0,
+        http_client=sm.http_client(LLM_CAP, EXCHANGES),
     )
 
 
@@ -805,12 +989,17 @@ class CountedModel(Model):
     The agent's one model, whatever thread calls it: each call goes to the
     calling thread's own client (an AsyncOpenAI client belongs to the event
     loop it was first used on), and is counted. Inside Dory's model step,
-    so a call that Dory reuses is not counted.
+    so a call that Dory reuses is not counted. Each call goes into the
+    request's calls: its class, time and tokens; with a sampler it is held
+    to the latency drawn for its class; with a real model the mock is asked
+    the same request too, to compare the answers.
     """
 
-    def __init__(self, name: str, observing: bool = False) -> None:
+    def __init__(self, name: str, observing: bool = False, sampler: Any = None) -> None:
         self.model = name
         self.observing = observing  # the mock for dory-c2's tools
+        self.sampler = sampler
+        self.real = real_model()
         self.local = threading.local()
 
     def _model(self) -> OpenAIChatCompletionsModel:
@@ -820,9 +1009,56 @@ class CountedModel(Model):
             self.local.model = model
         return model
 
-    async def get_response(self, *args: Any, **kwargs: Any) -> Any:
+    def _shadow(self) -> OpenAIChatCompletionsModel:
+        shadow = getattr(self.local, "shadow", None)
+        if shadow is None:
+            client = load_mock_llm(self.observing).create_mock_client()
+            shadow = self.local.shadow = OpenAIChatCompletionsModel(model=self.model, openai_client=client)
+        return shadow
+
+    async def compare(self, response: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """Whether the mock answers the request as the real model did: agreed, exact."""
+
+        try:
+            scripted = await self._shadow().get_response(*args, **kwargs)
+        except Exception as e:  # a conversation the mock cannot follow
+            return {"agreed": False, "exact": False, "shadow_error": type(e).__name__}
+        agreed, exact = sm.agreement(sm.answer(response.output), sm.answer(scripted.output))
+        return {"agreed": agreed, "exact": exact, **({} if exact else {"scripted": sm.answer_record(scripted.output)})}
+
+    async def get_response(self, system_instructions: Any, input: Any, *args: Any, **kwargs: Any) -> Any:
         count("model_calls")
-        return await self._model().get_response(*args, **kwargs)
+        call: dict[str, Any] = {"class": call_class(input, self.observing), "started_at": round(time.time(), 6)}
+        started = time.perf_counter()
+        least = 0.0
+        if self.sampler is not None:
+            least, n = self.sampler.draw(LABEL.get() or "", call["class"])
+            call.update(sampled_seconds=least, sampled_n=n)
+        served: dict[str, Any] = {}
+        try:
+            with sm.note(**{"request": LABEL.get(), "class": call["class"]}) as served:
+                response = await self._model().get_response(system_instructions, input, *args, **kwargs)
+            call["model_seconds"] = round(time.perf_counter() - started, 6)
+            call.update(sm.usage_of(response))
+            if served.get("served_model"):
+                call["served_model"] = served["served_model"]
+            if self.real:
+                call["answer"] = sm.answer_record(response.output)
+                call.update(await self.compare(response, system_instructions, input, *args, **kwargs))
+            rest = least - (time.perf_counter() - started)
+            if rest > 0:
+                await asyncio.sleep(rest)
+            return response
+        except BaseException as e:
+            call["error"] = type(e).__name__
+            raise
+        finally:
+            call["seconds"] = round(time.perf_counter() - started, 6)
+            if served.get("exchanges"):
+                call["exchanges"] = served["exchanges"]  # the lines of --exchanges
+            calls = CALLS.get()
+            if calls is not None:
+                calls.append(call)
 
     def stream_response(self, *args: Any, **kwargs: Any) -> Any:
         raise NotImplementedError("the benchmark does not stream")
@@ -843,8 +1079,21 @@ HOOKS = Hooks()
 RUN_CONFIG = RunConfig(tool_execution=ToolExecutionConfig(max_function_tool_concurrency=1))
 
 
+# SQL Server's error numbers under the SQLSTATEs PostgreSQL gives the same
+# failures (as task 8's task8_mssql); pyodbc gives the number only in its message.
+MSSQL_STATES = {
+    1205: "40P01",  # deadlock victim
+    1222: "55P03",  # lock request time out
+    3960: "40001",  # snapshot isolation: the row changed
+    41301: "40001",  # memory-optimized: a transaction it depended on failed
+    41302: "40001",  # memory-optimized: a row it writes was written since it began
+    41305: "40001",  # memory-optimized, at commit: a row it read has changed
+    41325: "40001",  # memory-optimized, at commit: a row appeared in a range it read
+}
+
+
 def sqlstate(error: BaseException) -> Optional[str]:
-    """The SQLSTATE behind an error, through its causes."""
+    """The SQLSTATE behind an error, through its causes (on SQL Server: from its error number, or ODBC's)."""
 
     seen: set[int] = set()
     e: Optional[BaseException] = error
@@ -853,6 +1102,10 @@ def sqlstate(error: BaseException) -> Optional[str]:
         state = getattr(e, "sqlstate", None) or getattr(getattr(e, "orig", None), "sqlstate", None)
         if state:
             return str(state)
+        args = getattr(getattr(e, "orig", None) or e, "args", ())
+        if MSSQL and len(args) > 1 and isinstance(args[0], str):
+            number = re.search(r"\((\d+)\) \(SQL\w+\)", str(args[1]))
+            return MSSQL_STATES.get(int(number.group(1)), args[0]) if number else args[0]
         e = e.__cause__ or e.__context__
     return None
 
@@ -947,7 +1200,9 @@ class Postgres(Retried):
     name = "postgres"
 
     def __init__(self, agent: Agent[Request], engine: Engine) -> None:
-        self.engine = engine.execution_options(isolation_level="SERIALIZABLE")
+        # Memory-optimized tables: SERIALIZABLE comes from their views (module text).
+        level = "READ COMMITTED" if MEMORY_OPTIMIZED else "SERIALIZABLE"
+        self.engine = engine.execution_options(isolation_level=level)
         self.session: contextvars.ContextVar[Session] = contextvars.ContextVar("tpcc_attempt")
         self.agent = agent.clone(tools=[self.in_the_attempt(tool) for tool in agent.tools])
 
@@ -973,6 +1228,27 @@ class Postgres(Retried):
                 )
             finally:
                 self.session.reset(token)
+
+
+class PostgresCache(Postgres):
+    """
+    postgres-cache: postgres whose agent's model is a CachedModel (cache):
+    an attempt whose model request is the same as an earlier attempt's gets
+    that answer without a model call. A request's cache is dropped when it
+    ends.
+    """
+
+    name = "postgres-cache"
+
+    def __init__(self, agent: Agent[Request], engine: Engine, cache: Any) -> None:
+        super().__init__(agent, engine)
+        self.cache = cache
+
+    async def execute(self, req: Request, label: str) -> dict[str, Any]:
+        try:
+            return await super().execute(req, label)
+        finally:
+            self.cache.forget(label)
 
 
 class Dory(Method):
@@ -1046,12 +1322,23 @@ def make_method(name: str, model: Model, open_loop: bool,
                 deadline: Optional[float] = None) -> tuple[Method, Callable[[], None]]:
     """The method and what closes it; deadline (--deadline) becomes Dory's deadline_seconds."""
 
+    global MEMORY_OPTIMIZED
     engine = create_engine(TPCC_DATABASE_URL, pool_size=POOL_SIZE, max_overflow=0, pool_timeout=200)
-    agent = build_observed(model, engine) if name == "dory-c2" else build(model, engine)
+    if MSSQL:
+        with engine.connect() as conn:
+            MEMORY_OPTIMIZED = bool(conn.exec_driver_sql(
+                "SELECT COUNT(*) FROM sys.tables WHERE is_memory_optimized = 1").scalar())
+    cache = None
+    if name == "postgres-cache":
+        cache = sm.CachedModel(model, LABEL.get, lambda request, args, kwargs: count("cache_hits"))
+    agent = build_observed(model, engine) if name == "dory-c2" else build(cache or model, engine)
+    agent = agent.clone(model_settings=model_settings())
     if name == "nocc":
         return NoCC(agent), engine.dispose
     if name == "postgres":
         return Postgres(agent, engine), engine.dispose
+    if name == "postgres-cache":
+        return PostgresCache(agent, engine, cache), engine.dispose
     if name in ("dory", "dory-c2"):
         settings = dict(DORY_OPEN_LOOP if open_loop else DORY_CLOSED_LOOP)
         if EARLY_VALIDATION is not None:
@@ -1072,10 +1359,14 @@ async def run_request(method: Method, req: Request, label: str, events: Optional
     """One request with its counts and its latency, as a record."""
 
     counts: Counter[str] = Counter()
+    calls: list[dict[str, Any]] = []
     COUNTS.set(counts)
+    LABEL.set(label)
+    CALLS.set(calls)
     started = time.perf_counter()
     record = await method.execute(req, label)
     record.update({
+        "label": label,
         "method": method.name,
         "warehouse_id": req.warehouse_id,
         "district_id": req.district_id,
@@ -1084,7 +1375,13 @@ async def run_request(method: Method, req: Request, label: str, events: Optional
         "model_calls": counts["model_calls"],
         "loop_runs": counts["loop_runs"],
         "tool_calls": {k[5:]: v for k, v in counts.items() if k.startswith("tool:")},
+        "calls": calls,
     })
+    record["model_usage"] = model_usage(calls)
+    if SAMPLER is not None:
+        record["model_cost"] = sm.cost(Counter(c["class"] for c in calls), SAMPLER.calibration)
+    if method.name == "postgres-cache":
+        record["cache_hits"] = counts["cache_hits"]
     if events is not None and "workflow_id" in record:
         record["dory"] = events.of(record["workflow_id"])
     return record
@@ -1247,7 +1544,8 @@ def open_loop(method: Method, customers: Customers, args: argparse.Namespace,
     """His run_open_loop: arrivals at a fixed rate for a fixed window, then the drain."""
 
     rate, duration = args.arrival_rate, args.duration
-    count_planned = math.floor(rate * duration)
+    # 1e-6: a rate a minute given as a second's (1/30 a second as 0.0333333333) still plans rate x duration
+    count_planned = math.floor(rate * duration + 1e-6)
     plan = customers.arrival_plan(count_planned, args.seed)
     local = threading.local()
 
@@ -1333,6 +1631,15 @@ def open_loop(method: Method, customers: Customers, args: argparse.Namespace,
     return results, elapsed, stats
 
 
+def summed(parts: list[dict[str, Any]]) -> dict[str, Any]:
+    """The sums of the requests' model_usage or model_cost."""
+
+    total: Counter[str] = Counter()
+    for part in parts:
+        total.update({k: v for k, v in part.items() if isinstance(v, (int, float))})
+    return {k: round(v, 6) for k, v in total.items()}
+
+
 def summarize(method: str, model: str, records: list[dict[str, Any]], wall_seconds: float,
               args: argparse.Namespace, open_stats: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """His summary's fields, and the counts this port adds."""
@@ -1361,7 +1668,14 @@ def summarize(method: str, model: str, records: list[dict[str, Any]], wall_secon
         "loop_runs_per_request": sum(r["loop_runs"] for r in records) / n if n else None,
         "place_new_order_calls": sum(r["tool_calls"].get("place_new_order", 0) for r in records),
     }
-    if method in ("postgres", "nocc"):
+    summary["model_usage"] = summed([r["model_usage"] for r in records if "model_usage" in r])
+    if any("model_cost" in r for r in records):
+        summary["model_cost"] = summed([r["model_cost"] for r in records if "model_cost" in r])
+    if method == "postgres-cache":
+        summary["cache_hits"] = sum(r.get("cache_hits", 0) for r in records)
+    if SAMPLER is not None:
+        summary["sampled"] = sm.describe(SAMPLER.calibration)
+    if method in ("postgres", "nocc", "postgres-cache"):
         summary["max_retries"] = MAX_RETRIES
         summary["total_retries"] = sum(r["attempts"] - 1 for r in records)
         errors: Counter[str] = Counter()
@@ -1413,6 +1727,9 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
                              "deadline_seconds); default: the methods' own limits")
     parser.add_argument("--out", default=None, help="the summary, as JSON")
     parser.add_argument("--records", default=None, help="one record a request, as JSON lines")
+    parser.add_argument("--calls", default=None, help="one line a model call (a calibration's input), as JSON lines")
+    parser.add_argument("--exchanges", default=None,
+                        help="a real model's requests and answers, whole, one a line (.gz: gzipped)")
     parser.add_argument("--dory-log", default=None, help="dory: every Dory event, with its time, into this file")
     args = parser.parse_args(argv)
     if args.k <= 0 or args.concurrency <= 0 or args.max_inflight <= 0:
@@ -1448,7 +1765,18 @@ def main(argv: Optional[list[str]] = None) -> dict[str, Any]:
             logger.addHandler(trace)
     if args.transactions:
         watch_transactions()
-    model = CountedModel(model_name(), observing=args.method == "dory-c2")
+    global SAMPLER
+    if SAMPLED_LATENCY is not None:
+        if real_model():
+            raise SystemExit("TPCC_SAMPLED_LATENCY holds the mock's calls to drawn latencies: MOCK_LLM=1")
+        SAMPLER = sm.Sampler(sm.load(SAMPLED_LATENCY), args.seed)
+    if SAMPLER is not None or real_model():
+        # The mock answers at once: the drawn latency is the call's, or it only answers to be compared.
+        os.environ["MOCK_LLM_DELAY"] = "0"
+    global EXCHANGES
+    if args.exchanges and real_model():
+        EXCHANGES = sm.Exchanges(args.exchanges)
+    model = CountedModel(model_name(), observing=args.method == "dory-c2", sampler=SAMPLER)
     method, close = make_method(args.method, model, open_mode, args.deadline)
     try:
         if open_mode:
@@ -1463,6 +1791,14 @@ def main(argv: Optional[list[str]] = None) -> dict[str, Any]:
         with open(args.records, "w", encoding="utf-8") as f:
             for record in records:
                 f.write(json.dumps(record, default=str) + "\n")
+    if args.calls:
+        with open(args.calls, "w", encoding="utf-8") as f:
+            for record in records:
+                for call in record.get("calls", []):
+                    line = {"method": args.method, "label": record["label"], "status": record["status"], **call}
+                    f.write(json.dumps(line, default=str) + "\n")
+    if EXCHANGES is not None:
+        EXCHANGES.close()
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump(summary, f, indent=2, default=str)

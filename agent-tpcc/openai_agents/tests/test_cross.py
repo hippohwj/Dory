@@ -81,8 +81,69 @@ def test_the_summary_has_a_table_a_load(tmp_path: Path) -> None:
     (tmp_path / "oltp.jsonl").write_text(json.dumps(
         {**cross.oltp_line(100.0, 32, 2, cross.parse_gotpc(GOTPC)), "usage": usage}) + "\n")
     text = cross.summary_md(tmp_path)
-    assert "| 100 | 32 | 94.5 | 94.50% | 10 | 7.0 / 33.5 | 10 | 1.1 | None | 50% |" in text
+    assert "| pg | 100 | 32 | 94.5 | 94.50% | 1 (0) | 10 | 0 | 7.0 / 33.5 | 10 | 1.1 | None | 50% |" in text
     assert "agent" not in text
+
+
+def test_retries_are_counted_apart_from_the_kinds() -> None:
+    retry = ("[Summary] RETRY  - Takes(s): 2.0, Count: 7, TPM: 210.0, Sum(ms): 7.0, Avg(ms): 1.0, 50th(ms): 1.0, "
+             "90th(ms): 1.0, 95th(ms): 1.0, 99th(ms): 1.0, 99.9th(ms): 1.0, Max(ms): 1.0\n")
+    line = cross.oltp_line(100.0, 32, 2, cross.parse_gotpc(GOTPC + retry))
+    assert line["retries"] == 7 and "RETRY" not in line["kinds"]
+    assert cross.oltp_line(100.0, 32, 2, cross.parse_gotpc(GOTPC))["retries"] == 0
+
+
+def test_timeouts_are_errors_counted_apart_from_the_kinds() -> None:
+    timeout = ("[Summary] TIMEOUT - Takes(s): 2.0, Count: 1, TPM: 30.0, Sum(ms): 1000.0, Avg(ms): 1000.0, "
+               "50th(ms): 1000.0, 90th(ms): 1000.0, 95th(ms): 1000.0, 99th(ms): 1000.0, 99.9th(ms): 1000.0, "
+               "Max(ms): 1000.0\n")
+    line = cross.oltp_line(100.0, 32, 2, cross.parse_gotpc(GOTPC + timeout), 1.0)
+    assert (line["timeouts"], line["errors"], line["txn_timeout_s"]) == (1, 1, 1.0) and "TIMEOUT" not in line["kinds"]
+    assert line["committed_share"] == 0.94  # (189 done - 1 error) of 200 arrived
+
+
+def test_an_agent_rate_may_be_given_a_minute() -> None:
+    assert cross.agent_rate("4/min") == 4 / 60 and cross.agent_rate("0.25") == 0.25
+    assert cross.parse_args(["point", "1/min", "1200", "long-2pl"]).agent_rate == 1 / 60
+    assert cross.parse_args(["agents", "long-occ", "1/min", "6/min"]).rates == [1 / 60, 6 / 60]
+
+
+def test_the_agent_gets_its_rate_in_full_and_plans_rate_times_duration() -> None:
+    args = cross.parse_args(["agents", "dory", "2/min"])
+    command = cross.agent_command(args, "dory", args.rates[0], Path("out"), "x")
+    rate = float(command[command.index("--arrival-rate") + 1])
+    assert abs(rate - 1 / 30) < 1e-12
+    for per_min in range(1, 7):
+        assert ta.math.floor(float(f"{per_min / 60:.12g}") * 300 + 1e-6) == per_min * 5
+
+
+def test_the_sql_server_lines_run_the_long_transaction_there(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CROSS_MSSQL_URL", "mssql+pyodbc://dory:secret@127.0.0.1:51434/whatever?driver=X")
+    two, occ = cross.database_of("long-2pl"), cross.database_of("long-occ")
+    assert (two.kind, two.database, occ.kind, occ.database) == ("2pl", "tpcc_cross_2pl", "occ", "tpcc_cross_occ")
+    assert cross.database_of("dory").kind == "pg"
+    args = cross.parse_args(["agents", "long-2pl", "4/min"])
+    command = cross.agent_command(args, "long-2pl", args.rates[0], Path("out"), "x")
+    assert command[command.index("--method") + 1] == "postgres"
+    assert "/tpcc_cross_2pl?" in two.agent_url() and "secret" in two.agent_url()
+    run = cross.go_tpc_run(two, 1200, 32, 300)
+    assert run[run.index("-d") + 1] == "mssql" and run[run.index("-D") + 1] == "tpcc_cross_2pl"
+    assert run[run.index("--isolation") + 1] == "6" and run[run.index("--retries") + 1] == "3"  # SERIALIZABLE
+    assert run[run.index("-U") + 1] == "dory"
+    assert "secret" not in " ".join(run) and two.go_tpc_env()["GO_TPC_PASSWORD"] == "secret"
+    run = cross.go_tpc_run(occ, 1200, 32, 300)  # the session's level; the views read WITH (SERIALIZABLE)
+    assert run[run.index("--isolation") + 1] == "2" and run[run.index("-P") + 1] == "51434"
+    assert run[run.index("-U") + 1] == "dory" and occ.go_tpc_env()["GO_TPC_PASSWORD"] == "secret"
+    pg = cross.go_tpc_run(cross.Postgres(), 1200, 32, 300)
+    assert "--isolation" not in pg and "--retries" not in pg
+
+
+def test_every_go_tpc_transaction_has_a_time_limit() -> None:
+    pg = cross.go_tpc_run(cross.Postgres(), 1200, 32, 300)
+    assert pg[pg.index("--txn-timeout") + 1] == "1000ms"
+    assert "--txn-timeout" not in cross.go_tpc_run(cross.Postgres(), 1200, 32, 300, 0)
+    assert cross.parse_args(["point", "4/min", "1200"]).txn_timeout == 1.0
+    assert cross.parse_args(["oltp", "100", "--txn-timeout", "0.5"]).txn_timeout == 0.5
 
 
 def test_the_commands_take_their_settings() -> None:
@@ -215,6 +276,34 @@ def test_point_takes_both_rates_and_the_methods() -> None:
     assert cross.parse_args(["point", "0.5", "900", "dory", "nocc"]).methods == ["dory", "nocc"]
     with pytest.raises(SystemExit):
         cross.parse_args(["point", "0.5", "900", "dory-dbos"])
+    assert cross.parse_args(["point", "0.5", "900", "long-occ"]).methods == ["long-occ"]
+
+
+@pytest.mark.parametrize("count", [3, 1])
+def test_another_warehouse_count_gets_databases_of_its_own(monkeypatch: pytest.MonkeyPatch, count: int) -> None:
+    import importlib
+
+    assert (cross.WAREHOUSES, cross.TEMPLATE, cross.DATABASE, len(ta.WAREHOUSE_IDS)) == (
+        20, "tpcc_cross_tpl", "tpcc_cross", 20)
+    monkeypatch.delenv("CROSS_TEMPLATE", raising=False)
+    monkeypatch.delenv("CROSS_DATABASE", raising=False)
+    monkeypatch.setenv("CROSS_WAREHOUSES", str(count))
+    monkeypatch.setenv("TPCC_WAREHOUSES", str(count))
+    try:
+        other, agent = importlib.reload(cross), importlib.reload(ta)
+        assert (other.WAREHOUSES, other.TEMPLATE, other.DATABASE) == (
+            count, f"tpcc_cross_tpl_w{count}", f"tpcc_cross_w{count}")
+        assert f"{other.TEMPLATE}_2pl" == f"tpcc_cross_tpl_w{count}_2pl"
+        assert agent.WAREHOUSE_IDS == tuple(range(1, count + 1))
+        env = other.agent_env(other.parse_args(["point", "4/min", "300", "long-2pl"]),
+                              type("Db", (), {"agent_url": lambda self: "x"})())
+        # His mock refuses fewer than 3 warehouses; below 3 the tool answers for the ones that exist.
+        assert (env["MOCK_WAREHOUSES"], env["TPCC_WAREHOUSES"]) == ("3", str(count))
+    finally:
+        monkeypatch.delenv("CROSS_WAREHOUSES")
+        monkeypatch.delenv("TPCC_WAREHOUSES")
+        importlib.reload(cross)
+        importlib.reload(ta)
 
 
 def test_transactions_are_timed_from_begin_to_commit_or_rollback(tmp_path: Path) -> None:
@@ -231,3 +320,71 @@ def test_transactions_are_timed_from_begin_to_commit_or_rollback(tmp_path: Path)
     got = ta.transactions_in(t0, 60.0, str(tmp_path / "t.csv"))
     assert got["count"] >= 2 and got["commits"] >= 1
     assert (tmp_path / "t.csv").read_text().startswith("began_s,ms,how")
+
+
+def test_a_restored_2pl_database_is_read_into_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    statements: list[str] = []
+
+    class Result:
+        def all(self):
+            return [("stock", "PK__stock"), ("customer", "idx_customer")]
+
+        def scalar(self):
+            return 0
+
+    class Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def exec_driver_sql(self, statement, *args):
+            statements.append(statement)
+            return Result()
+
+    class Engine:
+        def connect(self):
+            return Conn()
+
+        def dispose(self):
+            pass
+
+    db = cross.SqlServer(memory=False)
+    monkeypatch.setattr(db, "engine", lambda database="master": Engine())
+    db.warm()
+    assert statements[1:] == ["SELECT COUNT_BIG(*) FROM [stock] WITH (INDEX([PK__stock]))",
+                              "SELECT COUNT_BIG(*) FROM [customer] WITH (INDEX([idx_customer]))"]
+
+
+def test_a_restored_database_runs_serial_plans_on_fresh_statistics(monkeypatch: pytest.MonkeyPatch) -> None:
+    statements: list[str] = []
+
+    class Result:
+        def all(self):
+            return [("orders_m",), ("stock_m",)]
+
+    class Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def exec_driver_sql(self, statement, *args):
+            statements.append(statement)
+            return Result()
+
+    class Engine:
+        def connect(self):
+            return Conn()
+
+        def dispose(self):
+            pass
+
+    db = cross.SqlServer(memory=True)
+    monkeypatch.setattr(db, "engine", lambda database="master": Engine())
+    db.tune()
+    assert statements[0] == f"ALTER DATABASE [{db.database}] SET AUTO_UPDATE_STATISTICS_ASYNC ON"
+    assert statements[1] == "ALTER DATABASE SCOPED CONFIGURATION SET MAXDOP = 1"
+    assert statements[3:] == ["UPDATE STATISTICS [orders_m]", "UPDATE STATISTICS [stock_m]"]

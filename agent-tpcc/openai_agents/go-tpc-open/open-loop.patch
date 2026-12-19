@@ -89,10 +89,10 @@ index 2e8288c..60f5b76 100644
  		checkPrepare(ctx, w)
 diff --git a/cmd/go-tpc/open_loop.go b/cmd/go-tpc/open_loop.go
 new file mode 100644
-index 0000000..615daac
+index 0000000..c9ce136
 --- /dev/null
 +++ b/cmd/go-tpc/open_loop.go
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,230 @@
 +package main
 +
 +// Open loop (go-tpc-open). With --arrival-rate R the run phase sends R
@@ -102,9 +102,10 @@ index 0000000..615daac
 +// that serve the arrivals: a free one takes the oldest waiting arrival, and
 +// an arrival waits in the queue while all are busy. Which transaction an
 +// arrival runs is drawn as in the closed loop (--weight). --time stops the
-+// arrivals; a transaction running then ends as in the closed loop, and the
-+// arrivals still queued are reported as unfinished. --count is the number of
-+// arrivals; the run then ends when the last of them is done.
++// arrivals; a transaction running then fails and is rolled back as a whole
++// (see beginTx), and the arrivals still queued are reported as unfinished.
++// --count is the number of arrivals; the run then ends when the last of them
++// is done.
 +//
 +// Besides go-tpc's own lines (each transaction's time from its start), every
 +// interval prints QUEUE_WAIT (from an arrival to its start) and RESPONSE
@@ -514,3 +515,26 @@ index fb6c746..530a7d4 100644
  }
  
  func registerTpcc(root *cobra.Command) {
+diff --git a/tpcc/workload.go b/tpcc/workload.go
+index 6c1983f..b2b6ebc 100644
+--- a/tpcc/workload.go
++++ b/tpcc/workload.go
+@@ -484,9 +484,17 @@ func (w *Workloader) DBName() string {
+ 	return w.cfg.DBName
+ }
+ 
++// beginTx begins a transaction that only Commit or Rollback ends. The
++// transactions run their statements on the connection, not on the *sql.Tx, so
++// had the transaction the run's context, database/sql would roll it back from
++// another goroutine when --time ends the run, and the statements still to come
++// would each commit on its own: half a New-Order (its stock updates or its
++// order lines without the order) would stay in the database. The statements
++// keep the run's context, so a transaction running at the end fails and is
++// rolled back as a whole.
+ func (w *Workloader) beginTx(ctx context.Context) (*sql.Tx, error) {
+ 	s := getTPCCState(ctx)
+-	tx, err := s.Conn.BeginTx(ctx, &sql.TxOptions{
++	tx, err := s.Conn.BeginTx(context.WithoutCancel(ctx), &sql.TxOptions{
+ 		Isolation: sql.IsolationLevel(w.cfg.Isolation),
+ 	})
+ 	return tx, err

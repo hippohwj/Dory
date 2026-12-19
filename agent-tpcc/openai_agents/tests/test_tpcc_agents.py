@@ -169,6 +169,80 @@ def test_nocc_runs_his_mock_to_the_order(monkeypatch: pytest.MonkeyPatch, mock_m
     check_order(tools, req, counts)
 
 
+class OneWarehouseTools(FakeTools):
+    """FakeTools in a database of one warehouse: find_alternative_warehouses is the program's
+    own SQL, on a session that answers a stock row for each warehouse the query names."""
+
+    class Session:
+        def __init__(self, asked: list[list[int]]) -> None:
+            self.asked = asked
+
+        def execute(self, statement: Any, params: dict[str, Any]) -> Any:
+            self.asked.append(list(params["ws"]))
+            rows = [{"warehouse_id": w, "item_id": params["i"], "stock_quantity": 40} for w in params["ws"]]
+            return type("Result", (), {"mappings": lambda self: type("M", (), {"all": lambda self: rows})()})()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.queried: list[list[int]] = []
+
+    def alternative_stock(
+        self, session: Any, req: ta.Request, item_id: int, warehouse_ids: list[int]
+    ) -> Any:
+        self.calls.append(("find_alternative_warehouses", {"item_id": item_id, "warehouse_ids": warehouse_ids}))
+        return ta.alternative_stock(self.Session(self.queried), req, item_id, warehouse_ids)
+
+
+def test_at_one_warehouse_his_mock_supplies_from_home(
+    monkeypatch: pytest.MonkeyPatch, mock_model: ta.CountedModel
+) -> None:
+    """At one warehouse (cross.py's CROSS_WAREHOUSES=1) his mock, told of 3 (it refuses fewer), asks
+    about two warehouses that do not exist; the tool reads the home one, the only supplier, and the
+    order is supplied from home, as go-tpc's NewOrder is there."""
+
+    monkeypatch.setenv("MOCK_WAREHOUSES", "3")
+    monkeypatch.setattr(ta, "WAREHOUSE_IDS", (HOME,))
+    tools = OneWarehouseTools()
+    tools.install(monkeypatch)
+    req = ta.Request(warehouse_id=HOME, district_id=1, customer_id=132)
+    counts = run_attempt(ta.NoCC(ta.build(mock_model, None)), req)
+    assert req.order_created and counts["model_calls"] == 5
+    asked = [args["warehouse_ids"] for name, args in tools.calls if name == "find_alternative_warehouses"]
+    assert len(asked) == 6 and all(HOME not in w for w in asked)
+    assert tools.queried == [[HOME]] * 6
+    items = tools.calls[-1][1]["items"]
+    assert {i["supply_warehouse_id"] for i in items} == {HOME}
+
+
+def test_at_one_warehouse_dory_c2_s_mock_supplies_from_home(
+    monkeypatch: pytest.MonkeyPatch, mock_model: ta.CountedModel
+) -> None:
+    """dory-c2's mock at one warehouse, as his: the tool reads the home warehouse, and the order is supplied from it."""
+
+    import toolspec
+
+    monkeypatch.setenv("MOCK_WAREHOUSES", "3")
+    monkeypatch.setattr(ta, "WAREHOUSE_IDS", (HOME,))
+    tools = OneWarehouseTools()
+    tools.install(monkeypatch)
+    model = ta.CountedModel(ta.model_name(), observing=True)
+    req = ta.Request(warehouse_id=HOME, district_id=1, customer_id=132)
+    method = ta.NoCC(ta.build_observed(model, None))
+
+    async def attempt() -> Counter[str]:
+        counts: Counter[str] = Counter()
+        ta.COUNTS.set(counts)
+        with toolspec.request_environment():
+            await ta.Runner.run(method.agent, req.input(), context=req, hooks=ta.HOOKS, max_turns=ta.MAX_TURNS,
+                                run_config=ta.RUN_CONFIG)
+        return counts
+
+    counts = asyncio.run(attempt())
+    assert req.order_created and counts["model_calls"] == 5
+    assert tools.queried == [[HOME]] * 6
+    assert {i["supply_warehouse_id"] for i in tools.calls[-1][1]["items"]} == {HOME}
+
+
 def test_the_model_gets_whole_results(monkeypatch: pytest.MonkeyPatch, mock_model: ta.CountedModel) -> None:
     """The program's tools hide nothing: the stock quantities, the new
     order's ID and the stock left reach the model as the SQL returned them."""
@@ -316,3 +390,29 @@ def test_summary_has_his_fields() -> None:
     assert summary["attempt_errors"] == {"OperationalError:40001": 4}
     assert summary["latency_seconds"]["mean"] == 20.0
     json.dumps(summary)
+
+
+def test_sql_server_s_dialect(monkeypatch: pytest.MonkeyPatch) -> None:
+    district = "SELECT d_tax, d_next_o_id FROM district WHERE d_w_id = :w AND d_id = :d FOR UPDATE"
+    latest = "SELECT o.o_id, CASE WHEN x THEN TRUE ELSE FALSE END AS p FROM orders AS o ORDER BY o.o_id DESC\n LIMIT 1\n "
+    assert ta.sql(district) == district and ta.sql(latest) == latest  # PostgreSQL's as written
+    monkeypatch.setattr(ta, "MSSQL", True)
+    monkeypatch.setattr(ta, "MEMORY_OPTIMIZED", False)
+    assert ta.sql(district) == "SELECT d_tax, d_next_o_id FROM district WITH (UPDLOCK) WHERE d_w_id = :w AND d_id = :d"
+    assert ta.sql(latest) == "SELECT TOP 1 o.o_id, CASE WHEN x THEN 1 ELSE 0 END AS p FROM orders AS o ORDER BY o.o_id DESC"
+    monkeypatch.setattr(ta, "MEMORY_OPTIMIZED", True)  # no update lock on memory-optimized tables
+    assert ta.sql(district) == "SELECT d_tax, d_next_o_id FROM district WHERE d_w_id = :w AND d_id = :d"
+
+
+def test_sql_server_s_conflicts_get_postgresql_s_sqlstates(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ta, "MSSQL", True)
+
+    class OdbcError(Exception):
+        pass
+
+    def odbc(number: int) -> Exception:
+        return OdbcError("42000", f"[42000] [Microsoft][ODBC Driver 18 for SQL Server][SQL Server]x ({number}) (SQLExecDirectW)")
+
+    assert ta.sqlstate(odbc(1205)) == "40P01"
+    assert ta.sqlstate(odbc(41302)) == "40001"
+    assert ta.sqlstate(odbc(2627)) == "42000"

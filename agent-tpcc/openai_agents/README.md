@@ -86,18 +86,35 @@ alone (`oltp`, `agents`) and the points (`point AGENT_RATE OLTP_RATE`: both
 loads for 5 minutes, no warm-up), and after each point checks TPC-C's
 consistency conditions 2 to 4 and the stock counters. `plot_cross.py OUT`
 draws the figures into `OUT/figures`, each load alone among them: the points
-are the A-line at the middle of three agent rates across five OLTP rates and
-the T-line at the middle OLTP rate across the agent rates (`--agents`, requests
-a minute, default 6,15,30; `--oltp`, default 200,500,800,1100,1400;
-`--figures` names the directory). The agent's rates are given per second on
-the command line and per minute in the tables and figures.
+are the A-line at the centre's agent rate across the OLTP rates and the T-line
+at the centre's OLTP rate across the agent rates (`--agents`, requests a
+minute, default 6,15,30; `--oltp`, default 200,500,800,1100,1400; `--centre`,
+by default the middle of each; `--figures` names the directory). The agent's
+rates are given per second or as `N/min` on the command line and per minute in
+the tables and figures.
+
+Two more lines run on SQL Server: `long-2pl` and `long-occ`, the `postgres`
+method (the whole request one SERIALIZABLE transaction) on disk-based tables
+(two-phase locking) and on memory-optimized tables (optimistic, read through
+views `WITH (SERIALIZABLE)`). go-tpc runs there too (`-d mssql`,
+`go-tpc-open/README.md`), also SERIALIZABLE, so both loads run under the
+line's protocol: on the disk-based tables `--isolation 6` (`FOR UPDATE` an
+update lock), on the memory-optimized tables through the same views as the
+agent; it retries a transaction that lost a conflict up to 3 times.
+`CROSS_MSSQL_URL` is the server's SQLAlchemy URL, `MSSQL_DB_CONTAINER` its
+container; each kind has a template of its own, restored from a backup before
+each run.
 
 ```bash
 python openai_agents/cross.py template
 python openai_agents/cross.py point 0.25 800        # 15 requests a minute beside 800 transactions a second
-python openai_agents/cross.py agents dory-c2 0.0333333333 0.0666666667 0.1   # the agent alone at 2, 4 and 6 a minute
+python openai_agents/cross.py agents dory-c2 2/min 4/min 6/min   # the agent alone at 2, 4 and 6 a minute
 python openai_agents/cross.py summarize OUT && python openai_agents/plot_cross.py OUT
 python openai_agents/plot_cross.py OUT --agents 2,4,6 --figures figures-a4   # the cross centred on 4 a minute
+python openai_agents/cross.py template --database 2pl && python openai_agents/cross.py template --database occ
+python openai_agents/cross.py point 4/min 1200 long-2pl long-occ
+python openai_agents/plot_cross.py OUT --agents 1,2,3,4,5,6 --oltp 200,400,600,800,1000,1200,1400 --centre 4,1200
+python openai_agents/plot_cross.py ALONE OUT --database 2pl --lines long-2pl --agents 2,4,6 --oltp 100,150,200,250,300
 ```
 
 ## Results

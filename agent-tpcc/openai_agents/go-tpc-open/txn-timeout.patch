@@ -1,0 +1,74 @@
+diff --git a/cmd/go-tpc/tpcc.go b/cmd/go-tpc/tpcc.go
+index fe11095..064fc4f 100644
+--- a/cmd/go-tpc/tpcc.go
++++ b/cmd/go-tpc/tpcc.go
+@@ -161,6 +161,8 @@ func registerTpcc(root *cobra.Command) {
+ 	cmdRun.PersistentFlags().IntSliceVar(&tpccConfig.Weight, "weight", []int{45, 43, 4, 4, 4}, "Weight for NewOrder, Payment, OrderStatus, Delivery, StockLevel")
+ 	cmdRun.PersistentFlags().IntVar(&tpccConfig.Retries, "retries", 0, "Run a transaction the database gave up "+
+ 		"for a conflict (deadlock victim, serialization failure) again, with the same inputs, up to this many times")
++	cmdRun.PersistentFlags().DurationVar(&tpccConfig.Timeout, "txn-timeout", 0, "Longest time a transaction may take "+
++		"from its start, its retries included; past it it is rolled back and measured as TIMEOUT (0: no limit)")
+ 	cmdRun.Flags().DurationVar(&tpccConfig.ConnRefreshInterval, "conn-refresh-interval", 0, "automatically refresh database connections at specified intervals to balance traffic across new replicas (0 = disabled, e.g., 10s)")
+ 
+ 	var cmdCleanup = &cobra.Command{
+diff --git a/tpcc/workload.go b/tpcc/workload.go
+index 3c8abb7..8239d0a 100644
+--- a/tpcc/workload.go
++++ b/tpcc/workload.go
+@@ -3,6 +3,7 @@ package tpcc
+ import (
+ 	"context"
+ 	"database/sql"
++	"errors"
+ 	"fmt"
+ 	"math"
+ 	"math/rand"
+@@ -98,8 +99,16 @@ type Config struct {
+ 	// (a deadlock victim, a serialization failure) is run again, with the
+ 	// same inputs; 0, the default, runs none again
+ 	Retries int
++	// run: how long a transaction may take from its start, its retries
++	// included; past it the statement running is cancelled and the
++	// transaction rolled back, an error measured as TIMEOUT and not run
++	// again; 0, the default, sets no limit
++	Timeout time.Duration
+ }
+ 
++// errTimeout is the error of a transaction that took longer than Timeout.
++var errTimeout = errors.New("transaction timed out")
++
+ // Workloader is TPCC workload
+ type Workloader struct {
+ 	db *sql.DB
+@@ -364,11 +373,20 @@ func (w *Workloader) Run(ctx context.Context, threadID int) (err error) {
+ 	}
+ 
+ 	start := time.Now()
++	txnCtx, cancel := ctx, context.CancelFunc(func() {})
++	if w.cfg.Timeout > 0 {
++		txnCtx, cancel = context.WithTimeout(ctx, w.cfg.Timeout)
++	}
+ 	if w.cfg.Retries > 0 {
+-		err = w.runRetried(ctx, threadID, txn)
++		err = w.runRetried(txnCtx, threadID, txn)
+ 	} else {
+-		err = txn.action(ctx, threadID)
++		err = txn.action(txnCtx, threadID)
++	}
++	if err != nil && ctx.Err() == nil && errors.Is(txnCtx.Err(), context.DeadlineExceeded) {
++		w.rtMeasurement.Measure("timeout", time.Now().Sub(start), nil)
++		err = fmt.Errorf("%w after %s: %w", errTimeout, w.cfg.Timeout, err)
+ 	}
++	cancel()
+ 
+ 	w.rtMeasurement.Measure(txn.name, time.Now().Sub(start), err)
+ 
+@@ -402,7 +420,7 @@ func (w *Workloader) runRetried(ctx context.Context, threadID int, txn txn) erro
+ 		s.R = rand.New(rand.NewSource(seed))
+ 		start := time.Now()
+ 		err := txn.action(ctx, threadID)
+-		if err == nil || try >= w.cfg.Retries || !conflictError(err) {
++		if err == nil || try >= w.cfg.Retries || ctx.Err() != nil || !conflictError(err) {
+ 			return err
+ 		}
+ 		w.rtMeasurement.Measure("retry", time.Now().Sub(start), nil)
