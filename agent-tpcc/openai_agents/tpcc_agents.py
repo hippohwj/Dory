@@ -88,7 +88,13 @@ its path in this repository):
                     by what the mock does in it; dory-c2's calls, whose tools
                     differ, have classes of their own, c2/<turn>) and the
                     request's label, with --seed: a request draws the same
-                    latencies under every method
+                    latencies under every method; FILE a replay file
+                    (premise_bench.replay_model, a sibling of
+                    sampled_model): each call draws a real call of its
+                    class and takes its latency and its answer, the
+                    request's own customer, order and items put in, in
+                    place of the mock's (which answers only a call no real
+                    call fits; the call's record says replay "scripted")
     a real model    each call's record adds its served model, its cached
                     prompt tokens, its answer and whether the mock answers
                     the same request the same way (agreed, exact; the
@@ -171,6 +177,23 @@ def _load_sampled_model() -> Any:
 
 sm = _load_sampled_model()
 
+
+def _load_replay_model() -> Any:
+    """tau-bench's premise_bench.replay_model, by its path, beside sampled_model (it uses the copy loaded above)."""
+
+    if "tpcc_replay_model" in sys.modules:
+        return sys.modules["tpcc_replay_model"]
+    path = AGENT_TPCC.parent / "tau-bench" / "src" / "premise_bench" / "replay_model.py"
+    spec = importlib.util.spec_from_file_location("tpcc_replay_model", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+rm = _load_replay_model()
+
 # As his scripts: the SDK's traces would go to OpenAI.
 set_tracing_disabled(True)
 
@@ -189,6 +212,7 @@ METHODS = ("postgres", "nocc", "dory", "dory-c2", "postgres-cache")
 # A calibration of a real model to draw each call's latency from (module text); unset: the mock's own delay.
 SAMPLED_LATENCY = os.environ.get("TPCC_SAMPLED_LATENCY") or None
 SAMPLER: Any = None  # main's Sampler of that calibration
+REPLAY: Any = None  # or main's rm.Replay, when the file is a replay file
 # The most requests a real model gets from the process (TPCC_LLM_CALL_CAP, the run's approved count).
 LLM_CAP = sm.Cap.from_env("TPCC_LLM_CALL_CAP")
 EXCHANGES: Any = None  # main's sm.Exchanges (--exchanges) for a real model
@@ -995,10 +1019,11 @@ class CountedModel(Model):
     the same request too, to compare the answers.
     """
 
-    def __init__(self, name: str, observing: bool = False, sampler: Any = None) -> None:
+    def __init__(self, name: str, observing: bool = False, sampler: Any = None, replay: Any = None) -> None:
         self.model = name
         self.observing = observing  # the mock for dory-c2's tools
         self.sampler = sampler
+        self.replay = replay  # a real call's latency and answer in place of the mock's (rm.Replay)
         self.real = real_model()
         self.local = threading.local()
 
@@ -1035,9 +1060,24 @@ class CountedModel(Model):
             least, n = self.sampler.draw(LABEL.get() or "", call["class"])
             call.update(sampled_seconds=least, sampled_n=n)
         served: dict[str, Any] = {}
+        deadline = REQUEST_DEADLINE.get()
         try:
-            with sm.note(**{"request": LABEL.get(), "class": call["class"]}) as served:
-                response = await self._model().get_response(system_instructions, input, *args, **kwargs)
+            if deadline is not None and time.perf_counter() >= deadline:
+                raise DeadlineExceeded("the request's deadline passed before this model call")
+            picked = None
+            if self.replay is not None:
+                picked = self.replay.pick(LABEL.get() or "", call["class"], rm.conversation_of_items(input))
+                if picked is None:  # no real call of this form: the mock answers
+                    least, n = self.replay.draw(LABEL.get() or "", call["class"])
+                    call.update(sampled_seconds=least, sampled_n=n, replay="scripted")
+                else:
+                    least = picked.seconds
+                    call.update(sampled_seconds=least, sampled_n=picked.n, replay=picked.note())
+            if picked is not None:
+                response = rm.response(picked.answer, picked.tokens)
+            else:
+                with sm.note(**{"request": LABEL.get(), "class": call["class"]}) as served:
+                    response = await self._model().get_response(system_instructions, input, *args, **kwargs)
             call["model_seconds"] = round(time.perf_counter() - started, 6)
             call.update(sm.usage_of(response))
             if served.get("served_model"):
@@ -1047,6 +1087,10 @@ class CountedModel(Model):
                 call.update(await self.compare(response, system_instructions, input, *args, **kwargs))
             rest = least - (time.perf_counter() - started)
             if rest > 0:
+                left = None if deadline is None else deadline - time.perf_counter()
+                if left is not None and left < rest:
+                    await asyncio.sleep(max(left, 0.0))
+                    raise DeadlineExceeded("the request's deadline came while the model answered")
                 await asyncio.sleep(rest)
             return response
         except BaseException as e:
@@ -1264,13 +1308,21 @@ class Dory(Method):
 
     async def execute(self, req: Request, label: str) -> dict[str, Any]:
         workflow_id = f"tpcc-dory-{label}-{uuid.uuid4()}"
+        # With --deadline the request's deadline counts from its arrival (REQUEST_DEADLINE), as the baselines'
+        # does: Dory's own deadline_seconds counts from the run's start, so a request that waited its turn
+        # starts no run once its deadline has passed, and its model calls end there (CountedModel).
+        deadline = REQUEST_DEADLINE.get()
+        if deadline is not None and time.perf_counter() >= deadline:
+            e = DeadlineExceeded("the request's deadline passed before its run")
+            return {"status": "FAILED", "workflow_id": workflow_id, "timed_out": True, **error_info(e)}
         try:
             result = await self.runner.run(
                 self.agent, req.input(), context=req, hooks=HOOKS, max_turns=MAX_TURNS, workflow_id=workflow_id
             )
         except Exception as e:
+            late = deadline is not None and time.perf_counter() >= deadline
             return {"status": "FAILED", "workflow_id": workflow_id,
-                    "timed_out": "DEADLINE_EXCEEDED" in str(e), **error_info(e)}
+                    "timed_out": "DEADLINE_EXCEEDED" in str(e) or late, **error_info(e)}
         committed: Request = result.context_wrapper.context
         record = {
             "status": "SUCCESS" if committed.order_created else "NO_ORDER",
@@ -1378,8 +1430,8 @@ async def run_request(method: Method, req: Request, label: str, events: Optional
         "calls": calls,
     })
     record["model_usage"] = model_usage(calls)
-    if SAMPLER is not None:
-        record["model_cost"] = sm.cost(Counter(c["class"] for c in calls), SAMPLER.calibration)
+    if SAMPLER is not None or REPLAY is not None:
+        record["model_cost"] = sm.cost(Counter(c["class"] for c in calls), (SAMPLER or REPLAY).calibration)
     if method.name == "postgres-cache":
         record["cache_hits"] = counts["cache_hits"]
     if events is not None and "workflow_id" in record:
@@ -1675,6 +1727,8 @@ def summarize(method: str, model: str, records: list[dict[str, Any]], wall_secon
         summary["cache_hits"] = sum(r.get("cache_hits", 0) for r in records)
     if SAMPLER is not None:
         summary["sampled"] = sm.describe(SAMPLER.calibration)
+    if REPLAY is not None:
+        summary["sampled"] = REPLAY.describe()
     if method in ("postgres", "nocc", "postgres-cache"):
         summary["max_retries"] = MAX_RETRIES
         summary["total_retries"] = sum(r["attempts"] - 1 for r in records)
@@ -1765,18 +1819,21 @@ def main(argv: Optional[list[str]] = None) -> dict[str, Any]:
             logger.addHandler(trace)
     if args.transactions:
         watch_transactions()
-    global SAMPLER
+    global SAMPLER, REPLAY
     if SAMPLED_LATENCY is not None:
         if real_model():
             raise SystemExit("TPCC_SAMPLED_LATENCY holds the mock's calls to drawn latencies: MOCK_LLM=1")
-        SAMPLER = sm.Sampler(sm.load(SAMPLED_LATENCY), args.seed)
-    if SAMPLER is not None or real_model():
+        if rm.is_replay(SAMPLED_LATENCY):
+            REPLAY = rm.load(SAMPLED_LATENCY, args.seed)
+        else:
+            SAMPLER = sm.Sampler(sm.load(SAMPLED_LATENCY), args.seed)
+    if SAMPLER is not None or REPLAY is not None or real_model():
         # The mock answers at once: the drawn latency is the call's, or it only answers to be compared.
         os.environ["MOCK_LLM_DELAY"] = "0"
     global EXCHANGES
     if args.exchanges and real_model():
         EXCHANGES = sm.Exchanges(args.exchanges)
-    model = CountedModel(model_name(), observing=args.method == "dory-c2", sampler=SAMPLER)
+    model = CountedModel(model_name(), observing=args.method == "dory-c2", sampler=SAMPLER, replay=REPLAY)
     method, close = make_method(args.method, model, open_mode, args.deadline)
     try:
         if open_mode:

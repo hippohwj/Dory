@@ -100,7 +100,14 @@ The Section 7 runs (premise_bench.sampled_model):
                                  its record adds model_cost: its calls
                                  priced at their stages' mean tokens (the
                                  fake model's own token counts are not the
-                                 real model's)
+                                 real model's); FILE a replay file
+                                 (premise_bench.replay_model): each call
+                                 draws a real call of its stage and takes
+                                 its latency and its answer, the request's
+                                 own values put in; with no real call of
+                                 the conversation's form the fake model
+                                 answers (the call's trace says replay
+                                 "scripted")
     TASK8_LLM=real               a calibration: each call's served model,
                                  cached prompt tokens, and whether its answer
                                  agrees with the fake model's answer to the
@@ -180,7 +187,7 @@ import dory
 from dory._config import DoryConfig
 from dory_openai_agents import DoryRunner, db_step, observed
 from dory_openai_agents import inspect as inspect_tool
-from premise_bench import sampled_model
+from premise_bench import replay_model, sampled_model
 from premise_bench import task8_common as common
 from premise_bench import task8_tools
 from premise_bench.task7_dory_common import DoryEvents
@@ -683,13 +690,17 @@ class TimedModel(Model):
     the latency it draws for the stage (sampled_seconds), the first call's
     too; with a real model the call's trace adds its served model, its
     cached prompt tokens and whether the fake model answers the same
-    request the same way (agreed, exact).
+    request the same way (agreed, exact). With a replay the fake model's
+    answer is replaced by a real call's (replay_model), whose latency is
+    the least time; the trace says which (replay).
     """
 
-    def __init__(self, models: Models, sampler: sampled_model.Sampler | None = None) -> None:
+    def __init__(self, models: Models, sampler: sampled_model.Sampler | None = None,
+                 replay: replay_model.Replay | None = None) -> None:
         self.models = models
         self.model = models.name
         self.sampler = sampler
+        self.replay = replay
 
     async def get_response(self, system_instructions: Any, input: Any, *args: Any, **kwargs: Any) -> Any:
         count = tool_results(input) if isinstance(input, list) else 0
@@ -729,11 +740,20 @@ class TimedModel(Model):
                     await asyncio.sleep(wait)
                     continue
                 break
+            model_seconds = round(usage["model_seconds"] + time.monotonic() - sent, 6)
+            if self.replay is not None:
+                request = str(common._current_request.get())
+                picked = self.replay.pick(request, stage, replay_model.conversation_of_items(input),
+                                          sampled_model.answer_record(response.output))
+                if picked is None:  # no real call of this form: the fake model's answer
+                    least, n = self.replay.draw(request, stage)
+                    usage.update(sampled_seconds=least, sampled_n=n, replay="scripted")
+                else:
+                    least = picked.seconds
+                    usage.update(sampled_seconds=least, sampled_n=picked.n, replay=picked.note())
+                    response = replay_model.response(picked.answer, picked.tokens)
             usage.pop("error", None)
-            usage.update(
-                model_seconds=round(usage["model_seconds"] + time.monotonic() - sent, 6),
-                **sampled_model.usage_of(response),
-            )
+            usage.update(model_seconds=model_seconds, **sampled_model.usage_of(response))
             if served.get("served_model"):
                 usage["served_model"] = served["served_model"]
             if self.models.real:
@@ -1385,10 +1405,15 @@ def run(
     url = common.database_url(common.TASK8_DATABASE)
     requests = {req["request_id"]: req for req in manifest["requests"]}
     sampler: sampled_model.Sampler | None = None
+    replay: replay_model.Replay | None = None
     if SAMPLED_LATENCY is not None:
         if common.LLM.backend == "real":
             raise ValueError("TASK8_SAMPLED_LATENCY holds the fake model's calls to drawn latencies, not a real model's")
-        sampler = sampled_model.Sampler(sampled_model.load(SAMPLED_LATENCY), manifest.get("seed", 0))
+        if replay_model.is_replay(SAMPLED_LATENCY):
+            replay = replay_model.load(SAMPLED_LATENCY, manifest.get("seed", 0))
+        else:
+            sampler = sampled_model.Sampler(sampled_model.load(SAMPLED_LATENCY), manifest.get("seed", 0))
+    calibration = sampler.calibration if sampler is not None else replay.calibration if replay is not None else None
     models = Models(manifest["workers"])
     engine = sa.create_engine(url, pool_size=common.POOL_SIZE, max_overflow=0, isolation_level=ISOLATION)
     launch: dict[str, Any] = {}
@@ -1398,7 +1423,7 @@ def run(
         return f"task8-{variant}-{run_id}-{req['request_id']}"
 
     try:
-        model = TimedModel(models, sampler)  # the agent's model, for every worker thread
+        model = TimedModel(models, sampler, replay)  # the agent's model, for every worker thread
         if method_name == "long-ssi":
             cache = (
                 sampled_model.CachedModel(model, common._current_request.get, cache_hit) if variant in CACHED else None
@@ -1480,10 +1505,10 @@ def run(
             made = Counter(e["stage"] for e in record["trace"] if e["kind"] == "reason")
             record["reasoning"] = {stage: made[stage] for stage in STAGES}
             record["model_usage"] = usage_of_request(record["trace"])
-            if sampler is not None:
+            if calibration is not None:
                 # What the calls made would have cost the calibrated model: their classes' mean tokens.
                 record["model_cost"] = sampled_model.cost(
-                    {stage: n for stage, n in record["reasoning"].items() if n}, sampler.calibration
+                    {stage: n for stage, n in record["reasoning"].items() if n}, calibration
                 )
             if variant in CACHED:
                 hit = Counter(e["stage"] for e in record["trace"] if e["kind"] == "cache_hit")
@@ -1502,6 +1527,7 @@ def run(
         "lookup_seconds": LOOKUP_SECONDS,
         **({"observing": observing} if observing else {}),
         **({"sampled": sampled_model.describe(sampler.calibration)} if sampler is not None else {}),
+        **({"sampled": replay.describe()} if replay is not None else {}),
         # As run_on_dbos: only a model other than the scripted one is recorded.
         **({"llm": common.llm_record()} if common.LLM.backend != "scripted" else {}),
         "deadline_seconds": deadline,

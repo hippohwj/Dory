@@ -201,12 +201,15 @@ def test_the_eval_script_s_commands_are_cross_s(tmp_path: Path, calibration: Pat
         return [shlex.split(line)[1:] for line in done.stdout.splitlines() if line.endswith(str(tmp_path / "out"))]
 
     e3 = commands("pg", "e3")
-    assert [c[1] for c in e3] == ["nocc", "postgres", "dory-c2"]
-    for argv in e3:
+    rates = (2, 4, 8, 16, 32, 64)
+    assert [c[1] for c in e3] == [m for m in ("nocc", "postgres", "dory-c2") for _ in rates]
+    for argv, n in zip(e3, rates * 3):
         args = cross.parse_args(argv)
-        assert args.rates == pytest.approx([n / 60 for n in (2, 4, 8, 16, 32, 64)])
-        assert (args.seconds, args.skewness, args.deadline, args.max_inflight, args.seed) == (300, 0.0, 100.0, 48, 42)
+        # 2 minutes, but at least 10 requests: max(2N, 10) at N a minute.
+        assert args.rates == [pytest.approx(n / 60)] and args.seconds == max(2 * n, 10) * 60 // n
+        assert (args.skewness, args.deadline, args.max_inflight, args.seed) == (0.0, 100.0, 48, 42)
         assert args.sampled_latency == str(calibration)
+    assert [cross.parse_args(c).seconds for c in e3[:6]] == [300, 150, 120, 120, 120, 120]
     [occ] = commands("occ", "e10-T3", rep="3")
     args = cross.parse_args(occ)
     assert (args.agent_rate, args.oltp_rate, args.methods, args.seed) == (pytest.approx(0.1), 200.0,
@@ -216,6 +219,7 @@ def test_the_eval_script_s_commands_are_cross_s(tmp_path: Path, calibration: Pat
     assert (args.rates, args.database, args.seconds) == ([100.0, 200.0, 300.0, 400.0], "2pl", 300)
     assert [cross.parse_args(c).rates for c in commands("occ", "e10-agents")] == [
         pytest.approx([2 / 60, 4 / 60, 6 / 60])] * 2
+    assert {cross.parse_args(c).seconds for c in commands("occ", "e10-agents") + [occ]} == {300}
 
 
 def test_a_request_s_calls_add_up(monkeypatch: pytest.MonkeyPatch, mock: None, calibration: Path) -> None:
@@ -245,3 +249,84 @@ def test_a_real_model_s_client_records_every_request(monkeypatch: pytest.MonkeyP
     transport = client._client._transport  # the httpx client's
     assert isinstance(transport, sm.Recorder) and transport.exchanges is exchanges and transport.cap.limit == 7
     exchanges.close()
+
+
+def slow_calibration(tmp_path: Path, seconds: float) -> Path:
+    calls = [{"class": c, "model_seconds": seconds, "prompt_tokens": 2000, "cached_tokens": 0, "completion_tokens": 80}
+             for c in ta.CALL_CLASSES]
+    data = sm.build(calls, "tpcc", "gpt-4o", "class", "model_seconds", ["2026-12-20"], classes=list(ta.CALL_CLASSES))
+    path = tmp_path / "slow.json"
+    path.write_text(json.dumps(data))
+    return path
+
+
+def test_a_model_call_after_the_deadline_is_not_made(monkeypatch: pytest.MonkeyPatch, mock: None) -> None:
+    """The request's deadline counts from its arrival for every method's model calls, Dory's too."""
+
+    FakeTools().install(monkeypatch)
+    model = ta.CountedModel(ta.model_name())
+
+    async def go() -> list[dict[str, Any]]:
+        calls: list[dict[str, Any]] = []
+        ta.CALLS.set(calls)
+        ta.LABEL.set("a1")
+        ta.REQUEST_DEADLINE.set(ta.time.perf_counter() - 1.0)
+        with pytest.raises(ta.DeadlineExceeded, match="before this model call"):
+            await ta.NoCC(ta.build(model, None)).attempt(request())
+        return calls
+
+    calls = asyncio.run(go())
+    assert len(calls) == 1 and calls[0]["error"] == "DeadlineExceeded" and "model_seconds" not in calls[0]
+
+
+def test_a_model_call_ends_at_the_deadline(monkeypatch: pytest.MonkeyPatch, mock: None, tmp_path: Path) -> None:
+    FakeTools().install(monkeypatch)
+    model = ta.CountedModel(ta.model_name(), sampler=sm.Sampler(sm.load(slow_calibration(tmp_path, 5.0)), 1))
+
+    async def go() -> float:
+        ta.CALLS.set([])
+        ta.LABEL.set("a1")
+        begin = ta.time.perf_counter()
+        ta.REQUEST_DEADLINE.set(begin + 0.2)
+        with pytest.raises(ta.DeadlineExceeded, match="while the model answered"):
+            await ta.NoCC(ta.build(model, None)).attempt(request())
+        return ta.time.perf_counter() - begin
+
+    assert 0.2 <= asyncio.run(go()) < 2.0  # held to the deadline, not to the 5 s draw
+
+
+def test_dory_starts_no_run_past_the_deadline() -> None:
+    class Runner:
+        async def run(self, *args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("no run past the deadline")
+
+    async def go() -> dict[str, Any]:
+        ta.REQUEST_DEADLINE.set(ta.time.perf_counter() - 0.5)
+        return await ta.Dory(None, Runner(), "dory-c2").execute(request(), "a1")
+
+    record = asyncio.run(go())
+    assert record["status"] == "FAILED" and record["timed_out"] is True
+    assert record["error_type"] == "DeadlineExceeded"
+
+
+def test_a_dory_failure_past_the_deadline_is_a_timeout() -> None:
+    class Runner:
+        async def run(self, *args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("WORKFLOW_ERROR: a compute step failed")
+
+    async def go(left: float) -> dict[str, Any]:
+        ta.REQUEST_DEADLINE.set(ta.time.perf_counter() + left)
+        return await ta.Dory(None, Runner(), "dory-c2").execute(request(), "a1")
+
+    assert asyncio.run(go(60.0))["timed_out"] is False
+
+    class Late(Runner):
+        async def run(self, *args: Any, **kwargs: Any) -> Any:
+            await asyncio.sleep(0.05)
+            raise RuntimeError("WORKFLOW_ERROR: a compute step failed")
+
+    async def late() -> dict[str, Any]:
+        ta.REQUEST_DEADLINE.set(ta.time.perf_counter() + 0.01)
+        return await ta.Dory(None, Late(), "dory-c2").execute(request(), "a1")
+
+    assert asyncio.run(late())["timed_out"] is True

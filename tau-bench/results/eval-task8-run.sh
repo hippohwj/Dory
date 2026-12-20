@@ -1,9 +1,11 @@
 #!/bin/bash
 # The Section 7 runs of task 8 on the OpenAI Agents SDK, with every model call
-# answered by the fake model and held to a latency drawn from a calibration of
-# gpt-4o (premise_bench.task8_eval_compare; CALIBRATION, by default
-# results/eval-calibration-gpt-4o/task8.json), except E5, whose calls take a
-# fixed d. Every line calls dory-c2's tools; Dory is dory-c2 with early
+# answered by a real gpt-4o call of the calibration replayed into the request
+# (its answer with the request's own values, and its latency;
+# premise_bench.replay_model; CALIBRATION, by default
+# results/eval-calibration-gpt-4o/task8-replay.json; a latency-only file such as
+# task8.json gives the fake model's answers held to a drawn latency), except E5,
+# whose calls take a fixed d. Every line calls dory-c2's tools; Dory is dory-c2 with early
 # validation (repair).
 #
 # The sets (SET) and the lines they give:
@@ -17,13 +19,17 @@
 # The points (POINT):
 #
 #   e1-rate-R   E1 (Figure 6 (a)(b), Table 3): the requests alone, open loop,
-#               hotspot:0.9, R requests a minute (2, 4, 8, 16, 32 or 64) for 5
-#               minutes, all measured, a 100 s deadline from the arrival; at
-#               64 the 160 fixtures arrive in 150 s, which is what is measured
+#               hotspot:0.9, R requests a minute (2, 4, 8, 16, 32 or 64), a
+#               100 s deadline from the arrival; a point's requests arrive for
+#               about 2 minutes, but at least 10 of them (max(2R, 10) rounded
+#               up to a multiple of 5: 10, 10, 20, 35, 65 and 130 requests, so
+#               5, 2.5, 2.5, 2.2, 2.03 and 2.03 minutes), all measured
 #   e1-skew     E1 (Figure 6 (c)(d)): 8 requests a minute (RATE=R for another
-#               point of the rate curve), hotspot:0 to 1
+#               point of the rate curve), hotspot:0 to 1, the same window
 #   e5          E5 (Figure 7a): closed loop, 30 workers x 3 requests,
-#               hotspot:0.9, d 0.25, 0.5, 1, 2, 4, 5 and 8 s (no calibration)
+#               hotspot:0.9, d 0.25, 0.5, 1, 2, 4, 5 and 8 s (no calibration),
+#               a 5400 s deadline (Long-SSI takes over 1200 s, the default,
+#               from d 4 s on)
 #   e6          E6 (Figure 7c): the history family
 #               (task8_openai_agents_history_compare), K = 1, 3, 5 and 7
 #               earlier reservations (N = K + 3 reasoning calls a task, the
@@ -31,7 +37,9 @@
 #               loop, 16 workers x 3 requests, hotspot:0.9, a 5400 s deadline,
 #               the calls drawn from the family's calibration
 #               (HISTORY_CALIBRATION, by default
-#               results/eval-calibration-gpt-4o/history.json)
+#               results/eval-calibration-gpt-4o/history-from-task8.json: task
+#               8's calls, the reviews drawn from pick_history's; made by
+#               eval-calibration-run.sh build-history-from-task8)
 #   e8-A1 .. e8-A3, e8-T1, e8-T3
 #               E8 (Figure 9): hybrid-ol's cross, no price change
 #               (seat_hold 50, ops_retime 50), hotspot:0.8, relaxed
@@ -66,9 +74,19 @@ case "$SET ${TASK8_DATABASE_URL:-}" in
   "pg "* | *" mssql"*) ;;
   *) echo "$SET runs on SQL Server: set TASK8_DATABASE_URL" >&2; exit 1 ;;
 esac
-CALIBRATION=${CALIBRATION:-results/eval-calibration-gpt-4o/task8.json}
+CALIBRATION=${CALIBRATION:-results/eval-calibration-gpt-4o/task8-replay.json}
 export TASK8_OBSERVING=c2 TASK8_EARLY_VALIDATION=repair
 rate() { awk -v n="$1" 'BEGIN { printf "%.16g", n / 60 }'; }
+# A point's window (2026-12-20): about 2 minutes but at least 10 requests, that is max(2R, 10) requests at R a
+# minute rounded up to a multiple of 5, as --workers N/5 x the stage's 5 a worker (a set's directory keeps one
+# requests-per-worker for --resume, and the pools take at most 48 workers): 10, 10, 20, 35, 65 and 130
+# requests at 2, 4, 8, 16, 32 and 64 a minute; --measure is their arrival time, N / R minutes.
+window() {
+  local r=$1 n
+  n=$(( 2 * r > 10 ? 2 * r : 10 ))
+  n=$(( (n + 4) / 5 * 5 ))
+  echo "--workers $(( n / 5 )) --measure $(awk -v n="$n" -v r="$r" 'BEGIN { printf "%.16g", n * 60 / r }')"
+}
 EVAL=(-m premise_bench.task8_eval_compare)
 SAMPLED=(--sampled-latency "$CALIBRATION")
 COMMAND=run
@@ -76,22 +94,25 @@ case "$POINT" in
   e1-rate-2 | e1-rate-4 | e1-rate-8 | e1-rate-16 | e1-rate-32 | e1-rate-64)
     R=${POINT#e1-rate-}
     EXPERIMENT=e1-rate
-    ARGS=(--stage eval-rate --arrival-rate "$(rate "$R")")
-    if [ "$R" = 64 ]; then ARGS+=(--workers 32 --measure 150); else ARGS+=(--workers "$R"); fi ;;
+    WINDOW=$(window "$R") || exit 1
+    # shellcheck disable=SC2206
+    ARGS=(--stage eval-rate --arrival-rate "$(rate "$R")" $WINDOW) ;;
   e1-skew)
     R=${RATE:-8}
     EXPERIMENT=e1-skew
-    ARGS=(--stage eval-skew --arrival-rate "$(rate "$R")" --workers "$R") ;;
+    WINDOW=$(window "$R") || exit 1
+    # shellcheck disable=SC2206
+    ARGS=(--stage eval-skew --arrival-rate "$(rate "$R")" $WINDOW) ;;
   e5)
     EXPERIMENT=e5
     EVAL=(-m premise_bench.task8_openai_agents_compare)
     SAMPLED=()
     ARGS=(--workers 30 --requests-per-worker 3 --policies hotspot:0.9 --reasoning-seconds 0.25,0.5,1,2,4,5,8
-          --llm fake) ;;
+          --deadline 5400 --llm fake) ;;
   e6)
     EXPERIMENT=e6
     EVAL=(-m premise_bench.task8_openai_agents_history_compare)
-    SAMPLED=(--sampled-latency "${HISTORY_CALIBRATION:-results/eval-calibration-gpt-4o/history.json}")
+    SAMPLED=(--sampled-latency "${HISTORY_CALIBRATION:-results/eval-calibration-gpt-4o/history-from-task8.json}")
     ARGS=(--stage eval-complexity) ;;
   e8-A1 | e8-A2 | e8-A3 | e8-T1 | e8-T3)
     EXPERIMENT=e8
