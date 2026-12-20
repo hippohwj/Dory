@@ -89,6 +89,8 @@ HERE = Path(__file__).resolve().parent
 # (tpcc_cross_w3 and its template), so the 20 warehouses' stay as they are.
 WAREHOUSES = int(os.environ.get("CROSS_WAREHOUSES", "20"))
 OWN = "" if WAREHOUSES == 20 else f"_w{WAREHOUSES}"
+# How many times a SQL Server run database's restore is tried (see SqlServer.reset).
+RESTORE_TRIES = 3
 TEMPLATE = os.environ.get("CROSS_TEMPLATE", "tpcc_cross_tpl" + OWN)
 DATABASE = os.environ.get("CROSS_DATABASE", "tpcc_cross" + OWN)
 METHODS = ("nocc", "postgres", "dory", "dory-c2")
@@ -342,8 +344,20 @@ class SqlServer:
                 if state == "ONLINE":
                     conn.exec_driver_sql(
                         f"ALTER DATABASE {self.quote(self.database)} SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
-                self.run_to_end(conn, f"RESTORE DATABASE {self.quote(self.database)} FROM DISK = N'{self.backup}'"
-                                      f" WITH REPLACE, " + ", ".join(moves))
+                restore = (f"RESTORE DATABASE {self.quote(self.database)} FROM DISK = N'{self.backup}'"
+                           f" WITH REPLACE, " + ", ".join(moves))
+                for attempt in range(1, RESTORE_TRIES + 1):
+                    try:
+                        self.run_to_end(conn, restore)
+                        break
+                    except Exception as e:
+                        # A memory-optimized database's restore now and then fails in the engine's compilation
+                        # of its tables (41316 after 41311, the database left unrecovered: 3414); the same
+                        # restore again succeeds.
+                        if attempt == RESTORE_TRIES or not any(n in str(e) for n in ("41316", "3414")):
+                            raise
+                        print(f"restore of {self.database} failed ({str(e)[:120]}); trying again", flush=True)
+                        time.sleep(15)
                 conn.exec_driver_sql(f"ALTER DATABASE {self.quote(self.database)} SET MULTI_USER")
         finally:
             engine.dispose()
@@ -617,6 +631,8 @@ def oltp(args: argparse.Namespace) -> None:
     db = DATABASES[args.database]()
     for rate in args.rates:
         name = f"oltp-o{rate:g}" if db.kind == "pg" else f"oltp-{db.kind}-o{rate:g}"
+        if already_run(out, "oltp.jsonl", name, args):
+            continue
         reset_s = db.reset()
         log = out / f"{name}.gotpc.log"
         command = go_tpc_run(db, rate, args.threads, args.seconds, args.txn_timeout)
@@ -770,6 +786,8 @@ def agents(args: argparse.Namespace) -> None:
     env = agent_env(args, db)
     for rate in args.rates:
         name = f"agents-{args.method}-a{rate:g}"
+        if already_run(out, "agents.jsonl", name, args):
+            continue
         reset_s = db.reset()
         command = agent_command(args, args.method, rate, out, name)
         print(f"[{stamp()}] {name}: {args.seconds} s, skewness {args.skewness:g}, deadline {args.deadline:g} s "
@@ -886,6 +904,8 @@ def point(args: argparse.Namespace) -> None:
         db = database_of(method)
         env = agent_env(args, db)
         name = f"cross-{method}-a{args.agent_rate:g}-o{args.oltp_rate:g}"
+        if already_run(out, "cross.jsonl", name, args):
+            continue
         reset_s = db.reset()
         print(f"[{stamp()}] {name}: {args.seconds} s, agent {args.agent_rate * 60:g}/min, OLTP {args.oltp_rate:g}/s "
               f"(reset {reset_s:.0f} s)", flush=True)
@@ -1015,6 +1035,18 @@ def append(path: Path, line: dict[str, Any]) -> None:
         f.write(json.dumps(line) + "\n")
 
 
+def already_run(out: Path, lines: str, name: str, args: argparse.Namespace) -> bool:
+    """With --skip-done: the run is in the directory's lines already (a chain started again goes on from there)."""
+
+    path = out / lines
+    if not getattr(args, "skip_done", False) or not path.exists():
+        return False
+    if any(json.loads(x).get("run") == name for x in path.read_text().splitlines() if x.strip()):
+        print(f"[{stamp()}] {name}: in {lines} already, skipped", flush=True)
+        return True
+    return False
+
+
 def output(args: argparse.Namespace) -> Path:
     out = Path(args.out or HERE / "results" / time.strftime("cross-%Y%m%dT%H%M%SZ", time.gmtime()))
     out.mkdir(parents=True, exist_ok=True)
@@ -1042,6 +1074,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p.set_defaults(func=template)
 
     p = commands.add_parser("oltp", help="go-tpc's transactions alone at fixed rates")
+    p.add_argument("--skip-done", action="store_true",
+                   help="leave out the runs the output directory's lines have already")
     p.add_argument("rates", type=float, nargs="+", help="transactions a second")
     p.add_argument("--database", choices=tuple(DATABASES), default="pg",
                    help="PostgreSQL, or SQL Server's disk-based (2pl) or memory-optimized (occ) tables")
@@ -1053,6 +1087,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p.set_defaults(func=oltp)
 
     p = commands.add_parser("agents", help="the agent's requests alone at fixed rates")
+    p.add_argument("--skip-done", action="store_true",
+                   help="leave out the runs the output directory's lines have already")
     p.add_argument("method", choices=LINES)
     p.add_argument("rates", type=agent_rate, nargs="+", help="requests a second, or N/min")
     p.add_argument("--seconds", type=int, default=300, help="a rate's arrivals")
@@ -1069,6 +1105,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p.set_defaults(func=agents)
 
     p = commands.add_parser("point", help="a point of the cross: both loads together, for each method")
+    p.add_argument("--skip-done", action="store_true",
+                   help="leave out the runs the output directory's lines have already")
     p.add_argument("agent_rate", type=agent_rate, help="the agent's requests a second, or N/min")
     p.add_argument("oltp_rate", type=float, help="go-tpc's transactions a second")
     p.add_argument("methods", nargs="*", default=list(METHODS), metavar="METHOD",

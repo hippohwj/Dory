@@ -388,3 +388,110 @@ def test_a_restored_database_runs_serial_plans_on_fresh_statistics(monkeypatch: 
     assert statements[0] == f"ALTER DATABASE [{db.database}] SET AUTO_UPDATE_STATISTICS_ASYNC ON"
     assert statements[1] == "ALTER DATABASE SCOPED CONFIGURATION SET MAXDOP = 1"
     assert statements[3:] == ["UPDATE STATISTICS [orders_m]", "UPDATE STATISTICS [stock_m]"]
+
+
+def _reset_recorder(monkeypatch: pytest.MonkeyPatch, failures: list[Exception]) -> tuple[Any, list[str]]:
+    """A memory-optimized SqlServer whose engine records the statements; each RESTORE raises the next failure."""
+
+    statements: list[str] = []
+
+    class Result:
+        def mappings(self):
+            return self
+
+        def all(self):
+            return [{"Type": "D", "LogicalName": "data"}, {"Type": "L", "LogicalName": "log"}]
+
+        def one(self):
+            return ("/data/", "/log/")
+
+        def scalar(self):
+            return "ONLINE"
+
+    class Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def exec_driver_sql(self, statement, *args):
+            statements.append(statement)
+            return Result()
+
+    class Engine:
+        def connect(self):
+            return Conn()
+
+        def dispose(self):
+            pass
+
+    def run_to_end(conn, statement):
+        statements.append(statement)
+        if failures:
+            raise failures.pop(0)
+
+    db = cross.SqlServer(memory=True)
+    monkeypatch.setattr(db, "engine", lambda database="master": Engine())
+    monkeypatch.setattr(db, "run_to_end", run_to_end)
+    monkeypatch.setattr(db, "tune", lambda: None)
+    monkeypatch.setattr(cross.time, "sleep", lambda s: None)
+    return db, statements
+
+
+def test_a_restore_that_fails_in_the_engine_is_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    error = Exception("Restore operation failed for database 'x' with internal error code '0x82000007'. (41316)")
+    db, statements = _reset_recorder(monkeypatch, [error])
+    db.reset()
+    assert sum(s.startswith("RESTORE DATABASE") for s in statements) == 2
+    assert statements[-1].endswith("SET MULTI_USER")
+
+
+def test_a_restore_is_tried_at_most_restore_tries_times(monkeypatch: pytest.MonkeyPatch) -> None:
+    errors = [Exception(f"(41316) try {n}") for n in range(cross.RESTORE_TRIES)]
+    db, statements = _reset_recorder(monkeypatch, errors)
+    with pytest.raises(Exception, match="try"):
+        db.reset()
+    assert sum(s.startswith("RESTORE DATABASE") for s in statements) == cross.RESTORE_TRIES
+
+
+def test_another_restore_error_is_not_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    db, statements = _reset_recorder(monkeypatch, [Exception("Cannot open backup device (3201)")])
+    with pytest.raises(Exception, match="3201"):
+        db.reset()
+    assert sum(s.startswith("RESTORE DATABASE") for s in statements) == 1
+
+
+def test_skip_done_leaves_out_the_runs_in_the_lines(tmp_path: Path) -> None:
+    (tmp_path / "agents.jsonl").write_text(json.dumps({"run": "agents-nocc-a0.1"}) + "\n")
+    on = cross.argparse.Namespace(skip_done=True)
+    off = cross.argparse.Namespace(skip_done=False)
+    assert cross.already_run(tmp_path, "agents.jsonl", "agents-nocc-a0.1", on)
+    assert not cross.already_run(tmp_path, "agents.jsonl", "agents-nocc-a0.2", on)
+    assert not cross.already_run(tmp_path, "agents.jsonl", "agents-nocc-a0.1", off)
+    assert not cross.already_run(tmp_path, "cross.jsonl", "agents-nocc-a0.1", on)
+
+
+def test_agents_skips_the_rates_it_has(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Through agents() itself: a rate in agents.jsonl runs no reset and no agent; the others run."""
+
+    (tmp_path / "agents.jsonl").write_text(json.dumps({"run": "agents-nocc-a0.1"}) + "\n")
+    resets: list[str] = []
+
+    class Db:
+        kind = "pg"
+        container = None
+
+        def reset(self) -> float:
+            resets.append("reset")
+            raise RuntimeError("stop here")
+
+    monkeypatch.setattr(cross, "database_of", lambda method: Db())
+    monkeypatch.setattr(cross, "agent_env", lambda args, db: {})
+    args = cross.argparse.Namespace(method="nocc", rates=[0.1], out=str(tmp_path), skip_done=True)
+    cross.agents(args)  # 6/min is 0.1 a second: in the lines, so nothing runs
+    assert resets == []
+    args.rates = [0.2]
+    with pytest.raises(RuntimeError, match="stop here"):
+        cross.agents(args)
+    assert resets == ["reset"]
