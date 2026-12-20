@@ -449,7 +449,7 @@ def test_the_e6_point(tmp_path: Path):
     arguments = shlex.split(Path(f"{out}.runner.log").read_text())
     assert arguments[:3] == ["-m", "premise_bench.task8_openai_agents_history_compare", "run"]
     given = dict(zip(arguments[3::2], arguments[4::2]))
-    assert given["--sampled-latency"].endswith("eval-calibration-gpt-4o/history.json")
+    assert given["--sampled-latency"].endswith("eval-calibration-gpt-4o/history-from-task8.json")
     assert given["--stage"] == "eval-complexity" and given["--methods"] == "plain,long-ssi,dory-c2"
 
 

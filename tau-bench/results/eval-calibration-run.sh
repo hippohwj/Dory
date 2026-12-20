@@ -37,6 +37,13 @@
 #             OUT/history.json from the history part's calls, and beside it
 #             history.calls.jsonl, history.requests.jsonl and
 #             history.exchanges.jsonl.gz, as build does for task 8
+#   build-history-from-task8
+#             E6's calibration without calls of its own (no model call):
+#             OUT/history-from-task8.json from task 8's calls
+#             (OUT/task8.calls.jsonl), each review_history_1 ..
+#             review_history_6 class a copy of pick_history's calls (the same
+#             step: a reservation read, the next tool chosen); its token means
+#             are pick_history's, below a review's longer prompt
 #   build     the calibration files from the parts' calls (no model call):
 #             OUT/task8.json and TPCC_OUT/tpcc.json, and beside them what
 #             they were built from: each call (*.calls.jsonl: class, times,
@@ -55,12 +62,12 @@
 # key goes into a file.
 #
 # usage: results/eval-calibration-run.sh task8|tpcc-raw|tpcc-c2|history|check|history-check CAP
-#        results/eval-calibration-run.sh build|build-history
+#        results/eval-calibration-run.sh build|build-history|build-history-from-task8
 #   OUT       task 8's directory, default results/eval-calibration-gpt-4o
 #   TPCC_OUT  TPC-C's, default ../agent-tpcc/results/eval-calibration-gpt-4o
 PY=${PY:-uv run python}
 TPCC_PY=${TPCC_PY:-$PY}
-USAGE="usage: $0 task8|tpcc-raw|tpcc-c2|history|check|history-check CAP, or $0 build|build-history"
+USAGE="usage: $0 task8|tpcc-raw|tpcc-c2|history|check|history-check CAP, or $0 build|build-history|build-history-from-task8"
 PART=${1:?$USAGE}
 OUT=${OUT:-results/eval-calibration-gpt-4o}
 HERE=$(pwd)
@@ -126,7 +133,7 @@ print(db.agent_url())') || return 1
 
 case "$PART" in
   task8 | tpcc-raw | tpcc-c2 | history | check | history-check) CAP=${2:?$USAGE} ;;
-  build | build-history) ;;
+  build | build-history | build-history-from-task8) ;;
   *) echo "$USAGE" >&2; exit 1 ;;
 esac
 note "begin: $PART${CAP:+, cap $CAP}, output $OUT and $TPCC_OUT"
@@ -161,5 +168,27 @@ case "$PART" in
       --classes lookup_user,pick_history,review_history_1,review_history_2,review_history_3,review_history_4,review_history_5,review_history_6,search_params,confirm_booking,final_response \
       --out "$OUT/history.json" &&
     $PY -m premise_bench.sampled_model show "$OUT/history.json" ;;
+  build-history-from-task8)
+    DATE=$(date -u +%F)
+    $PY - "$OUT" <<'EOF' || exit 1
+import json, sys
+from pathlib import Path
+
+out = Path(sys.argv[1])
+reviews = [f"review_history_{k}" for k in range(1, 7)]
+with (out / "history-from-task8.calls.jsonl").open("w") as f:
+    for line in (out / "task8.calls.jsonl").read_text().splitlines():
+        call = json.loads(line)
+        f.write(json.dumps(call) + "\n")
+        if call["stage"] == "pick_history":
+            for stage in reviews:
+                f.write(json.dumps({**call, "stage": stage}) + "\n")
+EOF
+    $PY -m premise_bench.sampled_model build "$OUT/history-from-task8.calls.jsonl" \
+      --workload task8-openai-agents-history-c2-from-task8 --model gpt-4o --class-field stage \
+      --seconds-field model_seconds --date "$DATE" \
+      --classes lookup_user,pick_history,review_history_1,review_history_2,review_history_3,review_history_4,review_history_5,review_history_6,search_params,confirm_booking,final_response \
+      --out "$OUT/history-from-task8.json" &&
+    $PY -m premise_bench.sampled_model show "$OUT/history-from-task8.json" ;;
 esac
 note "end: $PART exit=$?"
