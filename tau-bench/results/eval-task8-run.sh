@@ -25,13 +25,15 @@
 #               10) rounded up to a multiple of 5: 10, 10, 20, 35, 65 and 130
 #               requests, so 5, 2.5, 2.5, 2.2, 2.03 and 2.03 minutes) and at
 #               most the 160 fixtures (160 at 128 a minute, 75 s), all measured
-#   e1-high-R   E1 (Figure 6 (a)(b)) above 128 a minute, pg only: R = 256,
-#               512 or 1024 requests a minute, and 128 again as a check
-#               against e1-rate-128; Plain and Dory (METHODS to change it).
-#               1024 request fixtures and up to 256 requests in flight
-#               (TASK8_REQUEST_FIXTURES, TASK8_MAX_WORKERS), in a database of
-#               their own (tau2_task8_f1024, with 2128 economy seats a date,
-#               so the hot date never runs out); E1's window up to the 1024
+#   e1-high-R   E1 (Figure 6 (a)(b)) above 128 a minute: R = 256, 512 or
+#               1024 requests a minute, and 128 again as a check against
+#               e1-rate-128; on pg Plain and Dory (METHODS=long-ssi for
+#               Long-SSI), on 2pl and occ the set's lines. 1024 request
+#               fixtures and up to 256 requests in flight
+#               (TASK8_REQUEST_FIXTURES, TASK8_MAX_WORKERS), in databases of
+#               their own (tau2_task8_f1024, tau2_task8_ulock_f1024 and
+#               tau2_task8_occ_f1024, with 2128 economy seats a date, so
+#               the hot date never runs out); E1's window up to the 1024
 #               fixtures (515, 1020 and 1020 requests: 2.01, 1.99 and 1.0
 #               minutes; 128 keeps e1-rate-128's 160 requests in 75 s). PostgreSQL's max_connections must cover 256 workers
 #               (532 connections).
@@ -86,9 +88,9 @@ GIVEN_METHODS=${METHODS:-}
 FIXTURES=160
 case "$POINT" in
   e1-high-*)
-    [ "$SET" = pg ] || { echo "$POINT runs on pg only" >&2; exit 1; }
     FIXTURES=1024
-    export TASK8_REQUEST_FIXTURES=$FIXTURES TASK8_MAX_WORKERS=256 TASK8_DATABASE=tau2_task8_f$FIXTURES ;;
+    case "$SET" in 2pl) OWN=ulock_ ;; occ) OWN=occ_ ;; *) OWN= ;; esac
+    export TASK8_REQUEST_FIXTURES=$FIXTURES TASK8_MAX_WORKERS=256 TASK8_DATABASE=tau2_task8_${OWN}f$FIXTURES ;;
 esac
 case "$SET" in
   pg) METHODS=${METHODS:-plain,long-ssi,dory-c2} ;;
@@ -129,7 +131,7 @@ case "$POINT" in
   e1-high-128 | e1-high-256 | e1-high-512 | e1-high-1024)
     R=${POINT#e1-high-}
     EXPERIMENT=e1-high
-    METHODS=${GIVEN_METHODS:-plain,dory-c2}
+    if [ "$SET" = pg ]; then METHODS=${GIVEN_METHODS:-plain,dory-c2}; fi
     # 128 a minute keeps e1-rate-128's window (160 requests, 75 s), so the two compare one to one.
     if [ "$R" = 128 ]; then WINDOW=$(FIXTURES=160 window "$R") || exit 1; else WINDOW=$(window "$R") || exit 1; fi
     # shellcheck disable=SC2206

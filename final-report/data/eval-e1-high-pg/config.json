@@ -1,7 +1,7 @@
 {
   "stage": "eval-rate",
   "methods": [
-    "dory-c2"
+    "long-ssi"
   ],
   "workers": [
     204
@@ -27,10 +27,10 @@
     "prompt_sha256": "805ca0d165e4759326b4bccea7648dc014e2ec8c32e60b722c8aacdccc553870"
   },
   "arrival_rates": [
-    17.06666666666667
+    8.533333333333333
   ],
   "arrival_start": 0.0,
-  "measure": 59.765625,
+  "measure": 119.53125,
   "oltp": {
     "loop": "open",
     "streams": [
@@ -55,10 +55,10 @@
       "dory-c2"
     ],
     "w103-h0.9-d0-a4.26667-t0-fake-s0": [
-      "dory-c2"
+      "long-ssi"
     ],
     "w204-h0.9-d0-a8.53333-t0-fake-s0": [
-      "dory-c2"
+      "long-ssi"
     ],
     "w204-h0.9-d0-a17.0667-t0-fake-s0": [
       "dory-c2"

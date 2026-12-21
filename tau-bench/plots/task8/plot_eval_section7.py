@@ -92,7 +92,7 @@ HYBRID_LINES = [(HYBRID_NAMES.get(line[0], line[0]), *line[1:])
 E8_EXTRA = [("Dory (2PL)", paper.COLOR["dory"], "X", "2pl-dory", "dory-c2", None)]
 RATES = [2, 4, 8, 16, 32, 64]  # requests a minute, E3
 RATES_E1 = RATES + [128]  # E1 adds 128 a minute (160 requests, 75 s: the fixtures' limit)
-# Above 128 a minute (results/eval-e1-high-pg: Plain and Dory, 1024 request fixtures, up to 256 in flight); its
+# Above 128 a minute (results/eval-e1-high-<set>: 1024 request fixtures, up to 256 in flight); eval-e1-high-pg's
 # 128 a minute is a check against e1-rate-128 and is not drawn, nor is 1024 a minute, where Plain's client is
 # overloaded too (a fifth of its requests timed out, some after their booking had committed).
 RATES_E1_HIGH = [256, 512]
@@ -279,7 +279,7 @@ def e1_points() -> tuple[list[dict], float | None]:
     for name, _, _, set_name, method, _ in LINES:
         for r in task8_runs("e1-rate", set_name, method):
             rows.append(e1_row("rate", name, per_minute(r["hybrid_ol"]["rate"]), "e1-rate", set_name, method, r))
-        if set_name == "pg" and (TASK8 / "eval-e1-high-pg" / "runs.jsonl").exists():
+        if (TASK8 / f"eval-e1-high-{set_name}" / "runs.jsonl").exists():
             for r in task8_runs("e1-high", set_name, method):
                 if round(per_minute(r["hybrid_ol"]["rate"])) in RATES_E1_HIGH:
                     rows.append(e1_row("rate", name, per_minute(r["hybrid_ol"]["rate"]), "e1-high", set_name, method, r))

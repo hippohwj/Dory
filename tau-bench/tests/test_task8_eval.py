@@ -95,8 +95,9 @@ def test_e1_rate_points(tmp_path: Path) -> None:
 
 
 def test_e1_high_points(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Above 128 a minute, pg only: Plain and Dory, 1024 request fixtures and up to 256 requests in flight, in a
-    # database of their own; E1's window up to the fixtures, and 128 again with e1-rate-128's window.
+    # Above 128 a minute: Plain and Dory on pg (Long-SSI with METHODS), the set's lines on 2pl and occ; 1024 request
+    # fixtures and up to 256 requests in flight, in databases of their own; E1's window up to the fixtures, and 128
+    # again with e1-rate-128's window.
     fake = tmp_path / "python"
     fake.write_text('#!/bin/bash\necho "$TASK8_REQUEST_FIXTURES $TASK8_MAX_WORKERS $TASK8_DATABASE"\necho "$@"\n')
     fake.chmod(0o755)
@@ -104,22 +105,25 @@ def test_e1_high_points(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(common, "REQUEST_FIXTURES", 1024)
     points = {128: (32, 75.0), 256: (103, 120.703125), 512: (204, 119.53125), 1024: (204, 59.765625)}
     out = tmp_path / "out"
-    for rate, (workers, measure) in points.items():
-        log = Path(f"{out}.runner.log")
-        log.unlink(missing_ok=True)
-        environ = {k: v for k, v in os.environ.items() if not k.startswith("TASK8_")}
-        subprocess.run(["bash", str(SCRIPT), "pg", f"e1-high-{rate}"], cwd=TAU_BENCH, check=True,
-                       capture_output=True, env={**environ, "PY": str(fake), "OUT": str(out)})
-        env_line, args_line = log.read_text().splitlines()[:2]
-        assert env_line == "1024 256 tau2_task8_f1024"
-        _, matrix, resolved = chosen(shlex.split(args_line))
-        assert matrix["methods"] == ["plain", "dory-c2"] and matrix["policies"] == ["hotspot:0.9"]
-        assert matrix["workers"] == [workers] and matrix["requests_per_worker"] == 5
-        assert matrix["arrival_rates"] == [pytest.approx(rate / 60)] and resolved.measure == measure
-        assert workers * 5 == pytest.approx(rate * measure / 60)
-    for database in ("2pl", "occ"):
-        with pytest.raises(subprocess.CalledProcessError):
-            command(tmp_path, database, "e1-high-256")
+    mssql = {"TASK8_DATABASE_URL": "mssql+pyodbc://u:p@h:1/master?driver=x"}
+    sets = (("pg", {}, "tau2_task8_f1024", ["plain", "dory-c2"]),
+            ("pg", {"METHODS": "long-ssi"}, "tau2_task8_f1024", ["long-ssi"]),
+            ("2pl", mssql, "tau2_task8_ulock_f1024", ["long-ssi"]),
+            ("occ", mssql, "tau2_task8_occ_f1024", ["long-ssi", "long-cache"]))
+    environ = {k: v for k, v in os.environ.items() if not k.startswith("TASK8_") and k != "METHODS"}
+    for set_name, given, database, methods in sets:
+        for rate, (workers, measure) in points.items():
+            log = Path(f"{out}.runner.log")
+            log.unlink(missing_ok=True)
+            subprocess.run(["bash", str(SCRIPT), set_name, f"e1-high-{rate}"], cwd=TAU_BENCH, check=True,
+                           capture_output=True, env={**environ, **given, "PY": str(fake), "OUT": str(out)})
+            env_line, args_line = log.read_text().splitlines()[:2]
+            assert env_line == f"1024 256 {database}"
+            _, matrix, resolved = chosen(shlex.split(args_line))
+            assert matrix["methods"] == methods and matrix["policies"] == ["hotspot:0.9"]
+            assert matrix["workers"] == [workers] and matrix["requests_per_worker"] == 5
+            assert matrix["arrival_rates"] == [pytest.approx(rate / 60)] and resolved.measure == measure
+            assert workers * 5 == pytest.approx(rate * measure / 60)
 
 
 def test_more_fixtures_need_a_database_of_their_own() -> None:
@@ -134,8 +138,14 @@ def test_more_fixtures_need_a_database_of_their_own() -> None:
     assert run().stdout.split() == ["160", "48", "53", "400", "160"]
     done = run(TASK8_REQUEST_FIXTURES="1024", TASK8_MAX_WORKERS="256", TASK8_DATABASE="tau2_task8_f1024")
     assert done.stdout.split() == ["1024", "256", "261", "2128", "1024"], done.stderr
-    refused = run(TASK8_REQUEST_FIXTURES="1024")
-    assert refused.returncode != 0 and "a TASK8_DATABASE of its own" in refused.stderr
+    mssql = "mssql+pyodbc://u:p@h:1/master?driver=x"
+    done = run(TASK8_REQUEST_FIXTURES="1024", TASK8_MAX_WORKERS="256", TASK8_DATABASE="tau2_task8_ulock_f1024",
+               TASK8_DATABASE_URL=mssql, TASK8_MSSQL_UPDATE_LOCKS="1")
+    assert done.stdout.split() == ["1024", "256", "261", "2128", "1024"], done.stderr
+    for env in ({}, {"TASK8_DATABASE_URL": mssql, "TASK8_MSSQL_UPDATE_LOCKS": "1"},
+                {"TASK8_DATABASE_URL": mssql, "TASK8_MSSQL_TABLES": "memory"}):
+        refused = run(TASK8_REQUEST_FIXTURES="1024", **env)
+        assert refused.returncode != 0 and "a TASK8_DATABASE of its own" in refused.stderr
 
 
 def test_e1_skew_and_the_sets(tmp_path: Path) -> None:

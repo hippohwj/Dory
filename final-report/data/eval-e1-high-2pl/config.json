@@ -1,0 +1,87 @@
+{
+  "stage": "eval-rate",
+  "methods": [
+    "long-ssi"
+  ],
+  "workers": [
+    204
+  ],
+  "policies": [
+    "hotspot:0.9"
+  ],
+  "reasoning_seconds": [
+    0.0
+  ],
+  "seeds": [
+    0
+  ],
+  "requests_per_worker": 5,
+  "llm": {
+    "backend": "fake",
+    "model": "task8-fake",
+    "temperature": 0.0,
+    "json_mode": true,
+    "extra_body": {},
+    "timeout": 120.0,
+    "max_retries": 3,
+    "prompt_sha256": "805ca0d165e4759326b4bccea7648dc014e2ec8c32e60b722c8aacdccc553870"
+  },
+  "arrival_rates": [
+    8.533333333333333
+  ],
+  "arrival_start": 0.0,
+  "measure": 119.53125,
+  "oltp": {
+    "loop": "open",
+    "streams": [
+      0
+    ],
+    "think": 15.0,
+    "mix": {
+      "seat_hold": 34,
+      "price_change": 33,
+      "ops_retime": 33
+    }
+  },
+  "feasibility": {
+    "warmup": 0.0,
+    "completion": 0.99,
+    "backlog_growth": 0.05
+  },
+  "deadline_seconds": 100.0,
+  "orders": {
+    "w103-h0.9-d0-a4.26667-t0-fake-s0": [
+      "long-ssi"
+    ],
+    "w204-h0.9-d0-a8.53333-t0-fake-s0": [
+      "long-ssi"
+    ]
+  },
+  "server": {
+    "server": "SQL Server",
+    "server_version": "16.0.4325.4",
+    "max_connections": 32767,
+    "locks": "0",
+    "max_degree_of_parallelism": "0",
+    "max_server_memory_(MB)": "2147483647",
+    "user_connections": "0",
+    "business_database": {
+      "snapshot_isolation": "OFF",
+      "read_committed_snapshot": false,
+      "recovery_model": "SIMPLE",
+      "collation": "SQL_Latin1_General_CP1_CI_AS",
+      "change_tracking": false,
+      "memory_optimized_tables": 0,
+      "seat_rows_under_update_locks": true
+    }
+  },
+  "versions": {
+    "dbos": "3.3.0a9+dory",
+    "dory": "0.1.0",
+    "sqlalchemy": "2.1.6",
+    "psycopg": "3.3.6",
+    "pyodbc": "5.3.0",
+    "commit": null
+  },
+  "pool_size": 261
+}

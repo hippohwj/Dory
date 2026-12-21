@@ -214,12 +214,8 @@ PAST_PRICE = 160
 # rates above 128 a minute), in a database and template of their own
 # (TASK8_DATABASE), so the standard template is never rebuilt with them.
 REQUEST_FIXTURES = int(os.environ.get("TASK8_REQUEST_FIXTURES", "160"))
-if REQUEST_FIXTURES != 160 and (
-    MSSQL or TASK8_DATABASE in ("tau2_task8", "tau2_task8_occ", "tau2_task8_ulock")
-):
-    raise RuntimeError(
-        "TASK8_REQUEST_FIXTURES other than 160 runs on PostgreSQL, in a TASK8_DATABASE of its own"
-    )
+if REQUEST_FIXTURES != 160 and TASK8_DATABASE in ("tau2_task8", "tau2_task8_occ", "tau2_task8_ulock"):
+    raise RuntimeError("TASK8_REQUEST_FIXTURES other than 160 needs a TASK8_DATABASE of its own")
 # Enough economy seats on a date for every fixture to book two (400 with the
 # standard 160), so the hot date never runs out.
 TARGET_SEATS = max(400, 2 * REQUEST_FIXTURES + 80)
