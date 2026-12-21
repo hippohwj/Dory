@@ -422,8 +422,9 @@ def tpcc_panels(rows: list[dict], panels: tuple, ncol_key: bool) -> None:
                 ev.labels(ax, "x", points)
             else:
                 ax.set_xticks(points, [f"{p:g}" for p in points])
-        log_axis(tput, "y", auto_log_ticks([r["orders_min"] for r in rows if r["orders_min"]] or [1]))
-        log_axis(lat, "y", auto_log_ticks([r["latency_min_s"] for r in rows if r["latency_min_s"]] or [1]))
+        for ax, what in ((tput, "orders_{}"), (lat, "latency_{}_s")):  # from the least run's to the most's
+            log_axis(ax, "y", auto_log_ticks([r[what.format(end)] for r in rows for end in ("min", "max")
+                                              if r[what.format(end)]] or [1]))
 
 
 def corner_note(axes: tuple, text: str) -> None:
@@ -481,19 +482,41 @@ def scaling_tpcc() -> None:
 # E5, E6: Figure 7 (a)(c); (b) is the paper's
 # ============================================================
 
+def percentile(values: list[float], p: float) -> float:
+    """Linear between order statistics, as the runners' P95 is."""
+
+    values = sorted(values)
+    k = (len(values) - 1) * p
+    i = int(k)
+    return values[i] + (values[min(i + 1, len(values) - 1)] - values[i]) * (k - i)
+
+
+def sensitivity_row(panel: str, name: str, x: float, experiment: str, set_name: str, method: str, r: dict,
+                    key: str) -> dict:
+    """A point of E5 or E6 (one run); P99, which sweep.csv leaves out, and the bookings a minute from its requests."""
+
+    path = TASK8 / f"eval-{experiment}-{set_name}" / "requests.jsonl"
+    if path not in _REQUESTS:
+        _REQUESTS[path] = jsonl(path)
+    latencies = [q["latency"] for q in _REQUESTS[path] if q["method"] == method and float(q[key]) == float(r[key])]
+    assert len(latencies) == int(r["requests"]), (experiment, set_name, method, x, len(latencies))
+    assert abs(percentile(latencies, .95) - float(r["latency_p95_s"])) < .01, (experiment, set_name, method, x)
+    booked, requests, batch = int(r["booked"]), int(r["requests"]), float(r["batch_s"])
+    return {"panel": panel, "line": name, "x": x,
+            "latency_mean_s": paper.latency(r), "latency_p95_s": float(r["latency_p95_s"]),
+            "latency_p99_s": round(percentile(latencies, .99), 3),
+            "calls_per_request": float(r["reasoning_per_request"]), "booked": booked, "requests": requests,
+            "success_rate": round(booked / requests, 4), "batch_s": batch,
+            "booked_per_min": round(60 * booked / batch, 2)}
+
+
 def sensitivity_points() -> list[dict]:
     rows = []
     for name, _, _, set_name, method, _ in LINES:
-        for r in task8_sweep("e5", set_name, method):
-            rows.append({"panel": "delay", "line": name, "x": float(r["reasoning_seconds"]),
-                         "latency_mean_s": paper.latency(r), "latency_p95_s": float(r["latency_p95_s"]),
-                         "calls_per_request": float(r["reasoning_per_request"]), "booked": int(r["booked"]),
-                         "requests": int(r["requests"]), "batch_s": float(r["batch_s"])})
-        for r in task8_sweep("e6", set_name, method):
-            rows.append({"panel": "calls", "line": name, "x": int(r["calls_per_task"]),
-                         "latency_mean_s": paper.latency(r), "latency_p95_s": float(r["latency_p95_s"]),
-                         "calls_per_request": float(r["reasoning_per_request"]), "booked": int(r["booked"]),
-                         "requests": int(r["requests"]), "batch_s": float(r["batch_s"])})
+        rows += [sensitivity_row("delay", name, float(r["reasoning_seconds"]), "e5", set_name, method, r,
+                                 "reasoning_seconds") for r in task8_sweep("e5", set_name, method)]
+        rows += [sensitivity_row("calls", name, int(r["calls_per_task"]), "e6", set_name, method, r, "history")
+                 for r in task8_sweep("e6", set_name, method)]
     return rows
 
 

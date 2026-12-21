@@ -1179,6 +1179,9 @@ def dory_settings(deadline: float) -> dict[str, Any]:
             {"max_validations": MSSQL_MEMORY_LIMIT, "max_step_deviations": MSSQL_MEMORY_LIMIT}
             if common.MSSQL_MEMORY else {}
         ),
+        # An installed experiment's settings, none otherwise: hybrid-ol's relaxed runs on SQL Server's
+        # disk-based tables leave Change Tracking off and give Dory its counting limits here (COUNTED).
+        **common.DORY_EXTRA,
     }
 
 

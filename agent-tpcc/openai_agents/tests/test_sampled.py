@@ -360,6 +360,41 @@ def test_a_model_call_ends_at_the_deadline(monkeypatch: pytest.MonkeyPatch, mock
     assert 0.2 <= asyncio.run(go()) < 2.0  # held to the deadline, not to the 5 s draw
 
 
+def test_a_dory_run_is_cancelled_at_the_request_s_deadline() -> None:
+    """The deadline counts from the arrival, so a run that began late is cancelled there; one that ends before is not."""
+
+    class Runner:
+        def __init__(self, seconds: float) -> None:
+            self.seconds, self.cancelled = seconds, []  # type: ignore[var-annotated]
+
+        def cancel(self, workflow_id: str) -> None:
+            self.cancelled.append((workflow_id, ta.time.perf_counter()))
+
+        async def run(self, *args: Any, workflow_id: str, **kwargs: Any) -> Any:
+            end = ta.time.perf_counter() + self.seconds
+            while ta.time.perf_counter() < end:
+                if self.cancelled:
+                    raise RuntimeError("CANCELLED")
+                await asyncio.sleep(0.01)
+            raise RuntimeError("some other failure")
+
+    async def go(runner: Runner) -> tuple[dict[str, Any], float]:
+        deadline = ta.time.perf_counter() + 0.2
+        ta.REQUEST_DEADLINE.set(deadline)
+        return await ta.Dory(None, runner, "dory-c2").execute(request(), "a1"), deadline
+
+    late = Runner(5.0)
+    record, deadline = asyncio.run(go(late))
+    assert [w for w, _ in late.cancelled] == [record["workflow_id"]]
+    assert 0 <= late.cancelled[0][1] - deadline < 1.0
+    assert record["status"] == "FAILED" and record["timed_out"] is True
+
+    early = Runner(0.0)
+    record, _ = asyncio.run(go(early))
+    ta.time.sleep(0.4)  # past the deadline: the timer was cancelled with the run's end
+    assert early.cancelled == [] and record["timed_out"] is False
+
+
 def test_dory_starts_no_run_past_the_deadline() -> None:
     class Runner:
         async def run(self, *args: Any, **kwargs: Any) -> Any:

@@ -1310,11 +1310,18 @@ class Dory(Method):
         workflow_id = f"tpcc-dory-{label}-{uuid.uuid4()}"
         # With --deadline the request's deadline counts from its arrival (REQUEST_DEADLINE), as the baselines'
         # does: Dory's own deadline_seconds counts from the run's start, so a request that waited its turn
-        # starts no run once its deadline has passed, and its model calls end there (CountedModel).
+        # starts no run once its deadline has passed, its model calls end there (CountedModel), and a run
+        # still going there is cancelled (Dory ends it at its next step or validate).
         deadline = REQUEST_DEADLINE.get()
-        if deadline is not None and time.perf_counter() >= deadline:
-            e = DeadlineExceeded("the request's deadline passed before its run")
-            return {"status": "FAILED", "workflow_id": workflow_id, "timed_out": True, **error_info(e)}
+        timer = None
+        if deadline is not None:
+            left = deadline - time.perf_counter()
+            if left <= 0:
+                e = DeadlineExceeded("the request's deadline passed before its run")
+                return {"status": "FAILED", "workflow_id": workflow_id, "timed_out": True, **error_info(e)}
+            timer = threading.Timer(left, self.cancel_at_deadline, (workflow_id,))
+            timer.daemon = True
+            timer.start()
         try:
             result = await self.runner.run(
                 self.agent, req.input(), context=req, hooks=HOOKS, max_turns=MAX_TURNS, workflow_id=workflow_id
@@ -1323,6 +1330,9 @@ class Dory(Method):
             late = deadline is not None and time.perf_counter() >= deadline
             return {"status": "FAILED", "workflow_id": workflow_id,
                     "timed_out": "DEADLINE_EXCEEDED" in str(e) or late, **error_info(e)}
+        finally:
+            if timer is not None:
+                timer.cancel()
         committed: Request = result.context_wrapper.context
         record = {
             "status": "SUCCESS" if committed.order_created else "NO_ORDER",
@@ -1332,6 +1342,12 @@ class Dory(Method):
         if self.name != "dory":
             record["reply"] = result.final_output
         return record
+
+    def cancel_at_deadline(self, workflow_id: str) -> None:
+        try:
+            self.runner.cancel(workflow_id)
+        except Exception:  # Dory's own deadline still ends the run
+            logging.getLogger(__name__).warning("cancelling %s at its deadline failed", workflow_id, exc_info=True)
 
 
 class DoryEvents(logging.Handler):

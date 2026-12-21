@@ -49,13 +49,13 @@ figures and tables under `figures/`. Times are UTC.
 
 | Item | Record |
 | --- | --- |
-| Date | 2026-12-20, 15:15 to 17:19, machine B |
-| Command | `REP=1 openai_agents/eval_run.sh SET e3`; `REP=1 openai_agents/eval_run.sh SET e3-wN` (N = 1, 2, 4, 8, 16); `SKEWNESS=S REP=1 openai_agents/eval_run.sh SET e3-w1` (S = 0.5, 1, 2) |
+| Date | 2026-12-20, 15:15 to 17:19; 64 a minute again (r2, r3) 2026-12-21, 03:57 to 04:30; machine B |
+| Command | `REP=1 openai_agents/eval_run.sh SET e3`; `E3_RATES="64/min" REP=R openai_agents/eval_run.sh SET e3` (R = 2, 3); `REP=1 openai_agents/eval_run.sh SET e3-wN` (N = 1, 2, 4, 8, 16); `SKEWNESS=S REP=1 openai_agents/eval_run.sh SET e3-w1` (S = 0.5, 1, 2) |
 | Model | The LLM replay of the TPC-C agent's calls |
 | Hardware limits | The database containers' CPUs not limited (8), 16 GB each |
 | Databases | PostgreSQL (Plain, Long-SSI, Dory); SQL Server disk-based (Long-2PL) and memory-optimized (Long-OCC, Long-OCC + Cache); commits that do not wait for the log's flush on the run database (synchronous_commit off, DELAYED_DURABILITY FORCED); the database is restored from a template before every run |
-| Parameters | Open loop, at most 48 requests in flight. A request's district and customer follow a Zipf distribution of skewness s over the (warehouse, district) pairs and the district's customers; at one warehouse and s = 1.5 the hottest district gets 50% of the requests (41% at 16 warehouses). (a)(b): one warehouse, s = 1.5, 2, 4, 8, 16, 32 and 64 requests a minute; (c)(d): one warehouse, 32 a minute, s = 0.5, 1, 1.5 and 2; warehouses figure: 1, 2, 4, 8 and 16 warehouses at 32 a minute, s = 1.5. A point's requests arrive for 2 minutes, at least 10. Deadline 100 s from the arrival, seed 42, one run a point (84 runs, every planned request sent, every call replayed). |
-| Raw results | `eval-e3-s1.5-{pg,2pl,occ}-r1`; `eval-e3-w1-s{0.5,1,1.5,2}-{pg,2pl,occ}-r1`; `eval-e3-w{1,2,4,8,16}-s1.5-{pg,2pl,occ}-r1`. The skewness 0 sets of 2026-12-20 06:39 to 08:45 (and Dory at 64 a minute run again alone) are kept as `superseded-skew0-*`, with their figure and tables as `figures/superseded-skew0-*`. |
+| Parameters | Open loop, at most 48 requests in flight. A request's district and customer follow a Zipf distribution of skewness s over the (warehouse, district) pairs and the district's customers; at one warehouse and s = 1.5 the hottest district gets 50% of the requests (41% at 16 warehouses). (a)(b): one warehouse, s = 1.5, 2, 4, 8, 16, 32 and 64 requests a minute; (c)(d): one warehouse, 32 a minute, s = 0.5, 1, 1.5 and 2; warehouses figure: 1, 2, 4, 8 and 16 warehouses at 32 a minute, s = 1.5. A point's requests arrive for 2 minutes, at least 10. Deadline 100 s from the arrival. Seed 42 and one run a point, but three at 64 a minute (seeds 42, 43 and 44; the figure draws their mean, with bars from the lowest to the highest): 96 runs, every planned request sent, every call replayed. r1's PostgreSQL runs went beside SQL Server's, those of r2 and r3 one at a time. In r2 and r3 a Dory run is cancelled at its request's deadline; in r1 it ended at its first step after its own deadline, 100.1 to 115.5 s after the arrival. Either way the request counts as timed out and its latency as 100 s. |
+| Raw results | `eval-e3-s1.5-{pg,2pl,occ}-r1`, `-r2` and `-r3` (64 a minute only); `repeat-eval-e3-s1.5-pg-dory64-r1`, Dory at 64 a minute once more with r1's requests, alone (115 of 128 succeeded; r1 99, r2 and r3 128), in no figure; `eval-e3-w1-s{0.5,1,1.5,2}-{pg,2pl,occ}-r1`; `eval-e3-w{1,2,4,8,16}-s1.5-{pg,2pl,occ}-r1`. The skewness 0 sets of 2026-12-20 06:39 to 08:45 (and Dory at 64 a minute run again alone) are kept as `superseded-skew0-*`, with their figure and tables as `figures/superseded-skew0-*`. |
 | Deliverables | `scaling-tpcc.pdf`, `scaling-tpcc-warehouses.pdf`, `table3-tpcc-cost.tex`, `e3-scaling-tpcc.csv`, `table3-tpcc-cost.csv` |
 
 ## E5: Figure 7a
@@ -115,7 +115,10 @@ figures and tables under `figures/`. Times are UTC.
 - The LLM replay instead of live GPT-4o calls: no real model call during the experiments. E5 keeps a fixed
   delay; E6 replays latencies only.
 - Shorter windows: about 2 minutes a point in E1 and E3, 150 to 300 s in E8 and E10.
-- One run a point (the plan asks for at least three in E3).
+- One run a point (the plan asks for at least three in E3), but three at E3's 64 a minute, where the runs differ:
+  Dory's 128 requests all succeed in two runs and 99 do in the third (r1). r1 differs in two ways: its requests go
+  to the hottest district most (69 of 128, against 60 and 64), and it ran beside SQL Server's runs. The same
+  requests alone gave 115, so both may count.
 - The arrival rates stop at 128 a minute in E1 (160 requests, all the fixtures) and at 64 in E3. Above 128
   (task 8 only) Plain and Dory run up to 512 a minute on an enlarged setup (E1 above 128 a minute); Plain
   shows no knee up to 512, Dory falls to 51 and 20 bookings a minute at 256 and 512.
