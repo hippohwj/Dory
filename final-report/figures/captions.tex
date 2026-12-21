@@ -5,6 +5,8 @@
 
 % ---------------------------------------------------------------------------------------------------------
 % Figure 6 (task 8): scaling.pdf
+% Not drawn: 512 tasks/min, measured on all six lines (Plain 461.8 bookings/min; Dory 20.1, no better than the
+% long transactions' 18.1 to 21.6).
 % ---------------------------------------------------------------------------------------------------------
 \begin{figure*}[t]
   \centering
@@ -13,7 +15,7 @@
   replays a recorded GPT-4o call, its answer and its latency. We vary the arrival rate at $h=0.9$ in (a,b) and
   skewness $h$ at 32 tasks/min in (c,d). A request that times out counts until it ends, at its 100\,s deadline
   from its arrival or a few seconds later. All vertical axes use log scales. Plain, Long-SSI, and \sys run on
-  PostgreSQL. Long-2PL, Long-OCC, and Long-OCC + Cache run on SQL Server. At 256 and 512 tasks/min the setup is
+  PostgreSQL. Long-2PL, Long-OCC, and Long-OCC + Cache run on SQL Server. At 256 tasks/min the setup is
   enlarged to send that many: 1,024 request fixtures instead of 160 (2,128 seats a date instead of 400), up to
   256 requests in flight instead of 48, 600 PostgreSQL connections instead of 200, and the client's open-file
   limit raised from 1,024 to 65,536.}}

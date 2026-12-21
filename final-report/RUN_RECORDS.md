@@ -43,7 +43,7 @@ figures and tables under `figures/`. Times are UTC.
 | Databases | As E1, each in a database of its own with 1,024 request fixtures (2,128 economy seats a date; E1 has 160 fixtures and 400 seats) |
 | Parameters | As E1's (a)(b), h = 0.9, but up to 256 requests in flight (48 in E1) and the client's open-file limit raised to 65,536 (1,024 by default): 515 requests at 256 a minute, 1,020 at 512 and at 1024, all measured; 128 a minute sends E1's 160 requests in 75 s as a check against `eval-e1-rate-pg` (107.2 a minute for both methods in both). A Dory request's workflow is cancelled at the request's deadline, 100 s from its arrival, and a request whose deadline passed while it waited for its turn starts none. One run at a time. The client process used 1.2 to 1.4 cores under Dory and 0.4 to 1.1 on average under the long transactions, whose model calls ended at most 0.08 s late on average. |
 | Raw results | `eval-e1-high-pg` (10 runs), `eval-e1-high-2pl` (2) and `eval-e1-high-occ` (4); Plain's run at 1024 a minute is invalid (227 of 1,020 timed out, 16 of them after their booking had committed), the other 15 are valid |
-| Deliverables | `scaling.pdf` (a)(b) up to 512 a minute, `e1-scaling.csv` |
+| Deliverables | `scaling.pdf` (a)(b) at 256 a minute, `e1-scaling.csv`; 512 is not drawn |
 
 ## E3: Figure 6 and Table 3, TPC-C
 
@@ -120,9 +120,9 @@ figures and tables under `figures/`. Times are UTC.
   to the hottest district most (69 of 128, against 60 and 64), and it ran beside SQL Server's runs. The same
   requests alone gave 115, so both may count.
 - The arrival rates stop at 128 a minute in E1 (160 requests, all the fixtures) and at 64 in E3. Above 128
-  (task 8 only) the six lines run up to 512 a minute on an enlarged setup (E1 above 128 a minute). Plain shows
-  no knee up to 512. Dory falls to 51 and 20 bookings a minute at 256 and 512; the long transactions make 14 to
-  22 there, so at 512 Dory does no better than they do.
+  (task 8 only) the six lines run at 256 and 512 a minute on an enlarged setup (E1 above 128 a minute), and the
+  figure ends at 256. Plain shows no knee up to 512. Dory falls to 51 and 20 bookings a minute at 256 and 512;
+  the long transactions make 14 to 22 there, so at 512, which is not drawn, Dory does no better than they do.
 - TPC-C runs at Zipf skewness 1.5 (the requests' districts and customers), at one warehouse in E3 (a)(b) and E10.
   E3 (c)(d) vary that skewness at one warehouse; the plan's warehouse panels, at skewness 1.5, are a figure of
   their own (`scaling-tpcc-warehouses.pdf`).

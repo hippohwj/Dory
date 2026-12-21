@@ -12,7 +12,7 @@ latencies only.
 | Experiment | Figure / table | Run from | Command |
 | --- | --- | --- | --- |
 | Calibration of the LLM replay | - | `tau-bench/` | `results/eval-calibration-run.sh task8\|tpcc-raw\|tpcc-c2 CAP` (real model calls, at most CAP), then `results/eval-calibration-run.sh build` and `build-history-from-task8` |
-| E1, concurrent agents, task 8 | Figure 6, Table 3 | `tau-bench/` | `results/eval-task8-run.sh SET e1-rate-R` (R = 2, 4, 8, 16, 32, 64, 128), then `RATE=32 results/eval-task8-run.sh SET e1-skew`; above 128 a minute (1024 request fixtures, 256 in flight; PostgreSQL's `max_connections` at least 600) `results/eval-task8-run.sh SET e1-high-R` (R = 256, 512; on `pg` it runs Plain and Dory, with `METHODS=long-ssi` Long-SSI) |
+| E1, concurrent agents, task 8 | Figure 6, Table 3 | `tau-bench/` | `results/eval-task8-run.sh SET e1-rate-R` (R = 2, 4, 8, 16, 32, 64, 128), then `RATE=32 results/eval-task8-run.sh SET e1-skew`; above 128 a minute (1024 request fixtures, 256 in flight; PostgreSQL's `max_connections` at least 600) `results/eval-task8-run.sh SET e1-high-R` (R = 256, 512; the figure draws 256; on `pg` it runs Plain and Dory, with `METHODS=long-ssi` Long-SSI) |
 | E3, concurrent agents, TPC-C | Figure 6 (TPC-C), Table 3 (TPC-C) | `agent-tpcc/` | `REP=1 openai_agents/eval_run.sh SET e3` for (a)(b), and its 64 a minute twice more with `E3_RATES="64/min"` and `REP=2`, `REP=3`; `SKEWNESS=S REP=1 openai_agents/eval_run.sh SET e3-w1` (S = 0.5, 1, 1.5, 2; 1.5 is the default) for (c)(d); `REP=1 openai_agents/eval_run.sh SET e3-wN` (N = 1, 2, 4, 8, 16) for the warehouses figure, after `CROSS_WAREHOUSES=N python openai_agents/cross.py template --database SET` |
 | E5, inference latency | Figure 7a | `tau-bench/` | `results/eval-task8-run.sh SET e5` |
 | E6, task complexity | Figure 7c | `tau-bench/` | `results/eval-task8-run.sh SET e6` |
@@ -33,8 +33,8 @@ probability h (0.9 in E1, E5 and E6, 0.8 in E8).
   and beside each its `.environment.json` (the machine, the database container's limits). Paths inside the
   result files are relative to the repository's root; the per-call traces (`model_calls.jsonl`) are not in git.
   - `eval-e1-rate-<set>`, `eval-e1-skew-<set>`: E1, Figure 6 (a)-(d), task 8; `eval-e1-high-<set>`: its
-    (a)(b) above 128 a minute (Plain and Dory also at 128 a minute, as a check, and at 1024, where Plain's
-    client is overloaded; neither is drawn).
+    (a)(b) above 128 a minute; 256 is drawn, 512 is not (Plain and Dory also at 128 a minute, as a check, and
+    at 1024, where Plain's client is overloaded; neither is drawn).
   - `eval-e3-s1.5-<set>-r1`: E3, Figure 6's TPC-C version (a)(b) and Table 3 (TPC-C); `-r2` and `-r3`: 64
     requests a minute twice more, which the figure draws as the mean of the three;
     `eval-e3-w1-s<S>-<set>-r1`: its (c)(d), skewness S at one warehouse and 32 requests a minute;

@@ -92,10 +92,10 @@ HYBRID_LINES = [(HYBRID_NAMES.get(line[0], line[0]), *line[1:])
 E8_EXTRA = [("Dory (2PL)", paper.COLOR["dory"], "X", "2pl-dory", "dory-c2", None)]
 RATES = [2, 4, 8, 16, 32, 64]  # requests a minute, E3
 RATES_E1 = RATES + [128]  # E1 adds 128 a minute (160 requests, 75 s: the fixtures' limit)
-# Above 128 a minute (results/eval-e1-high-<set>: 1024 request fixtures, up to 256 in flight); eval-e1-high-pg's
-# 128 a minute is a check against e1-rate-128 and is not drawn, nor is 1024 a minute, where Plain's client is
-# overloaded too (a fifth of its requests timed out, some after their booking had committed).
-RATES_E1_HIGH = [256, 512]
+# Above 128 a minute (results/eval-e1-high-<set>: 1024 request fixtures, up to 256 in flight) the figure draws
+# 256 only. The sets also hold 512, and eval-e1-high-pg 128, a check against e1-rate-128, and 1024, where Plain's
+# client is overloaded too (a fifth of its requests timed out, some after their booking had committed).
+RATES_E1_HIGH = [256]
 SKEWS = [0, .25, .5, .75, .9, 1]
 DELAYS = [.25, .5, 1, 2, 4, 5, 8]  # E5's d
 CALLS = [4, 6, 8, 10]  # E6's N = K + 3
