@@ -1,0 +1,20 @@
+\begin{table}[!ht]
+  \caption{\textbf{Booking cost and latency at 32 tasks/min.} \normalfont{Means over the requests of each method's run at $h=0.9$ (\figref{fig:evalnew:scale}a,b). Inference is the LLM replay's latency, drawn per call from 100 real GPT-4o calls of its kind; other time includes database work, waits, back-off, and runtime overhead.}}
+  \label{tab:evalnew:booking-cost}
+  \centering\footnotesize
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+    \toprule
+    & \multicolumn{1}{c}{LLM cost} & \multicolumn{3}{c@{}}{Latency breakdown (s)} \\
+    \cmidrule(lr){2-2}\cmidrule(l){3-5}
+    Method & Calls/task & Inference & Other & Total \\
+    \midrule
+    Plain            &   5.00 &   12.18 &    0.03 &   12.21 \\
+    Long-SSI         &  30.11 &   72.32 &    3.35 &   75.67 \\
+    Long-2PL         &   4.68 &   11.11 &   65.53 &   76.64 \\
+    Long-OCC         &  31.17 &   74.77 &    0.33 &   75.10 \\
+    Long-OCC + Cache &   4.94 &   12.04 &   13.86 &   25.90 \\
+    \sys             &   5.00 &   12.19 &    0.15 &   12.34 \\
+    \bottomrule
+  \end{tabular*}
+\end{table}

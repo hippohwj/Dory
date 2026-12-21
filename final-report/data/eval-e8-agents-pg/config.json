@@ -1,0 +1,92 @@
+{
+  "stage": "eval-cross",
+  "methods": [
+    "plain",
+    "long-ssi",
+    "dory-c2"
+  ],
+  "workers": [
+    3
+  ],
+  "policies": [
+    "hotspot:0.8"
+  ],
+  "reasoning_seconds": [
+    0.0
+  ],
+  "seeds": [
+    0
+  ],
+  "requests_per_worker": 5,
+  "llm": {
+    "backend": "fake",
+    "model": "task8-fake",
+    "temperature": 0.0,
+    "json_mode": true,
+    "extra_body": {},
+    "timeout": 120.0,
+    "max_retries": 3,
+    "prompt_sha256": "805ca0d165e4759326b4bccea7648dc014e2ec8c32e60b722c8aacdccc553870"
+  },
+  "arrival_rates": [
+    0.1
+  ],
+  "arrival_start": 0.0,
+  "durability": "relaxed",
+  "oltp_seconds": 300.0,
+  "measure": 150.0,
+  "oltp": {
+    "loop": "open",
+    "streams": [
+      0
+    ],
+    "think": 0.1,
+    "mix": {
+      "seat_hold": 50,
+      "price_change": 0,
+      "ops_retime": 50
+    }
+  },
+  "feasibility": {
+    "warmup": 0.0,
+    "completion": 0.99,
+    "backlog_growth": 0.05
+  },
+  "deadline_seconds": 100.0,
+  "orders": {
+    "w2-h0.8-d0-a0.0333333-t0-fake-s0": [
+      "plain",
+      "long-ssi",
+      "dory-c2"
+    ],
+    "w2-h0.8-d0-a0.0666667-t0-fake-s0": [
+      "dory-c2",
+      "plain",
+      "long-ssi"
+    ],
+    "w3-h0.8-d0-a0.1-t0-fake-s0": [
+      "long-ssi",
+      "dory-c2",
+      "plain"
+    ]
+  },
+  "server": {
+    "server_version": "16.11",
+    "deadlock_timeout": "1000ms",
+    "default_transaction_isolation": "read committed",
+    "max_connections": "200",
+    "max_pred_locks_per_page": "2",
+    "max_pred_locks_per_relation": "-2",
+    "max_pred_locks_per_transaction": "64",
+    "shared_buffers": "163848kB",
+    "synchronous_commit": "on"
+  },
+  "versions": {
+    "dbos": "3.3.0a9+dory",
+    "dory": "0.1.0",
+    "sqlalchemy": "2.1.6",
+    "psycopg": "3.3.6",
+    "commit": null
+  },
+  "pool_size": 53
+}

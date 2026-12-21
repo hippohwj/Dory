@@ -1,0 +1,1 @@
+{"time": "2026-12-20T10:16:18Z", "warehouses": 1, "skip_done": true, "rates": [100.0, 200.0, 300.0, 400.0], "database": "occ", "threads": 32, "seconds": 150, "txn_timeout": 1.0}

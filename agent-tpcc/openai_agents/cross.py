@@ -1051,6 +1051,8 @@ def output(args: argparse.Namespace) -> Path:
     out = Path(args.out or HERE / "results" / time.strftime("cross-%Y%m%dT%H%M%SZ", time.gmtime()))
     out.mkdir(parents=True, exist_ok=True)
     config = {k: v for k, v in vars(args).items() if k not in ("func", "out")}
+    if config.get("sampled_latency") and "model_seconds" in config:
+        config["model_seconds"] = None  # the calls take the calibration's latencies, not the mock's (model_part)
     append(out / "config.jsonl", {"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                                   "warehouses": WAREHOUSES, **config})
     print(f"output {out}", flush=True)

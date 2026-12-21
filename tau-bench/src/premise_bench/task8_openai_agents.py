@@ -1101,6 +1101,7 @@ class Program:
     ) -> None:
         self.agent, self.runner, self.workflow_id = agent, runner, workflow_id
         self.observing = observing
+        self.started: set[str] = set()  # the workflows run: a request past its deadline before its run has none
 
     def execute(self, req: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -1111,14 +1112,55 @@ class Program:
                     )
                 reply = render(run.final_output, env.values) if self.observing else run.final_output
             else:
-                run = self.runner.run_sync(
-                    self.agent, request_input(req), context=req, hooks=HOOKS, max_turns=MAX_TURNS,
-                    workflow_id=self.workflow_id(req),
-                )
+                run = self.dory_run(req)
                 reply = run.final_output
         except Exception as e:
             raise database_error(e) or e
         return result_of(req, [item.to_input_item() for item in run.new_items], reply, self.observing)
+
+    def dory_run(self, req: dict[str, Any]) -> Any:
+        """
+        The request as one Dory workflow, ended at the request's deadline.
+        That deadline (common.time_remaining) counts from the request's
+        arrival in an open loop, a wait for its turn included, as plain's
+        and long-ssi's do; Dory's own deadline_seconds counts from the run's
+        start. So a request whose deadline passed before its run starts none,
+        and a run still going at the deadline is cancelled there
+        (DoryRunner.cancel): it ends at its next step or validate, nothing
+        committed, and the request is timed out (DeadlineExceeded).
+        """
+
+        left = common.time_remaining()
+        if left is not None and left <= 0:
+            raise common.DeadlineExceeded(f"request deadline passed {-left:.3f} s ago, before its run")
+        workflow_id = self.workflow_id(req)
+        self.started.add(workflow_id)
+        timer = None
+        if left is not None:
+            timer = threading.Timer(left, self.cancel_at_deadline, (workflow_id,))
+            timer.daemon = True
+            timer.start()
+        try:
+            return self.runner.run_sync(
+                self.agent, request_input(req), context=req, hooks=HOOKS, max_turns=MAX_TURNS,
+                workflow_id=workflow_id,
+            )
+        except dory.DoryError as e:
+            late = common.time_remaining()
+            if getattr(e.reason, "value", e.reason) == "CANCELLED" and late is not None and late <= 0:
+                raise common.DeadlineExceeded("request deadline reached: its workflow was cancelled") from e
+            raise
+        finally:
+            if timer is not None:
+                timer.cancel()
+
+    def cancel_at_deadline(self, workflow_id: str) -> None:
+        """The deadline timer's: cancel the workflow; a finished one stays as it is."""
+
+        try:
+            self.runner.cancel(workflow_id)
+        except Exception:  # the run then ends at Dory's own deadline, as without the timer
+            logging.getLogger(__name__).warning("cancelling %s at its deadline failed", workflow_id, exc_info=True)
 
 
 def dory_settings(deadline: float) -> dict[str, Any]:
@@ -1466,7 +1508,10 @@ def run(
             # asked for: one is expected of each request that was run. Dory
             # makes its tables at the first run, so without one there are none.
             ran = {r["request_id"] for r in records}
-            expected = {workflow_id(req) for request_id, req in requests.items() if request_id in ran}
+            expected = {
+                workflow_id(req) for request_id, req in requests.items()
+                if request_id in ran and workflow_id(req) in method.started
+            }
             budgets = workflow_budgets() if ran else {}
             for record in records:
                 wid = workflow_id(requests[record["request_id"]])
@@ -1480,8 +1525,10 @@ def run(
                     "max_step_executions": budget.get("max_step_executions"),
                 }
             outcome["workflows"] = {
-                # Dory's status of the request's workflow.
+                # Dory's status of the request's workflow; NOT_STARTED for a
+                # request whose deadline passed before its run (dory_run).
                 request_id: budgets.get(workflow_id(req), {}).get("status")
+                if workflow_id(req) in method.started or request_id not in ran else "NOT_STARTED"
                 for request_id, req in requests.items()
             }
             found = set(budgets)

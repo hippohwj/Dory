@@ -1,0 +1,2 @@
+{"vm_type": "Standard_D8s_v4", "cpu_model": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz", "processors": 8, "memory_kb": 32804376,
+ "database_container_limits": {"nano_cpus": 0, "memory_bytes": 17179869184}, "recorded": "2026-12-20T09:15:55Z"}

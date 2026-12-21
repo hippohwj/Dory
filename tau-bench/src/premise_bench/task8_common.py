@@ -171,8 +171,10 @@ os.environ["TAU2_POSTGRES_DATABASE"] = TASK8_DATABASE
 # reservation_passengers and reservation_payments by reservation_id.
 FIXTURE_VERSION = 5
 
-# The largest number of concurrent workers the design runs.
-MAX_WORKERS = 48
+# The largest number of concurrent workers the design runs. TASK8_MAX_WORKERS
+# raises it (Section 7's arrival rates above 128 a minute, which keep more
+# requests in flight); the pools and the connections needed follow it.
+MAX_WORKERS = int(os.environ.get("TASK8_MAX_WORKERS", "48"))
 
 # Each pool a run opens (Dory's or the datasource's business pool, and
 # DBOS's system database pool) gets a connection per worker plus this many.
@@ -208,14 +210,25 @@ TARGET_FLIGHT = "HAT271"
 SOURCE_DATE = "2024-05-26"  # task 8's new date; the groups copy its rows
 PAST_DATE = "2024-05-10"
 PAST_PRICE = 160
-TARGET_SEATS = 400
+# The request fixtures. TASK8_REQUEST_FIXTURES gives more (Section 7's arrival
+# rates above 128 a minute), in a database and template of their own
+# (TASK8_DATABASE), so the standard template is never rebuilt with them.
+REQUEST_FIXTURES = int(os.environ.get("TASK8_REQUEST_FIXTURES", "160"))
+if REQUEST_FIXTURES != 160 and (
+    MSSQL or TASK8_DATABASE in ("tau2_task8", "tau2_task8_occ", "tau2_task8_ulock")
+):
+    raise RuntimeError(
+        "TASK8_REQUEST_FIXTURES other than 160 runs on PostgreSQL, in a TASK8_DATABASE of its own"
+    )
+# Enough economy seats on a date for every fixture to book two (400 with the
+# standard 160), so the hot date never runs out.
+TARGET_SEATS = max(400, 2 * REQUEST_FIXTURES + 80)
 TARGET_PRICE = 174
 CERTIFICATE_AMOUNT = 500.0
 BUDGET = 500
 PAST_CREATED_AT = "2024-05-01T10:00:00"
 
 SHARED_GROUPS = 64
-REQUEST_FIXTURES = 160
 PRIVATE_GROUPS = REQUEST_FIXTURES
 FIRST_GROUP_DATE = dt.date(2024, 6, 1)  # after db.json's last flight date
 

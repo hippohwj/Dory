@@ -1,0 +1,94 @@
+{
+  "stage": null,
+  "methods": [
+    "long-ssi",
+    "long-cache"
+  ],
+  "workers": [
+    30
+  ],
+  "policies": [
+    "hotspot:0.9"
+  ],
+  "reasoning_seconds": [
+    0.25,
+    0.5,
+    1.0,
+    2.0,
+    4.0,
+    5.0,
+    8.0
+  ],
+  "seeds": [
+    0
+  ],
+  "requests_per_worker": 3,
+  "llm": {
+    "backend": "fake",
+    "model": "task8-fake",
+    "temperature": 0.0,
+    "json_mode": true,
+    "extra_body": {},
+    "timeout": 120.0,
+    "max_retries": 3,
+    "prompt_sha256": "805ca0d165e4759326b4bccea7648dc014e2ec8c32e60b722c8aacdccc553870"
+  },
+  "deadline_seconds": 5400.0,
+  "orders": {
+    "w30-h0.9-d0.25-fake-s0": [
+      "long-ssi",
+      "long-cache"
+    ],
+    "w30-h0.9-d0.5-fake-s0": [
+      "long-ssi",
+      "long-cache"
+    ],
+    "w30-h0.9-d1-fake-s0": [
+      "long-cache",
+      "long-ssi"
+    ],
+    "w30-h0.9-d2-fake-s0": [
+      "long-ssi",
+      "long-cache"
+    ],
+    "w30-h0.9-d4-fake-s0": [
+      "long-ssi",
+      "long-cache"
+    ],
+    "w30-h0.9-d5-fake-s0": [
+      "long-cache",
+      "long-ssi"
+    ],
+    "w30-h0.9-d8-fake-s0": [
+      "long-ssi",
+      "long-cache"
+    ]
+  },
+  "server": {
+    "server": "SQL Server",
+    "server_version": "16.0.4325.4",
+    "max_connections": 32767,
+    "locks": "0",
+    "max_degree_of_parallelism": "0",
+    "max_server_memory_(MB)": "2147483647",
+    "user_connections": "0",
+    "business_database": {
+      "snapshot_isolation": "OFF",
+      "read_committed_snapshot": false,
+      "recovery_model": "SIMPLE",
+      "collation": "SQL_Latin1_General_CP1_CI_AS",
+      "change_tracking": false,
+      "memory_optimized_tables": 10,
+      "seat_rows_under_update_locks": false
+    }
+  },
+  "versions": {
+    "dbos": "3.3.0a9+dory",
+    "dory": "0.1.0",
+    "sqlalchemy": "2.1.6",
+    "psycopg": "3.3.6",
+    "pyodbc": "5.3.0",
+    "commit": null
+  },
+  "pool_size": 53
+}

@@ -1,0 +1,2 @@
+# Per-call model traces stay out of git (as in the repository's other result sets).
+model_calls.jsonl

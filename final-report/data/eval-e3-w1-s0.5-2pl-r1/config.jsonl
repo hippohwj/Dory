@@ -1,0 +1,1 @@
+{"time": "2026-12-20T16:55:49Z", "warehouses": 1, "skip_done": true, "method": "long-2pl", "rates": [0.5333333333333333], "seconds": 120, "skewness": 0.5, "deadline": 100.0, "model_seconds": null, "sampled_latency": "agent-tpcc/openai_agents/../results/eval-calibration-gpt-4o/tpcc-replay.json", "max_inflight": 48, "seed": 42, "stop_when_behind": false}

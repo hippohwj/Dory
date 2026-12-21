@@ -1,0 +1,12 @@
+| method | K | N | C | policy | llm | valid / runs | agent errors | batch s | latency mean s | p50 s | p95 s | LLM calls / task | tokens / task | cached prompt share | model s / call | db steps / task | 40001s | unchanged | consistent |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| long-ssi | 1 | 4 | 16 | hotspot:0.9 | fake | 1 / 1 | 0 | 455.1 | 96.77 | 42.6 | 372.99 | 37.75 | 47714.6 | 0.0 | 0.011 | 36.75 | 393 | 12 | 1.0 |
+| long-cache | 1 | 4 | 16 | hotspot:0.9 | fake | 1 / 1 | 0 | 123.79 | 27.76 | 15.61 | 79.74 | 5 | 6413.2 | 0.0 | 0.015 | 79.83 | 910 | 561 | 1.0 |
+| long-ssi | 3 | 6 | 16 | hotspot:0.9 | fake | 1 / 1 | 0 | 633.8 | 137.64 | 63.1 | 408.26 | 56.88 | 82712.4 | 0.0 | 0.009 | 55.88 | 399 | 12 | 1.0 |
+| long-cache | 3 | 6 | 16 | hotspot:0.9 | fake | 1 / 1 | 0 | 127.19 | 30.87 | 21.44 | 83.0 | 7 | 10399.9 | 0.0 | 0.014 | 114.5 | 868 | 563 | 1.0 |
+| long-ssi | 5 | 8 | 16 | hotspot:0.9 | fake | 1 / 1 | 0 | 836.22 | 176.68 | 80.1 | 656.3 | 73.83 | 117729.4 | 0.0 | 0.01 | 72.83 | 389 | 5 | 1.0 |
+| long-cache | 5 | 8 | 16 | hotspot:0.9 | fake | 1 / 1 | 0 | 151.7 | 32.75 | 24.6 | 73.49 | 9 | 14694.3 | 0.0 | 0.014 | 125.5 | 705 | 447 | 1.0 |
+| long-ssi | 7 | 10 | 16 | hotspot:0.9 | fake | 1 / 1 | 0 | 1023.38 | 208.2 | 66.97 | 841.65 | 88.29 | 153341.2 | 0.0 | 0.01 | 87.29 | 371 | 10 | 1.0 |
+| long-cache | 7 | 10 | 16 | hotspot:0.9 | fake | 1 / 1 | 0 | 158.85 | 38.6 | 29.75 | 81.12 | 11 | 19568.0 | 0.0 | 0.014 | 167.08 | 754 | 491 | 1.0 |
+
+K: the earlier reservations each customer holds, all opened; N = K + 3 LLM calls a task needs. batch s: the barrier's release to the last task's end. Latency: booked and rejected tasks, start to end, retries, repairs and waits included. LLM calls / task: reasoning executions (a call Dory reused is not one). tokens / task: prompt and completion tokens of the task's model calls; cached prompt share: the prompt tokens the API served from its prompt cache, over the calls that reported it. model s / call: the model's time per call. db steps / task: tool executions (Dory: prepare, repair, re-executions inside later db steps and validate's replays). 40001s: serialization failures; unchanged: those whose retry returned the same results. consistent: the share of booked tasks whose search saw the inventory their booking changed. agent errors: tasks ended because an answer disagreed with the scripted one (any makes the run invalid).

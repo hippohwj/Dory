@@ -451,6 +451,7 @@ def test_the_e6_point(tmp_path: Path):
     given = dict(zip(arguments[3::2], arguments[4::2]))
     assert given["--sampled-latency"].endswith("eval-calibration-gpt-4o/history-from-task8.json")
     assert given["--stage"] == "eval-complexity" and given["--methods"] == "plain,long-ssi,dory-c2"
+    assert given["--requests-per-worker"] == "1"  # one round of the stage's 16 workers (3 a worker until 2026-12-20)
 
 
 def test_the_calibration_s_history_part(tmp_path: Path):

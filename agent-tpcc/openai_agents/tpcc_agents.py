@@ -1729,6 +1729,11 @@ def summarize(method: str, model: str, records: list[dict[str, Any]], wall_secon
         summary["sampled"] = sm.describe(SAMPLER.calibration)
     if REPLAY is not None:
         summary["sampled"] = REPLAY.describe()
+    if "sampled" in summary:
+        # The client's model name is the mock's (it answers to any name); what answered the calls is the
+        # calibration's model: llm-replay:<served model> (answers and latencies), sampled-latency:<...> (latencies).
+        served = summary["sampled"].get("served_models") or [summary["sampled"].get("model") or "unknown"]
+        summary["model"] = f"{'llm-replay' if REPLAY is not None else 'sampled-latency'}:{','.join(served)}"
     if method in ("postgres", "nocc", "postgres-cache"):
         summary["max_retries"] = MAX_RETRIES
         summary["total_retries"] = sum(r["attempts"] - 1 for r in records)

@@ -207,19 +207,81 @@ def test_the_eval_script_s_commands_are_cross_s(tmp_path: Path, calibration: Pat
         args = cross.parse_args(argv)
         # 2 minutes, but at least 10 requests: max(2N, 10) at N a minute.
         assert args.rates == [pytest.approx(n / 60)] and args.seconds == max(2 * n, 10) * 60 // n
-        assert (args.skewness, args.deadline, args.max_inflight, args.seed) == (0.0, 100.0, 48, 42)
+        assert (args.skewness, args.deadline, args.max_inflight, args.seed) == (1.5, 100.0, 48, 42)
         assert args.sampled_latency == str(calibration)
     assert [cross.parse_args(c).seconds for c in e3[:6]] == [300, 150, 120, 120, 120, 120]
+    # E10's points take E3's window of the agent's rate: 2.5 minutes at 4 a minute, 5 at 2, 2 at 6.
     [occ] = commands("occ", "e10-T3", rep="3")
     args = cross.parse_args(occ)
     assert (args.agent_rate, args.oltp_rate, args.methods, args.seed) == (pytest.approx(0.1), 200.0,
                                                                          ["long-occ", "long-occ-cache"], 44)
+    assert args.seconds == 120
+    windows = {"e10-A1": 150, "e10-A2": 150, "e10-A3": 150, "e10-T1": 300, "e10-T3": 120}
+    assert {p: cross.parse_args(commands("pg", p)[0]).seconds for p in windows} == windows
     [alone] = commands("2pl", "e10-oltp")
     args = cross.parse_args(alone)
-    assert (args.rates, args.database, args.seconds) == ([100.0, 200.0, 300.0, 400.0], "2pl", 300)
-    assert [cross.parse_args(c).rates for c in commands("occ", "e10-agents")] == [
-        pytest.approx([2 / 60, 4 / 60, 6 / 60])] * 2
-    assert {cross.parse_args(c).seconds for c in commands("occ", "e10-agents") + [occ]} == {300}
+    assert (args.rates, args.database, args.seconds) == ([100.0, 200.0, 300.0, 400.0], "2pl", 150)
+    agents = [cross.parse_args(c) for c in commands("occ", "e10-agents")]
+    assert [a.method for a in agents] == ["long-occ"] * 3 + ["long-occ-cache"] * 3
+    assert [(a.rates, a.seconds) for a in agents] == [([pytest.approx(2 / 60)], 300), ([pytest.approx(4 / 60)], 150),
+                                                      ([pytest.approx(6 / 60)], 120)] * 2
+
+
+def test_e3_s_warehouse_points(tmp_path: Path, calibration: Path) -> None:
+    import os
+    import shlex
+    import subprocess
+
+    script = Path(cross.__file__).resolve().parent / "eval_run.sh"
+    py = tmp_path / "py"
+    py.write_text('#!/bin/sh\necho "W=$CROSS_WAREHOUSES" "$@"\n')
+    py.chmod(0o755)
+    env = {**os.environ, "PY": str(py), "CALIBRATION": str(calibration), "REP": "1", "OUT": str(tmp_path / "out")}
+    done = subprocess.run(["bash", str(script), "occ", "e3-w8"], env=env, capture_output=True, text=True,
+                          check=True)
+    lines = [shlex.split(line) for line in done.stdout.splitlines() if line.startswith("W=")]
+    assert [line[0] for line in lines] == ["W=8", "W=8"]
+    runs = [cross.parse_args(line[2:]) for line in lines]
+    assert [a.method for a in runs] == ["long-occ", "long-occ-cache"]
+    assert all(a.rates == [pytest.approx(32 / 60)] and a.seconds == 120 for a in runs)
+    assert subprocess.run(["bash", str(script), "pg", "e3-wx"], env=env, capture_output=True).returncode != 0
+    # Without OUT a warehouse count has a directory of its own.
+    assert 'OUT=${OUT:-$HERE/../results/eval-e3-w$W$SK-$SET-r$REP}' in script.read_text()
+
+
+def test_the_eval_script_s_skewness_names_its_sets(tmp_path: Path, calibration: Path) -> None:
+    # Skewness 1.5 by default (0 until 2026-12-20): its sets are named -s1.5, so a set run at 0 is never
+    # resumed at another skewness; at 0 the names are the earlier ones, and e10-oltp has no requests to skew.
+    import os
+    import shlex
+    import subprocess
+
+    script = Path(cross.__file__).resolve().parent / "eval_run.sh"
+    text = script.read_text()
+    assert 'case "$SKEWNESS" in 0 | 0.0) SK= ;; *) SK=-s$SKEWNESS ;; esac' in text
+    assert 'elif [ "$EXPERIMENT" = e10-oltp ]; then OUT=${OUT:-$HERE/../results/eval-$EXPERIMENT-$SET-r$REP}' in text
+    assert 'else OUT=${OUT:-$HERE/../results/eval-$EXPERIMENT$SK-$SET-r$REP}; fi' in text
+
+    def skewness(point: str, **env: str) -> list[float]:
+        environ = {k: v for k, v in os.environ.items() if k != "SKEWNESS"}
+        environ.update(PY="echo", CALIBRATION=str(calibration), REP="1", OUT=str(tmp_path / "out"),
+                       E3_RATES="4/min", **env)
+        done = subprocess.run(["bash", str(script), "occ", point], env=environ, capture_output=True, text=True,
+                              check=True)
+        lines = [shlex.split(line)[1:] for line in done.stdout.splitlines() if line.endswith(str(tmp_path / "out"))]
+        assert lines
+        return [cross.parse_args(a).skewness for a in lines]
+
+    assert skewness("e3") == [1.5, 1.5] and skewness("e10-A1") == [1.5] and skewness("e3-w4") == [1.5, 1.5]
+    assert skewness("e3", SKEWNESS="0") == [0.0, 0.0]
+
+
+def test_a_sampled_line_s_config_has_no_mock_seconds(tmp_path: Path, calibration: Path) -> None:
+    args = cross.parse_args(["agents", "nocc", "4/min", "--sampled-latency", str(calibration),
+                             "--out", str(tmp_path / "o")])
+    out = cross.output(args)
+    [config] = [json.loads(line) for line in (out / "config.jsonl").read_text().splitlines()]
+    assert config["model_seconds"] is None and config["sampled_latency"] == str(calibration)
 
 
 def test_a_request_s_calls_add_up(monkeypatch: pytest.MonkeyPatch, mock: None, calibration: Path) -> None:
@@ -236,6 +298,9 @@ def test_a_request_s_calls_add_up(monkeypatch: pytest.MonkeyPatch, mock: None, c
     summary = ta.summarize("nocc", "mock-tpcc", [record, record], 1.0,
                            argparse.Namespace(concurrency=1, k=2, skewness=0.0, max_inflight=1))
     assert summary["model_cost"]["calls"] == 10 and summary["model_usage"]["calls"] == 10
+    # The client's name is the mock's; the summary names what answered the calls.
+    sampled = summary["sampled"]
+    assert summary["model"] == "sampled-latency:" + ",".join(sampled["served_models"] or [sampled["model"]])
 
 
 def test_a_real_model_s_client_records_every_request(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

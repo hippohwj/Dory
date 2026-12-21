@@ -21,13 +21,23 @@ WHAT (all by default):
                    latency against the arrival rate (h = 0.9), (c)(d) against
                    the skewness h at the rate of eval-e1-skew-*
     scaling-tpcc   E3, Figure 6's TPC-C version: (a)(b) orders a minute and
-                   mean latency against the arrival rate (1 warehouse), the mean
-                   of three repetitions with a bar from the least to the most
+                   mean latency against the arrival rate (1 warehouse); one run
+                   a point since 2026-12-20, and where a point has several
+                   repetitions their mean with a bar from the least to the most;
+                   a run made again alone (eval-e3-<set>-<what>-alone-r<REP>)
+                   replaces the set's run of the same name; (c)(d) the same
+                   against the skewness at 1 warehouse and 32 tasks/min
+                   (eval-e3-w1-s<S>-<set>-r<REP>, S = 0.5, 1, 1.5, 2), and
+                   scaling-tpcc-warehouses against the number of warehouses
+                   at 32 tasks/min (eval-e3-w<N>-s1.5-<set>-r<REP>; without
+                   an e3-w1 run, the rate sweep's run at 32 tasks/min is the
+                   point at 1); the skewness 0 sets (--tpcc-skewness 0) have
+                   no skewness sweep, and (c)(d) are their warehouses
     sensitivity    E5 and E6, Figure 7: (a) mean latency against d, (b) the
                    paper's measured call latencies (not rerun), (c) mean latency
                    against the calls a task makes without retries, N
     hybrid         E8, Figure 9's four panels
-    hybrid-tpcc    E10, the same four panels for TPC-C (three repetitions)
+    hybrid-tpcc    E10, the same four panels for TPC-C (one run a point)
     tables         Table 3 (task 8 and TPC-C) as LaTeX and CSV, at the rate of
                    the skew runs (--cost-rate R for another); every figure
                    writes its numbers as CSV too
@@ -73,12 +83,54 @@ LINES = [
     ("Long-OCC + Cache", "#cc9217", "D", "occ", "long-cache", "long-occ-cache"),
     ("Dory", paper.COLOR["dory-facts"], "s", "pg", "dory-c2", "dory-c2"),
 ]
-HYBRID_LINES = [line for line in LINES if line[0] != "Plain"]  # Figure 9 has no Plain line
-RATES = [2, 4, 8, 16, 32, 64]  # requests a minute, E1 and E3
+# Figure 9 calls Dory on PostgreSQL "Dory (PG)", beside Dory (2PL); its CSVs too.
+HYBRID_NAMES = {"Dory": "Dory (PG)"}
+HYBRID_LINES = [(HYBRID_NAMES.get(line[0], line[0]), *line[1:])
+                for line in LINES if line[0] != "Plain"]  # Figure 9 has no Plain line
+# Figure 9 (task 8) also has Dory on SQL Server with the seat rows read under update locks: dory-c2 in the 2pl
+# database, its runs in eval-e8-2pl-dory (no TPC-C run of it).
+E8_EXTRA = [("Dory (2PL)", paper.COLOR["dory"], "X", "2pl-dory", "dory-c2", None)]
+RATES = [2, 4, 8, 16, 32, 64]  # requests a minute, E3
+RATES_E1 = RATES + [128]  # E1 adds 128 a minute (160 requests, 75 s: the fixtures' limit)
+# Above 128 a minute (results/eval-e1-high-pg: Plain and Dory, 1024 request fixtures, up to 256 in flight); its
+# 128 a minute is a check against e1-rate-128 and is not drawn, nor is 1024 a minute, where Plain's client is
+# overloaded too (a fifth of its requests timed out, some after their booking had committed).
+RATES_E1_HIGH = [256, 512]
 SKEWS = [0, .25, .5, .75, .9, 1]
 DELAYS = [.25, .5, 1, 2, 4, 5, 8]  # E5's d
 CALLS = [4, 6, 8, 10]  # E6's N = K + 3
 REPS = (1, 2, 3)
+WAREHOUSES = [1, 2, 4, 8, 16]  # E3's warehouse panels (scaling-tpcc-warehouses)
+TPCC_SKEWS = [.5, 1, 1.5, 2]  # E3 (c)(d) at skewness 1.5's sets: 1 warehouse, 32 tasks/min (eval-e3-w1-s<S>-*)
+# GPT-4o's list price, dollars a million tokens (input, cached input, output): the calibration's
+# (premise_bench.sampled_model.GPT_4O_PRICE), as of 2026-12-19. A replayed call counts the tokens of the real
+# call it replays.
+PRICE = {"input": 2.50, "cached_input": 1.25, "output": 10.00}
+
+
+def dollars(prompt: float, cached: float, completion: float) -> float:
+    return ((prompt - cached) * PRICE["input"] + cached * PRICE["cached_input"]
+            + completion * PRICE["output"]) / 1e6
+
+
+def cost_columns(n: int, succeeded: int, usages: list[dict], latency_mean: float) -> dict:
+    """The plan's cost metrics of a point: success rate, model calls, tokens and dollars per succeeded task
+    (all of the point's calls, failed and timed-out tasks' and retries' included, over the succeeded tasks),
+    and a task's mean latency split into inference (its calls' time) and the rest."""
+
+    total = {k: sum(u.get(k, 0) for u in usages) for k in ("calls", "prompt_tokens", "cached_tokens",
+                                                            "completion_tokens", "seconds")}
+    per = (lambda v: round(v / succeeded, 3)) if succeeded else (lambda v: None)
+    inference = total["seconds"] / n if n else None
+    usd = dollars(total["prompt_tokens"], total["cached_tokens"], total["completion_tokens"])
+    return {"success_rate": round(succeeded / n, 4) if n else None,
+            "calls_per_success": per(total["calls"]),
+            "prompt_tokens_per_success": per(total["prompt_tokens"]),
+            "cached_tokens_per_success": per(total["cached_tokens"]),
+            "completion_tokens_per_success": per(total["completion_tokens"]),
+            "usd_per_success": round(usd / succeeded, 5) if succeeded else None,
+            "inference_s": round(inference, 3) if inference is not None else None,
+            "other_s": round(latency_mean - inference, 3) if inference is not None else None}
 
 
 # ============================================================
@@ -113,14 +165,32 @@ def per_minute(rate: float) -> float:
     return round(rate * 60, 3)
 
 
-def tpcc_lines(experiment: str, set_name: str, lines: str) -> dict[int, list[dict]]:
-    """Each repetition's lines of agent-tpcc/results/eval-<experiment>-<set>-r<REP>/<lines>, the last of a run."""
+# The TPC-C sets' skewness (eval_run.sh's SKEWNESS): 1.5 since 2026-12-20, whose sets are named
+# eval-<experiment>-s1.5-<set>-r<REP>; --tpcc-skewness 0 draws the earlier sets, named without it.
+TPCC_SKEWNESS = 1.5
+
+
+def tpcc_named(experiment: str, skewness: float | None = None) -> str:
+    skewness = TPCC_SKEWNESS if skewness is None else skewness
+    return experiment if skewness == 0 else f"{experiment}-s{skewness:g}"
+
+
+def tpcc_lines(experiment: str, set_name: str, lines: str, skewness: float | None = None) -> dict[int, list[dict]]:
+    """
+    Each repetition's lines of agent-tpcc/results/eval-<experiment>-<set>-r<REP>/<lines>, the last of a run.
+    A run made again alone, in eval-<experiment>-<set>-<what>-alone-r<REP>, takes the place of the run of the
+    same name in the set (each line's "_dir" says where it was read, for its records).
+    """
 
     out = {}
+    experiment = tpcc_named(experiment, skewness)
     for rep in REPS:
         last: dict[str, dict] = {}
-        for r in jsonl(TPCC / f"eval-{experiment}-{set_name}-r{rep}" / lines):
-            last[r["run"]] = r
+        dirs = [TPCC / f"eval-{experiment}-{set_name}-r{rep}"]
+        dirs += sorted(TPCC.glob(f"eval-{experiment}-{set_name}-*-alone-r{rep}"))
+        for directory in dirs:
+            for r in jsonl(directory / lines):
+                last[r["run"]] = {**r, "_dir": directory.name}
         out[rep] = list(last.values())
     return out
 
@@ -178,25 +248,44 @@ def auto_log_ticks(values: list[float]) -> list[float]:
 # E1: Figure 6 (task 8)
 # ============================================================
 
+_REQUESTS: dict[Path, list[dict]] = {}
+
+
+def task8_requests(experiment: str, set_name: str, method: str, run_id: str) -> list[dict]:
+    path = TASK8 / f"eval-{experiment}-{set_name}" / "requests.jsonl"
+    if path not in _REQUESTS:
+        _REQUESTS[path] = jsonl(path)
+    return [r for r in _REQUESTS[path] if r["method"] == method and r["run_id"] == run_id]
+
+
+def e1_row(panel: str, name: str, x: float, experiment: str, set_name: str, method: str, r: dict) -> dict:
+    m = r["measured"]["requests"]
+    requests = task8_requests(experiment, set_name, method, r["run_id"])
+    assert len(requests) == m["arrived"], (experiment, set_name, method, r["run_id"])
+    booked = sum(q["outcome"] == "booked" for q in requests)
+    return {"panel": panel, "line": name, "x": x,
+            "booked_per_min": m["booked_per_minute"], "completed_per_min": m["completed_per_minute"],
+            "latency_mean_s": m["latency_s"]["mean"], "latency_p95_s": m["latency_s"]["p95"],
+            "latency_p99_s": m["latency_s"]["p99"],
+            "timed_out_share": m["timed_out_share"], "arrived": m["arrived"],
+            **cost_columns(len(requests), booked, [q["model_usage"] for q in requests],
+                           statistics.mean(q["latency"] for q in requests)),
+            "outcomes": json.dumps(r["outcomes"]), "run_id": r["run_id"]}
+
+
 def e1_points() -> tuple[list[dict], float | None]:
     rows = []
     skew_rate = None
     for name, _, _, set_name, method, _ in LINES:
         for r in task8_runs("e1-rate", set_name, method):
-            m = r["measured"]["requests"]
-            rows.append({"panel": "rate", "line": name, "x": per_minute(r["hybrid_ol"]["rate"]),
-                         "booked_per_min": m["booked_per_minute"], "completed_per_min": m["completed_per_minute"],
-                         "latency_mean_s": m["latency_s"]["mean"], "latency_p95_s": m["latency_s"]["p95"],
-                         "timed_out_share": m["timed_out_share"], "arrived": m["arrived"],
-                         "outcomes": json.dumps(r["outcomes"]), "run_id": r["run_id"]})
+            rows.append(e1_row("rate", name, per_minute(r["hybrid_ol"]["rate"]), "e1-rate", set_name, method, r))
+        if set_name == "pg" and (TASK8 / "eval-e1-high-pg" / "runs.jsonl").exists():
+            for r in task8_runs("e1-high", set_name, method):
+                if round(per_minute(r["hybrid_ol"]["rate"])) in RATES_E1_HIGH:
+                    rows.append(e1_row("rate", name, per_minute(r["hybrid_ol"]["rate"]), "e1-high", set_name, method, r))
         for r in task8_runs("e1-skew", set_name, method):
-            m = r["measured"]["requests"]
             skew_rate = per_minute(r["hybrid_ol"]["rate"])
-            rows.append({"panel": "skew", "line": name, "x": paper.h_of({"policy": r["policy"]}),
-                         "booked_per_min": m["booked_per_minute"], "completed_per_min": m["completed_per_minute"],
-                         "latency_mean_s": m["latency_s"]["mean"], "latency_p95_s": m["latency_s"]["p95"],
-                         "timed_out_share": m["timed_out_share"], "arrived": m["arrived"],
-                         "outcomes": json.dumps(r["outcomes"]), "run_id": r["run_id"]})
+            rows.append(e1_row("skew", name, paper.h_of({"policy": r["policy"]}), "e1-skew", set_name, method, r))
     return rows, skew_rate
 
 
@@ -206,7 +295,7 @@ def scaling() -> None:
     fig, (tr, lr, th, lh) = plt.subplots(1, 4, figsize=(7, 1.78))
     fig.subplots_adjust(left=.067, right=.991, bottom=.235, top=.83, wspace=.51)
     for name, color, mark, *_ in LINES:
-        for panel, tput, lat, points in (("rate", tr, lr, RATES), ("skew", th, lh, SKEWS)):
+        for panel, tput, lat, points in (("rate", tr, lr, RATES_E1), ("skew", th, lh, SKEWS)):
             sample = sorted((r for r in rows if r["line"] == name and r["panel"] == panel), key=lambda r: r["x"])
             if not sample:
                 continue
@@ -217,9 +306,16 @@ def scaling() -> None:
             line(tput, xs, [r["booked_per_min"] for r in sample], name, color, mark)
             line(lat, xs, [r["latency_mean_s"] for r in sample], name, color, mark)
     ev.key(fig, tr, 1.1)
+    # 128 a minute where the runs have it (the axis keeps the points that were run).
+    rates = RATES_E1 if any(r["panel"] == "rate" and r["x"] == 128 for r in rows) else RATES
+    rates = rates + [x for x in RATES_E1_HIGH if any(r["panel"] == "rate" and round(r["x"]) == x for r in rows)]
     for ax in (tr, lr):
         ax.set_xscale("log")
-        ev.labels(ax, "x", RATES)
+        ev.labels(ax, "x", rates)
+        if len(rates) > len(RATES_E1):  # every rate stays labelled, upright where the axis goes past 128
+            for label in ax.get_xticklabels():
+                label.set_rotation(90)
+            fig.subplots_adjust(bottom=.29)
     for ax in (th, lh):
         ax.set_xticks(SKEWS, ["0", ".25", ".5", ".75", ".9", "1"])
     for ax in (tr, th):
@@ -243,7 +339,38 @@ def scaling() -> None:
 # E3: Figure 6's TPC-C version
 # ============================================================
 
+def tpcc_records(r: dict, method: str) -> list[dict]:
+    records = jsonl(TPCC / r["_dir"] / f"agents-{method}-a{r['rate']:g}.records.jsonl")
+    assert len(records) == r["submitted"], (r["_dir"], method, r["rate"])
+    return records
+
+
+def e3_row(panel: str, name: str, x: float, method: str, reps: list[dict]) -> dict:
+    orders = [r["succeeded_per_min"] for r in reps]
+    latency = [r["latency_capped_s"]["avg"] for r in reps]
+    o, olo, ohi = spread(orders)
+    lat, llo, lhi = spread(latency)
+    records = [x for r in reps for x in tpcc_records(r, method)]
+    return {"panel": panel, "line": name, "x": x, "repetitions": len(reps),
+            "orders_per_min": round(o, 3), "orders_min": olo, "orders_max": ohi,
+            "latency_mean_s": round(lat, 3), "latency_min_s": llo, "latency_max_s": lhi,
+            "latency_p95_s": round(statistics.mean(r["latency_capped_s"]["p95"] for r in reps), 3),
+            "latency_p99_s": round(statistics.mean(r["latency_capped_s"]["p99"] for r in reps), 3),
+            "model_calls_per_request": round(statistics.mean(r["model_calls_per_request"] for r in reps), 3),
+            **cost_columns(len(records), sum(r["succeeded"] for r in reps), [x["model_usage"] for x in records],
+                           statistics.mean(r["latency_capped_s"]["avg"] for r in reps)),
+            "succeeded": sum(r["succeeded"] for r in reps), "failed": sum(r["failed"] for r in reps),
+            "timed_out": sum(r["timed_out"] for r in reps),
+            "submitted": sum(r["submitted"] for r in reps)}
+
+
 def e3_points() -> list[dict]:
+    """
+    (a)(b): the rate sweep at 1 warehouse; (c)(d): 1 warehouse and 32 tasks/min against the skewness (the sets'
+    skewness from its e3-w1 run, else the sweep's); the warehouse panels: 32 tasks/min against the warehouses
+    (1 from the sweep when it has no run of its own).
+    """
+
     rows = []
     for name, _, _, set_name, _, method in LINES:
         by_rate: dict[float, list[dict]] = defaultdict(list)
@@ -252,46 +379,102 @@ def e3_points() -> list[dict]:
                 if r["method"] == method:
                     by_rate[per_minute(r["rate"])].append({**r, "rep": rep})
         for x, reps in sorted(by_rate.items()):
-            orders = [r["succeeded_per_min"] for r in reps]
-            latency = [r["latency_capped_s"]["avg"] for r in reps]
-            o, olo, ohi = spread(orders)
-            lat, llo, lhi = spread(latency)
-            rows.append({"line": name, "x": x, "repetitions": len(reps),
-                         "orders_per_min": round(o, 3), "orders_min": olo, "orders_max": ohi,
-                         "latency_mean_s": round(lat, 3), "latency_min_s": llo, "latency_max_s": lhi,
-                         "latency_p95_s": round(statistics.mean(r["latency_capped_s"]["p95"] for r in reps), 3),
-                         "model_calls_per_request": round(statistics.mean(r["model_calls_per_request"]
-                                                                          for r in reps), 3),
-                         "succeeded": sum(r["succeeded"] for r in reps), "failed": sum(r["failed"] for r in reps),
-                         "timed_out": sum(r["timed_out"] for r in reps),
-                         "submitted": sum(r["submitted"] for r in reps)})
+            rows.append(e3_row("rate", name, x, method, reps))
+        for w in WAREHOUSES:
+            reps = [{**r, "rep": rep} for rep, lines in tpcc_lines(f"e3-w{w}", set_name, "agents.jsonl").items()
+                    for r in lines if r["method"] == method and per_minute(r["rate"]) == 32.0]
+            assert all(r["warehouses"] == w for r in reps), (name, w)
+            if not reps and w == 1:  # no run of its own: the rate sweep's at 32 tasks/min
+                reps = by_rate.get(32.0, [])
+            if reps:
+                rows.append(e3_row("warehouses", name, w, method, reps))
+        if TPCC_SKEWNESS == 0:  # the earlier sets have no skewness sweep
+            continue
+        for k in TPCC_SKEWS:
+            reps = [{**r, "rep": rep} for rep, lines in tpcc_lines("e3-w1", set_name, "agents.jsonl", k).items()
+                    for r in lines if r["method"] == method and per_minute(r["rate"]) == 32.0]
+            assert all(r["warehouses"] == 1 and r["skewness"] == k for r in reps), (name, k)
+            if not reps and k == TPCC_SKEWNESS:
+                reps = by_rate.get(32.0, [])
+            if reps:
+                rows.append(e3_row("skew", name, k, method, reps))
     return rows
 
 
+def tpcc_panels(rows: list[dict], panels: tuple, ncol_key: bool) -> None:
+    for name, color, mark, *_ in LINES:
+        for panel, tput, lat, points, _ in panels:
+            sample = sorted((r for r in rows if r["line"] == name and r["panel"] == panel), key=lambda r: r["x"])
+            if not sample:
+                continue
+            xs = [r["x"] for r in sample]
+            missing = sorted(set(points) - set(xs))
+            if missing:
+                print(f"scaling-tpcc: {name} has no run at {panel} {missing}")
+            line(tput, xs, [r["orders_per_min"] for r in sample], name, color, mark,
+                 [r["orders_min"] for r in sample], [r["orders_max"] for r in sample])
+            line(lat, xs, [r["latency_mean_s"] for r in sample], name, color, mark,
+                 [r["latency_min_s"] for r in sample], [r["latency_max_s"] for r in sample])
+    for _, tput, lat, points, log_x in panels:
+        for ax in (tput, lat):
+            if log_x:
+                ax.set_xscale("log")
+                ev.labels(ax, "x", points)
+            else:
+                ax.set_xticks(points, [f"{p:g}" for p in points])
+        log_axis(tput, "y", auto_log_ticks([r["orders_min"] for r in rows if r["orders_min"]] or [1]))
+        log_axis(lat, "y", auto_log_ticks([r["latency_min_s"] for r in rows if r["latency_min_s"]] or [1]))
+
+
+def corner_note(axes: tuple, text: str) -> None:
+    for ax, y, va in ((axes[0], .05, "bottom"), (axes[1], .95, "top")):
+        ax.text(.96, y, text, transform=ax.transAxes, ha="right", va=va, fontsize=8, color="#555555")
+
+
 def scaling_tpcc() -> None:
+    """
+    Figure 6's TPC-C version: (a)(b) against the arrival rate, (c)(d) against the skewness where the sets have
+    a skewness sweep (else against the warehouses, as the skewness 0 sets were drawn); the warehouse panels
+    are a figure of their own (scaling-tpcc-warehouses) when the skewness panels take (c)(d).
+    """
+
     rows = e3_points()
     write_csv("e3-scaling-tpcc", rows)
-    fig, (tr, lr) = plt.subplots(1, 2, figsize=(4.0, 2.05))
-    fig.subplots_adjust(left=.12, right=.95, bottom=.2, top=.75, wspace=.42)
-    for name, color, mark, *_ in LINES:
-        sample = [r for r in rows if r["line"] == name]
-        if not sample:
-            continue
-        xs = [r["x"] for r in sample]
-        line(tr, xs, [r["orders_per_min"] for r in sample], name, color, mark,
-             [r["orders_min"] for r in sample], [r["orders_max"] for r in sample])
-        line(lr, xs, [r["latency_mean_s"] for r in sample], name, color, mark,
-             [r["latency_min_s"] for r in sample], [r["latency_max_s"] for r in sample])
-    handles, names = tr.get_legend_handles_labels()
-    fig.legend(handles, names, loc="upper center", ncol=3, columnspacing=1.0, bbox_to_anchor=(.52, 1.03))
-    for ax in (tr, lr):
-        ax.set_xscale("log")
-        ev.labels(ax, "x", RATES)
-    log_axis(tr, "y", auto_log_ticks([r["orders_min"] for r in rows if r["orders_min"]] or [1]))
-    log_axis(lr, "y", auto_log_ticks([r["latency_min_s"] for r in rows if r["latency_min_s"]] or [1]))
+    by_k = [r for r in rows if r["panel"] == "skew" and r["x"] != TPCC_SKEWNESS]
+    by_w = [r for r in rows if r["panel"] == "warehouses" and r["x"] != 1]
+    second = ("skew", TPCC_SKEWS, False, "Skewness", "32 tasks/min") if by_k else \
+        ("warehouses", WAREHOUSES, True, "Warehouses", "32 tasks/min") if by_w else None
+    if second:  # Figure 6's four panels
+        fig, (tr, lr, t2, l2) = plt.subplots(1, 4, figsize=(7, 1.78))
+        fig.subplots_adjust(left=.067, right=.991, bottom=.235, top=.83, wspace=.51)
+        panels = (("rate", tr, lr, RATES, True), (second[0], t2, l2, second[1], second[2]))
+    else:
+        fig, (tr, lr) = plt.subplots(1, 2, figsize=(4.0, 2.05))
+        fig.subplots_adjust(left=.12, right=.95, bottom=.2, top=.75, wspace=.42)
+        panels = (("rate", tr, lr, RATES, True),)
+    tpcc_panels(rows, panels, bool(second))
+    if second:
+        ev.key(fig, tr, 1.1)
+    else:
+        handles, names = tr.get_legend_handles_labels()
+        fig.legend(handles, names, loc="upper center", ncol=3, columnspacing=1.0, bbox_to_anchor=(.52, 1.03))
     ev.setup(tr, "(a) Arrival rate (tasks/min)", "Orders/min")
     ev.setup(lr, "(b) Arrival rate (tasks/min)", "Mean latency (s)")
+    if second:
+        ev.setup(t2, f"(c) {second[3]}", "Orders/min")
+        ev.setup(l2, f"(d) {second[3]}", "Mean latency (s)")
+        corner_note((t2, l2), second[4])
     save(fig, "scaling-tpcc")
+    if by_k and by_w:  # the warehouses beside the skewness: a figure of two panels
+        fig, (tw, lw) = plt.subplots(1, 2, figsize=(4.0, 2.05))
+        fig.subplots_adjust(left=.12, right=.95, bottom=.2, top=.75, wspace=.42)
+        tpcc_panels(rows, (("warehouses", tw, lw, WAREHOUSES, True),), False)
+        handles, names = tw.get_legend_handles_labels()
+        fig.legend(handles, names, loc="upper center", ncol=3, columnspacing=1.0, bbox_to_anchor=(.52, 1.03))
+        ev.setup(tw, "(a) Warehouses", "Orders/min")
+        ev.setup(lw, "(b) Warehouses", "Mean latency (s)")
+        corner_note((tw, lw), f"32 tasks/min\nskewness {TPCC_SKEWNESS:g}")
+        save(fig, "scaling-tpcc-warehouses")
 
 
 # ============================================================
@@ -353,7 +536,7 @@ E10_POINTS = {"A1": (4, 100), "A2": (4, 200), "A3": (4, 300), "T1": (2, 200), "T
 
 def e8_points() -> list[dict]:
     rows = []
-    for name, _, _, set_name, method, _ in LINES:
+    for name, _, _, set_name, method, _ in [*LINES, *E8_EXTRA]:
         for r in task8_runs("e8", set_name, method):
             h = r["hybrid_ol"]
             agents = per_minute(h["rate"])
@@ -361,7 +544,7 @@ def e8_points() -> list[dict]:
             point = next((p for p, v in E8_POINTS.items() if v == (agents, oltp)), None)
             m, o = r["measured"]["requests"], r["measured"]["oltp"]
             calls = llm_calls_per_booked(TASK8 / f"eval-e8-{set_name}", method, r["run_id"])
-            rows.append({"line": name, "point": point, "tasks_per_min": agents, "oltp_per_s": oltp,
+            rows.append({"line": HYBRID_NAMES.get(name, name), "point": point, "tasks_per_min": agents, "oltp_per_s": oltp,
                          "tasks_completed_per_min": m["completed_per_minute"],
                          "tasks_booked_per_min": m["booked_per_minute"],
                          "task_latency_mean_s": m["latency_s"]["mean"], "task_latency_p95_s": m["latency_s"]["p95"],
@@ -395,7 +578,7 @@ def e10_points() -> list[dict]:
         for point, reps in by_point.items():
             agents, oltp = E10_POINTS.get(point, (None, None))
             mean = lambda f: round(statistics.mean(f(r) for r in reps), 3)  # noqa: E731
-            rows.append({"line": name, "point": point, "tasks_per_min": agents, "oltp_per_s": oltp,
+            rows.append({"line": HYBRID_NAMES.get(name, name), "point": point, "tasks_per_min": agents, "oltp_per_s": oltp,
                          "repetitions": len(reps),
                          "tasks_completed_per_min": mean(lambda r: r["agent"]["succeeded_per_min"]),
                          "task_latency_mean_s": mean(lambda r: r["agent"]["latency_capped_s"]["avg"]),
@@ -408,7 +591,8 @@ def e10_points() -> list[dict]:
     return rows
 
 
-def hybrid_panels(rows: list[dict], points: dict, name: str, oltp_ticks: list[int], task_label: str) -> None:
+def hybrid_panels(rows: list[dict], points: dict, name: str, oltp_ticks: list[int], task_label: str,
+                  lines: list[tuple] = HYBRID_LINES) -> None:
     """Figure 9's four panels (plot_task8_evaluation.hybrid, with the points and axes given)."""
 
     a_line, t_line = ("A1", "A2", "A3"), ("T1", "A2", "T3")
@@ -416,8 +600,8 @@ def hybrid_panels(rows: list[dict], points: dict, name: str, oltp_ticks: list[in
     data = {(r["line"], r["point"]): r for r in rows}
     fig, (a, b, c, d) = plt.subplots(1, 4, figsize=(7, 1.78))
     fig.subplots_adjust(left=.047, right=.973, bottom=.235, top=.83, wspace=.59)
-    count = len(HYBRID_LINES)
-    for i, (label, color, marker, *_) in enumerate(HYBRID_LINES):
+    count = len(lines)
+    for i, (label, color, marker, *_) in enumerate(lines):
         records = {p: data.get((label, p)) for p in points}
         if not all(records.values()):
             print(f"{name}: {label} lacks {[p for p, r in records.items() if not r]}")
@@ -452,8 +636,10 @@ def hybrid_panels(rows: list[dict], points: dict, name: str, oltp_ticks: list[in
     ev.labels(c, "y", oltp_ticks)
     ev.setup(c, "Agent rate (tasks/min)", "OLTP (txn/s)")
     ev.setup(d, "OLTP throughput (txn/s)", task_label)
+    top = max((float(r["tasks_completed_per_min"]) for r in rows if r["point"] in points), default=0)
+    d.set_ylim(top=max(d.get_ylim()[1], top * 1.12))  # room for the highest marker (the T-line goes to 6/min)
     d.legend(handles=[Line2D([], [], color="#222222", ls=ls, label=lab) for _, ls, lab in sweeps],
-             loc="upper left", fontsize=7, handlelength=1.7, handletextpad=.4, frameon=True, facecolor="white",
+             loc="best", fontsize=7, handlelength=1.7, handletextpad=.4, frameon=True, facecolor="white",
              edgecolor="none", framealpha=1, borderpad=.1, borderaxespad=.35, labelspacing=.3)
     save(fig, name)
 
@@ -461,7 +647,9 @@ def hybrid_panels(rows: list[dict], points: dict, name: str, oltp_ticks: list[in
 def hybrid() -> None:
     rows = e8_points()
     write_csv("e8-hybrid", rows)
-    hybrid_panels(rows, E8_POINTS, "hybrid-panels", [0, 200, 400, 600, 700, 900], "Bookings/min")
+    # Dory (2PL) where its runs exist.
+    lines = HYBRID_LINES + [x for x in E8_EXTRA if any(r["line"] == x[0] for r in rows)]
+    hybrid_panels(rows, E8_POINTS, "hybrid-panels", [0, 200, 400, 600, 700, 900], "Bookings/min", lines)
 
 
 def hybrid_tpcc() -> None:
@@ -517,7 +705,7 @@ def booking_cost_tpcc(rate: float | None) -> list[dict]:
         # each repetition's mean, then the mean of those, as total is.
         inference = []
         for rep, r in reps:
-            records = list(jsonl(TPCC / f"eval-e3-{set_name}-r{rep}" / f"agents-{method}-a{r['rate']:g}.records.jsonl"))
+            records = list(jsonl(TPCC / r["_dir"] / f"agents-{method}-a{r['rate']:g}.records.jsonl"))
             capped = statistics.mean(min(x["end_to_end_latency_s"], r["deadline_s"]) if x.get("timed_out")
                                      else x["end_to_end_latency_s"] for x in records)
             assert len(records) == r["submitted"] and abs(capped - r["latency_capped_s"]["avg"]) < 0.01, (name, rep)
@@ -560,9 +748,11 @@ def tables() -> None:
     rows = booking_cost_tpcc(rate)
     write_csv("table3-tpcc-cost", rows)
     if rows:
+        n = max(r["repetitions"] for r in rows)
+        runs = "run" if n == 1 else f"runs, averaged over {n} repetitions"
         (OUT / "table3-tpcc-cost.tex").write_text(latex_cost(
             rows, "\\textbf{New-order cost and latency at " + f"{rate:g}" + " requests/min (TPC-C).} \\normalfont{Means "
-            "over the requests of each method's runs at one warehouse, skew 0, averaged over 3 repetitions; a request "
+            f"over the requests of each method's {runs} at one warehouse, skewness {TPCC_SKEWNESS:g}; a request "
             "that timed out counts as its 100~s deadline. Inference is the LLM replay's latency, drawn per call from "
             "100 real GPT-4o calls of its kind; other time includes database work, waits, back-off, and runtime "
             "overhead.}", "tab:evalnew:tpcc-cost"))
@@ -577,6 +767,8 @@ if __name__ == "__main__":
     parser.add_argument("--out-dir", type=Path, default=OUT)
     parser.add_argument("--cost-rate", type=float, default=None,
                         help="Table 3's arrival rate (tasks a minute); by default the skew runs' rate")
+    parser.add_argument("--tpcc-skewness", type=float, default=TPCC_SKEWNESS,
+                        help="the TPC-C sets' skewness: 1.5 (eval-*-s1.5-*) or 0, the earlier sets")
     parser.add_argument("--results", type=Path, default=None,
                         help="a directory holding both trees' result sets (task 8's and TPC-C's), for checks")
     args = parser.parse_args()
@@ -586,6 +778,7 @@ if __name__ == "__main__":
     OUT = args.out_dir.resolve()
     OUT.mkdir(parents=True, exist_ok=True)
     COST_RATE = args.cost_rate
+    TPCC_SKEWNESS = args.tpcc_skewness
     if args.results:
         TASK8 = TPCC = args.results.resolve()
     plt.rcParams.update({"font.size": 8, "axes.labelsize": 8.3, "axes.linewidth": .55,

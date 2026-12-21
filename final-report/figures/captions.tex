@@ -1,0 +1,104 @@
+% The LaTeX of the rerun's figures, for sections/07-evaluation.tex (and figures/07/revised/scaling.tex).
+% Table 3's two tables are table3-booking-cost.tex (task 8) and table3-tpcc-cost.tex (TPC-C), made by the
+% plot script. The paper's own figure* blocks are not in this tree: the panel captions of Figure 9 and its
+% TPC-C version follow the text of the paper's PDF; align their layout with the paper's block.
+
+% ---------------------------------------------------------------------------------------------------------
+% Figure 6 (task 8): scaling.pdf
+% ---------------------------------------------------------------------------------------------------------
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/07/revised/scaling.pdf}
+  \caption{\textbf{Concurrent bookings.} \normalfont{Requests arrive at a fixed rate, and each LLM call
+  replays a recorded GPT-4o call, its answer and its latency. We vary the arrival rate at $h=0.9$ in (a,b) and
+  skewness $h$ at 32 tasks/min in (c,d). A request that times out counts until it ends, at its 100\,s deadline
+  from its arrival or a few seconds later. All vertical axes use log scales. Plain, Long-SSI, and \sys run on
+  PostgreSQL. Long-2PL, Long-OCC, and Long-OCC + Cache run on SQL Server. Only Plain and \sys run at 256 and
+  512 tasks/min, with the setup enlarged to send that many: 1,024 request fixtures instead of 160 (2,128 seats
+  a date instead of 400), up to 256 requests in flight instead of 48, 600 database connections instead of 200,
+  and the client's open-file limit raised from 1,024 to 65,536.}}
+  \label{fig:evalnew:scale}
+\end{figure*}
+
+% ---------------------------------------------------------------------------------------------------------
+% Figure 6, TPC-C version: scaling-tpcc.pdf
+% ---------------------------------------------------------------------------------------------------------
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/07/revised/scaling-tpcc.pdf}
+  \caption{\textbf{Concurrent new orders (TPC-C).} \normalfont{Requests arrive at a fixed rate, and each LLM
+  call replays a recorded GPT-4o call. A request's district and customer follow a Zipf distribution of
+  skewness $s$; with one warehouse and $s=1.5$ the hottest district receives half of the requests. We vary the
+  arrival rate with one warehouse and $s=1.5$ in (a,b), and the skewness with one warehouse at 32 tasks/min in
+  (c,d). A request that times out counts as its 100\,s deadline. All vertical axes use log scales. Plain,
+  Long-SSI, and \sys run on PostgreSQL. Long-2PL, Long-OCC, and Long-OCC + Cache run on SQL Server.}}
+  \label{fig:evalnew:scale-tpcc}
+\end{figure*}
+
+% ---------------------------------------------------------------------------------------------------------
+% Figure 6, TPC-C version, by warehouses: scaling-tpcc-warehouses.pdf
+% ---------------------------------------------------------------------------------------------------------
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/07/revised/scaling-tpcc-warehouses.pdf}
+  \caption{\textbf{Concurrent new orders by warehouses (TPC-C).} \normalfont{32 tasks/min at skewness
+  $s=1.5$ over the districts of 1 to 16 warehouses: more warehouses spread the requests over more districts
+  (the hottest district receives 50\% of them with one warehouse and 41\% with 16). (a) Orders a minute and
+  (b) mean latency; a request that times out counts as its 100\,s deadline. Vertical axes use log scales.}}
+  \label{fig:evalnew:scale-tpcc-warehouses}
+\end{figure}
+
+% ---------------------------------------------------------------------------------------------------------
+% Figure 7: sensitivity.pdf. Panel (b) is the paper's (its measured calls were not run again).
+% ---------------------------------------------------------------------------------------------------------
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/07/revised/sensitivity.pdf}
+  \caption{\textbf{Sensitivity.} \normalfont{Panels (a) and (c) share the top legend and use $h=0.9$.
+  Panel (a) gives every call a fixed delay $d$, with 30 workers and one task each. Both axes use log scales.
+  Panel (b) shows the latency CDF for 360 calls per model. Panel (c) varies the calls per task with
+  16 workers and one task each; each call takes the latency of a recorded GPT-4o call. Plain and \sys nearly
+  overlap.}}
+  \label{fig:evalnew:sensitivity}
+\end{figure*}
+
+% ---------------------------------------------------------------------------------------------------------
+% Figure 9 (task 8): hybrid-panels.pdf
+% ---------------------------------------------------------------------------------------------------------
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/07/revised/hybrid-panels.pdf}\\[-1pt]
+  \footnotesize
+  \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}cccc@{}}
+    (a) Agent Throughput & (b) OLTP Latency & (c) OLTP Throughput & (d) Both Loads \\
+    Agents fixed at 4 tasks/min & OLTP fixed at 700 txn/s & OLTP fixed at 700 txn/s &
+    A-line (solid), T-line (dashed) \\
+  \end{tabular*}
+  \caption{\textbf{Bookings and OLTP at independent arrival rates.} \normalfont{Each LLM call replays a
+  recorded GPT-4o call. Panel (b) shows mean OLTP latency on a log scale. In (d), the solid A-line varies the
+  OLTP arrival rate as in (a), and the dashed T-line varies the agent arrival rate as in (b,c). Filled markers
+  indicate the shared setting of 4 tasks/min and 700 transactions/s. \sys runs on PostgreSQL;
+  \sys~(2PL) runs on SQL Server with the seat rows read under update locks, as Long-2PL does.}}
+  \label{fig:evalnew:fixed}
+\end{figure*}
+
+% ---------------------------------------------------------------------------------------------------------
+% Figure 9, TPC-C version: hybrid-panels-tpcc.pdf (in place of Table 5)
+% ---------------------------------------------------------------------------------------------------------
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/07/revised/hybrid-panels-tpcc.pdf}\\[-1pt]
+  \footnotesize
+  \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}cccc@{}}
+    (a) Agent Throughput & (b) OLTP Latency & (c) OLTP Throughput & (d) Both Loads \\
+    Agents fixed at 4 tasks/min & OLTP fixed at 200 txn/s & OLTP fixed at 200 txn/s &
+    A-line (solid), T-line (dashed) \\
+  \end{tabular*}
+  \caption{\textbf{New orders and TPC-C at independent arrival rates.} \normalfont{One warehouse; a request's
+  district and customer follow a Zipf distribution of skewness $s=1.5$, and the OLTP load is go-tpc's standard
+  TPC-C mix, which $s$ does not skew. Each LLM call replays a recorded GPT-4o call. Panel (b) shows mean OLTP
+  latency on a log scale. In (d), the solid A-line varies the OLTP arrival rate as in (a), and the dashed
+  T-line varies the agent arrival rate as in (b,c). Filled markers indicate the shared setting of 4 tasks/min
+  and 200 transactions/s.}}
+  \label{fig:evalnew:fixed-tpcc}
+\end{figure*}

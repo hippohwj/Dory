@@ -1,0 +1,2 @@
+{"vm_type": "Standard_D8s_v4", "processors": 8, "memory_kb": 32805280,
+ "database_container_limits": {"nano_cpus": 8000000000, "memory_bytes": 4294967296}, "recorded": "2026-12-19T22:50:16Z"}

@@ -19,14 +19,27 @@
 # The points (POINT):
 #
 #   e1-rate-R   E1 (Figure 6 (a)(b), Table 3): the requests alone, open loop,
-#               hotspot:0.9, R requests a minute (2, 4, 8, 16, 32 or 64), a
-#               100 s deadline from the arrival; a point's requests arrive for
-#               about 2 minutes, but at least 10 of them (max(2R, 10) rounded
-#               up to a multiple of 5: 10, 10, 20, 35, 65 and 130 requests, so
-#               5, 2.5, 2.5, 2.2, 2.03 and 2.03 minutes), all measured
+#               hotspot:0.9, R requests a minute (2, 4, 8, 16, 32, 64 or
+#               128), a 100 s deadline from the arrival; a point's requests
+#               arrive for about 2 minutes, but at least 10 of them (max(2R,
+#               10) rounded up to a multiple of 5: 10, 10, 20, 35, 65 and 130
+#               requests, so 5, 2.5, 2.5, 2.2, 2.03 and 2.03 minutes) and at
+#               most the 160 fixtures (160 at 128 a minute, 75 s), all measured
+#   e1-high-R   E1 (Figure 6 (a)(b)) above 128 a minute, pg only: R = 256,
+#               512 or 1024 requests a minute, and 128 again as a check
+#               against e1-rate-128; Plain and Dory (METHODS to change it).
+#               1024 request fixtures and up to 256 requests in flight
+#               (TASK8_REQUEST_FIXTURES, TASK8_MAX_WORKERS), in a database of
+#               their own (tau2_task8_f1024, with 2128 economy seats a date,
+#               so the hot date never runs out); E1's window up to the 1024
+#               fixtures (515, 1020 and 1020 requests: 2.01, 1.99 and 1.0
+#               minutes; 128 keeps e1-rate-128's 160 requests in 75 s). PostgreSQL's max_connections must cover 256 workers
+#               (532 connections).
 #   e1-skew     E1 (Figure 6 (c)(d)): 8 requests a minute (RATE=R for another
 #               point of the rate curve), hotspot:0 to 1, the same window
-#   e5          E5 (Figure 7a): closed loop, 30 workers x 3 requests,
+#   e5          E5 (Figure 7a): closed loop, 30 workers x 1 request (one
+#               round; 3 a worker until 2026-12-20, which Figure 7a's data
+#               were run with),
 #               hotspot:0.9, d 0.25, 0.5, 1, 2, 4, 5 and 8 s (no calibration),
 #               a 5400 s deadline (Long-SSI takes over 1200 s, the default,
 #               from d 4 s on)
@@ -34,7 +47,9 @@
 #               (task8_openai_agents_history_compare), K = 1, 3, 5 and 7
 #               earlier reservations (N = K + 3 reasoning calls a task, the
 #               paper's x-axis 4, 6, 8 and 10; the profile's call on top), closed
-#               loop, 16 workers x 3 requests, hotspot:0.9, a 5400 s deadline,
+#               loop, 16 workers x 1 request (3 a worker until 2026-12-20,
+#               which Figure 7c's data were run with), hotspot:0.9, a 5400 s
+#               deadline,
 #               the calls drawn from the family's calibration
 #               (HISTORY_CALIBRATION, by default
 #               results/eval-calibration-gpt-4o/history-from-task8.json: task
@@ -45,9 +60,13 @@
 #               (seat_hold 50, ops_retime 50), hotspot:0.8, relaxed
 #               durability; A1-A3 4 requests a minute beside 500, 700 and
 #               900 OLTP transactions a second, T1 and T3 2 and 6 a minute
-#               beside 700
-#   e8-agents-R the requests alone at E8's settings, R = 2, 4 or 6 a minute
-#   e8-oltp     the OLTP transactions alone at 500, 700 and 900 a second
+#               beside 700; E1's window (10 requests at 2 and 4 a minute, 15
+#               at 6: 5, 2.5 and 2.5 minutes), the OLTP transactions
+#               arriving for the same time, all measured
+#   e8-agents-R the requests alone at E8's settings, R = 2, 4 or 6 a minute,
+#               E1's window
+#   e8-oltp     the OLTP transactions alone at 500, 700 and 900 a second,
+#               150 s each (the A-line's window)
 #
 # Run it from tau-bench/ with the environment of the README's "Running Task 8"
 # section; for 2pl and occ that of "Run on SQL Server" too (TASK8_DATABASE_URL;
@@ -63,6 +82,14 @@ PY=${PY:-uv run python}
 USAGE="usage: $0 pg|2pl|occ POINT"
 SET=${1:?$USAGE}
 POINT=${2:?$USAGE}
+GIVEN_METHODS=${METHODS:-}
+FIXTURES=160
+case "$POINT" in
+  e1-high-*)
+    [ "$SET" = pg ] || { echo "$POINT runs on pg only" >&2; exit 1; }
+    FIXTURES=1024
+    export TASK8_REQUEST_FIXTURES=$FIXTURES TASK8_MAX_WORKERS=256 TASK8_DATABASE=tau2_task8_f$FIXTURES ;;
+esac
 case "$SET" in
   pg) METHODS=${METHODS:-plain,long-ssi,dory-c2} ;;
   2pl) METHODS=${METHODS:-long-ssi}; export TASK8_MSSQL_UPDATE_LOCKS=1 ;;
@@ -80,21 +107,31 @@ rate() { awk -v n="$1" 'BEGIN { printf "%.16g", n / 60 }'; }
 # A point's window (2026-12-20): about 2 minutes but at least 10 requests, that is max(2R, 10) requests at R a
 # minute rounded up to a multiple of 5, as --workers N/5 x the stage's 5 a worker (a set's directory keeps one
 # requests-per-worker for --resume, and the pools take at most 48 workers): 10, 10, 20, 35, 65 and 130
-# requests at 2, 4, 8, 16, 32 and 64 a minute; --measure is their arrival time, N / R minutes.
+# requests at 2, 4, 8, 16, 32 and 64 a minute; --measure is their arrival time, N / R minutes. At most the
+# request fixtures (task8_common.REQUEST_FIXTURES, FIXTURES): 160 at 128 a minute, 75 s; e1-high's 1024.
 window() {
   local r=$1 n
   n=$(( 2 * r > 10 ? 2 * r : 10 ))
   n=$(( (n + 4) / 5 * 5 ))
+  n=$(( n > FIXTURES / 5 * 5 ? FIXTURES / 5 * 5 : n ))
   echo "--workers $(( n / 5 )) --measure $(awk -v n="$n" -v r="$r" 'BEGIN { printf "%.16g", n * 60 / r }')"
 }
 EVAL=(-m premise_bench.task8_eval_compare)
 SAMPLED=(--sampled-latency "$CALIBRATION")
 COMMAND=run
 case "$POINT" in
-  e1-rate-2 | e1-rate-4 | e1-rate-8 | e1-rate-16 | e1-rate-32 | e1-rate-64)
+  e1-rate-2 | e1-rate-4 | e1-rate-8 | e1-rate-16 | e1-rate-32 | e1-rate-64 | e1-rate-128)
     R=${POINT#e1-rate-}
     EXPERIMENT=e1-rate
     WINDOW=$(window "$R") || exit 1
+    # shellcheck disable=SC2206
+    ARGS=(--stage eval-rate --arrival-rate "$(rate "$R")" $WINDOW) ;;
+  e1-high-128 | e1-high-256 | e1-high-512 | e1-high-1024)
+    R=${POINT#e1-high-}
+    EXPERIMENT=e1-high
+    METHODS=${GIVEN_METHODS:-plain,dory-c2}
+    # 128 a minute keeps e1-rate-128's window (160 requests, 75 s), so the two compare one to one.
+    if [ "$R" = 128 ]; then WINDOW=$(FIXTURES=160 window "$R") || exit 1; else WINDOW=$(window "$R") || exit 1; fi
     # shellcheck disable=SC2206
     ARGS=(--stage eval-rate --arrival-rate "$(rate "$R")" $WINDOW) ;;
   e1-skew)
@@ -107,38 +144,48 @@ case "$POINT" in
     EXPERIMENT=e5
     EVAL=(-m premise_bench.task8_openai_agents_compare)
     SAMPLED=()
-    ARGS=(--workers 30 --requests-per-worker 3 --policies hotspot:0.9 --reasoning-seconds 0.25,0.5,1,2,4,5,8
+    ARGS=(--workers 30 --requests-per-worker 1 --policies hotspot:0.9 --reasoning-seconds 0.25,0.5,1,2,4,5,8
           --deadline 5400 --llm fake) ;;
   e6)
     EXPERIMENT=e6
     EVAL=(-m premise_bench.task8_openai_agents_history_compare)
     SAMPLED=(--sampled-latency "${HISTORY_CALIBRATION:-results/eval-calibration-gpt-4o/history-from-task8.json}")
-    ARGS=(--stage eval-complexity) ;;
+    ARGS=(--stage eval-complexity --requests-per-worker 1) ;;
   e8-A1 | e8-A2 | e8-A3 | e8-T1 | e8-T3)
     EXPERIMENT=e8
     case "$POINT" in
-      e8-A1) ARGS=(--workers 4 --arrival-rate "$(rate 4)" --oltp-streams 50) ;;
-      e8-A2) ARGS=(--workers 4 --arrival-rate "$(rate 4)" --oltp-streams 70) ;;
-      e8-A3) ARGS=(--workers 4 --arrival-rate "$(rate 4)" --oltp-streams 90) ;;
-      e8-T1) ARGS=(--workers 2 --arrival-rate "$(rate 2)" --oltp-streams 70) ;;
-      e8-T3) ARGS=(--workers 6 --arrival-rate "$(rate 6)" --oltp-streams 70) ;;
+      e8-A1) R=4; STREAMS=50 ;;
+      e8-A2) R=4; STREAMS=70 ;;
+      e8-A3) R=4; STREAMS=90 ;;
+      e8-T1) R=2; STREAMS=70 ;;
+      e8-T3) R=6; STREAMS=70 ;;
     esac
-    ARGS=(--stage eval-cross "${ARGS[@]}")
+    # E1's window; the OLTP transactions arrive for as long as the requests do.
+    WINDOW=$(window "$R") || exit 1
+    # shellcheck disable=SC2206
+    ARGS=(--stage eval-cross --arrival-rate "$(rate "$R")" --oltp-streams "$STREAMS" $WINDOW
+          --oltp-seconds "${WINDOW##*--measure }")
     if [ "$SET" = occ ]; then ARGS+=(--oltp-procedures); fi ;;
   e8-agents-2 | e8-agents-4 | e8-agents-6)
     R=${POINT#e8-agents-}
     EXPERIMENT=e8-agents
-    ARGS=(--stage eval-cross --workers "$R" --arrival-rate "$(rate "$R")" --oltp-streams 0) ;;
+    WINDOW=$(window "$R") || exit 1
+    # shellcheck disable=SC2206
+    ARGS=(--stage eval-cross --arrival-rate "$(rate "$R")" --oltp-streams 0 $WINDOW) ;;
   e8-oltp)
     EXPERIMENT=e8-oltp
     COMMAND=oltp
     SAMPLED=()
     METHODS=
-    ARGS=(--stage eval-cross --oltp-durability relaxed --seconds 300)
+    ARGS=(--stage eval-cross --oltp-durability relaxed --seconds 150)
     if [ "$SET" = occ ]; then ARGS+=(--oltp-procedures); fi ;;
   *) echo "$USAGE" >&2; exit 1 ;;
 esac
 OUT=${OUT:-results/eval-$EXPERIMENT-$SET}
+# One client process holds a few sockets per request in flight (256 in e1-high): a soft open-file limit of 1024
+# runs out above 128 requests a minute (EMFILE), so raise it to the hard limit, at most 65536.
+hard=$(ulimit -Hn)
+ulimit -n $([ "$hard" = unlimited ] || [ "$hard" -gt 65536 ] && echo 65536 || echo "$hard")
 "$(dirname "$0")/eval-environment.sh" "$OUT.environment.json" "${DB_CONTAINER:-}"
 start=$(date +%s)
 $PY "${EVAL[@]}" $COMMAND "${SAMPLED[@]}" "${ARGS[@]}" ${METHODS:+--methods $METHODS} \
