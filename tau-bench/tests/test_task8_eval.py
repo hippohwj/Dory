@@ -157,6 +157,12 @@ def test_e1_skew_and_the_sets(tmp_path: Path) -> None:
     _, matrix, resolved = chosen(command(tmp_path, "occ", "e1-skew", RATE="32"))
     assert matrix["methods"] == ["long-ssi", "long-cache"] and matrix["workers"] == [13]
     assert matrix["requests_per_worker"] == 5 and resolved.measure == 121.875
+    # At 64 a minute hotspot:0.9 is e1-rate-64's run, with the same requests in the same window.
+    _, rate, at = chosen(command(tmp_path, "pg", "e1-rate-64"))
+    _, matrix, resolved = chosen(command(tmp_path, "pg", "e1-skew-64"))
+    assert matrix["policies"] == ["hotspot:0", "hotspot:0.25", "hotspot:0.5", "hotspot:0.75", "hotspot:1"]
+    assert {**matrix, "policies": None} == {**rate, "policies": None} and rate["policies"] == ["hotspot:0.9"]
+    assert (resolved.deadline, resolved.warmup, resolved.measure) == (at.deadline, at.warmup, at.measure)
 
 
 def test_e8_points(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

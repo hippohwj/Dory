@@ -13,7 +13,7 @@
   \includegraphics[width=\textwidth]{figures/07/revised/scaling.pdf}
   \caption{\textbf{Concurrent bookings.} \normalfont{Requests arrive at a fixed rate, and each LLM call
   replays a recorded GPT-4o call, its answer and its latency. We vary the arrival rate at $h=0.9$ in (a,b) and
-  skewness $h$ at 32 tasks/min in (c,d). A request that times out counts until it ends, at its 100\,s deadline
+  skewness $h$ at 64 tasks/min in (c,d). A request that times out counts until it ends, at its 100\,s deadline
   from its arrival or a few seconds later. All vertical axes use log scales. Plain, Long-SSI, and \sys run on
   PostgreSQL. Long-2PL, Long-OCC, and Long-OCC + Cache run on SQL Server. At 256 tasks/min the setup is
   enlarged to send that many: 1,024 request fixtures instead of 160 (2,128 seats a date instead of 400), up to

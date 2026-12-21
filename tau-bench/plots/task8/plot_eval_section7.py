@@ -19,7 +19,8 @@ WHAT (all by default):
 
     scaling        E1, Figure 6: (a)(b) completed bookings a minute and mean
                    latency against the arrival rate (h = 0.9), (c)(d) against
-                   the skewness h at the rate of eval-e1-skew-*
+                   the skewness h at 64 tasks/min (eval-e1-skew-64-*, and at
+                   h = 0.9 the rate sweep's run)
     scaling-tpcc   E3, Figure 6's TPC-C version: (a)(b) orders a minute and
                    mean latency against the arrival rate (1 warehouse); one run
                    a point since 2026-12-20, and where a point has several
@@ -38,8 +39,8 @@ WHAT (all by default):
                    against the calls a task makes without retries, N
     hybrid         E8, Figure 9's four panels
     hybrid-tpcc    E10, the same four panels for TPC-C (one run a point)
-    tables         Table 3 (task 8 and TPC-C) as LaTeX and CSV, at the rate of
-                   the skew runs (--cost-rate R for another); every figure
+    tables         Table 3 (task 8 and TPC-C) as LaTeX and CSV, at 32
+                   tasks/min (--cost-rate R for another); every figure
                    writes its numbers as CSV too
 
 Writes <out-dir>/<name>.pdf, .png and .csv (default
@@ -97,6 +98,7 @@ RATES_E1 = RATES + [128]  # E1 adds 128 a minute (160 requests, 75 s: the fixtur
 # client is overloaded too (a fifth of its requests timed out, some after their booking had committed).
 RATES_E1_HIGH = [256]
 SKEWS = [0, .25, .5, .75, .9, 1]
+SKEW_RATE = 64  # E1 (c)(d)'s arrival rate: eval-e1-skew-64-<set>, h = 0.9 from the rate sweep (32: eval-e1-skew-<set>)
 DELAYS = [.25, .5, 1, 2, 4, 5, 8]  # E5's d
 CALLS = [4, 6, 8, 10]  # E6's N = K + 3
 REPS = (1, 2, 3)
@@ -273,9 +275,8 @@ def e1_row(panel: str, name: str, x: float, experiment: str, set_name: str, meth
             "outcomes": json.dumps(r["outcomes"]), "run_id": r["run_id"]}
 
 
-def e1_points() -> tuple[list[dict], float | None]:
+def e1_points() -> list[dict]:
     rows = []
-    skew_rate = None
     for name, _, _, set_name, method, _ in LINES:
         for r in task8_runs("e1-rate", set_name, method):
             rows.append(e1_row("rate", name, per_minute(r["hybrid_ol"]["rate"]), "e1-rate", set_name, method, r))
@@ -283,14 +284,16 @@ def e1_points() -> tuple[list[dict], float | None]:
             for r in task8_runs("e1-high", set_name, method):
                 if round(per_minute(r["hybrid_ol"]["rate"])) in RATES_E1_HIGH:
                     rows.append(e1_row("rate", name, per_minute(r["hybrid_ol"]["rate"]), "e1-high", set_name, method, r))
-        for r in task8_runs("e1-skew", set_name, method):
-            skew_rate = per_minute(r["hybrid_ol"]["rate"])
-            rows.append(e1_row("skew", name, paper.h_of({"policy": r["policy"]}), "e1-skew", set_name, method, r))
-    return rows, skew_rate
+        for experiment in (f"e1-skew-{SKEW_RATE}", "e1-rate"):  # the rate sweep's run at that rate is h = 0.9
+            for r in task8_runs(experiment, set_name, method):
+                if per_minute(r["hybrid_ol"]["rate"]) == SKEW_RATE:
+                    rows.append(e1_row("skew", name, paper.h_of({"policy": r["policy"]}), experiment, set_name,
+                                       method, r))
+    return rows
 
 
 def scaling() -> None:
-    rows, skew_rate = e1_points()
+    rows = e1_points()
     write_csv("e1-scaling", rows)
     fig, (tr, lr, th, lh) = plt.subplots(1, 4, figsize=(7, 1.78))
     fig.subplots_adjust(left=.067, right=.991, bottom=.235, top=.83, wspace=.51)
@@ -328,10 +331,9 @@ def scaling() -> None:
     ev.setup(lr, "(b) Arrival rate (tasks/min)", "Mean latency (s)")
     ev.setup(th, "(c) Skewness $h$", "Bookings/min")
     ev.setup(lh, "(d) Skewness $h$", "Mean latency (s)")
-    if skew_rate:  # the skew runs' arrival rate, in each panel's empty corner
-        for ax, y, va in ((th, .05, "bottom"), (lh, .95, "top")):
-            ax.text(.04, y, f"{skew_rate:g} tasks/min", transform=ax.transAxes, ha="left", va=va, fontsize=8,
-                    color="#555555")
+    for ax, x, y, ha in ((th, .04, .05, "left"), (lh, .98, .145, "right")):  # (c)(d)'s arrival rate, where no line is
+        ax.text(x, y, f"{SKEW_RATE} tasks/min", transform=ax.transAxes, ha=ha, va="bottom", fontsize=7,
+                color="#555555")
     save(fig, "scaling")
 
 
@@ -754,12 +756,11 @@ def latex_cost(rows: list[dict], caption: str, label: str) -> str:
             f"{body}\n    \\bottomrule\n  \\end{{tabular*}}\n\\end{{table}}\n")
 
 
-COST_RATE: float | None = None  # --cost-rate; by default the rate of eval-e1-skew-*
+COST_RATE = 32.0  # Table 3's arrival rate, --cost-rate
 
 
 def tables() -> None:
-    _, rate = e1_points()
-    rate = COST_RATE or rate
+    rate = COST_RATE
     rows = booking_cost(rate)
     write_csv("table3-booking-cost", rows)
     if rows:
@@ -788,8 +789,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("what", nargs="*", metavar="WHAT", help=", ".join(WHAT))
     parser.add_argument("--out-dir", type=Path, default=OUT)
-    parser.add_argument("--cost-rate", type=float, default=None,
-                        help="Table 3's arrival rate (tasks a minute); by default the skew runs' rate")
+    parser.add_argument("--cost-rate", type=float, default=COST_RATE,
+                        help="Table 3's arrival rate (tasks a minute), 32 by default")
     parser.add_argument("--tpcc-skewness", type=float, default=TPCC_SKEWNESS,
                         help="the TPC-C sets' skewness: 1.5 (eval-*-s1.5-*) or 0, the earlier sets")
     parser.add_argument("--results", type=Path, default=None,

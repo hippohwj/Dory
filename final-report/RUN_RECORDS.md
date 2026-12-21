@@ -23,13 +23,13 @@ figures and tables under `figures/`. Times are UTC.
 
 | Item | Record |
 | --- | --- |
-| Date | 2026-12-20, 06:39 to 08:42; the 128 a minute point 13:17 to 13:28; machine B |
-| Command | `results/eval-task8-run.sh SET e1-rate-R` (R = 2, 4, 8, 16, 32, 64, 128); `RATE=32 results/eval-task8-run.sh SET e1-skew` |
+| Date | 2026-12-20, 06:39 to 08:42; the 128 a minute point 13:17 to 13:28; (c)(d) at 64 a minute 2026-12-21, 09:47 to 10:40; machine B |
+| Command | `results/eval-task8-run.sh SET e1-rate-R` (R = 2, 4, 8, 16, 32, 64, 128); `results/eval-task8-run.sh SET e1-skew-64`; `RATE=32 results/eval-task8-run.sh SET e1-skew` (not drawn) |
 | Model | The LLM replay of task 8's calls |
 | Hardware limits | PostgreSQL's container 8 CPUs and 4 GB; SQL Server's 8 CPUs and 16 GB |
 | Databases | PostgreSQL (Plain, Long-SSI, Dory); SQL Server disk-based (Long-2PL) and memory-optimized (Long-OCC, Long-OCC + Cache); full durability |
-| Parameters | Open loop at a fixed rate, at most 48 requests in flight. (a)(b): 2, 4, 8, 16, 32, 64 and 128 requests a minute at h = 0.9; (c)(d): h = 0, 0.25, 0.5, 0.75, 0.9 and 1 at 32 a minute. A point's requests arrive for about 2 minutes, at least 10 and at most 160, the fixtures (10, 10, 20, 35, 65, 130 and 160 requests by rate, so 128 a minute arrives in 75 s; 65 a skew point), all measured. Deadline 100 s from the arrival, seed 0, one run a point. |
-| Raw results | `eval-e1-rate-{pg,2pl,occ}`, `eval-e1-skew-{pg,2pl,occ}` |
+| Parameters | Open loop at a fixed rate, at most 48 requests in flight. (a)(b): 2, 4, 8, 16, 32, 64 and 128 requests a minute at h = 0.9; (c)(d): h = 0, 0.25, 0.5, 0.75, 0.9 and 1 at 64 a minute, where h = 0.9 is (a)(b)'s run at 64. A point's requests arrive for about 2 minutes, at least 10 and at most 160, the fixtures (10, 10, 20, 35, 65, 130 and 160 requests by rate, so 128 a minute arrives in 75 s; 130 a skew point), all measured. Deadline 100 s from the arrival, seed 0, one run a point. PostgreSQL's runs went beside SQL Server's. (c)(d) were first run at 32 a minute (65 requests a point); those runs are kept and not drawn. PostgreSQL's `max_connections` was 600 in the 30 runs at 64 a minute of 2026-12-21, 200 in the others, whose requests never waited for a connection either way. |
+| Raw results | `eval-e1-rate-{pg,2pl,occ}` (42 runs), `eval-e1-skew-64-{pg,2pl,occ}` (30), `eval-e1-skew-{pg,2pl,occ}` (36, at 32 a minute, not drawn); all valid |
 | Deliverables | `scaling.pdf`, `table3-booking-cost.tex`, `e1-scaling.csv`, `table3-booking-cost.csv` |
 
 ## E1 above 128 a minute: Figure 6 (a)(b), task 8

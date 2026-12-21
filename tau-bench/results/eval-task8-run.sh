@@ -39,6 +39,8 @@
 #               (532 connections).
 #   e1-skew     E1 (Figure 6 (c)(d)): 8 requests a minute (RATE=R for another
 #               point of the rate curve), hotspot:0 to 1, the same window
+#   e1-skew-64  the same at 64 requests a minute, without hotspot:0.9, which
+#               is e1-rate-64's run
 #   e5          E5 (Figure 7a): closed loop, 30 workers x 1 request (one
 #               round; 3 a worker until 2026-12-20, which Figure 7a's data
 #               were run with),
@@ -142,6 +144,13 @@ case "$POINT" in
     WINDOW=$(window "$R") || exit 1
     # shellcheck disable=SC2206
     ARGS=(--stage eval-skew --arrival-rate "$(rate "$R")" $WINDOW) ;;
+  e1-skew-64)
+    R=64
+    EXPERIMENT=e1-skew-64
+    WINDOW=$(window "$R") || exit 1
+    # shellcheck disable=SC2206
+    ARGS=(--stage eval-skew --policies hotspot:0,hotspot:0.25,hotspot:0.5,hotspot:0.75,hotspot:1
+          --arrival-rate "$(rate "$R")" $WINDOW) ;;
   e5)
     EXPERIMENT=e5
     EVAL=(-m premise_bench.task8_openai_agents_compare)
