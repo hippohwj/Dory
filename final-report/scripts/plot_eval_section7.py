@@ -241,6 +241,15 @@ def log_axis(ax, axis: str, ticks, lim=None) -> None:
     ev.labels(ax, axis, ticks)
 
 
+def linear_axis(ax, most: float) -> None:
+    """A vertical axis from 0 to just past the panel's highest value."""
+
+    step = next(s for s in (5, 10, 20, 25, 50) if most <= 5.2 * s)
+    top = step * math.ceil(most / step)
+    ax.set_ylim(0, max(top, most * 1.06))
+    ev.labels(ax, "y", list(range(0, top + 1, step)))
+
+
 def auto_log_ticks(values: list[float]) -> list[float]:
     candidates = [1, 2, 3, 5, 10, 20, 30, 50, 100, 200, 300, 500, 1000]
     lo, hi = min(values), max(values)
@@ -337,19 +346,14 @@ def scaling() -> None:
             fig.subplots_adjust(bottom=.29)
     for ax in (th, lh):
         ax.set_xticks(SKEWS, ["0", ".25", ".5", ".75", ".9", "1"])
-    for ax in (tr, th):
-        values = [r["booked_per_min"] for r in rows if r["booked_per_min"]] or [1]
-        log_axis(ax, "y", auto_log_ticks(values))
-    for ax in (lr, lh):
-        values = [r["latency_mean_s"] for r in rows if r["latency_mean_s"]] or [1]
-        log_axis(ax, "y", auto_log_ticks(values))
+    for panel, tput, lat in (("rate", tr, lr), ("skew", th, lh)):
+        for ax, column in ((tput, "booked_per_min"), (lat, "latency_mean_s")):
+            linear_axis(ax, max(r[column] for r in rows if r["panel"] == panel))
     ev.setup(tr, "(a) Arrival rate (tasks/min)", "Bookings/min")
     ev.setup(lr, "(b) Arrival rate (tasks/min)", "Mean latency (s)")
     ev.setup(th, "(c) Skewness $h$", "Bookings/min")
     ev.setup(lh, "(d) Skewness $h$", "Mean latency (s)")
-    for ax, x, y, ha in ((th, .04, .05, "left"), (lh, .98, .145, "right")):  # (c)(d)'s arrival rate, where no line is
-        ax.text(x, y, f"{SKEW_RATE} tasks/min", transform=ax.transAxes, ha=ha, va="bottom", fontsize=7,
-                color="#555555")
+    corner_note((th, lh), f"{SKEW_RATE} tasks/min")
     save(fig, "scaling")
 
 
@@ -527,22 +531,22 @@ def tpcc_panels(rows: list[dict], panels: tuple) -> None:
                  [r["orders_min"] for r in sample], [r["orders_max"] for r in sample])
             line(lat, xs, [r["latency_mean_s"] for r in sample], name, color, mark,
                  [r["latency_min_s"] for r in sample], [r["latency_max_s"] for r in sample])
-    for _, tput, lat, points, log_x in panels:
+    for panel, tput, lat, points, log_x in panels:
         for ax in (tput, lat):
             if log_x:
                 ax.set_xscale("log")
                 ev.labels(ax, "x", points)
             else:
                 ax.set_xticks(points, [f"{p:g}" for p in points])
-        for ax, what in ((tput, "orders_{}"), (lat, "latency_{}_s")):  # from the least run's to the most's
-            log_axis(ax, "y", auto_log_ticks([r[what.format(end)] for r in rows for end in ("min", "max")
-                                              if r[what.format(end)]] or [1]))
+        for ax, column in ((tput, "orders_max"), (lat, "latency_max_s")):
+            linear_axis(ax, max(r[column] for r in rows if r["panel"] == panel))
 
 
 def corner_note(axes: tuple, text: str) -> None:
-    for ax, y, words in ((axes[0], .05, text), (axes[1], .1, text.replace(" ", "\n"))):  # where no line is
-        ax.text(.98, y, words, transform=ax.transAxes, ha="right", va="bottom", fontsize=7, color="#555555",
-                linespacing=1.05)
+    """(c)(d)'s arrival rate at the left, where no line is: below the throughputs and above the latencies."""
+
+    for ax, y, va in ((axes[0], .05, "bottom"), (axes[1], .94, "top")):
+        ax.text(.04, y, text, transform=ax.transAxes, ha="left", va=va, fontsize=7, color="#555555")
 
 
 def scaling_tpcc() -> None:

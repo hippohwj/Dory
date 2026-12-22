@@ -12,7 +12,7 @@
   \caption{\textbf{Concurrent bookings.} \normalfont{Requests arrive at a fixed rate, and each LLM call
   replays a recorded GPT-4o call, its answer and its latency. We vary the arrival rate at $h=0.9$ in (a,b) and
   skewness $h$ at 64 tasks/min in (c,d). A request that times out counts until it ends, at its 100\,s deadline
-  from its arrival or a few seconds later. All vertical axes use log scales. Plain, Long-SSI, and \sys run on
+  from its arrival or a few seconds later. Plain, Long-SSI, and \sys run on
   PostgreSQL. Long-2PL, Long-OCC, and Long-OCC + Cache run on SQL Server.}}
   \label{fig:evalnew:scale}
 \end{figure*}
@@ -27,7 +27,7 @@
   call replays a recorded GPT-4o call. A request's district and customer follow a Zipf distribution of
   skewness $s$; with one warehouse and $s=1.5$ the hottest district receives half of the requests. We vary the
   arrival rate at $s=1.5$ in (a,b), and the skewness at 64 tasks/min in (c,d). A request that times out counts
-  as its 100\,s deadline. All vertical axes use log scales. Plain, Long-SSI, and \sys run on PostgreSQL. Long-2PL,
+  as its 100\,s deadline. Plain, Long-SSI, and \sys run on PostgreSQL. Long-2PL,
   Long-OCC, and Long-OCC + Cache run on SQL Server.}}
   \label{fig:evalnew:scale-tpcc}
 \end{figure*}
