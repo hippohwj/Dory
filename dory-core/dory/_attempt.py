@@ -79,7 +79,6 @@ import copy
 import dataclasses
 import inspect
 import logging
-import random
 import threading
 import time
 from collections.abc import Awaitable, Coroutine, Iterable, Iterator
@@ -89,6 +88,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Callable, NoReturn, Optional, TypeVar
 
+from ._backoff import growing_wait
 from ._binding import CONFLICT, LOCK_TIMEOUT, BusinessTx, DatabaseBinding, StepRunner
 from ._codec import Canonicalizer
 from ._config import DoryConfig
@@ -818,11 +818,7 @@ class Attempt:
         if base <= 0:
             return
         self._backoffs += 1
-        longest = min(
-            self.config.outside_v_lock_backoff_max_seconds,
-            base * 2 ** min(self._backoffs - 1, 30),
-        )
-        delay = longest * random.uniform(0.5, 1.0)
+        delay = growing_wait(base, self.config.outside_v_lock_backoff_max_seconds, self._backoffs)
         self.event(self.phase, f"{sqlstate} outside V, wait {delay * 1000:.0f} ms", call)
         time.sleep(delay)
 

@@ -49,6 +49,7 @@ The host also decides the two identities: the workflow ID, the same in every exe
 | `_runtime.py` | the interface above |
 | `_lifecycle.py` | the lifecycle controller: takes the workflow, runs attempts, keeps the budgets |
 | `_attempt.py` | one attempt: prepare, validate, repair |
+| `_backoff.py` | the wait before a V that met a conflict, or a transaction outside V, is tried again |
 | `_progress.py` | whether anyone committed on the database since a snapshot: contention, a step that is not deterministic, or a stall |
 | `_memo.py` | the memo: every step call's input, output and parents by step_id, in memory |
 | `_origins.py` | which step each value of a run came from, by the object's identity |
@@ -63,4 +64,4 @@ The host also decides the two identities: the workflow ID, the same in every exe
 
 Dory logs what each workflow and attempt does to the `dory` logger at DEBUG, one line per event, each starting with `Dory <workflow ID>`.
 
-The tests run through a host: see `../dory-dbos/README.md`, `../dory-langgraph/README.md`, `../dory-openai-agents/README.md` and `../dory-tau2/README.md`. `tests/` here calls the core directly: `test_handles.py` (handles and the export hook, on PostgreSQL with `DORY_TEST_DATABASE_URL` and on SQL Server with `DORY_TEST_MSSQL_URL`) and `test_mssql.py` (SQL Server); run them from this directory with `PYTHONPATH=$PWD python -m pytest -q tests`.
+The tests run through a host: see `../dory-dbos/README.md`, `../dory-langgraph/README.md`, `../dory-openai-agents/README.md` and `../dory-tau2/README.md`. `tests/` here calls the core directly: `test_handles.py` (handles and the export hook, on PostgreSQL with `DORY_TEST_DATABASE_URL` and on SQL Server with `DORY_TEST_MSSQL_URL`), `test_validate_turns.py` (the wait after a conflict in V and `max_concurrent_validates`, most of it without a database) and `test_mssql.py` (SQL Server); run them from this directory with `PYTHONPATH=$PWD python -m pytest -q tests`.

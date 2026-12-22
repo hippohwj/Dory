@@ -42,6 +42,8 @@ class DorySettings(TypedDict, total=False):
     early_validation: Literal["off", "observe", "repair"]
     progress_stall_seconds: float
     conflict_backoff_seconds: float
+    conflict_backoff_max_seconds: float
+    max_concurrent_validates: Optional[int]
     resolve_timeout_seconds: float
     recovery_delay_seconds: float
     outside_v_lock_timeout_ms: int
@@ -95,7 +97,19 @@ class DoryConfig:
     # When validate keeps failing and nothing at all is committed on the
     # database for this long, the workflow fails with STALLED.
     progress_stall_seconds: float = 30.0
+    # A V that met a conflict or a timing error is not begun again at once:
+    # the workflow waits this long after the attempt's first such error,
+    # twice as long after each further one, up to the maximum, at a random
+    # time in the second half of that. 0 for no wait.
     conflict_backoff_seconds: float = 0.05
+    conflict_backoff_max_seconds: float = 1.0
+    # How many workflows of this process may have a V open at once; the others
+    # wait for their turn before they begin one. A process's workflows are
+    # threads that share one Python interpreter: with many Vs open each is
+    # slow, stays open longer and meets more conflicts, and validating again
+    # makes the others slower still, until few of them commit. None for no
+    # limit. A V that waits for a row lock keeps its place.
+    max_concurrent_validates: Optional[int] = 4
     # RESOLVING (§8.5): how long to wait for a V whose COMMIT acknowledgement
     # was lost to end, after ending its session, before giving up with
     # UNKNOWN_OUTCOME; also how long to wait for the workflow's row when an
@@ -129,6 +143,11 @@ class DoryConfig:
     policy_version: str = "0"
 
     def __post_init__(self) -> None:
+        if self.max_concurrent_validates is not None and self.max_concurrent_validates < 1:
+            raise ValueError(
+                "dory max_concurrent_validates must be at least 1, or None for no limit,"
+                f" not {self.max_concurrent_validates!r}"
+            )
         if self.repair_mode not in REPAIR_MODES:
             raise ValueError(
                 f"dory repair_mode must be one of {', '.join(REPAIR_MODES)}, not {self.repair_mode!r}"

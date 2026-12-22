@@ -27,6 +27,7 @@ from typing import Any, Callable, Optional
 
 from . import _progress as progress
 from ._attempt import Attempt, Committed, DeviationTracker
+from ._backoff import growing_wait
 from ._binding import DatabaseBinding
 from ._codec import Canonicalizer
 from ._config import DoryConfig
@@ -51,6 +52,10 @@ _NOT_RECORDED = frozenset(
 )
 
 
+# How often a workflow that waits to open V checks its row (_turn_to_validate).
+WAITING_CHECK_SECONDS = 30.0
+
+
 class LifecycleController:
     def __init__(
         self,
@@ -66,6 +71,8 @@ class LifecycleController:
         self._canon = canon
         self._lock = threading.Condition()
         self._active: set[str] = set()
+        limit = config.max_concurrent_validates
+        self._validates = None if limit is None else threading.BoundedSemaphore(limit)
 
     def run(
         self,
@@ -110,6 +117,7 @@ class LifecycleController:
         attempt starts again with prepare."""
         workflow_id = execution.workflow_id
         deviations = DeviationTracker(self._deviation_limit())
+        ends_at = time.monotonic() + self._config.deadline_seconds  # later than the database's, if at all
         strikes = 0
         try:
             for n in itertools.count(1):
@@ -127,7 +135,7 @@ class LifecycleController:
                     deviations=deviations,
                 )
                 try:
-                    committed = self._run_attempt(attempt)
+                    committed = self._run_attempt(attempt, ends_at)
                 except Nondeterminism as exc:
                     strikes += 1
                     _event(workflow_id, f"a{n} repair could not claim the memo: {exc}")
@@ -163,11 +171,11 @@ class LifecycleController:
             return progress.DEVIATIONS_WITHOUT_PROGRESS
         return limit
 
-    def _run_attempt(self, attempt: Attempt) -> Optional[Committed]:
+    def _run_attempt(self, attempt: Attempt, ends_at: float) -> Optional[Committed]:
         """prepare, then validate and repair in turn, for as long as others
         commit while validate fails (_progress.py) and the deadline has not
         passed. None when validate failed max_validations times, if that is
-        set (on SQLite, 5 times)."""
+        set (on SQLite, 5 times). ends_at is the deadline by time.monotonic()."""
         limit = self._validation_limit()
         name = f"a{attempt.attempt}"
         workflow_id = attempt.execution.workflow_id
@@ -175,21 +183,28 @@ class LifecycleController:
             memo = attempt.prepare()
             progressed_at = time.monotonic()
             since: Optional[str] = None  # the snapshot of the last failed validate's V
+            conflicts = 0  # validates of this attempt that met a conflict or a timing error
             for n in itertools.count(1):
                 if limit is not None and n > limit:
                     break
                 if self._repair_early(attempt, memo):
                     progressed_at = time.monotonic()
-                # A round that claims or reuses every compute step reserves
-                # no budget, so nothing else would check the deadline.
-                self._status.check_deadline(attempt.execution)
                 try:
-                    result = attempt.validate(memo)
+                    with self._turn_to_validate(attempt.execution, ends_at):
+                        result = attempt.validate(memo)
                 except ValidationConflict as exc:
                     # 40001/40P01/timing in V: back off, validate the same memo again.
                     progressed_at, since = self._progress(attempt, progressed_at, since)
-                    delay = self._config.conflict_backoff_seconds * n
-                    _event(workflow_id, f"{name} VALIDATE {exc.sqlstate}: validate again in {delay:g}s")
+                    conflicts += 1
+                    delay = growing_wait(
+                        self._config.conflict_backoff_seconds,
+                        self._config.conflict_backoff_max_seconds,
+                        conflicts,
+                    )
+                    _event(
+                        workflow_id,
+                        f"{name} VALIDATE {exc.sqlstate}: validate again in {delay * 1000:.0f} ms",
+                    )
                     time.sleep(delay)
                     continue
                 if result.committed is not None:
@@ -200,6 +215,30 @@ class LifecycleController:
                     attempt.repair(memo, result.deviations)  # runs again what the deviations affect
             _event(workflow_id, f"{name} validate failed {limit} times: the attempt ends")
             return None
+
+    @contextmanager
+    def _turn_to_validate(self, execution: WorkflowExecution, ends_at: float) -> Iterator[None]:
+        """Hold one of the process's max_concurrent_validates places while V
+        is open. The deadline is checked before V: a round that claims or
+        reuses every compute step reserves no budget, so nothing else would
+        check it. A workflow that waits for a place asks the database only
+        when its deadline has passed by this process's clock (ends_at), and
+        every WAITING_CHECK_SECONDS for a cancel or a deadline an earlier
+        execution started: many workflows wait when the process has too much
+        to do already."""
+        if self._validates is None:
+            self._status.check_deadline(execution)
+            yield
+            return
+        while not self._validates.acquire(
+            timeout=min(max(ends_at - time.monotonic(), 1.0), WAITING_CHECK_SECONDS)
+        ):
+            self._status.check_deadline(execution)
+        try:
+            self._status.check_deadline(execution)
+            yield
+        finally:
+            self._validates.release()
 
     def _repair_early(self, attempt: Attempt, memo: Memo) -> bool:
         """Early repair (early_validation = "repair", §4.5): while the last
