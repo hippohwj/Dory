@@ -8,7 +8,7 @@ machine that also runs the client; ports, names and passwords are your own.
 
 | Server | Image | CPUs | Memory | Settings |
 | --- | --- | --- | --- | --- |
-| PostgreSQL 16.11, task 8 | `postgres@sha256:6e9bbed548cc1ca776dd4685cfea9efe60d58df91186ec6bad7328fd03b388a5` | 8 | 4 GB | the image's defaults (shared_buffers 128 MB); `max_connections` 200, and 600 in E1's runs at 64 a minute of 2026-12-21 |
+| PostgreSQL 16.11, task 8 | `postgres@sha256:6e9bbed548cc1ca776dd4685cfea9efe60d58df91186ec6bad7328fd03b388a5` | 8 | 4 GB | the image's defaults (shared_buffers 128 MB); `max_connections` 200, 600 in E1's runs of 2026-12-21 and 1200 in E8's runs of the requests alone up to their limit |
 | PostgreSQL 16.11, TPC-C | the same | not limited (8) | 16 GB | the image's defaults; `max_connections` 600 |
 | SQL Server 2022 (16.0.4325.4), task 8 | `mcr.microsoft.com/mssql/server@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f` | 8 | 16 GB | Developer edition; `MSSQL_MEMORY_LIMIT_MB` 12288; recovery model SIMPLE (set on `model`) |
 | SQL Server 2022, TPC-C | the same | not limited (8) | 16 GB | the same |
@@ -40,7 +40,7 @@ The scripts make each run's database again from a template before every run, and
 
 | Runs | Setting |
 | --- | --- |
-| Every method, every business transaction | SERIALIZABLE. Long-2PL: lock-based, the hot rows read under update locks. Long-OCC and Long-OCC + Cache: memory-optimized tables read `WITH (SERIALIZABLE)` through views |
+| Every method, every business transaction (TPC-C on PostgreSQL: except Plain's and go-tpc's, which run at the default READ COMMITTED) | SERIALIZABLE. Long-2PL: lock-based, task 8's seat rows read under update locks. Long-OCC and Long-OCC + Cache: memory-optimized tables read `WITH (SERIALIZABLE)` through views |
 | E1, E5, E6 | full durability |
 | E3, E7, E8, E10 | commits do not wait for the log's flush: `synchronous_commit = off`, `DELAYED_DURABILITY = FORCED` |
 | E3, E10 on PostgreSQL | `enable_seqscan = off`, `jit = off`, for every method |

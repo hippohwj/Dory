@@ -9,22 +9,22 @@ figures and tables under `figures/`; `config/runs.csv` has the settings of every
 
 | Item | Record |
 | --- | --- |
-| Commit | 5776965 holds the code the runs used, except for fifteen of Dory's points, which ran with the change to `dory-core` of 2026-12-22 (`dory-core/dory/_backoff.py`: a random wait after a conflict in V that doubles with each further one, up to 1 s, and at most four validating transactions open at once): Figure 7 (a)'s seven; in Figure 6's TPC-C version 128 a minute and s = 2.5; and in Figure 9's task 8 version 8, 10 and 12 a minute, on PostgreSQL and on SQL Server's 2PL. By the records of the other points' runs the change does not matter there: at most three conflicts in a request, or, in Figure 9, a single request with more. |
-| Program | Every method is an OpenAI Agents SDK program (openai-agents 0.24.0, Python 3.12); Dory is `DoryRunner` with views and handles (dory-c2) and early validation (repair); every line calls the same tools. |
+| Commit | 5776965 holds the code the runs used, except for fifteen of Dory's points, which ran with the change to `dory-core` of 2026-12-22 (`dory-core/dory/_backoff.py`: a random wait after a conflict in V that doubles with each further one, up to 1 s, and at most four validating transactions open at once): Figure 7 (a)'s seven; in Figure 6's TPC-C version 128 a minute and s = 2.5; and in Figure 9's task 8 version 8, 10 and 12 a minute, on PostgreSQL and on SQL Server's 2PL. Dory on SQL Server beside TPC-C's OLTP load (`dory-2pl`, `dory-occ`) came later, in 3aa9552, and ran with the `dory-core` of 5776965. By the records of the other points' runs the change does not matter there: at most three conflicts in a request, or, in Figure 9, a single request with more. |
+| Program | Every method is an OpenAI Agents SDK program (openai-agents 0.24.0, Python 3.12); Dory is `DoryRunner` with views and handles (dory-c2) and early validation (repair); in task 8 every line calls the same tools (dory-c2's), but for the first three configurations of E7; in TPC-C only Dory uses dory-c2's tools, the other lines the original ones. |
 | Model | The LLM replay (`tau-bench/src/premise_bench/replay_model.py`): each call takes one recorded real call of its kind, its answer with the request's own values put in and its latency. The recorded calls: GPT-4o on Azure OpenAI (deployment gpt-4o, served model gpt-4o-2024-11-20, temperature 0), made on 2026-12-19 (TPC-C's with views and handles 2026-12-21); task 8 replays 500 of them (`tau-bench/results/eval-calibration-gpt-4o/task8-replay.json`), TPC-C 1,011 (`agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json`). No real model call was made in the experiments. How to use it: [LLM_REPLAY.md](LLM_REPLAY.md). Token cost: the tokens of the real calls replayed, at GPT-4o's list price of 2026-12-19 ($2.50, $1.25 cached, $10 a million input, cached input and output tokens). |
 | Machine A | Azure Standard_D8s_v4, Intel Xeon Platinum 8272CL, 8 vCPU, 32 GB; the client and the databases on the same machine, the databases in containers. |
 | Machine B | Azure Standard_D8s_v4, Intel Xeon Platinum 8370C, 8 vCPU, 32 GB; the same layout. The two machines were compared with the same runs first. |
-| PostgreSQL | 16.11; shared_buffers 128 MB, max_connections 200 unless an experiment's table says otherwise; every business transaction SERIALIZABLE (the methods set it). |
+| PostgreSQL | 16.11; shared_buffers 128 MB, max_connections 200 unless an experiment's table says otherwise; every business transaction SERIALIZABLE (the methods set it), except in TPC-C, where Plain's transactions and the OLTP load's (go-tpc) run at the database's default, READ COMMITTED. On SQL Server the OLTP load is SERIALIZABLE too. |
 | SQL Server | 2022 (16.0.4325.4), recovery model SIMPLE. Long-2PL: disk-based tables, lock-based SERIALIZABLE, task 8's seat rows read under update locks. Long-OCC and Long-OCC + Cache: memory-optimized tables read `WITH (SERIALIZABLE)` through views. |
 | Client | One Python process sends all requests of a point, in threads, on the databases' machine, in every experiment. Its CPU is part of what a method costs: the agent program, and for Dory also the re-execution of transactions in prepare and validate, run there. |
-| Latency | A task's latency counts from its arrival and includes waits and retries; a task that timed out counts as its deadline. |
+| Latency | A task's latency counts from its arrival and includes waits and retries; a request that timed out counts as its deadline in TPC-C, and with the time until it really ended in task 8. |
 | Metrics | Each point's throughput, mean, P95 and P99 latency and success rate are in the result set's lines and in the CSVs under `figures/`; E1 and E3's CSVs add model calls, tokens and dollars per succeeded task and the inference / other split. |
 
 ## E1: Figure 6 and Table 3, task 8
 
 | Item | Record |
 | --- | --- |
-| Date | 2026-12-20, 06:39 to 08:42; the 128 a minute point 13:17 to 13:28; (c)(d) at 64 a minute 2026-12-21, 09:47 to 10:40; machine B |
+| Date | 2026-12-20, 06:39 to 07:44; the 128 a minute point 13:17 to 13:28; (c)(d) at 64 a minute 2026-12-21, 09:47 to 10:40; machine B |
 | Command | `eval-task8-run.sh SET e1-rate-R` (R = 2, 4, 8, 16, 32, 64, 128); `eval-task8-run.sh SET e1-skew-64` |
 | Model | The LLM replay of task 8's calls |
 | Hardware limits | PostgreSQL's container 8 CPUs and 4 GB; SQL Server's 8 CPUs and 16 GB |
@@ -77,7 +77,7 @@ figures and tables under `figures/`; `config/runs.csv` has the settings of every
 | Item | Record |
 | --- | --- |
 | Date | Started 2026-12-19 22:50 (pg), 2026-12-20 00:31 (2pl), 00:50 (occ), machine A |
-| Command | `eval-task8-run.sh SET e6` |
+| Command | `eval-task8-run.sh SET e6`, with 3 requests a worker (`--requests-per-worker 3`; the script now asks for 1) |
 | Model | The latencies of the recorded GPT-4o calls (`history-from-task8.json`: task 8's calls, each review of a reservation drawn from the calls that pick a reservation); answers scripted |
 | Hardware limits | As E1 |
 | Databases | As E1 |
@@ -95,7 +95,7 @@ figures and tables under `figures/`; `config/runs.csv` has the settings of every
 | Hardware limits | PostgreSQL's container 8 CPUs and 4 GB |
 | Databases | PostgreSQL, `max_connections` 200, with commits that do not wait for the log's flush (synchronous_commit off) |
 | Parameters | Task 8 with seven earlier reservations (K = 7, 10 calls without retries); the flight search comes a = 2, 4, 6 or 8 model calls before the end. Closed loop, 16 workers with 2 tasks each, h = 0.9, beside 16 OLTP threads that wait 45 s on average before each transaction (a third of them price changes); deadline 300 s. The lines add one optimization at a time: Base (views and handles off, no early validation), + Predicate pushdown (views), + Early repair (early validation), + Variable binding (handles; the whole of Dory). Seeds 0 to 2 for Base and the whole of Dory, 0 to 4 for the two in between. |
-| Raw results | `eval-ablation-pg`: 67 runs, all valid: the figure's 64 and 3 controls at a = 8, seed 0 (Base with repair that runs everything after a deviation again, 201 s; Base and the whole of Dory without conflicts, 26.2 and 26.5 s) |
+| Raw results | `eval-ablation-pg`: 67 runs, all valid: the figure's 64 and 3 controls at a = 8, seed 0 (Base with repair that runs everything after a deviation again, 201 s; Base and the whole of Dory without conflicts, 26.2 and 26.4 s) |
 | Results | Mean latency in s at a = 2, 4, 6, 8: Base 72.2, 133.4, 182.0, 194.3; + Predicate pushdown 27.8, 38.4, 50.6, 73.1; + Early repair 27.1, 33.3, 41.0, 53.9; + Variable binding 26.1 at all four. Timed out: Base 0, 15, 31 and 43 of 96, + Predicate pushdown 2 of 160 at a = 8, none elsewhere. A task that timed out counts with the time it took, so Base's means are lower bounds from a = 4 on. |
 | Deliverables | `ablation.pdf`, `ablation.csv` (mean, lowest and highest run, P95, P99, bookings a minute, success rate, model calls) |
 
@@ -106,7 +106,7 @@ figures and tables under `figures/`; `config/runs.csv` has the settings of every
 | Date | 2026-12-20, 07:10 to 10:55, machine A; 8, 10 and 12 requests a minute: 2026-12-22, 13:55 to 15:11, machine A; each load alone up to its limit: 2026-12-22, 11:44 to 12:27, the OLTP transactions on machine A, the requests on machine B |
 | Command | `eval-task8-run.sh SET e8-P` (P = A1, A2, A3, T1, T3, T4, T5, T6), `e8-agents-R` (R = 2, 4, 6), `e8-oltp`; `e8-agents-R` (R = 16, 32, 64, 128), `e8-oltp-limit` (`occ` a second time with `OLTP_STREAMS=300,400`); Dory (2PL) as in the README |
 | Model | The LLM replay of task 8's calls |
-| Hardware limits | As E1 |
+| Hardware limits | As E1; PostgreSQL's `max_connections` 1200 in the runs of the requests alone up to their limit |
 | Databases | As E1, with commits that do not wait for the log's flush on the run database; Long-OCC's OLTP transactions are natively compiled procedures; Dory (2PL) runs on Long-2PL's database with Change Tracking off |
 | Parameters | Both loads open loop at fixed rates, h = 0.8, no price change (seat_hold 50%, ops_retime 50%). A1, A2, A3: 4 requests a minute beside 500, 700 and 900 OLTP transactions a second; T1, T3, T4, T5, T6: 2, 6, 8, 10 and 12 a minute beside 700. Requests arrive for 300 s at 2 a minute, 150 s at 4, 6 and 8, 120 s at 10 and 125 s at 12 (10, 10, 15, 20, 20 and 25 requests), the OLTP transactions for the same time, all measured. Deadline 100 s, seed 0, one run a point. Dory's runs at T4, T5 and T6 use the later dory-core: a random, growing wait before V runs again after a conflict, and at most 4 V at the same time. Each load alone: the requests at 2, 4 and 6 a minute; the OLTP transactions at 500, 700 and 900 a second, 150 s each. Up to the limit: the long transactions' requests at 16, 32, 64 and 128 a minute (35, 65, 130 and 160 requests, up to 256 in flight); the OLTP transactions at 1200, 1500, 2000 and 2500 a second, on the memory-optimized tables also at 3000 and 4000, 60 s each. |
 | Raw results | `eval-e8-{pg,2pl,occ}`, `eval-e8-2pl-dory` (56 runs); alone: `eval-e8-agents-{pg,2pl,occ}`, `eval-e8-agents-2pl-dory`, `eval-e8-oltp-{pg,2pl,occ}`; up to the limit: `eval-e8-agents-limit-{pg,2pl,occ}` (16 runs), `eval-e8-oltp-limit-{pg,2pl,occ}` (14) |
@@ -120,7 +120,7 @@ figures and tables under `figures/`; `config/runs.csv` has the settings of every
 | Command | `eval-tpcc-run.sh SET e10-P` (P = A1, A2, A3, T1, T3), `e10-agents`, `e10-oltp`, `e10-oltp-limit`; Dory on SQL Server: `METHODS=dory-2pl` with `2pl` and `METHODS=dory-occ` with `occ`, `e10-P` (P = A1, A2, A3) |
 | Model | The LLM replay of the TPC-C agent's calls |
 | Hardware limits | As E3 |
-| Databases | As E3 |
+| Databases | As E3. The OLTP transactions run at READ COMMITTED on PostgreSQL (go-tpc's default, no retry) and SERIALIZABLE on SQL Server (up to 3 retries after a conflict) |
 | Parameters | One warehouse, the requests at skewness 1.5 (as E3), the OLTP load not skewed by it; both loads open loop; the OLTP load is go-tpc's standard TPC-C mix (commit 24ca171 with the patches of `agent-tpcc/openai_agents/go-tpc-open/`; 32 threads, a 1 s transaction timeout). A1, A2, A3: 4 requests a minute beside 100, 200 and 300 OLTP transactions a second; T1, T3: 2 and 6 a minute beside 200. Requests arrive for 150 s at 4 a minute, 300 s at 2 and 120 s at 6, the OLTP transactions for the same time; the figure counts what completed in that time. A request is tried until its deadline, 100 s from the arrival, under every method, so a request that conflicts with the OLTP load can still succeed after that load has stopped. Seed 42, one run a point, one client process. Each load alone: the requests at 2, 4 and 6 a minute; the OLTP transactions at 100, 200, 300 and 400 a second, 150 s each. Up to the limit, 60 s each: 800, 1600, 2000, 2400 and 3000 a second on PostgreSQL, 350, 400 and 500 on the disk-based tables, 500, 600, 800 and 1000 on the memory-optimized tables; the requests' limits are Figure 6's TPC-C version (a). Dory on SQL Server: A1, A2 and A3 on the disk-based and the memory-optimized tables, with the `dory-core` of Dory's other E10 runs. These tables have no Change Tracking, so Dory counts its validates and a step's deviations there; both limits are 1,000,000, as in task 8, and a transaction outside V waits at most 200 ms for a lock. |
 | Raw results | `eval-e10-s1.5-{pg,2pl,occ}-r1` (30 runs); alone: `eval-e10-agents-s1.5-{pg,2pl,occ}-r1` (18), `eval-e10-oltp-{pg,2pl,occ}-r1` (12); up to the limit: `eval-e10-oltp-limit-{pg,2pl,occ}-r1` (12); Dory on SQL Server: `eval-e10-s1.5-{2pl,occ}-dory-r1` (6), and A3 on the disk-based tables twice more with the same seed: `eval-e10-s1.5-2pl-dory-r1-again{1,2}` (2; the three runs' mean latencies are 21.4, 17.0 and 13.9 s). Every planned request was sent and every model call replayed. |
 | Deliverables | `hybrid-panels-tpcc.pdf`, `e10-hybrid-tpcc.csv`; Dory on each database: `backends-tpcc.pdf`, `e10-backends-tpcc.csv` (the disk-based tables at 300 a second: the mean of the three runs) |
@@ -136,6 +136,9 @@ figures and tables under `figures/`; `config/runs.csv` has the settings of every
 - (c)(d) are at 64 a minute in E1 and E3.
 - TPC-C runs at Zipf skewness 1.5 (the requests' districts and customers), at one warehouse, in E3 (a)(b) and E10;
   E3 (c)(d) vary that skewness.
+- E7 compares four configurations of Dory with the ReAct agent only; its OLTP threads wait 45 s on average (28 s
+  in the paper's runs), and a point has 3 or 5 seeds.
+- E8's T line also has 8, 10 and 12 requests a minute.
 - E8's databases have all 8 CPUs, and Long-OCC's OLTP transactions are natively compiled procedures.
 - Lines added: Long-OCC + Cache in Figures 6, 7 and 9; Dory (2PL) in Figure 9 (task 8), where Dory on PostgreSQL is called Dory (PG), in both versions of Figure 9.
 - Figures added: Dory on each database, for task 8 (`backends`) and beside TPC-C's OLTP load (`backends-tpcc`).

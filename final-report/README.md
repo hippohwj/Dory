@@ -9,7 +9,7 @@ call a fixed delay d instead, and E6 and E7 use the recorded latencies only).
 | --- | --- |
 | `figures/` | The figures (PDF, PNG), the numbers behind them (CSV), the LaTeX tables, and `captions.tex` |
 | `data/` | The result sets the figures and tables use, one directory a set, as the run scripts wrote them, and beside each its `.environment.json` (the machine, the database container's limits). No logs |
-| `config/` | `runs.csv`: the settings of each of the 446 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
+| `config/` | `runs.csv`: the settings of each of the 517 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
 | `scripts/` | The run scripts, the plot scripts and `list_runs.py`, which writes `config/runs.csv` |
 | `LLM_REPLAY.md` | How the LLM replay works and how to use it: run with it, build its files, record new calls |
 | `RUN_RECORDS.md` | A table an experiment: date, command, machine, databases, parameters, results; and where the runs differ from the plan |
@@ -25,9 +25,9 @@ update locks: Long-2PL) or `occ` (SQL Server, memory-optimized tables: Long-OCC,
 | Figure 6, task 8 (E1) | `scaling` | (a)(b) 4, 8, 16, 32, 64, 128 tasks/min at h = 0.9; (c)(d) h = 0, .25, .5, .75, .9, 1 at 64/min | `eval-e1-rate-SET`, `eval-e1-skew-64-SET`, `eval-e1-wide-SET` | `eval-task8-run.sh SET e1-rate-R` for each R, `... e1-skew-64`, `... e1-wide-64`, `... e1-wide-128` |
 | Figure 6, TPC-C (E3) | `scaling-tpcc` | (a)(b) the same rates at skewness 1.5; (c)(d) s = 0.5, 1, 1.5, 2, 2.5 at 64/min | `eval-e3-s<S>-SET-r1` | `eval-tpcc-run.sh SET e3`; `SKEWNESS=S E3_RATES="64/min" eval-tpcc-run.sh SET e3` |
 | Table 3, task 8 and TPC-C | `table3-booking-cost`, `table3-tpcc-cost` | 32 tasks/min | `eval-e1-rate-SET`, `eval-e3-s1.5-SET-r1` | Figure 6's |
-| Figure 7 (a) (E5) | `sensitivity` | d = 0.25, 0.5, 1, 2, 4, 5, 8 s | `eval-e5-SET` | `eval-task8-run.sh SET e5` |
+| Figure 7 (a) (E5) | `sensitivity` | d = 0.25, 0.5, 1, 2, 4, 5, 8 s | `eval-e5-SET` | `eval-task8-run.sh SET e5`, 3 requests a worker (`--requests-per-worker 3`; the script asks for 1) |
 | Figure 7 (b) | `sensitivity` | measured call latency | the paper's own data, not run again | |
-| Figure 7 (c) (E6) | `sensitivity` | N = 4, 6, 8, 10 calls | `eval-e6-SET` | `eval-task8-run.sh SET e6` |
+| Figure 7 (c) (E6) | `sensitivity` | N = 4, 6, 8, 10 calls | `eval-e6-SET` | `eval-task8-run.sh SET e6`, 3 requests a worker (as E5) |
 | Dory on SSI, 2PL and OCC | `backends` | 2, 4, 8, 16, 32, 64, 128 tasks/min at h = 0.9 | `eval-e1-dory-{2pl,occ}`, `eval-e1-rate-pg` | `eval-task8-run.sh SET e1-dory-R` for each R (`2pl`, `occ`) |
 | Dory on SSI, 2PL and OCC, TPC-C | `backends-tpcc` | OLTP 100, 200, 300 a second at 4 tasks/min | `eval-e10-s1.5-pg-r1`, `eval-e10-s1.5-{2pl,occ}-dory-r1`, `eval-e10-s1.5-2pl-dory-r1-again{1,2}` | `eval-tpcc-run.sh SET e10-P` (P = A1, A2, A3) with `METHODS=dory-2pl` (`2pl`) or `METHODS=dory-occ` (`occ`) |
 | Figure 8 (E7) | `ablation` | a = 2, 4, 6, 8 calls after the search | `eval-ablation-pg` | `eval-ablation-run.sh sweep` |
@@ -66,7 +66,7 @@ to use another recording.
 
 ## Reading the numbers
 
-- Latency counts from a task's arrival, waits and retries included; a task that timed out counts as its deadline.
+- Latency counts from a task's arrival, waits and retries included; a request that timed out counts as its deadline in TPC-C, and with the time until it really ended in task 8.
 - Task 8's P95 is interpolated between two requests; TPC-C's is one request's latency. No figure draws P95.
 - The CSVs of E1 and E3 have the cost too: model calls, tokens and dollars per succeeded task (all of the point's
   calls over its succeeded tasks, at GPT-4o's list price of 2026-12-19: $2.50, $1.25 cached and $10 a million input,
