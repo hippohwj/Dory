@@ -75,18 +75,27 @@
 #               results/eval-calibration-gpt-4o/history-from-task8.json: task
 #               8's calls, the reviews drawn from pick_history's; made by
 #               eval-calibration-run.sh build-history-from-task8)
-#   e8-A1 .. e8-A3, e8-T1, e8-T3
+#   e8-A1 .. e8-A3, e8-T1, e8-T3 .. e8-T6
 #               E8 (Figure 9): hybrid-ol's cross, no price change
 #               (seat_hold 50, ops_retime 50), hotspot:0.8, relaxed
 #               durability; A1-A3 4 requests a minute beside 500, 700 and
-#               900 OLTP transactions a second, T1 and T3 2 and 6 a minute
-#               beside 700; E1's window (10 requests at 2 and 4 a minute, 15
-#               at 6: 5, 2.5 and 2.5 minutes), the OLTP transactions
-#               arriving for the same time, all measured
+#               900 OLTP transactions a second, T1 and T3 to T6 2, 6, 8, 10
+#               and 12 a minute beside 700; E1's window (10 requests at 2 and
+#               4 a minute, 15 at 6, 20 at 8 and 10, 25 at 12: 300, 150, 150,
+#               150, 120 and 125 seconds), the OLTP transactions arriving for
+#               the same time, all measured
 #   e8-agents-R the requests alone at E8's settings, R = 2, 4 or 6 a minute,
 #               E1's window
 #   e8-oltp     the OLTP transactions alone at 500, 700 and 900 a second,
 #               150 s each (the A-line's window)
+#   e8-agents-16, -32, -64, -128
+#               the most each load does alone, beside Figure 9: the long
+#               transactions' requests alone at E8's settings and higher
+#               rates, E1's window, up to 256 in flight (TASK8_MAX_WORKERS)
+#               so that none waits its turn; on pg Long-SSI only
+#   e8-oltp-limit
+#               and the OLTP transactions alone at 1200, 1500, 2000 and 2500
+#               a second (OLTP_STREAMS, 10 a second each), 60 s each
 #
 # It runs in tau-bench/ (paths below are relative to it), wherever it is called
 # from, with the environment of tau-bench's README, "Running Task 8"
@@ -111,6 +120,7 @@ case "$POINT" in
   e1-wide-*) export TASK8_MAX_WORKERS=256 ;;
   e1-dory-256) ;;
   e1-dory-*) export TASK8_MAX_WORKERS=256 ;;
+  e8-agents-16 | e8-agents-32 | e8-agents-64 | e8-agents-128) export TASK8_MAX_WORKERS=256 ;;
 esac
 case "$POINT" in
   e1-high-* | e1-dory-256)
@@ -209,7 +219,7 @@ case "$POINT" in
     EVAL=(-m premise_bench.task8_openai_agents_history_compare)
     SAMPLED=(--sampled-latency "${HISTORY_CALIBRATION:-results/eval-calibration-gpt-4o/history-from-task8.json}")
     ARGS=(--stage eval-complexity --requests-per-worker 1) ;;
-  e8-A1 | e8-A2 | e8-A3 | e8-T1 | e8-T3)
+  e8-A1 | e8-A2 | e8-A3 | e8-T1 | e8-T3 | e8-T4 | e8-T5 | e8-T6)
     EXPERIMENT=e8
     case "$POINT" in
       e8-A1) R=4; STREAMS=50 ;;
@@ -217,6 +227,9 @@ case "$POINT" in
       e8-A3) R=4; STREAMS=90 ;;
       e8-T1) R=2; STREAMS=70 ;;
       e8-T3) R=6; STREAMS=70 ;;
+      e8-T4) R=8; STREAMS=70 ;;
+      e8-T5) R=10; STREAMS=70 ;;
+      e8-T6) R=12; STREAMS=70 ;;
     esac
     # E1's window; the OLTP transactions arrive for as long as the requests do.
     WINDOW=$(window "$R") || exit 1
@@ -230,6 +243,20 @@ case "$POINT" in
     WINDOW=$(window "$R") || exit 1
     # shellcheck disable=SC2206
     ARGS=(--stage eval-cross --arrival-rate "$(rate "$R")" --oltp-streams 0 $WINDOW) ;;
+  e8-agents-16 | e8-agents-32 | e8-agents-64 | e8-agents-128)
+    R=${POINT#e8-agents-}
+    EXPERIMENT=e8-agents-limit
+    if [ "$SET" = pg ]; then METHODS=${GIVEN_METHODS:-long-ssi}; fi
+    WINDOW=$(window "$R") || exit 1
+    # shellcheck disable=SC2206
+    ARGS=(--stage eval-cross --arrival-rate "$(rate "$R")" --oltp-streams 0 $WINDOW) ;;
+  e8-oltp-limit)
+    EXPERIMENT=e8-oltp-limit
+    COMMAND=oltp
+    SAMPLED=()
+    METHODS=
+    ARGS=(--stage eval-cross --oltp-durability relaxed --seconds 60 --oltp-streams "${OLTP_STREAMS:-120,150,200,250}")
+    if [ "$SET" = occ ]; then ARGS+=(--oltp-procedures); fi ;;
   e8-oltp)
     EXPERIMENT=e8-oltp
     COMMAND=oltp

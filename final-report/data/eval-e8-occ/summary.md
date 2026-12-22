@@ -10,6 +10,12 @@
 | long-cache | 10 | hotspot:0.8 | 0.0 | fake | 0.06666666666666667 | 90 | 1 / 1 | 6 | 4 | 4 | 0 | 60.0% | 0.0557 | FAIL | 167.33 | 7 | 0 | 67.99 | 100.0 | 4.6 | 180.4 | 445 | 1.0 |
 | long-ssi | 15 | hotspot:0.8 | 0.0 | fake | 0.1 | 70 | 1 / 1 | 6 | 9 | 9 | 0 | 40.0% | 0.0773 | FAIL | 220.55 | 11 | 0 | 91.0 | 100.0 | 37.27 | 36.27 | 126 | 1.0 |
 | long-cache | 15 | hotspot:0.8 | 0.0 | fake | 0.1 | 70 | 1 / 1 | 9 | 6 | 6 | 0 | 60.0% | 0.083 | FAIL | 174.88 | 11 | 0 | 72.19 | 100.0 | 4.6 | 183.53 | 679 | 1.0 |
+| long-ssi | 20 | hotspot:0.8 | 0.0 | fake | 0.1333333333333333 | 70 | 1 / 1 | 6 | 14 | 14 | 0 | 30.0% | 0.1014 | FAIL | 215.53 | 14 | 0 | 88.92 | 100.0 | 36.65 | 35.65 | 168 | 1.0 |
+| long-cache | 20 | hotspot:0.8 | 0.0 | fake | 0.1333333333333333 | 70 | 1 / 1 | 13 | 7 | 7 | 0 | 65.0% | 0.0941 | FAIL | 183.33 | 13 | 0 | 66.21 | 100.0 | 4.7 | 165.4 | 813 | 1.0 |
+| long-ssi | 20 | hotspot:0.8 | 0.0 | fake | 0.1666666666666667 | 70 | 1 / 1 | 7 | 13 | 13 | 0 | 35.0% | 0.1601 | FAIL | 202.0 | 17 | 0 | 90.75 | 100.0 | 37.25 | 36.25 | 170 | 1.0 |
+| long-cache | 20 | hotspot:0.8 | 0.0 | fake | 0.1666666666666667 | 70 | 1 / 1 | 15 | 5 | 5 | 0 | 75.0% | 0.137 | FAIL | 155.2 | 15 | 0 | 60.71 | 100.0 | 4.75 | 157.4 | 772 | 1.0 |
+| long-ssi | 25 | hotspot:0.8 | 0.0 | fake | 0.2 | 70 | 1 / 1 | 9 | 16 | 16 | 0 | 36.0% | 0.1831 | FAIL | 216.7 | 21 | 0 | 94.99 | 100.01 | 38.96 | 37.96 | 221 | 1.0 |
+| long-cache | 25 | hotspot:0.8 | 0.0 | fake | 0.2 | 70 | 1 / 1 | 18 | 7 | 7 | 0 | 72.0% | 0.1578 | FAIL | 165.39 | 19 | 0 | 62.04 | 100.0 | 4.72 | 157.08 | 963 | 1.0 |
 
 | method | policy | rate /s | loop | threads | think | offered tpm | done tpm | unfinished | latency avg ms | p95 ms | queue avg ms | queue max | row wait avg ms | failed | skipped | stale fare | E avg | E max | hot λd | lag max ms |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -23,6 +29,12 @@
 | long-cache | hotspot:0.8 | 0.06666666666666667 | open | 90 | 0.1 | 54000.0 | 48405.0 | 0 | 6.7 | 5.5 | 6.2 | 566 | 6.2 | 5 | 0 | 0 |  |  | 0.0 | 587.6 |
 | long-ssi | hotspot:0.8 | 0.1 | open | 70 | 0.1 | 42000.0 | 28565.2 | 0 | 5.3 | 5.2 | 4.7 | 446 | 4.7 | 0 | 0 | 0 |  |  | 0.0 | 421.1 |
 | long-cache | hotspot:0.8 | 0.1 | open | 70 | 0.1 | 42000.0 | 36021.6 | 0 | 7.8 | 5.3 | 7.1 | 406 | 7.1 | 5 | 0 | 0 |  |  | 0.0 | 491.5 |
+| long-ssi | hotspot:0.8 | 0.1333333333333333 | open | 70 | 0.1 | 42000.0 | 29229.8 | 0 | 4.8 | 5.0 | 4.1 | 401 | 4.1 | 0 | 0 | 0 |  |  | 0.0 | 398.1 |
+| long-cache | hotspot:0.8 | 0.1333333333333333 | open | 70 | 0.1 | 42000.0 | 34358.0 | 0 | 8.9 | 5.0 | 8.2 | 437 | 8.2 | 16 | 0 | 0 |  |  | 0.0 | 405.7 |
+| long-ssi | hotspot:0.8 | 0.1666666666666667 | open | 70 | 0.1 | 42000.0 | 24949.6 | 0 | 2.9 | 4.7 | 2.2 | 260 | 2.2 | 0 | 0 | 0 |  |  | 0.0 | 374.2 |
+| long-cache | hotspot:0.8 | 0.1666666666666667 | open | 70 | 0.1 | 42000.0 | 32467.9 | 0 | 8.2 | 5.0 | 7.5 | 313 | 7.5 | 16 | 0 | 0 |  |  | 0.0 | 416.0 |
+| long-ssi | hotspot:0.8 | 0.2 | open | 70 | 0.1 | 42000.0 | 24226.9 | 0 | 7.6 | 7.6 | 6.8 | 407 | 6.8 | 0 | 0 | 0 |  |  | 0.0 | 446.3 |
+| long-cache | hotspot:0.8 | 0.2 | open | 70 | 0.1 | 42000.0 | 31735.7 | 0 | 12.2 | 13.6 | 11.3 | 403 | 11.3 | 21 | 0 | 0 |  |  | 0.0 | 422.1 |
 
 Feasible range: 10 requests, hotspot:0.8, d 0, fake, OLTP open loop, think 0.1 s
 
@@ -75,6 +87,59 @@ Feasible range: 15 requests, hotspot:0.8, d 0, fake, OLTP open loop, think 0.1 s
 |---|---|---|---|---|
 | long-ssi | 0.1 | 0 / 1 | no feasible point |  |
 | long-cache | 0.1 | 0 / 1 | no feasible point |  |
+
+| method | OLTP threads | passing / points | largest passing rate /s |
+|---|---|---|---|
+| long-ssi | 70 | 0 / 1 | no feasible point |
+| long-cache | 70 | 0 / 1 | no feasible point |
+
+Feasible range: 20 requests, hotspot:0.8, d 0, fake, OLTP open loop, think 0.1 s
+
+| passing: rate /s | 70 threads |
+|---|---|
+| 0.133333 | none |
+| 0.166667 | none |
+
+| long-ssi: rate /s | 70 threads |
+|---|---|
+| 0.133333 | FAIL, 30% completed, backlog +0.1014/s |
+| 0.166667 | FAIL, 35% completed, backlog +0.1601/s |
+
+| long-cache: rate /s | 70 threads |
+|---|---|
+| 0.133333 | FAIL, 65% completed, backlog +0.0941/s |
+| 0.166667 | FAIL, 75% completed, backlog +0.137/s |
+
+| method | rate /s | passing / points | most OLTP done tpm, passing | at threads |
+|---|---|---|---|---|
+| long-ssi | 0.133333 | 0 / 1 | no feasible point |  |
+| long-ssi | 0.166667 | 0 / 1 | no feasible point |  |
+| long-cache | 0.133333 | 0 / 1 | no feasible point |  |
+| long-cache | 0.166667 | 0 / 1 | no feasible point |  |
+
+| method | OLTP threads | passing / points | largest passing rate /s |
+|---|---|---|---|
+| long-ssi | 70 | 0 / 2 | no feasible point |
+| long-cache | 70 | 0 / 2 | no feasible point |
+
+Feasible range: 25 requests, hotspot:0.8, d 0, fake, OLTP open loop, think 0.1 s
+
+| passing: rate /s | 70 threads |
+|---|---|
+| 0.2 | none |
+
+| long-ssi: rate /s | 70 threads |
+|---|---|
+| 0.2 | FAIL, 36% completed, backlog +0.1831/s |
+
+| long-cache: rate /s | 70 threads |
+|---|---|
+| 0.2 | FAIL, 72% completed, backlog +0.1578/s |
+
+| method | rate /s | passing / points | most OLTP done tpm, passing | at threads |
+|---|---|---|---|---|
+| long-ssi | 0.2 | 0 / 1 | no feasible point |  |
+| long-cache | 0.2 | 0 / 1 | no feasible point |  |
 
 | method | OLTP threads | passing / points | largest passing rate /s |
 |---|---|---|---|

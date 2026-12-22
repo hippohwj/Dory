@@ -1,10 +1,12 @@
 {
   "stage": "eval-cross",
   "methods": [
-    "plain"
+    "plain",
+    "long-ssi",
+    "dory-c2"
   ],
   "workers": [
-    2
+    5
   ],
   "policies": [
     "hotspot:0.8"
@@ -27,12 +29,12 @@
     "prompt_sha256": "805ca0d165e4759326b4bccea7648dc014e2ec8c32e60b722c8aacdccc553870"
   },
   "arrival_rates": [
-    0.06666666666666667
+    0.2
   ],
   "arrival_start": 0.0,
   "durability": "relaxed",
-  "oltp_seconds": 150.0,
-  "measure": 150.0,
+  "oltp_seconds": 125.0,
+  "measure": 125.0,
   "oltp": {
     "loop": "open",
     "streams": [
@@ -74,6 +76,21 @@
       "plain",
       "long-ssi",
       "dory-c2"
+    ],
+    "w4-h0.8-d0-a0.133333-t70-k0.1-fake-s0": [
+      "long-ssi",
+      "dory-c2",
+      "plain"
+    ],
+    "w4-h0.8-d0-a0.166667-t70-k0.1-fake-s0": [
+      "long-ssi",
+      "plain",
+      "dory-c2"
+    ],
+    "w5-h0.8-d0-a0.2-t70-k0.1-fake-s0": [
+      "plain",
+      "long-ssi",
+      "dory-c2"
     ]
   },
   "server": {
@@ -89,7 +106,7 @@
   },
   "versions": {
     "dbos": "3.3.0a9+dory",
-    "dory": "0.1.0",
+    "dory": null,
     "sqlalchemy": "2.1.6",
     "psycopg": "3.3.6",
     "commit": null

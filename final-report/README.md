@@ -22,20 +22,22 @@ update locks: Long-2PL) or `occ` (SQL Server, memory-optimized tables: Long-OCC,
 
 | Figure, table | In `figures/` | x-axis | In `data/` | Runs (`scripts/`) |
 | --- | --- | --- | --- | --- |
-| Figure 6, task 8 (E1) | `scaling` | (a)(b) 2, 4, 8, 16, 32, 64, 128 tasks/min at h = 0.9; (c)(d) h = 0, .25, .5, .75, .9, 1 at 64/min | `eval-e1-rate-SET`, `eval-e1-skew-64-SET`, `eval-e1-wide-SET` | `eval-task8-run.sh SET e1-rate-R` for each R, `... e1-skew-64`, `... e1-wide-64`, `... e1-wide-128` |
+| Figure 6, task 8 (E1) | `scaling` | (a)(b) 4, 8, 16, 32, 64, 128 tasks/min at h = 0.9; (c)(d) h = 0, .25, .5, .75, .9, 1 at 64/min | `eval-e1-rate-SET`, `eval-e1-skew-64-SET`, `eval-e1-wide-SET` | `eval-task8-run.sh SET e1-rate-R` for each R, `... e1-skew-64`, `... e1-wide-64`, `... e1-wide-128` |
 | Figure 6, TPC-C (E3) | `scaling-tpcc` | (a)(b) the same rates at skewness 1.5; (c)(d) s = 0.5, 1, 1.5, 2, 2.5 at 64/min | `eval-e3-s<S>-SET-r1` | `eval-tpcc-run.sh SET e3`; `SKEWNESS=S E3_RATES="64/min" eval-tpcc-run.sh SET e3` |
 | Table 3, task 8 and TPC-C | `table3-booking-cost`, `table3-tpcc-cost` | 32 tasks/min | `eval-e1-rate-SET`, `eval-e3-s1.5-SET-r1` | Figure 6's |
 | Figure 7 (a) (E5) | `sensitivity` | d = 0.25, 0.5, 1, 2, 4, 5, 8 s | `eval-e5-SET` | `eval-task8-run.sh SET e5` |
 | Figure 7 (b) | `sensitivity` | measured call latency | the paper's own data, not run again | |
 | Figure 7 (c) (E6) | `sensitivity` | N = 4, 6, 8, 10 calls | `eval-e6-SET` | `eval-task8-run.sh SET e6` |
-| Dory on SSI, 2PL and OCC | `backends` | Figure 6 (a)(b)'s | `eval-e1-dory-{2pl,occ}`, `eval-e1-rate-pg` | `eval-task8-run.sh SET e1-dory-R` for each R (`2pl`, `occ`) |
+| Dory on SSI, 2PL and OCC | `backends` | 2, 4, 8, 16, 32, 64, 128 tasks/min at h = 0.9 | `eval-e1-dory-{2pl,occ}`, `eval-e1-rate-pg` | `eval-task8-run.sh SET e1-dory-R` for each R (`2pl`, `occ`) |
+| Dory on SSI, 2PL and OCC, TPC-C | `backends-tpcc` | OLTP 100, 200, 300 a second at 4 tasks/min | `eval-e10-s1.5-pg-r1`, `eval-e10-s1.5-{2pl,occ}-dory-r1`, `eval-e10-s1.5-2pl-dory-r1-again{1,2}` | `eval-tpcc-run.sh SET e10-P` (P = A1, A2, A3) with `METHODS=dory-2pl` (`2pl`) or `METHODS=dory-occ` (`occ`) |
 | Figure 8 (E7) | `ablation` | a = 2, 4, 6, 8 calls after the search | `eval-ablation-pg` | `eval-ablation-run.sh sweep` |
-| Figure 9, task 8 (E8) | `hybrid-panels` | OLTP 500, 700, 900 a second at 4 tasks/min; 2, 4, 6 tasks/min at 700 | `eval-e8-SET`, `eval-e8-2pl-dory`; alone: `eval-e8-agents-*`, `eval-e8-oltp-SET` | `eval-task8-run.sh SET e8-P` (P = A1, A2, A3, T1, T3), `... e8-agents-R` (R = 2, 4, 6), `... e8-oltp`; Dory (2PL): the same on `2pl` with `METHODS=dory-c2 OUT=results/eval-e8-2pl-dory` (alone: `OUT=results/eval-e8-agents-2pl-dory`) |
-| Figure 9, TPC-C (E10) | `hybrid-panels-tpcc` | OLTP 100, 200, 300 a second at 4 tasks/min; 2, 4, 6 tasks/min at 200 | `eval-e10-s1.5-SET-r1`; alone: `eval-e10-agents-s1.5-SET-r1`, `eval-e10-oltp-SET-r1` | `eval-tpcc-run.sh SET e10-P`, `... e10-agents`, `... e10-oltp` |
+| Figure 9, task 8 (E8) | `hybrid-panels` | OLTP 500, 700, 900 a second at 4 tasks/min; 2, 4, 6, 8, 10, 12 tasks/min at 700 | `eval-e8-SET`, `eval-e8-2pl-dory`; alone: `eval-e8-agents-*`, `eval-e8-oltp-SET`; alone, up to the limit: `eval-e8-agents-limit-SET`, `eval-e8-oltp-limit-SET` | `eval-task8-run.sh SET e8-P` (P = A1, A2, A3, T1, T3, T4, T5, T6), `... e8-agents-R` (R = 2, 4, 6), `... e8-oltp`; `... e8-agents-R` (R = 16, 32, 64, 128), `... e8-oltp-limit`; Dory (2PL): the same on `2pl` with `METHODS=dory-c2 OUT=results/eval-e8-2pl-dory` (alone: `OUT=results/eval-e8-agents-2pl-dory`) |
+| Figure 9, TPC-C (E10) | `hybrid-panels-tpcc` | OLTP 100, 200, 300 a second at 4 tasks/min; 2, 4, 6 tasks/min at 200 | `eval-e10-s1.5-SET-r1`; alone: `eval-e10-agents-s1.5-SET-r1`, `eval-e10-oltp-SET-r1`; alone, up to the limit: `eval-e10-oltp-limit-SET-r1` | `eval-tpcc-run.sh SET e10-P`, `... e10-agents`, `... e10-oltp`, `... e10-oltp-limit` |
 
 `eval-e1-wide-*` are the long transactions' points at 64 and 128 a minute with up to 256 requests in flight; they
 take the place of the same points of `eval-e1-rate-*` and `eval-e1-skew-64-*`, which allowed 48. A few runs in these
-sets are in no figure (`not drawn` in `config/runs.csv`): TPC-C at 256 a minute, and at 128 with s = 2 and 2.5.
+sets are in no figure (`not drawn` in `config/runs.csv`): 2 requests a minute (every line is
+where it is at 4), and TPC-C at 256 a minute, and at 128 with s = 2 and 2.5.
 
 ## Draw the figures again
 

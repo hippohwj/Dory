@@ -13,15 +13,15 @@ E1,Dory backends,Dory (OCC),"SQL Server, memory-optimized tables",16,,h = 0.9,,,
 E1,Dory backends,Dory (OCC),"SQL Server, memory-optimized tables",32,,h = 0.9,,,,,65,121.875,100,256,0,eval-e1-dory-occ,w13-h0.9-d0-a0.533333-t0-fake-s0-20261221T141700Z
 E1,Dory backends,Dory (OCC),"SQL Server, memory-optimized tables",64,,h = 0.9,,,,,130,121.875,100,256,0,eval-e1-dory-occ,w26-h0.9-d0-a1.06667-t0-fake-s0-20261221T141942Z
 E1,Dory backends,Dory (OCC),"SQL Server, memory-optimized tables",128,,h = 0.9,,,,,160,75,100,256,0,eval-e1-dory-occ,w32-h0.9-d0-a2.13333-t0-fake-s0-20261221T142226Z
-E1,Figure 6 (a)(b),Long-2PL,"SQL Server, disk-based tables",2,,h = 0.9,,,,,10,300,100,48,0,eval-e1-rate-2pl,w2-h0.9-d0-a0.0333333-t0-fake-s0-20261220T063911Z
+E1,not drawn,Long-2PL,"SQL Server, disk-based tables",2,,h = 0.9,,,,,10,300,100,48,0,eval-e1-rate-2pl,w2-h0.9-d0-a0.0333333-t0-fake-s0-20261220T063911Z
 E1,Figure 6 (a)(b),Long-2PL,"SQL Server, disk-based tables",4,,h = 0.9,,,,,10,150,100,48,0,eval-e1-rate-2pl,w2-h0.9-d0-a0.0666667-t0-fake-s0-20261220T064403Z
 E1,Figure 6 (a)(b),Long-2PL,"SQL Server, disk-based tables",8,,h = 0.9,,,,,20,150,100,48,0,eval-e1-rate-2pl,w4-h0.9-d0-a0.133333-t0-fake-s0-20261220T064640Z
 E1,Figure 6 (a)(b),Long-2PL,"SQL Server, disk-based tables",16,,h = 0.9,,,,,35,131.25,100,48,0,eval-e1-rate-2pl,w7-h0.9-d0-a0.266667-t0-fake-s0-20261220T064927Z
 E1,Figure 6 (a)(b); Table 3,Long-2PL,"SQL Server, disk-based tables",32,,h = 0.9,,,,,65,121.875,100,48,0,eval-e1-rate-2pl,w13-h0.9-d0-a0.533333-t0-fake-s0-20261220T065228Z
 E1,not drawn: eval-e1-wide has this point,Long-2PL,"SQL Server, disk-based tables",64,,h = 0.9,,,,,130,121.875,100,48,0,eval-e1-rate-2pl,w26-h0.9-d0-a1.06667-t0-fake-s0-20261220T065619Z
 E1,not drawn: eval-e1-wide has this point,Long-2PL,"SQL Server, disk-based tables",128,,h = 0.9,,,,,160,75,100,48,0,eval-e1-rate-2pl,w32-h0.9-d0-a2.13333-t0-fake-s0-20261220T131756Z
-E1,Figure 6 (a)(b),Long-OCC,"SQL Server, memory-optimized tables",2,,h = 0.9,,,,,10,300,100,48,0,eval-e1-rate-occ,w2-h0.9-d0-a0.0333333-t0-fake-s0-20261220T070011Z
-E1,Figure 6 (a)(b),Long-OCC + Cache,"SQL Server, memory-optimized tables",2,,h = 0.9,,,,,10,300,100,48,0,eval-e1-rate-occ,w2-h0.9-d0-a0.0333333-t0-fake-s0-20261220T070514Z
+E1,not drawn,Long-OCC,"SQL Server, memory-optimized tables",2,,h = 0.9,,,,,10,300,100,48,0,eval-e1-rate-occ,w2-h0.9-d0-a0.0333333-t0-fake-s0-20261220T070011Z
+E1,not drawn,Long-OCC + Cache,"SQL Server, memory-optimized tables",2,,h = 0.9,,,,,10,300,100,48,0,eval-e1-rate-occ,w2-h0.9-d0-a0.0333333-t0-fake-s0-20261220T070514Z
 E1,Figure 6 (a)(b),Long-OCC,"SQL Server, memory-optimized tables",4,,h = 0.9,,,,,10,150,100,48,0,eval-e1-rate-occ,w2-h0.9-d0-a0.0666667-t0-fake-s0-20261220T071022Z
 E1,Figure 6 (a)(b),Long-OCC + Cache,"SQL Server, memory-optimized tables",4,,h = 0.9,,,,,10,150,100,48,0,eval-e1-rate-occ,w2-h0.9-d0-a0.0666667-t0-fake-s0-20261220T071310Z
 E1,Figure 6 (a)(b),Long-OCC,"SQL Server, memory-optimized tables",8,,h = 0.9,,,,,20,150,100,48,0,eval-e1-rate-occ,w4-h0.9-d0-a0.133333-t0-fake-s0-20261220T071602Z
@@ -34,9 +34,9 @@ E1,not drawn: eval-e1-wide has this point,Long-OCC + Cache,"SQL Server, memory-o
 E1,not drawn: eval-e1-wide has this point,Long-OCC,"SQL Server, memory-optimized tables",64,,h = 0.9,,,,,130,121.875,100,48,0,eval-e1-rate-occ,w26-h0.9-d0-a1.06667-t0-fake-s0-20261220T074004Z
 E1,not drawn: eval-e1-wide has this point,Long-OCC,"SQL Server, memory-optimized tables",128,,h = 0.9,,,,,160,75,100,48,0,eval-e1-rate-occ,w32-h0.9-d0-a2.13333-t0-fake-s0-20261220T132103Z
 E1,not drawn: eval-e1-wide has this point,Long-OCC + Cache,"SQL Server, memory-optimized tables",128,,h = 0.9,,,,,160,75,100,48,0,eval-e1-rate-occ,w32-h0.9-d0-a2.13333-t0-fake-s0-20261220T132422Z
-E1,Figure 6 (a)(b),Plain,PostgreSQL,2,,h = 0.9,,,,,10,300,100,48,0,eval-e1-rate-pg,w2-h0.9-d0-a0.0333333-t0-fake-s0-20261220T063906Z
-E1,Figure 6 (a)(b),Long-SSI,PostgreSQL,2,,h = 0.9,,,,,10,300,100,48,0,eval-e1-rate-pg,w2-h0.9-d0-a0.0333333-t0-fake-s0-20261220T064353Z
-E1,Figure 6 (a)(b); Dory backends,Dory,PostgreSQL,2,,h = 0.9,,,,,10,300,100,48,0,eval-e1-rate-pg,w2-h0.9-d0-a0.0333333-t0-fake-s0-20261220T064841Z
+E1,not drawn,Plain,PostgreSQL,2,,h = 0.9,,,,,10,300,100,48,0,eval-e1-rate-pg,w2-h0.9-d0-a0.0333333-t0-fake-s0-20261220T063906Z
+E1,not drawn,Long-SSI,PostgreSQL,2,,h = 0.9,,,,,10,300,100,48,0,eval-e1-rate-pg,w2-h0.9-d0-a0.0333333-t0-fake-s0-20261220T064353Z
+E1,Dory backends,Dory,PostgreSQL,2,,h = 0.9,,,,,10,300,100,48,0,eval-e1-rate-pg,w2-h0.9-d0-a0.0333333-t0-fake-s0-20261220T064841Z
 E1,Figure 6 (a)(b); Dory backends,Dory,PostgreSQL,4,,h = 0.9,,,,,10,150,100,48,0,eval-e1-rate-pg,w2-h0.9-d0-a0.0666667-t0-fake-s0-20261220T065332Z
 E1,Figure 6 (a)(b),Plain,PostgreSQL,4,,h = 0.9,,,,,10,150,100,48,0,eval-e1-rate-pg,w2-h0.9-d0-a0.0666667-t0-fake-s0-20261220T065605Z
 E1,Figure 6 (a)(b),Long-SSI,PostgreSQL,4,,h = 0.9,,,,,10,150,100,48,0,eval-e1-rate-pg,w2-h0.9-d0-a0.0666667-t0-fake-s0-20261220T065838Z
@@ -119,7 +119,7 @@ E3,Figure 6 TPC-C (c)(d),Long-SSI,PostgreSQL,64,,s = 1,,,,,128,120,100,512,42,ev
 E3,Figure 6 TPC-C (c)(d),Dory,PostgreSQL,64,,s = 1,,,,,128,120,100,512,42,eval-e3-s1-pg-r1,agents-dory-c2-a1.06667
 E3,Figure 6 TPC-C (a)(b); Figure 6 TPC-C (c)(d),Long-2PL,"SQL Server, disk-based tables",64,,s = 1.5,,,,,128,120,100,256,42,eval-e3-s1.5-2pl-r1,agents-long-2pl-a1.06667
 E3,Figure 6 TPC-C (a)(b),Long-2PL,"SQL Server, disk-based tables",128,,s = 1.5,,,,,256,120,100,256,42,eval-e3-s1.5-2pl-r1,agents-long-2pl-a2.13333
-E3,Figure 6 TPC-C (a)(b),Long-2PL,"SQL Server, disk-based tables",2,,s = 1.5,,,,,10,300,100,512,42,eval-e3-s1.5-2pl-r1,agents-long-2pl-a0.0333333
+E3,not drawn,Long-2PL,"SQL Server, disk-based tables",2,,s = 1.5,,,,,10,300,100,512,42,eval-e3-s1.5-2pl-r1,agents-long-2pl-a0.0333333
 E3,Figure 6 TPC-C (a)(b),Long-2PL,"SQL Server, disk-based tables",4,,s = 1.5,,,,,10,150,100,512,42,eval-e3-s1.5-2pl-r1,agents-long-2pl-a0.0666667
 E3,Figure 6 TPC-C (a)(b),Long-2PL,"SQL Server, disk-based tables",8,,s = 1.5,,,,,16,120,100,512,42,eval-e3-s1.5-2pl-r1,agents-long-2pl-a0.133333
 E3,Figure 6 TPC-C (a)(b),Long-2PL,"SQL Server, disk-based tables",16,,s = 1.5,,,,,32,120,100,512,42,eval-e3-s1.5-2pl-r1,agents-long-2pl-a0.266667
@@ -129,12 +129,12 @@ E3,Figure 6 TPC-C (a)(b); Figure 6 TPC-C (c)(d),Long-OCC,"SQL Server, memory-opt
 E3,Figure 6 TPC-C (a)(b),Long-OCC,"SQL Server, memory-optimized tables",128,,s = 1.5,,,,,256,120,100,256,42,eval-e3-s1.5-occ-r1,agents-long-occ-a2.13333
 E3,Figure 6 TPC-C (a)(b); Figure 6 TPC-C (c)(d),Long-OCC + Cache,"SQL Server, memory-optimized tables",64,,s = 1.5,,,,,128,120,100,256,42,eval-e3-s1.5-occ-r1,agents-long-occ-cache-a1.06667
 E3,Figure 6 TPC-C (a)(b),Long-OCC + Cache,"SQL Server, memory-optimized tables",128,,s = 1.5,,,,,256,120,100,256,42,eval-e3-s1.5-occ-r1,agents-long-occ-cache-a2.13333
-E3,Figure 6 TPC-C (a)(b),Long-OCC,"SQL Server, memory-optimized tables",2,,s = 1.5,,,,,10,300,100,512,42,eval-e3-s1.5-occ-r1,agents-long-occ-a0.0333333
+E3,not drawn,Long-OCC,"SQL Server, memory-optimized tables",2,,s = 1.5,,,,,10,300,100,512,42,eval-e3-s1.5-occ-r1,agents-long-occ-a0.0333333
 E3,Figure 6 TPC-C (a)(b),Long-OCC,"SQL Server, memory-optimized tables",4,,s = 1.5,,,,,10,150,100,512,42,eval-e3-s1.5-occ-r1,agents-long-occ-a0.0666667
 E3,Figure 6 TPC-C (a)(b),Long-OCC,"SQL Server, memory-optimized tables",8,,s = 1.5,,,,,16,120,100,512,42,eval-e3-s1.5-occ-r1,agents-long-occ-a0.133333
 E3,Figure 6 TPC-C (a)(b),Long-OCC,"SQL Server, memory-optimized tables",16,,s = 1.5,,,,,32,120,100,512,42,eval-e3-s1.5-occ-r1,agents-long-occ-a0.266667
 E3,Figure 6 TPC-C (a)(b); Table 3 TPC-C,Long-OCC,"SQL Server, memory-optimized tables",32,,s = 1.5,,,,,64,120,100,512,42,eval-e3-s1.5-occ-r1,agents-long-occ-a0.533333
-E3,Figure 6 TPC-C (a)(b),Long-OCC + Cache,"SQL Server, memory-optimized tables",2,,s = 1.5,,,,,10,300,100,512,42,eval-e3-s1.5-occ-r1,agents-long-occ-cache-a0.0333333
+E3,not drawn,Long-OCC + Cache,"SQL Server, memory-optimized tables",2,,s = 1.5,,,,,10,300,100,512,42,eval-e3-s1.5-occ-r1,agents-long-occ-cache-a0.0333333
 E3,Figure 6 TPC-C (a)(b),Long-OCC + Cache,"SQL Server, memory-optimized tables",4,,s = 1.5,,,,,10,150,100,512,42,eval-e3-s1.5-occ-r1,agents-long-occ-cache-a0.0666667
 E3,Figure 6 TPC-C (a)(b),Long-OCC + Cache,"SQL Server, memory-optimized tables",8,,s = 1.5,,,,,16,120,100,512,42,eval-e3-s1.5-occ-r1,agents-long-occ-cache-a0.133333
 E3,Figure 6 TPC-C (a)(b),Long-OCC + Cache,"SQL Server, memory-optimized tables",16,,s = 1.5,,,,,32,120,100,512,42,eval-e3-s1.5-occ-r1,agents-long-occ-cache-a0.266667
@@ -146,16 +146,16 @@ E3,Figure 6 TPC-C (a)(b); Figure 6 TPC-C (c)(d),Plain,PostgreSQL,64,,s = 1.5,,,,
 E3,Figure 6 TPC-C (a)(b),Plain,PostgreSQL,128,,s = 1.5,,,,,256,120,100,256,42,eval-e3-s1.5-pg-r1,agents-nocc-a2.13333
 E3,Figure 6 TPC-C (a)(b); Figure 6 TPC-C (c)(d),Long-SSI,PostgreSQL,64,,s = 1.5,,,,,128,120,100,256,42,eval-e3-s1.5-pg-r1,agents-postgres-a1.06667
 E3,Figure 6 TPC-C (a)(b),Long-SSI,PostgreSQL,128,,s = 1.5,,,,,256,120,100,256,42,eval-e3-s1.5-pg-r1,agents-postgres-a2.13333
-E3,Figure 6 TPC-C (a)(b),Plain,PostgreSQL,2,,s = 1.5,,,,,10,300,100,512,42,eval-e3-s1.5-pg-r1,agents-nocc-a0.0333333
+E3,not drawn,Plain,PostgreSQL,2,,s = 1.5,,,,,10,300,100,512,42,eval-e3-s1.5-pg-r1,agents-nocc-a0.0333333
 E3,Figure 6 TPC-C (a)(b),Plain,PostgreSQL,4,,s = 1.5,,,,,10,150,100,512,42,eval-e3-s1.5-pg-r1,agents-nocc-a0.0666667
 E3,Figure 6 TPC-C (a)(b),Plain,PostgreSQL,8,,s = 1.5,,,,,16,120,100,512,42,eval-e3-s1.5-pg-r1,agents-nocc-a0.133333
 E3,Figure 6 TPC-C (a)(b),Plain,PostgreSQL,16,,s = 1.5,,,,,32,120,100,512,42,eval-e3-s1.5-pg-r1,agents-nocc-a0.266667
 E3,Figure 6 TPC-C (a)(b); Table 3 TPC-C,Plain,PostgreSQL,32,,s = 1.5,,,,,64,120,100,512,42,eval-e3-s1.5-pg-r1,agents-nocc-a0.533333
-E3,Figure 6 TPC-C (a)(b),Long-SSI,PostgreSQL,2,,s = 1.5,,,,,10,300,100,512,42,eval-e3-s1.5-pg-r1,agents-postgres-a0.0333333
+E3,not drawn,Long-SSI,PostgreSQL,2,,s = 1.5,,,,,10,300,100,512,42,eval-e3-s1.5-pg-r1,agents-postgres-a0.0333333
 E3,Figure 6 TPC-C (a)(b),Long-SSI,PostgreSQL,4,,s = 1.5,,,,,10,150,100,512,42,eval-e3-s1.5-pg-r1,agents-postgres-a0.0666667
 E3,Figure 6 TPC-C (a)(b),Long-SSI,PostgreSQL,8,,s = 1.5,,,,,16,120,100,512,42,eval-e3-s1.5-pg-r1,agents-postgres-a0.133333
 E3,Figure 6 TPC-C (a)(b),Long-SSI,PostgreSQL,16,,s = 1.5,,,,,32,120,100,512,42,eval-e3-s1.5-pg-r1,agents-postgres-a0.266667
-E3,Figure 6 TPC-C (a)(b),Dory,PostgreSQL,2,,s = 1.5,,,,,10,300,100,512,42,eval-e3-s1.5-pg-r1,agents-dory-c2-a0.0333333
+E3,not drawn,Dory,PostgreSQL,2,,s = 1.5,,,,,10,300,100,512,42,eval-e3-s1.5-pg-r1,agents-dory-c2-a0.0333333
 E3,Figure 6 TPC-C (a)(b),Dory,PostgreSQL,4,,s = 1.5,,,,,10,150,100,512,42,eval-e3-s1.5-pg-r1,agents-dory-c2-a0.0666667
 E3,Figure 6 TPC-C (a)(b),Dory,PostgreSQL,8,,s = 1.5,,,,,16,120,100,512,42,eval-e3-s1.5-pg-r1,agents-dory-c2-a0.133333
 E3,Figure 6 TPC-C (a)(b),Dory,PostgreSQL,16,,s = 1.5,,,,,32,120,100,512,42,eval-e3-s1.5-pg-r1,agents-dory-c2-a0.266667
@@ -325,17 +325,39 @@ E8,Figure 9,Long-2PL,"SQL Server, disk-based tables",4,700,h = 0.8,,,,,10,150,10
 E8,Figure 9,Long-2PL,"SQL Server, disk-based tables",4,900,h = 0.8,,,,,10,150,100,48,0,eval-e8-2pl,w2-h0.8-d0-a0.0666667-t90-k0.1-fake-s0-20261220T071558Z
 E8,Figure 9,Long-2PL,"SQL Server, disk-based tables",2,700,h = 0.8,,,,,10,300,100,48,0,eval-e8-2pl,w2-h0.8-d0-a0.0333333-t70-k0.1-fake-s0-20261220T071854Z
 E8,Figure 9,Long-2PL,"SQL Server, disk-based tables",6,700,h = 0.8,,,,,15,150,100,48,0,eval-e8-2pl,w3-h0.8-d0-a0.1-t70-k0.1-fake-s0-20261220T072431Z
+E8,Figure 9,Long-2PL,"SQL Server, disk-based tables",8,700,h = 0.8,,,,,20,150,100,48,0,eval-e8-2pl,w4-h0.8-d0-a0.133333-t70-k0.1-fake-s0-20261222T135531Z
+E8,Figure 9,Long-2PL,"SQL Server, disk-based tables",10,700,h = 0.8,,,,,20,120,100,48,0,eval-e8-2pl,w4-h0.8-d0-a0.166667-t70-k0.1-fake-s0-20261222T140141Z
+E8,Figure 9,Long-2PL,"SQL Server, disk-based tables",12,700,h = 0.8,,,,,25,125,100,48,0,eval-e8-2pl,w5-h0.8-d0-a0.2-t70-k0.1-fake-s0-20261222T140655Z
 E8,Figure 9,Dory (2PL),"SQL Server, disk-based tables",4,500,h = 0.8,,,,,10,150,100,48,0,eval-e8-2pl-dory,w2-h0.8-d0-a0.0666667-t50-k0.1-fake-s0-20261220T102814Z
 E8,Figure 9,Dory (2PL),"SQL Server, disk-based tables",4,700,h = 0.8,,,,,10,150,100,48,0,eval-e8-2pl-dory,w2-h0.8-d0-a0.0666667-t70-k0.1-fake-s0-20261220T103104Z
 E8,Figure 9,Dory (2PL),"SQL Server, disk-based tables",4,900,h = 0.8,,,,,10,150,100,48,0,eval-e8-2pl-dory,w2-h0.8-d0-a0.0666667-t90-k0.1-fake-s0-20261220T103358Z
 E8,Figure 9,Dory (2PL),"SQL Server, disk-based tables",2,700,h = 0.8,,,,,10,300,100,48,0,eval-e8-2pl-dory,w2-h0.8-d0-a0.0333333-t70-k0.1-fake-s0-20261220T103654Z
 E8,Figure 9,Dory (2PL),"SQL Server, disk-based tables",6,700,h = 0.8,,,,,15,150,100,48,0,eval-e8-2pl-dory,w3-h0.8-d0-a0.1-t70-k0.1-fake-s0-20261220T104228Z
+E8,Figure 9,Dory (2PL),"SQL Server, disk-based tables",8,700,h = 0.8,,,,,20,150,100,48,0,eval-e8-2pl-dory,w4-h0.8-d0-a0.133333-t70-k0.1-fake-s0-20261222T135836Z
+E8,Figure 9,Dory (2PL),"SQL Server, disk-based tables",10,700,h = 0.8,,,,,20,120,100,48,0,eval-e8-2pl-dory,w4-h0.8-d0-a0.166667-t70-k0.1-fake-s0-20261222T140418Z
+E8,Figure 9,Dory (2PL),"SQL Server, disk-based tables",12,700,h = 0.8,,,,,25,125,100,48,0,eval-e8-2pl-dory,w5-h0.8-d0-a0.2-t70-k0.1-fake-s0-20261222T140944Z
 E8,each load alone (Figure 9),Long-2PL,"SQL Server, disk-based tables",2,,h = 0.8,,,,,10,300,100,48,0,eval-e8-agents-2pl,w2-h0.8-d0-a0.0333333-t0-fake-s0-20261220T072736Z
 E8,each load alone (Figure 9),Long-2PL,"SQL Server, disk-based tables",4,,h = 0.8,,,,,10,150,100,48,0,eval-e8-agents-2pl,w2-h0.8-d0-a0.0666667-t0-fake-s0-20261220T073233Z
 E8,each load alone (Figure 9),Long-2PL,"SQL Server, disk-based tables",6,,h = 0.8,,,,,15,150,100,48,0,eval-e8-agents-2pl,w3-h0.8-d0-a0.1-t0-fake-s0-20261220T073514Z
 E8,each load alone (Figure 9),Dory (2PL),"SQL Server, disk-based tables",2,,h = 0.8,,,,,10,300,100,48,0,eval-e8-agents-2pl-dory,w2-h0.8-d0-a0.0333333-t0-fake-s0-20261220T104531Z
 E8,each load alone (Figure 9),Dory (2PL),"SQL Server, disk-based tables",4,,h = 0.8,,,,,10,150,100,48,0,eval-e8-agents-2pl-dory,w2-h0.8-d0-a0.0666667-t0-fake-s0-20261220T105026Z
 E8,each load alone (Figure 9),Dory (2PL),"SQL Server, disk-based tables",6,,h = 0.8,,,,,15,150,100,48,0,eval-e8-agents-2pl-dory,w3-h0.8-d0-a0.1-t0-fake-s0-20261220T105307Z
+E8,"each load alone, up to its limit (Figure 9)",Long-2PL,"SQL Server, disk-based tables",16,,h = 0.8,,,,,35,131.25,100,256,0,eval-e8-agents-limit-2pl,w7-h0.8-d0-a0.266667-t0-fake-s0-20261222T114404Z
+E8,"each load alone, up to its limit (Figure 9)",Long-2PL,"SQL Server, disk-based tables",32,,h = 0.8,,,,,65,121.875,100,256,0,eval-e8-agents-limit-2pl,w13-h0.8-d0-a0.533333-t0-fake-s0-20261222T114659Z
+E8,"each load alone, up to its limit (Figure 9)",Long-2PL,"SQL Server, disk-based tables",64,,h = 0.8,,,,,130,121.875,100,256,0,eval-e8-agents-limit-2pl,w26-h0.8-d0-a1.06667-t0-fake-s0-20261222T115051Z
+E8,"each load alone, up to its limit (Figure 9)",Long-2PL,"SQL Server, disk-based tables",128,,h = 0.8,,,,,160,75,100,256,0,eval-e8-agents-limit-2pl,w32-h0.8-d0-a2.13333-t0-fake-s0-20261222T115444Z
+E8,"each load alone, up to its limit (Figure 9)",Long-OCC,"SQL Server, memory-optimized tables",16,,h = 0.8,,,,,35,131.25,100,256,0,eval-e8-agents-limit-occ,w7-h0.8-d0-a0.266667-t0-fake-s0-20261222T115751Z
+E8,"each load alone, up to its limit (Figure 9)",Long-OCC + Cache,"SQL Server, memory-optimized tables",16,,h = 0.8,,,,,35,131.25,100,256,0,eval-e8-agents-limit-occ,w7-h0.8-d0-a0.266667-t0-fake-s0-20261222T120148Z
+E8,"each load alone, up to its limit (Figure 9)",Long-OCC + Cache,"SQL Server, memory-optimized tables",32,,h = 0.8,,,,,65,121.875,100,256,0,eval-e8-agents-limit-occ,w13-h0.8-d0-a0.533333-t0-fake-s0-20261222T120437Z
+E8,"each load alone, up to its limit (Figure 9)",Long-OCC,"SQL Server, memory-optimized tables",32,,h = 0.8,,,,,65,121.875,100,256,0,eval-e8-agents-limit-occ,w13-h0.8-d0-a0.533333-t0-fake-s0-20261222T120735Z
+E8,"each load alone, up to its limit (Figure 9)",Long-OCC,"SQL Server, memory-optimized tables",64,,h = 0.8,,,,,130,121.875,100,256,0,eval-e8-agents-limit-occ,w26-h0.8-d0-a1.06667-t0-fake-s0-20261222T121145Z
+E8,"each load alone, up to its limit (Figure 9)",Long-OCC + Cache,"SQL Server, memory-optimized tables",64,,h = 0.8,,,,,130,121.875,100,256,0,eval-e8-agents-limit-occ,w26-h0.8-d0-a1.06667-t0-fake-s0-20261222T121555Z
+E8,"each load alone, up to its limit (Figure 9)",Long-OCC,"SQL Server, memory-optimized tables",128,,h = 0.8,,,,,160,75,100,256,0,eval-e8-agents-limit-occ,w32-h0.8-d0-a2.13333-t0-fake-s0-20261222T121948Z
+E8,"each load alone, up to its limit (Figure 9)",Long-OCC + Cache,"SQL Server, memory-optimized tables",128,,h = 0.8,,,,,160,75,100,256,0,eval-e8-agents-limit-occ,w32-h0.8-d0-a2.13333-t0-fake-s0-20261222T122312Z
+E8,"each load alone, up to its limit (Figure 9)",Long-SSI,PostgreSQL,16,,h = 0.8,,,,,35,131.25,100,256,0,eval-e8-agents-limit-pg,w7-h0.8-d0-a0.266667-t0-fake-s0-20261222T114404Z
+E8,"each load alone, up to its limit (Figure 9)",Long-SSI,PostgreSQL,32,,h = 0.8,,,,,65,121.875,100,256,0,eval-e8-agents-limit-pg,w13-h0.8-d0-a0.533333-t0-fake-s0-20261222T114746Z
+E8,"each load alone, up to its limit (Figure 9)",Long-SSI,PostgreSQL,64,,h = 0.8,,,,,130,121.875,100,256,0,eval-e8-agents-limit-pg,w26-h0.8-d0-a1.06667-t0-fake-s0-20261222T115128Z
+E8,"each load alone, up to its limit (Figure 9)",Long-SSI,PostgreSQL,128,,h = 0.8,,,,,160,75,100,256,0,eval-e8-agents-limit-pg,w32-h0.8-d0-a2.13333-t0-fake-s0-20261222T115523Z
 E8,each load alone (Figure 9),Long-OCC,"SQL Server, memory-optimized tables",2,,h = 0.8,,,,,10,300,100,48,0,eval-e8-agents-occ,w2-h0.8-d0-a0.0333333-t0-fake-s0-20261220T084031Z
 E8,each load alone (Figure 9),Long-OCC + Cache,"SQL Server, memory-optimized tables",2,,h = 0.8,,,,,10,300,100,48,0,eval-e8-agents-occ,w2-h0.8-d0-a0.0333333-t0-fake-s0-20261220T084642Z
 E8,each load alone (Figure 9),Long-OCC,"SQL Server, memory-optimized tables",4,,h = 0.8,,,,,10,150,100,48,0,eval-e8-agents-occ,w2-h0.8-d0-a0.0666667-t0-fake-s0-20261220T085300Z
@@ -361,9 +383,29 @@ E8,Figure 9,Long-OCC,"SQL Server, memory-optimized tables",2,700,h = 0.8,,,,,10,
 E8,Figure 9,Long-OCC + Cache,"SQL Server, memory-optimized tables",2,700,h = 0.8,,,,,10,300,100,48,0,eval-e8-occ,w2-h0.8-d0-a0.0333333-t70-k0.1-fake-s0-20261220T082246Z
 E8,Figure 9,Long-OCC,"SQL Server, memory-optimized tables",6,700,h = 0.8,,,,,15,150,100,48,0,eval-e8-occ,w3-h0.8-d0-a0.1-t70-k0.1-fake-s0-20261220T083008Z
 E8,Figure 9,Long-OCC + Cache,"SQL Server, memory-optimized tables",6,700,h = 0.8,,,,,15,150,100,48,0,eval-e8-occ,w3-h0.8-d0-a0.1-t70-k0.1-fake-s0-20261220T083531Z
+E8,Figure 9,Long-OCC + Cache,"SQL Server, memory-optimized tables",8,700,h = 0.8,,,,,20,150,100,48,0,eval-e8-occ,w4-h0.8-d0-a0.133333-t70-k0.1-fake-s0-20261222T144021Z
+E8,Figure 9,Long-OCC,"SQL Server, memory-optimized tables",8,700,h = 0.8,,,,,20,150,100,48,0,eval-e8-occ,w4-h0.8-d0-a0.133333-t70-k0.1-fake-s0-20261222T144506Z
+E8,Figure 9,Long-OCC + Cache,"SQL Server, memory-optimized tables",10,700,h = 0.8,,,,,20,120,100,48,0,eval-e8-occ,w4-h0.8-d0-a0.166667-t70-k0.1-fake-s0-20261222T145047Z
+E8,Figure 9,Long-OCC,"SQL Server, memory-optimized tables",10,700,h = 0.8,,,,,20,120,100,48,0,eval-e8-occ,w4-h0.8-d0-a0.166667-t70-k0.1-fake-s0-20261222T145503Z
+E8,Figure 9,Long-OCC,"SQL Server, memory-optimized tables",12,700,h = 0.8,,,,,25,125,100,48,0,eval-e8-occ,w5-h0.8-d0-a0.2-t70-k0.1-fake-s0-20261222T150031Z
+E8,Figure 9,Long-OCC + Cache,"SQL Server, memory-optimized tables",12,700,h = 0.8,,,,,25,125,100,48,0,eval-e8-occ,w5-h0.8-d0-a0.2-t70-k0.1-fake-s0-20261222T150549Z
 E8,each load alone (Figure 9),OLTP alone,"SQL Server, disk-based tables",,500,h = 0.8,,,,,,150,,,0,eval-e8-oltp-2pl,w4-h0.8-d0-oltp-t50-k0.1-s0-20261220T073803Z
 E8,each load alone (Figure 9),OLTP alone,"SQL Server, disk-based tables",,700,h = 0.8,,,,,,150,,,0,eval-e8-oltp-2pl,w4-h0.8-d0-oltp-t70-k0.1-s0-20261220T074039Z
 E8,each load alone (Figure 9),OLTP alone,"SQL Server, disk-based tables",,900,h = 0.8,,,,,,150,,,0,eval-e8-oltp-2pl,w4-h0.8-d0-oltp-t90-k0.1-s0-20261220T074315Z
+E8,"each load alone, up to its limit (Figure 9)",OLTP alone,"SQL Server, disk-based tables",,1200,h = 0.8,,,,,,60,,,0,eval-e8-oltp-limit-2pl,w4-h0.8-d0-oltp-t120-k0.1-s0-20261222T114836Z
+E8,"each load alone, up to its limit (Figure 9)",OLTP alone,"SQL Server, disk-based tables",,1500,h = 0.8,,,,,,60,,,0,eval-e8-oltp-limit-2pl,w4-h0.8-d0-oltp-t150-k0.1-s0-20261222T114941Z
+E8,"each load alone, up to its limit (Figure 9)",OLTP alone,"SQL Server, disk-based tables",,2000,h = 0.8,,,,,,60,,,0,eval-e8-oltp-limit-2pl,w4-h0.8-d0-oltp-t200-k0.1-s0-20261222T115048Z
+E8,"each load alone, up to its limit (Figure 9)",OLTP alone,"SQL Server, disk-based tables",,2500,h = 0.8,,,,,,60,,,0,eval-e8-oltp-limit-2pl,w4-h0.8-d0-oltp-t250-k0.1-s0-20261222T115156Z
+E8,"each load alone, up to its limit (Figure 9)",OLTP alone,"SQL Server, memory-optimized tables",,1200,h = 0.8,,,,,,60,,,0,eval-e8-oltp-limit-occ,w4-h0.8-d0-oltp-t120-k0.1-s0-20261222T115316Z
+E8,"each load alone, up to its limit (Figure 9)",OLTP alone,"SQL Server, memory-optimized tables",,1500,h = 0.8,,,,,,60,,,0,eval-e8-oltp-limit-occ,w4-h0.8-d0-oltp-t150-k0.1-s0-20261222T115546Z
+E8,"each load alone, up to its limit (Figure 9)",OLTP alone,"SQL Server, memory-optimized tables",,2000,h = 0.8,,,,,,60,,,0,eval-e8-oltp-limit-occ,w4-h0.8-d0-oltp-t200-k0.1-s0-20261222T115817Z
+E8,"each load alone, up to its limit (Figure 9)",OLTP alone,"SQL Server, memory-optimized tables",,2500,h = 0.8,,,,,,60,,,0,eval-e8-oltp-limit-occ,w4-h0.8-d0-oltp-t250-k0.1-s0-20261222T120050Z
+E8,"each load alone, up to its limit (Figure 9)",OLTP alone,"SQL Server, memory-optimized tables",,3000,h = 0.8,,,,,,60,,,0,eval-e8-oltp-limit-occ,w4-h0.8-d0-oltp-t300-k0.1-s0-20261222T121632Z
+E8,"each load alone, up to its limit (Figure 9)",OLTP alone,"SQL Server, memory-optimized tables",,4000,h = 0.8,,,,,,60,,,0,eval-e8-oltp-limit-occ,w4-h0.8-d0-oltp-t400-k0.1-s0-20261222T121910Z
+E8,"each load alone, up to its limit (Figure 9)",OLTP alone,PostgreSQL,,1200,h = 0.8,,,,,,60,,,0,eval-e8-oltp-limit-pg,w4-h0.8-d0-oltp-t120-k0.1-s0-20261222T114404Z
+E8,"each load alone, up to its limit (Figure 9)",OLTP alone,PostgreSQL,,1500,h = 0.8,,,,,,60,,,0,eval-e8-oltp-limit-pg,w4-h0.8-d0-oltp-t150-k0.1-s0-20261222T114508Z
+E8,"each load alone, up to its limit (Figure 9)",OLTP alone,PostgreSQL,,2000,h = 0.8,,,,,,60,,,0,eval-e8-oltp-limit-pg,w4-h0.8-d0-oltp-t200-k0.1-s0-20261222T114612Z
+E8,"each load alone, up to its limit (Figure 9)",OLTP alone,PostgreSQL,,2500,h = 0.8,,,,,,60,,,0,eval-e8-oltp-limit-pg,w4-h0.8-d0-oltp-t250-k0.1-s0-20261222T114718Z
 E8,each load alone (Figure 9),OLTP alone,"SQL Server, memory-optimized tables",,500,h = 0.8,,,,,,150,,,0,eval-e8-oltp-occ,w4-h0.8-d0-oltp-t50-k0.1-s0-20261220T090911Z
 E8,each load alone (Figure 9),OLTP alone,"SQL Server, memory-optimized tables",,700,h = 0.8,,,,,,150,,,0,eval-e8-oltp-occ,w4-h0.8-d0-oltp-t70-k0.1-s0-20261220T091313Z
 E8,each load alone (Figure 9),OLTP alone,"SQL Server, memory-optimized tables",,900,h = 0.8,,,,,,150,,,0,eval-e8-oltp-occ,w4-h0.8-d0-oltp-t90-k0.1-s0-20261220T091715Z
@@ -385,6 +427,15 @@ E8,"Figure 9, Plain in its table only",Plain,PostgreSQL,6,700,h = 0.8,,,,,15,150
 E8,Figure 9,Long-SSI,PostgreSQL,6,700,h = 0.8,,,,,15,150,100,48,0,eval-e8-pg,w3-h0.8-d0-a0.1-t70-k0.1-fake-s0-20261220T075846Z
 E8,Figure 9,Dory (PG),PostgreSQL,6,700,h = 0.8,,,,,15,150,100,48,0,eval-e8-pg,w3-h0.8-d0-a0.1-t70-k0.1-fake-s0-20261220T080232Z
 E8,"Figure 9, Plain in its table only",Plain,PostgreSQL,4,700,h = 0.8,,,,,10,150,100,48,0,eval-e8-pg,w2-h0.8-d0-a0.0666667-t70-k0.1-fake-s0-20261220T084525Z
+E8,Figure 9,Long-SSI,PostgreSQL,8,700,h = 0.8,,,,,20,150,100,48,0,eval-e8-pg,w4-h0.8-d0-a0.133333-t70-k0.1-fake-s0-20261222T141226Z
+E8,Figure 9,Dory (PG),PostgreSQL,8,700,h = 0.8,,,,,20,150,100,48,0,eval-e8-pg,w4-h0.8-d0-a0.133333-t70-k0.1-fake-s0-20261222T141621Z
+E8,"Figure 9, Plain in its table only",Plain,PostgreSQL,8,700,h = 0.8,,,,,20,150,100,48,0,eval-e8-pg,w4-h0.8-d0-a0.133333-t70-k0.1-fake-s0-20261222T141913Z
+E8,Figure 9,Long-SSI,PostgreSQL,10,700,h = 0.8,,,,,20,120,100,48,0,eval-e8-pg,w4-h0.8-d0-a0.166667-t70-k0.1-fake-s0-20261222T142235Z
+E8,"Figure 9, Plain in its table only",Plain,PostgreSQL,10,700,h = 0.8,,,,,20,120,100,48,0,eval-e8-pg,w4-h0.8-d0-a0.166667-t70-k0.1-fake-s0-20261222T142558Z
+E8,Figure 9,Dory (PG),PostgreSQL,10,700,h = 0.8,,,,,20,120,100,48,0,eval-e8-pg,w4-h0.8-d0-a0.166667-t70-k0.1-fake-s0-20261222T142817Z
+E8,"Figure 9, Plain in its table only",Plain,PostgreSQL,12,700,h = 0.8,,,,,25,125,100,48,0,eval-e8-pg,w5-h0.8-d0-a0.2-t70-k0.1-fake-s0-20261222T143112Z
+E8,Figure 9,Long-SSI,PostgreSQL,12,700,h = 0.8,,,,,25,125,100,48,0,eval-e8-pg,w5-h0.8-d0-a0.2-t70-k0.1-fake-s0-20261222T143337Z
+E8,Figure 9,Dory (PG),PostgreSQL,12,700,h = 0.8,,,,,25,125,100,48,0,eval-e8-pg,w5-h0.8-d0-a0.2-t70-k0.1-fake-s0-20261222T143716Z
 E10,each load alone (Figure 9 TPC-C),Long-2PL,"SQL Server, disk-based tables",2,,s = 1.5,,,,,10,300,100,48,42,eval-e10-agents-s1.5-2pl-r1,agents-long-2pl-a0.0333333
 E10,each load alone (Figure 9 TPC-C),Long-2PL,"SQL Server, disk-based tables",4,,s = 1.5,,,,,10,150,100,48,42,eval-e10-agents-s1.5-2pl-r1,agents-long-2pl-a0.0666667
 E10,each load alone (Figure 9 TPC-C),Long-2PL,"SQL Server, disk-based tables",6,,s = 1.5,,,,,12,120,100,48,42,eval-e10-agents-s1.5-2pl-r1,agents-long-2pl-a0.1
@@ -407,6 +458,18 @@ E10,each load alone (Figure 9 TPC-C),OLTP alone,"SQL Server, disk-based tables",
 E10,each load alone (Figure 9 TPC-C),OLTP alone,"SQL Server, disk-based tables",,200,,,,,,,150,,,,eval-e10-oltp-2pl-r1,oltp-2pl-o200
 E10,each load alone (Figure 9 TPC-C),OLTP alone,"SQL Server, disk-based tables",,300,,,,,,,150,,,,eval-e10-oltp-2pl-r1,oltp-2pl-o300
 E10,each load alone (Figure 9 TPC-C),OLTP alone,"SQL Server, disk-based tables",,400,,,,,,,150,,,,eval-e10-oltp-2pl-r1,oltp-2pl-o400
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,"SQL Server, disk-based tables",,350,,,,,,,60,,,,eval-e10-oltp-limit-2pl-r1,oltp-2pl-o350
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,"SQL Server, disk-based tables",,400,,,,,,,60,,,,eval-e10-oltp-limit-2pl-r1,oltp-2pl-o400
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,"SQL Server, disk-based tables",,500,,,,,,,60,,,,eval-e10-oltp-limit-2pl-r1,oltp-2pl-o500
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,"SQL Server, memory-optimized tables",,500,,,,,,,60,,,,eval-e10-oltp-limit-occ-r1,oltp-occ-o500
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,"SQL Server, memory-optimized tables",,600,,,,,,,60,,,,eval-e10-oltp-limit-occ-r1,oltp-occ-o600
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,"SQL Server, memory-optimized tables",,800,,,,,,,60,,,,eval-e10-oltp-limit-occ-r1,oltp-occ-o800
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,"SQL Server, memory-optimized tables",,1000,,,,,,,60,,,,eval-e10-oltp-limit-occ-r1,oltp-occ-o1000
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,800,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o800
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,1600,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o1600
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,2000,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o2000
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,2400,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o2400
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,3000,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o3000
 E10,each load alone (Figure 9 TPC-C),OLTP alone,"SQL Server, memory-optimized tables",,100,,,,,,,150,,,,eval-e10-oltp-occ-r1,oltp-occ-o100
 E10,each load alone (Figure 9 TPC-C),OLTP alone,"SQL Server, memory-optimized tables",,200,,,,,,,150,,,,eval-e10-oltp-occ-r1,oltp-occ-o200
 E10,each load alone (Figure 9 TPC-C),OLTP alone,"SQL Server, memory-optimized tables",,300,,,,,,,150,,,,eval-e10-oltp-occ-r1,oltp-occ-o300
@@ -415,11 +478,19 @@ E10,each load alone (Figure 9 TPC-C),OLTP alone,PostgreSQL,,100,,,,,,,150,,,,eva
 E10,each load alone (Figure 9 TPC-C),OLTP alone,PostgreSQL,,200,,,,,,,150,,,,eval-e10-oltp-pg-r1,oltp-o200
 E10,each load alone (Figure 9 TPC-C),OLTP alone,PostgreSQL,,300,,,,,,,150,,,,eval-e10-oltp-pg-r1,oltp-o300
 E10,each load alone (Figure 9 TPC-C),OLTP alone,PostgreSQL,,400,,,,,,,150,,,,eval-e10-oltp-pg-r1,oltp-o400
+E10,Dory backends TPC-C,Dory (2PL),"SQL Server, disk-based tables",4,100,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-2pl-dory-r1,cross-dory-2pl-a0.0666667-o100
+E10,Dory backends TPC-C,Dory (2PL),"SQL Server, disk-based tables",4,200,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-2pl-dory-r1,cross-dory-2pl-a0.0666667-o200
+E10,Dory backends TPC-C,Dory (2PL),"SQL Server, disk-based tables",4,300,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-2pl-dory-r1,cross-dory-2pl-a0.0666667-o300
+E10,Dory backends TPC-C,Dory (2PL),"SQL Server, disk-based tables",4,300,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-2pl-dory-r1-again1,cross-dory-2pl-a0.0666667-o300
+E10,Dory backends TPC-C,Dory (2PL),"SQL Server, disk-based tables",4,300,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-2pl-dory-r1-again2,cross-dory-2pl-a0.0666667-o300
 E10,Figure 9 TPC-C,Long-2PL,"SQL Server, disk-based tables",4,100,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-2pl-r1,cross-long-2pl-a0.0666667-o100
 E10,Figure 9 TPC-C,Long-2PL,"SQL Server, disk-based tables",4,200,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-2pl-r1,cross-long-2pl-a0.0666667-o200
 E10,Figure 9 TPC-C,Long-2PL,"SQL Server, disk-based tables",4,300,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-2pl-r1,cross-long-2pl-a0.0666667-o300
 E10,Figure 9 TPC-C,Long-2PL,"SQL Server, disk-based tables",2,200,s = 1.5,,,,,10,300,100,48,42,eval-e10-s1.5-2pl-r1,cross-long-2pl-a0.0333333-o200
 E10,Figure 9 TPC-C,Long-2PL,"SQL Server, disk-based tables",6,200,s = 1.5,,,,,12,120,100,48,42,eval-e10-s1.5-2pl-r1,cross-long-2pl-a0.1-o200
+E10,Dory backends TPC-C,Dory (OCC),"SQL Server, memory-optimized tables",4,100,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-occ-dory-r1,cross-dory-occ-a0.0666667-o100
+E10,Dory backends TPC-C,Dory (OCC),"SQL Server, memory-optimized tables",4,200,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-occ-dory-r1,cross-dory-occ-a0.0666667-o200
+E10,Dory backends TPC-C,Dory (OCC),"SQL Server, memory-optimized tables",4,300,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-occ-dory-r1,cross-dory-occ-a0.0666667-o300
 E10,Figure 9 TPC-C,Long-OCC,"SQL Server, memory-optimized tables",4,100,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-occ-r1,cross-long-occ-a0.0666667-o100
 E10,Figure 9 TPC-C,Long-OCC + Cache,"SQL Server, memory-optimized tables",4,100,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-occ-r1,cross-long-occ-cache-a0.0666667-o100
 E10,Figure 9 TPC-C,Long-OCC,"SQL Server, memory-optimized tables",4,200,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-occ-r1,cross-long-occ-a0.0666667-o200
@@ -441,7 +512,7 @@ E10,Figure 9 TPC-C,Long-SSI,PostgreSQL,2,200,s = 1.5,,,,,10,300,100,48,42,eval-e
 E10,"Figure 9 TPC-C, Plain in its table only",Plain,PostgreSQL,6,200,s = 1.5,,,,,12,120,100,48,42,eval-e10-s1.5-pg-r1,cross-nocc-a0.1-o200
 E10,Figure 9 TPC-C,Long-SSI,PostgreSQL,6,200,s = 1.5,,,,,12,120,100,48,42,eval-e10-s1.5-pg-r1,cross-postgres-a0.1-o200
 E10,Figure 9 TPC-C,Dory (PG),PostgreSQL,6,200,s = 1.5,,,,,12,120,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.1-o200
-E10,Figure 9 TPC-C,Dory (PG),PostgreSQL,4,100,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0666667-o100
-E10,Figure 9 TPC-C,Dory (PG),PostgreSQL,4,200,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0666667-o200
-E10,Figure 9 TPC-C,Dory (PG),PostgreSQL,4,300,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0666667-o300
+E10,Figure 9 TPC-C; Dory backends TPC-C,Dory (PG),PostgreSQL,4,100,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0666667-o100
+E10,Figure 9 TPC-C; Dory backends TPC-C,Dory (PG),PostgreSQL,4,200,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0666667-o200
+E10,Figure 9 TPC-C; Dory backends TPC-C,Dory (PG),PostgreSQL,4,300,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0666667-o300
 E10,Figure 9 TPC-C,Dory (PG),PostgreSQL,2,200,s = 1.5,,,,,10,300,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0333333-o200

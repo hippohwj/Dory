@@ -1,0 +1,59 @@
+{
+  "oltp_alone": {
+    "stage": "eval-cross",
+    "workers": [
+      4
+    ],
+    "requests_per_worker": 5,
+    "policies": [
+      "hotspot:0.8"
+    ],
+    "seeds": [
+      0
+    ],
+    "reasoning_seconds": 0.0,
+    "oltp": {
+      "loop": "open",
+      "streams": [
+        300,
+        400
+      ],
+      "think": 0.1,
+      "mix": {
+        "seat_hold": 50,
+        "price_change": 0,
+        "ops_retime": 50
+      }
+    },
+    "ramp": null,
+    "durability": "relaxed",
+    "seconds": 60.0,
+    "server": {
+      "server": "SQL Server",
+      "server_version": "16.0.4325.4",
+      "max_connections": 32767,
+      "locks": "0",
+      "max_degree_of_parallelism": "0",
+      "max_server_memory_(MB)": "2147483647",
+      "user_connections": "0",
+      "business_database": {
+        "snapshot_isolation": "OFF",
+        "read_committed_snapshot": false,
+        "recovery_model": "SIMPLE",
+        "collation": "SQL_Latin1_General_CP1_CI_AS",
+        "change_tracking": false,
+        "memory_optimized_tables": 10,
+        "seat_rows_under_update_locks": false
+      }
+    },
+    "versions": {
+      "dbos": "3.3.0a9+dory",
+      "dory": "0.1.0",
+      "sqlalchemy": "2.1.6",
+      "psycopg": "3.3.6",
+      "pyodbc": "5.3.0",
+      "commit": null
+    },
+    "procedures": true
+  }
+}

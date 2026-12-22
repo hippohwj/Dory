@@ -15,6 +15,15 @@
 | plain | 15 | hotspot:0.8 | 0.0 | fake | 0.1 | 70 | 1 / 1 | 14 | 1 | 1 | 0 | 93.3% | 0.0473 | FAIL | 154.92 | 7 | 0 | 45.54 | 94.71 | 4.93 | 33.67 | 446 | 1.0 |
 | long-ssi | 15 | hotspot:0.8 | 0.0 | fake | 0.1 | 70 | 1 / 1 | 5 | 10 | 10 | 0 | 33.3% | 0.0773 | FAIL | 210.0 | 11 | 0 | 89.14 | 100.01 | 36.33 | 35.33 | 124 | 1.0 |
 | dory-c2 | 15 | hotspot:0.8 | 0.0 | fake | 0.1 | 70 | 1 / 1 | 10 | 5 | 5 | 0 | 66.7% | 0.0816 | FAIL | 155.78 | 11 | 0 | 68.6 | 105.52 | 4.67 | 131.73 | 0 | 1.0 |
+| plain | 20 | hotspot:0.8 | 0.0 | fake | 0.1333333333333333 | 70 | 1 / 1 | 20 | 0 | 0 | 0 | 100.0% | 0.0229 | FAIL | 155.37 | 5 | 0 | 19.8 | 49.15 | 5 | 15.5 | 230 | 1.0 |
+| long-ssi | 20 | hotspot:0.8 | 0.0 | fake | 0.1333333333333333 | 70 | 1 / 1 | 6 | 14 | 14 | 0 | 30.0% | 0.1014 | FAIL | 220.65 | 14 | 0 | 89.89 | 100.02 | 36.85 | 35.85 | 169 | 1.0 |
+| dory-c2 | 20 | hotspot:0.8 | 0.0 | fake | 0.1333333333333333 | 70 | 1 / 1 | 15 | 5 | 5 | 0 | 75.0% | 0.0921 | FAIL | 158.04 | 13 | 0 | 60.26 | 103.52 | 4.75 | 115.15 | 0 | 1.0 |
+| plain | 20 | hotspot:0.8 | 0.0 | fake | 0.1666666666666667 | 70 | 1 / 1 | 20 | 0 | 0 | 0 | 100.0% | 0.0095 | FAIL | 126.87 | 4 | 0 | 12.86 | 16.56 | 5 | 9.2 | 104 | 1.0 |
+| long-ssi | 20 | hotspot:0.8 | 0.0 | fake | 0.1666666666666667 | 70 | 0 / 1 | 7 | 13 | 11 | 0 | 35.0% | 0.1601 | FAIL | 190.48 | 17 | 0 | 82.91 | 100.0 | 34 | 33.1 | 154 | 1.0 |
+| dory-c2 | 20 | hotspot:0.8 | 0.0 | fake | 0.1666666666666667 | 70 | 1 / 1 | 17 | 3 | 3 | 0 | 85.0% | 0.1342 | FAIL | 127.0 | 16 | 0 | 51.55 | 101.0 | 4.9 | 100.95 | 0 | 1.0 |
+| plain | 25 | hotspot:0.8 | 0.0 | fake | 0.2 | 70 | 1 / 1 | 25 | 0 | 0 | 0 | 100.0% | 0.0206 | FAIL | 131.23 | 5 | 0 | 15.3 | 17.95 | 5 | 11.6 | 190 | 1.0 |
+| long-ssi | 25 | hotspot:0.8 | 0.0 | fake | 0.2 | 70 | 0 / 1 | 8 | 17 | 14 | 0 | 32.0% | 0.1706 | FAIL | 205.42 | 20 | 0 | 89.34 | 100.0 | 36.16 | 35.28 | 205 | 1.0 |
+| dory-c2 | 25 | hotspot:0.8 | 0.0 | fake | 0.2 | 70 | 1 / 1 | 22 | 3 | 3 | 0 | 88.0% | 0.1592 | FAIL | 132.94 | 19 | 0 | 51.97 | 101.61 | 4.88 | 101.48 | 0 | 1.0 |
 
 | method | policy | rate /s | loop | threads | think | offered tpm | done tpm | unfinished | latency avg ms | p95 ms | queue avg ms | queue max | row wait avg ms | failed | skipped | stale fare | E avg | E max | hot λd | lag max ms |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -33,6 +42,15 @@
 | plain | hotspot:0.8 | 0.1 | open | 70 | 0.1 | 42000.0 | 40664.6 | 0 | 1.8 | 0.9 | 1.2 | 261 | 1.2 | 0 | 0 | 0 |  |  | 0.0 | 378.3 |
 | long-ssi | hotspot:0.8 | 0.1 | open | 70 | 0.1 | 42000.0 | 29999.3 | 0 | 4.9 | 13.2 | 4.1 | 319 | 4.1 | 0 | 0 | 0 |  |  | 0.0 | 433.1 |
 | dory-c2 | hotspot:0.8 | 0.1 | open | 70 | 0.1 | 42000.0 | 40440.0 | 0 | 11.4 | 34.9 | 10.7 | 507 | 10.7 | 0 | 0 | 0 |  |  | 0.0 | 486.3 |
+| plain | hotspot:0.8 | 0.1333333333333333 | open | 70 | 0.1 | 42000.0 | 40548.2 | 0 | 1.7 | 1.4 | 1.0 | 194 | 1.0 | 0 | 0 | 0 |  |  | 0.0 | 304.2 |
+| long-ssi | hotspot:0.8 | 0.1333333333333333 | open | 70 | 0.1 | 42000.0 | 28551.1 | 0 | 5.6 | 9.9 | 4.7 | 335 | 4.7 | 0 | 0 | 0 |  |  | 0.0 | 442.1 |
+| dory-c2 | hotspot:0.8 | 0.1333333333333333 | open | 70 | 0.1 | 42000.0 | 39862.1 | 0 | 9.5 | 25.3 | 8.7 | 451 | 8.7 | 0 | 0 | 0 |  |  | 0.0 | 455.8 |
+| plain | hotspot:0.8 | 0.1666666666666667 | open | 70 | 0.1 | 42000.0 | 39724.4 | 0 | 1.8 | 1.4 | 1.1 | 185 | 1.1 | 0 | 0 | 0 |  |  | 0.0 | 297.2 |
+| long-ssi | hotspot:0.8 | 0.1666666666666667 | open | 70 | 0.1 | 42000.0 | 26458.7 | 0 | 4.3 | 10.1 | 3.4 | 270 | 3.4 | 0 | 0 | 0 |  |  | 0.0 | 365.1 |
+| dory-c2 | hotspot:0.8 | 0.1666666666666667 | open | 70 | 0.1 | 42000.0 | 39684.6 | 0 | 6.7 | 24.6 | 5.9 | 315 | 5.9 | 0 | 0 | 0 |  |  | 0.0 | 442.2 |
+| plain | hotspot:0.8 | 0.2 | open | 70 | 0.1 | 42000.0 | 40004.8 | 0 | 2.0 | 1.5 | 1.3 | 197 | 1.3 | 0 | 0 | 0 |  |  | 0.0 | 318.9 |
+| long-ssi | hotspot:0.8 | 0.2 | open | 70 | 0.1 | 42000.0 | 25556.6 | 0 | 7.0 | 14.0 | 6.1 | 336 | 6.1 | 0 | 0 | 0 |  |  | 0.0 | 451.0 |
+| dory-c2 | hotspot:0.8 | 0.2 | open | 70 | 0.1 | 42000.0 | 39490.3 | 0 | 13.2 | 33.2 | 12.4 | 463 | 12.4 | 0 | 0 | 0 |  |  | 0.0 | 431.5 |
 
 | method | policy | rate /s | OLTP threads | validates / req | conflicts / req | unchanged | deviations / req | repairs / req | reused / req | max step executions |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -41,6 +59,9 @@
 | dory-c2 | hotspot:0.8 | 0.06666666666666667 | 70 | 12.6 | 1.6 | 1.6 | 0 | 10.3 | 0 | 5 |
 | dory-c2 | hotspot:0.8 | 0.06666666666666667 | 90 | 11.8 | 0.6 | 0.6 | 0 | 10.5 | 0 | 5 |
 | dory-c2 | hotspot:0.8 | 0.1 | 70 | 11.4 | 0.2 | 0.2 | 0 | 10.53 | 0 | 5 |
+| dory-c2 | hotspot:0.8 | 0.1333333333333333 | 70 | 9.8 | 0 | 0 | 0 | 9.05 | 0 | 5 |
+| dory-c2 | hotspot:0.8 | 0.1666666666666667 | 70 | 8.8 | 0.25 | 0.25 | 0.05 | 7.7 | 0 | 5 |
+| dory-c2 | hotspot:0.8 | 0.2 | 70 | 8.92 | 0.32 | 0.32 | 0 | 7.72 | 0 | 5 |
 
 Feasible range: 10 requests, hotspot:0.8, d 0, fake, OLTP open loop, think 0.1 s
 
@@ -114,6 +135,78 @@ Feasible range: 15 requests, hotspot:0.8, d 0, fake, OLTP open loop, think 0.1 s
 | plain | 70 | 0 / 1 | no feasible point |
 | long-ssi | 70 | 0 / 1 | no feasible point |
 | dory-c2 | 70 | 0 / 1 | no feasible point |
+
+Feasible range: 20 requests, hotspot:0.8, d 0, fake, OLTP open loop, think 0.1 s
+
+| passing: rate /s | 70 threads |
+|---|---|
+| 0.133333 | none |
+| 0.166667 | none |
+
+| plain: rate /s | 70 threads |
+|---|---|
+| 0.133333 | FAIL, 100% completed, backlog +0.0229/s |
+| 0.166667 | FAIL, 100% completed, backlog +0.0095/s |
+
+| long-ssi: rate /s | 70 threads |
+|---|---|
+| 0.133333 | FAIL, 30% completed, backlog +0.1014/s |
+| 0.166667 | FAIL, 35% completed, backlog +0.1601/s |
+
+| dory-c2: rate /s | 70 threads |
+|---|---|
+| 0.133333 | FAIL, 75% completed, backlog +0.0921/s |
+| 0.166667 | FAIL, 85% completed, backlog +0.1342/s |
+
+| method | rate /s | passing / points | most OLTP done tpm, passing | at threads |
+|---|---|---|---|---|
+| plain | 0.133333 | 0 / 1 | no feasible point |  |
+| plain | 0.166667 | 0 / 1 | no feasible point |  |
+| long-ssi | 0.133333 | 0 / 1 | no feasible point |  |
+| long-ssi | 0.166667 | 0 / 1 | no feasible point |  |
+| dory-c2 | 0.133333 | 0 / 1 | no feasible point |  |
+| dory-c2 | 0.166667 | 0 / 1 | no feasible point |  |
+
+| method | OLTP threads | passing / points | largest passing rate /s |
+|---|---|---|---|
+| plain | 70 | 0 / 2 | no feasible point |
+| long-ssi | 70 | 0 / 2 | no feasible point |
+| dory-c2 | 70 | 0 / 2 | no feasible point |
+
+Feasible range: 25 requests, hotspot:0.8, d 0, fake, OLTP open loop, think 0.1 s
+
+| passing: rate /s | 70 threads |
+|---|---|
+| 0.2 | none |
+
+| plain: rate /s | 70 threads |
+|---|---|
+| 0.2 | FAIL, 100% completed, backlog +0.0206/s |
+
+| long-ssi: rate /s | 70 threads |
+|---|---|
+| 0.2 | FAIL, 32% completed, backlog +0.1706/s |
+
+| dory-c2: rate /s | 70 threads |
+|---|---|
+| 0.2 | FAIL, 88% completed, backlog +0.1592/s |
+
+| method | rate /s | passing / points | most OLTP done tpm, passing | at threads |
+|---|---|---|---|---|
+| plain | 0.2 | 0 / 1 | no feasible point |  |
+| long-ssi | 0.2 | 0 / 1 | no feasible point |  |
+| dory-c2 | 0.2 | 0 / 1 | no feasible point |  |
+
+| method | OLTP threads | passing / points | largest passing rate /s |
+|---|---|---|---|
+| plain | 70 | 0 / 1 | no feasible point |
+| long-ssi | 70 | 0 / 1 | no feasible point |
+| dory-c2 | 70 | 0 / 1 | no feasible point |
+
+Invalid runs:
+
+- long-ssi w4-h0.8-d0-a0.166667-t70-k0.1-fake-s0-20261222T142235Z: 2 failed
+- long-ssi w5-h0.8-d0-a0.2-t70-k0.1-fake-s0-20261222T143337Z: 3 failed
 
 The requests are open loop, sent at a fixed rate. requests: the requests of a run, which arrive rate /s a second, one every 1 / rate seconds, and start at their arrival, whatever else is running, as long as fewer than 48 are in flight; in flight max: the most that ran at once; waited: requests that waited for a turn (inside their latency). OLTP threads: the OLTP transactions beside them (0: none). booked, not booked (rejected, agent errors, failed, timed out) and timed out count requests; a timed-out request does not make a run invalid. completed: of the requests that arrived 0 s after the first or later, the share that ended booked or rejected. backlog /s: how fast the requests that had arrived and not ended grew from then to the last arrival (the slope of a line through samples 5 s apart). pass: completed at least 99% and the backlog grew by at most 5% of the arrival rate, unless the run was judged with other limits; FAIL otherwise. batch s: the release to the last request's end, the arrivals' time included. latency: every request, from its arrival to its end, retries and waits included; a timed-out one ran for its deadline, which counts from the arrival. reasoning / req: reasoning executions (a call Dory reused is not one). db steps / req: tool executions. 40001s: serialization failures. consistent: the share of booked requests whose search saw the inventory and the price their booking changed.
 

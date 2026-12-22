@@ -26,10 +26,11 @@ LINE = {("pg", "plain"): "Plain", ("pg", "nocc"): "Plain", ("pg", "long-ssi"): "
         ("2pl", "long-ssi"): "Long-2PL", ("2pl", "long-2pl"): "Long-2PL", ("occ", "long-ssi"): "Long-OCC",
         ("occ", "long-occ"): "Long-OCC", ("occ", "long-cache"): "Long-OCC + Cache",
         ("occ", "long-occ-cache"): "Long-OCC + Cache", ("pg", "dory-c2"): "Dory", ("2pl", "dory-c2"): "Dory (2PL)",
-        ("occ", "dory-c2"): "Dory (OCC)"}
+        ("occ", "dory-c2"): "Dory (OCC)", ("2pl", "dory-2pl"): "Dory (2PL)", ("occ", "dory-occ"): "Dory (OCC)"}
 ABLATION = {"base": "Base", "pushdown": "+ Predicate pushdown", "early": "+ Early repair",
             "full": "+ Variable binding (Dory)", "prefix": "Prefix repair (control)"}
 NOT_DRAWN = "not drawn"
+LIMIT = "each load alone, up to its limit"
 
 
 def jsonl(path: Path) -> list[dict]:
@@ -46,21 +47,23 @@ def used_in_e1(experiment: str, line: str, rate: float, h: float, again: set) ->
 
     if experiment != "e1-wide" and (line, rate, h) in again:
         return f"{NOT_DRAWN}: eval-e1-wide has this point"
-    where = [] if experiment == "e1-skew-64" else ["Figure 6 (a)(b)"] if h == .9 else []
+    where = ["Figure 6 (a)(b)"] if experiment != "e1-skew-64" and h == .9 and rate >= 4 else []
     if rate == 64:
         where.append("Figure 6 (c)(d)")
     if rate == 32:
         where.append("Table 3")
     if line == "Dory":
         where += ["Dory backends"] if h == .9 else []
-    return "; ".join(where)
+    return "; ".join(where) or NOT_DRAWN
 
 
 def task8(directory: Path, database: str, experiment: str, again: set) -> list[dict]:
     config = json.loads((directory / "config.json").read_text())
     rows = []
     for r in jsonl(directory / "runs.jsonl"):
-        assert r["valid"], (directory.name, r["run_id"])
+        # As in plot_eval_section7.kept: Figure 9's Long-SSI runs with failed requests, which count as not booked.
+        assert r["valid"] or (directory.name, r["method"]) == ("eval-e8-pg", "long-ssi") and all(
+            re.fullmatch(r"\d+ failed", p) for p in r["problems"]), (directory.name, r["run_id"])
         line, policy = LINE.get((database, r["method"]), ""), r["policy"]
         row = {"line": line, "skewness": f"h = {policy.split(':')[1]}" if ":" in policy else policy,
                "deadline_s": number(config["deadline_seconds"]), "seed": r["seed"], "run_id": r["run_id"],
@@ -76,7 +79,7 @@ def task8(directory: Path, database: str, experiment: str, again: set) -> list[d
                 row["used_in"] = used_in_e1(experiment, line, rate, h, again)
             else:
                 row["line"] = "Dory (PG)" if line == "Dory" else line
-                row["used_in"] = "each load alone (Figure 9)"
+                row["used_in"] = LIMIT + " (Figure 9)" if experiment.endswith("-limit") else "each load alone (Figure 9)"
                 if ol["streams"]:
                     row["oltp_per_s"] = number(ol["streams"] / ol["think"])
                     row["used_in"] = "Figure 9, Plain in its table only" if line == "Plain" else "Figure 9"
@@ -94,10 +97,11 @@ def task8(directory: Path, database: str, experiment: str, again: set) -> list[d
     return rows
 
 
-def oltp_task8(directory: Path) -> list[dict]:
+def oltp_task8(directory: Path, experiment: str) -> list[dict]:
     return [{"line": "OLTP alone", "oltp_per_s": number(r["streams"] / r["think"]), "seed": r["seed"],
              "skewness": f"h = {r['policy'].split(':')[1]}", "arrival_seconds": number(r["seconds_asked"]),
-             "used_in": "each load alone (Figure 9)", "run_id": r["run_id"]}
+             "used_in": LIMIT + " (Figure 9)" if experiment.endswith("-limit") else "each load alone (Figure 9)",
+             "run_id": r["run_id"]}
             for r in jsonl(directory / "oltp_alone.jsonl")]
 
 
@@ -113,17 +117,22 @@ def tpcc(directory: Path, database: str, experiment: str) -> list[dict]:
         if together:
             row |= {"line": "Dory (PG)" if line == "Dory" else line, "oltp_per_s": number(r["oltp_rate"]),
                     "used_in": "Figure 9 TPC-C, Plain in its table only" if line == "Plain" else "Figure 9 TPC-C"}
+            if line in ("Dory (2PL)", "Dory (OCC)"):
+                row["used_in"] = "Dory backends TPC-C"
+            elif line == "Dory" and rate == 4:
+                row["used_in"] += "; Dory backends TPC-C"
         elif experiment == "e10-agents":
             row |= {"line": "Dory (PG)" if line == "Dory" else line, "used_in": "each load alone (Figure 9 TPC-C)"}
         else:
-            where = ["Figure 6 TPC-C (a)(b)"] if s == 1.5 and rate <= 128 else []
+            where = ["Figure 6 TPC-C (a)(b)"] if s == 1.5 and 4 <= rate <= 128 else []
             where += ["Figure 6 TPC-C (c)(d)"] if rate == 64 else []
             where += ["Table 3 TPC-C"] if s == 1.5 and rate == 32 else []
             row["used_in"] = "; ".join(where) or NOT_DRAWN
         rows.append(row)
     for r in jsonl(directory / "oltp.jsonl"):
         rows.append({"line": "OLTP alone", "oltp_per_s": number(r["rate"]), "arrival_seconds": number(r["seconds"]),
-                     "used_in": "each load alone (Figure 9 TPC-C)", "run_id": r["run"]})
+                     "used_in": (LIMIT if experiment.endswith("-limit") else "each load alone") + " (Figure 9 TPC-C)",
+                     "run_id": r["run"]})
     return rows
 
 
@@ -138,8 +147,8 @@ def collect() -> list[dict]:
             experiment, found = "E7", task8(directory, database, "e7", again)
         else:
             experiment = re.match(r"eval-(.*?)(-s[\d.]+)?-(pg|2pl|occ)", name)[1]
-            if experiment == "e8-oltp":
-                found = oltp_task8(directory)
+            if experiment.startswith("e8-oltp"):
+                found = oltp_task8(directory, experiment)
             elif experiment.startswith(("e3", "e10")):
                 found = tpcc(directory, database, experiment)
             else:
@@ -179,6 +188,9 @@ def check(rows: list[dict]) -> None:
          Counter((w, r["line"], r["run_id"]) for w in panels.values() for r in of(w, "E1")))
     same("Dory backends", Counter((float(r["x"]), r["run_id"]) for r in figure("e1-backends")),
          Counter((float(r["tasks_per_min"]), r["run_id"]) for r in of("Dory backends", "E1")))
+    same("Dory backends TPC-C", Counter({(r["line"].replace("SSI", "PG"), float(r["oltp_per_s"])): int(r["repetitions"])
+                                         for r in figure("e10-backends-tpcc")}),
+         Counter((r["line"], float(r["oltp_per_s"])) for r in of("Dory backends TPC-C", "E10")))
     panels = {"rate": "Figure 6 TPC-C (a)(b)", "skew": "Figure 6 TPC-C (c)(d)"}
     same("Figure 6 TPC-C", Counter((panels[r["panel"]], r["line"], float(r["x"])) for r in figure("e3-scaling-tpcc")),
          Counter((w, r["line"], float(r["tasks_per_min"] if "(a)" in w else r["skewness"][4:]))

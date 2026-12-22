@@ -46,6 +46,20 @@
 \end{figure}
 
 % ---------------------------------------------------------------------------------------------------------
+% Dory on each database beside TPC-C's OLTP load: backends-tpcc.pdf
+% ---------------------------------------------------------------------------------------------------------
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=.8\textwidth]{figures/07/revised/backends-tpcc.pdf}
+  \caption{\textbf{\sys on three concurrency controls, beside TPC-C.} \normalfont{Four new-order requests a
+  minute ($s=1.5$, one warehouse) beside go-tpc's standard TPC-C mix, with \sys on PostgreSQL (SSI), on SQL
+  Server's disk-based tables (2PL), and on its memory-optimized tables (OCC). (a) Orders a minute, (b) mean
+  latency of a request, where one that times out counts 100\,s, and (c) mean OLTP latency on a log scale. The
+  2PL point at 300 transactions/s is the mean of three runs, with a bar from the lowest to the highest.}}
+  \label{fig:evalnew:backends-tpcc}
+\end{figure*}
+
+% ---------------------------------------------------------------------------------------------------------
 % Figure 7: sensitivity.pdf. Panel (b) is the paper's (its measured calls were not run again).
 % ---------------------------------------------------------------------------------------------------------
 \begin{figure*}[t]
