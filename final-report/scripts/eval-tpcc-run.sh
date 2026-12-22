@@ -51,6 +51,10 @@
 #   e10-agents   the requests alone at E10's 2, 4 and 6 a minute, E3's window
 #   e10-oltp     go-tpc's transactions alone at 100, 200, 300 and 400 a
 #                second, 150 s each (the A-line's window)
+#   e10-oltp-limit
+#                the most they do alone: higher rates, 60 s each (OLTP_RATES;
+#                by default 800, 1600, 2000, 2400 and 3000 a second on pg,
+#                350, 400 and 500 on 2pl, 500, 600, 800 and 1000 on occ)
 #
 # It runs in agent-tpcc/, wherever it is called from, with the environment of
 # cross.py (config/environment.example.sh; cross.py's module text:
@@ -108,10 +112,11 @@ case "$POINT" in
   e10-T3) EXPERIMENT=e10; RATES=("6/min" 200) ;;
   e10-agents) EXPERIMENT=e10-agents ;;
   e10-oltp) EXPERIMENT=e10-oltp ;;
+  e10-oltp-limit) EXPERIMENT=e10-oltp-limit ;;
   *) echo "$USAGE" >&2; exit 1 ;;
 esac
 if [ "$EXPERIMENT" = e3w ]; then OUT=${OUT:-$HERE/../results/eval-e3-w$W$SK-$SET-r$REP}
-elif [ "$EXPERIMENT" = e10-oltp ]; then OUT=${OUT:-$HERE/../results/eval-$EXPERIMENT-$SET-r$REP}
+elif [ "$EXPERIMENT" = e10-oltp ] || [ "$EXPERIMENT" = e10-oltp-limit ]; then OUT=${OUT:-$HERE/../results/eval-$EXPERIMENT-$SET-r$REP}
 else OUT=${OUT:-$HERE/../results/eval-$EXPERIMENT$SK-$SET-r$REP}; fi
 if [ "$SET" = pg ]; then CONTAINER=${DB_CONTAINER:-}; else CONTAINER=${MSSQL_DB_CONTAINER:-}; fi
 "$SCRIPTS/eval-environment.sh" "$OUT.environment.json" "$CONTAINER"
@@ -150,6 +155,10 @@ case "$EXPERIMENT" in
     # shellcheck disable=SC2086
     $PY "$HERE/cross.py" point "${RATES[@]}" $METHODS --seconds "$(seconds_of "${RATES[0]}")" "${COMMON[@]}" "${E10[@]}" \
       --out "$OUT" || exit 1 ;;
+  e10-oltp-limit)
+    case "$SET" in pg) RATES="800 1600 2000 2400 3000" ;; 2pl) RATES="350 400 500" ;; occ) RATES="500 600 800 1000" ;; esac
+    # shellcheck disable=SC2086
+    $PY "$HERE/cross.py" oltp ${OLTP_RATES:-$RATES} --database "$SET" --seconds 60 --skip-done --out "$OUT" || exit 1 ;;
   e10-oltp)
     $PY "$HERE/cross.py" oltp 100 200 300 400 --database "$SET" --seconds 150 --skip-done --out "$OUT" || exit 1 ;;
 esac

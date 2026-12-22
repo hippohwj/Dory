@@ -266,7 +266,8 @@ def test_the_eval_script_s_skewness_names_its_sets(tmp_path: Path, calibration: 
     script = Path(cross.__file__).resolve().parents[2] / "final-report" / "scripts" / "eval-tpcc-run.sh"
     text = script.read_text()
     assert 'case "$SKEWNESS" in 0 | 0.0) SK= ;; *) SK=-s$SKEWNESS ;; esac' in text
-    assert 'elif [ "$EXPERIMENT" = e10-oltp ]; then OUT=${OUT:-$HERE/../results/eval-$EXPERIMENT-$SET-r$REP}' in text
+    assert ('elif [ "$EXPERIMENT" = e10-oltp ] || [ "$EXPERIMENT" = e10-oltp-limit ]; '
+            'then OUT=${OUT:-$HERE/../results/eval-$EXPERIMENT-$SET-r$REP}') in text
     assert 'else OUT=${OUT:-$HERE/../results/eval-$EXPERIMENT$SK-$SET-r$REP}; fi' in text
 
     def skewness(point: str, **env: str) -> list[float]:

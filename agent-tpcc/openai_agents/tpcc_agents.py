@@ -275,8 +275,14 @@ DORY_OPEN_LOOP = {
     "early_validation": "repair",
 }
 
+# On SQL Server, as task 8's Dory: how long a transaction outside V waits for a lock.
+MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS = 200
+
 # Task 8's limits (task8_openai_agents.dory_settings), so high that only the deadline ends a request.
 DORY_TO_DEADLINE = {"max_attempts": 1000, "max_validations": None, "max_step_executions": 100_000}
+# And on SQL Server, whose TPC-C tables have no Change Tracking (the memory-optimized ones cannot): Dory cannot
+# see there that others committed and counts instead, by default 5 validates an attempt and 3 deviations of a step.
+MSSQL_COUNTING_LIMITS = {"max_validations": 1_000_000, "max_step_deviations": 1_000_000}
 
 INSTRUCTIONS = """
 You are an internal supply chain operations agent
@@ -1459,6 +1465,10 @@ def make_method(name: str, model: Model, open_loop: bool,
             settings["deadline_seconds"] = deadline
             if RETRY_TO_DEADLINE:
                 settings.update(DORY_TO_DEADLINE, progress_stall_seconds=deadline)
+                if MSSQL:
+                    settings.update(MSSQL_COUNTING_LIMITS)
+        if MSSQL:  # as task 8's Dory on SQL Server
+            settings["outside_v_lock_timeout_ms"] = MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS
         if "engine_kwargs" in settings:
             settings["engine_kwargs"] = {**settings["engine_kwargs"], "pool_size": max(128, POOL_SIZE)}
         runner = DoryRunner(engine, **settings)

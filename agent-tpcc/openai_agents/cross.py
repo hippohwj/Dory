@@ -29,7 +29,8 @@ SERIALIZABLE, so that both loads run under the line's protocol: long-2pl on
 disk-based tables (--database 2pl: two-phase locking; FOR UPDATE becomes an
 update lock) and long-occ on memory-optimized tables (--database occ:
 optimistic; both loads read each table through a view WITH (SERIALIZABLE),
-see SqlServer). go-tpc tries a transaction that lost a conflict again up to
+see SqlServer). dory-2pl and dory-occ are dory-c2 on those two databases,
+beside the same go-tpc. go-tpc tries a transaction that lost a conflict again up to
 3 times there (--retries 3); on PostgreSQL it runs as upstream. On every
 database a go-tpc transaction has 1 s from its start, its tries included
 (--txn-timeout, go-tpc-open's --txn-timeout): past it, it is rolled back and
@@ -95,12 +96,13 @@ RESTORE_TRIES = 3
 TEMPLATE = os.environ.get("CROSS_TEMPLATE", "tpcc_cross_tpl" + OWN)
 DATABASE = os.environ.get("CROSS_DATABASE", "tpcc_cross" + OWN)
 METHODS = ("nocc", "postgres", "dory", "dory-c2")
-# The long transaction (tpcc_agents.py's postgres) on SQL Server: Long-2PL on disk-based tables, Long-OCC on
-# memory-optimized ones (SqlServer).
-SQL_SERVER_LINES = ("long-2pl", "long-occ", "long-occ-cache")
+# On SQL Server (SqlServer), 2pl its disk-based tables and occ its memory-optimized ones: the long transaction
+# (tpcc_agents.py's postgres) as Long-2PL and Long-OCC, and dory-c2 as Dory (2PL) and Dory (OCC).
+SQL_SERVER_LINES = ("long-2pl", "long-occ", "long-occ-cache", "dory-2pl", "dory-occ")
 LINES = METHODS + SQL_SERVER_LINES
-LINE_DATABASE = {"long-2pl": "2pl", "long-occ": "occ", "long-occ-cache": "occ"}
-AGENT_METHOD = {"long-2pl": "postgres", "long-occ": "postgres", "long-occ-cache": "postgres-cache"}
+LINE_DATABASE = {"long-2pl": "2pl", "long-occ": "occ", "long-occ-cache": "occ", "dory-2pl": "2pl", "dory-occ": "occ"}
+AGENT_METHOD = {"long-2pl": "postgres", "long-occ": "postgres", "long-occ-cache": "postgres-cache",
+                "dory-2pl": "dory-c2", "dory-occ": "dory-c2"}
 
 # A go-tpc line: "[Summary] NEW_ORDER - Takes(s): 120.0, Count: 1, ..., Max(ms): 3.1"
 LINE = re.compile(r"\[(Current|Summary)\] (\S+)\s+- (.*)$")

@@ -229,6 +229,17 @@ def test_dory_s_limits_with_retry_to_deadline(monkeypatch: pytest.MonkeyPatch) -
     assert (after["max_attempts"], after["max_validations"], after["max_step_executions"]) == (1000, None, 100_000)
     assert before["engine_kwargs"]["pool_size"] == 128 and after["engine_kwargs"]["pool_size"] == 256
     assert before["deadline_seconds"] == after["deadline_seconds"] == after["progress_stall_seconds"] == 100.0
+    # On SQL Server Dory counts, so the counts too are set beyond reach; the lock wait is task 8's.
+    engine = ta.create_engine("sqlite://")
+    monkeypatch.setattr(ta, "create_engine", lambda *args, **kwargs: engine)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ATTACH ':memory:' AS sys")
+        conn.exec_driver_sql("CREATE TABLE sys.tables (is_memory_optimized INTEGER)")
+    monkeypatch.setattr(ta, "MSSQL", True)
+    ta.make_method("dory-c2", model, True, 100.0)
+    assert made[-1]["max_validations"] == made[-1]["max_step_deviations"] == 1_000_000
+    assert made[-1]["outside_v_lock_timeout_ms"] == 200
+    assert "max_step_deviations" not in after and "outside_v_lock_timeout_ms" not in after
 
 
 def test_a_baseline_without_a_deadline_keeps_its_retries() -> None:
