@@ -135,7 +135,7 @@ def test_the_sql_server_lines_run_the_long_transaction_there(monkeypatch: pytest
     assert run[run.index("--isolation") + 1] == "2" and run[run.index("-P") + 1] == "51434"
     assert run[run.index("-U") + 1] == "dory" and occ.go_tpc_env()["GO_TPC_PASSWORD"] == "secret"
     pg = cross.go_tpc_run(cross.Postgres(), 1200, 32, 300)
-    assert "--isolation" not in pg and "--retries" not in pg
+    assert pg[pg.index("--isolation") + 1] == "6" and pg[pg.index("--retries") + 1] == "3"  # SERIALIZABLE too
 
 
 def test_every_go_tpc_transaction_has_a_time_limit() -> None:

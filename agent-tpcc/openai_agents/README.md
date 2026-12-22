@@ -100,7 +100,10 @@ views `WITH (SERIALIZABLE)`). go-tpc runs there too (`-d mssql`,
 `go-tpc-open/README.md`), also SERIALIZABLE, so both loads run under the
 line's protocol: on the disk-based tables `--isolation 6` (`FOR UPDATE` an
 update lock), on the memory-optimized tables through the same views as the
-agent; it retries a transaction that lost a conflict up to 3 times.
+agent; it retries a transaction that lost a conflict up to 3 times. On
+PostgreSQL go-tpc runs so too since 2026-12-23 (`--isolation 6`, up to 3
+retries); the results from before had it at PostgreSQL's default, READ
+COMMITTED, without retries.
 `CROSS_MSSQL_URL` is the server's SQLAlchemy URL, `MSSQL_DB_CONTAINER` its
 container; each kind has a template of its own, restored from a backup before
 each run.

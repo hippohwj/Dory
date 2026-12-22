@@ -1,1 +1,2 @@
-{"time": "2026-12-22T12:03:31Z", "warehouses": 1, "skip_done": true, "rates": [800.0, 1600.0, 2000.0, 2400.0, 3000.0], "database": "pg", "threads": 32, "seconds": 60, "txn_timeout": 1.0}
+{"time": "2026-12-22T17:56:36Z", "warehouses": 1, "skip_done": true, "rates": [500.0, 600.0, 800.0, 1000.0, 1600.0, 2000.0], "database": "pg", "threads": 32, "seconds": 60, "txn_timeout": 1.0}
+{"time": "2026-12-22T18:02:41Z", "warehouses": 1, "skip_done": true, "rates": [1200.0, 1400.0], "database": "pg", "threads": 32, "seconds": 60, "txn_timeout": 1.0}

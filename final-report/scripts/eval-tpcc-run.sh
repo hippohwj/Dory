@@ -53,7 +53,7 @@
 #                second, 150 s each (the A-line's window)
 #   e10-oltp-limit
 #                the most they do alone: higher rates, 60 s each (OLTP_RATES;
-#                by default 800, 1600, 2000, 2400 and 3000 a second on pg,
+#                by default 500 to 2000 a second on pg,
 #                350, 400 and 500 on 2pl, 500, 600, 800 and 1000 on occ)
 #
 # It runs in agent-tpcc/, wherever it is called from, with the environment of
@@ -156,7 +156,7 @@ case "$EXPERIMENT" in
     $PY "$HERE/cross.py" point "${RATES[@]}" $METHODS --seconds "$(seconds_of "${RATES[0]}")" "${COMMON[@]}" "${E10[@]}" \
       --out "$OUT" || exit 1 ;;
   e10-oltp-limit)
-    case "$SET" in pg) RATES="800 1600 2000 2400 3000" ;; 2pl) RATES="350 400 500" ;; occ) RATES="500 600 800 1000" ;; esac
+    case "$SET" in pg) RATES="500 600 800 1000 1200 1400 1600 2000" ;; 2pl) RATES="350 400 500" ;; occ) RATES="500 600 800 1000" ;; esac
     # shellcheck disable=SC2086
     $PY "$HERE/cross.py" oltp ${OLTP_RATES:-$RATES} --database "$SET" --seconds 60 --skip-done --out "$OUT" || exit 1 ;;
   e10-oltp)

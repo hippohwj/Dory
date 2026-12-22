@@ -40,7 +40,7 @@ The scripts make each run's database again from a template before every run, and
 
 | Runs | Setting |
 | --- | --- |
-| Every method, every business transaction (TPC-C on PostgreSQL: except Plain's and go-tpc's, which run at the default READ COMMITTED) | SERIALIZABLE. Long-2PL: lock-based, task 8's seat rows read under update locks. Long-OCC and Long-OCC + Cache: memory-optimized tables read `WITH (SERIALIZABLE)` through views |
+| Every method and the OLTP load, every business transaction (except TPC-C's Plain on PostgreSQL, whose tools run at the default READ COMMITTED) | SERIALIZABLE. Long-2PL: lock-based, task 8's seat rows read under update locks. Long-OCC and Long-OCC + Cache: memory-optimized tables read `WITH (SERIALIZABLE)` through views |
 | E1, E5, E6 | full durability |
 | E3, E7, E8, E10 | commits do not wait for the log's flush: `synchronous_commit = off`, `DELAYED_DURABILITY = FORCED` |
 | E3, E10 on PostgreSQL | `enable_seqscan = off`, `jit = off`, for every method |

@@ -30,11 +30,13 @@ disk-based tables (--database 2pl: two-phase locking; FOR UPDATE becomes an
 update lock) and long-occ on memory-optimized tables (--database occ:
 optimistic; both loads read each table through a view WITH (SERIALIZABLE),
 see SqlServer). dory-2pl and dory-occ are dory-c2 on those two databases,
-beside the same go-tpc. go-tpc tries a transaction that lost a conflict again up to
-3 times there (--retries 3); on PostgreSQL it runs as upstream. On every
-database a go-tpc transaction has 1 s from its start, its tries included
+beside the same go-tpc. On PostgreSQL go-tpc is SERIALIZABLE too since
+2026-12-23 (--isolation 6; until then READ COMMITTED, the default there),
+and on every database it tries a transaction that lost a conflict again up
+to 3 times (--retries 3) and gives it 1 s from its start, its tries included
 (--txn-timeout, go-tpc-open's --txn-timeout): past it, it is rolled back and
-counted as an error, a timeout.
+counted as an error, a timeout. A line's "isolation" and "retry_limit" say
+what its go-tpc ran with.
 
 go-tpc loads CROSS_WAREHOUSES warehouses (20 by default) and the agent's
 requests are drawn from them; another number gets databases of its own
@@ -198,8 +200,10 @@ class Postgres:
     kind = "pg"
     template, database = TEMPLATE, DATABASE
     container = os.environ.get("DB_CONTAINER")
-    # go-tpc's own: its default isolation (READ COMMITTED), no retries.
-    run_options: tuple[str, ...] = ()
+    # go-tpc's isolation, sql.LevelSerializable (6), and its tries after a conflict, as on SQL Server
+    # (until 2026-12-23 its own: READ COMMITTED, PostgreSQL's default, and none).
+    isolation, retries = "SERIALIZABLE", 3
+    run_options: tuple[str, ...] = ("--isolation", "6", "--retries", str(retries))
 
     @staticmethod
     def connect(database: str = "postgres"):
@@ -293,7 +297,7 @@ class SqlServer:
     """
 
     container = os.environ.get("MSSQL_DB_CONTAINER")
-    retries = 3
+    isolation, retries = "SERIALIZABLE", 3
 
     def __init__(self, memory: bool) -> None:
         self.memory = memory
@@ -661,6 +665,7 @@ def oltp(args: argparse.Namespace) -> None:
             subprocess.run(command, env=db.go_tpc_env(), stdout=f, stderr=subprocess.STDOUT, check=False)
         line = {"run": name, "database": db.kind, "warehouses": WAREHOUSES,
                 **oltp_line(rate, args.threads, args.seconds, parse_gotpc(log.read_text()), args.txn_timeout),
+                "isolation": db.isolation, "retry_limit": db.retries,
                 "usage": usage.result, "reset_s": round(reset_s, 1)}
         append(out / "oltp.jsonl", line)
         print(f"[{stamp()}] {name}: arrived {line['arrived']}, done {line['done']} ({line['done_per_second']}/s), "
@@ -964,6 +969,7 @@ def point(args: argparse.Namespace) -> None:
         queue = [(at - go.started_epoch, f.get("queue", 0)) for at, op, f in current if op == "OPEN_LOOP"]
         oltp_part = oltp_line(args.oltp_rate, args.threads, args.seconds, parse_gotpc(text), args.txn_timeout)
         oltp_part["backlog_growth"] = growth(queue, args.oltp_rate)
+        oltp_part.update(isolation=db.isolation, retry_limit=db.retries)
         rows = timeline(begin, args.seconds, current, records)
         with (out / f"{name}.timeline.csv").open("w") as f:
             f.write(",".join(rows[0]) + "\n")

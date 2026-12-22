@@ -13,35 +13,35 @@
   "deadline_seconds": 100.0,
   "retry_to_deadline": true,
   "timed_out_count": 0,
-  "wall_seconds": 300.00086993793957,
+  "wall_seconds": 300.0004042489454,
   "latency_seconds": {
-    "mean": 13.165662526304368,
-    "p50": 12.195112751447596,
-    "p95": 18.760716227581717,
-    "p99": 20.84902595425956,
-    "max": 21.37110338592902
+    "mean": 16.17407689668471,
+    "p50": 15.064057583978865,
+    "p95": 26.338051450607594,
+    "p99": 28.755754517331955,
+    "max": 29.36018028401304
   },
-  "throughput": 0.03333323667384256,
-  "total_model_calls": 54,
-  "model_calls_per_request": 5.4,
-  "loop_runs_per_request": 1.5,
-  "place_new_order_calls": 15,
+  "throughput": 0.03333328841684437,
+  "total_model_calls": 60,
+  "model_calls_per_request": 6.0,
+  "loop_runs_per_request": 2.3,
+  "place_new_order_calls": 21,
   "model_usage": {
-    "calls": 54,
-    "model_seconds": 0.054492,
-    "seconds": 122.077639,
-    "prompt_tokens": 215832,
-    "cached_tokens": 179968,
-    "completion_tokens": 6591,
+    "calls": 60,
+    "model_seconds": 0.044941,
+    "seconds": 134.834384,
+    "prompt_tokens": 238933,
+    "cached_tokens": 198016,
+    "completion_tokens": 7595,
     "errors": 0,
-    "sampled_seconds": 121.940989
+    "sampled_seconds": 134.680393
   },
   "model_cost": {
-    "calls": 54,
-    "prompt_tokens": 216813.8,
-    "cached_tokens": 177247.7,
-    "completion_tokens": 7010.2,
-    "dollars": 0.390578
+    "calls": 60,
+    "prompt_tokens": 240950.5,
+    "cached_tokens": 196805.5,
+    "completion_tokens": 8907.1,
+    "dollars": 0.445441
   },
   "sampled": {
     "path": "agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json",
@@ -71,16 +71,16 @@
     "rules": "tpcc"
   },
   "dory": {
-    "validates": 27,
+    "validates": 41,
     "commits": 10,
-    "conflicts": 12,
-    "deviations": 5,
-    "repairs": 5,
+    "conflicts": 22,
+    "deviations": 9,
+    "repairs": 13,
     "attempts": 10,
-    "model_runs": 54,
+    "model_runs": 60,
     "model_reused": 0,
-    "early_repairs": 0,
-    "early_ends": 3
+    "early_repairs": 4,
+    "early_ends": 7
   },
   "early_validation": "repair",
   "dory_errors": {},
@@ -88,8 +88,8 @@
   "open_loop": {
     "arrival_rate_target": 0.0333333333333,
     "measurement_duration_s": 300.0,
-    "measurement_start_epoch": 1797872826.125921,
-    "measurement_end_epoch": 1797873126.125921,
+    "measurement_start_epoch": 1797960863.6964014,
+    "measurement_end_epoch": 1797961163.6964014,
     "seed": 42,
     "planned_arrivals": 10,
     "submitted_arrivals": 10,
@@ -103,38 +103,38 @@
     "queued_at_cutoff": 0,
     "running_at_cutoff": 0,
     "peak_active_in_window": 1,
-    "mean_active_in_window": 0.4388667498012849,
+    "mean_active_in_window": 0.5391460454529927,
     "queue_wait_seconds": {
-      "mean": 0.00015117668081074954,
-      "p50": 0.00013212295016273856,
-      "p95": 0.00024946435005404036,
-      "p99": 0.0003165136661846191,
-      "max": 0.0003332759952172637
+      "mean": 0.00017985390732064844,
+      "p50": 0.00014587800251320004,
+      "p95": 0.00034425152116455125,
+      "p99": 0.0003932727046776563,
+      "max": 0.0004055280005559325
     },
     "dispatch_lag_seconds": {
-      "mean": 9.095206623896957e-05,
-      "p50": 9.075191337615252e-05,
-      "p95": 0.0001119762426242232,
-      "p99": 0.00012030165176838637,
-      "max": 0.00012238300405442715
+      "mean": 0.00010925485985353589,
+      "p50": 9.173725266009569e-05,
+      "p95": 0.00016146523994393645,
+      "p99": 0.00016687856637872755,
+      "max": 0.00016823189798742533
     },
     "end_to_end_latency_seconds": {
-      "mean": 13.166244622785598,
-      "p50": 12.195620857877657,
-      "p95": 18.76118413137155,
-      "p99": 20.849475854098564,
-      "max": 21.371548784780316
+      "mean": 16.174670472356958,
+      "p50": 15.064552702358924,
+      "p95": 26.338966725766653,
+      "p99": 28.75695654515177,
+      "max": 29.361453999998048
     },
-    "drain_seconds": 0.0008699379395693541,
+    "drain_seconds": 0.00040424894541502,
     "transactions_in_window": {
-      "count": 258,
-      "commits": 114,
+      "count": 331,
+      "commits": 138,
       "ms": {
-        "mean": 17.38468613592879,
-        "p50": 9.01162950322032,
-        "p95": 57.721284631406874,
-        "p99": 67.00960605056027,
-        "max": 81.7795799812302
+        "mean": 11.619292898455303,
+        "p50": 4.832088947296143,
+        "p95": 36.41703148605302,
+        "p99": 45.81447039963677,
+        "max": 50.643441965803504
       }
     }
   },

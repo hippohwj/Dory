@@ -465,11 +465,14 @@ E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,"SQL Server, 
 E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,"SQL Server, memory-optimized tables",,600,,,,,,,60,,,,eval-e10-oltp-limit-occ-r1,oltp-occ-o600
 E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,"SQL Server, memory-optimized tables",,800,,,,,,,60,,,,eval-e10-oltp-limit-occ-r1,oltp-occ-o800
 E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,"SQL Server, memory-optimized tables",,1000,,,,,,,60,,,,eval-e10-oltp-limit-occ-r1,oltp-occ-o1000
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,500,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o500
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,600,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o600
 E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,800,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o800
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,1000,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o1000
 E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,1600,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o1600
 E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,2000,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o2000
-E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,2400,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o2400
-E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,3000,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o3000
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,1200,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o1200
+E10,"each load alone, up to its limit (Figure 9 TPC-C)",OLTP alone,PostgreSQL,,1400,,,,,,,60,,,,eval-e10-oltp-limit-pg-r1,oltp-o1400
 E10,each load alone (Figure 9 TPC-C),OLTP alone,"SQL Server, memory-optimized tables",,100,,,,,,,150,,,,eval-e10-oltp-occ-r1,oltp-occ-o100
 E10,each load alone (Figure 9 TPC-C),OLTP alone,"SQL Server, memory-optimized tables",,200,,,,,,,150,,,,eval-e10-oltp-occ-r1,oltp-occ-o200
 E10,each load alone (Figure 9 TPC-C),OLTP alone,"SQL Server, memory-optimized tables",,300,,,,,,,150,,,,eval-e10-oltp-occ-r1,oltp-occ-o300
@@ -503,16 +506,16 @@ E10,Figure 9 TPC-C,Long-OCC,"SQL Server, memory-optimized tables",6,200,s = 1.5,
 E10,Figure 9 TPC-C,Long-OCC + Cache,"SQL Server, memory-optimized tables",6,200,s = 1.5,,,,,12,120,100,48,42,eval-e10-s1.5-occ-r1,cross-long-occ-cache-a0.1-o200
 E10,"Figure 9 TPC-C, Plain in its table only",Plain,PostgreSQL,4,100,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-nocc-a0.0666667-o100
 E10,Figure 9 TPC-C,Long-SSI,PostgreSQL,4,100,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-postgres-a0.0666667-o100
+E10,Figure 9 TPC-C; Dory backends TPC-C,Dory (PG),PostgreSQL,4,100,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0666667-o100
 E10,"Figure 9 TPC-C, Plain in its table only",Plain,PostgreSQL,4,200,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-nocc-a0.0666667-o200
 E10,Figure 9 TPC-C,Long-SSI,PostgreSQL,4,200,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-postgres-a0.0666667-o200
+E10,Figure 9 TPC-C; Dory backends TPC-C,Dory (PG),PostgreSQL,4,200,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0666667-o200
 E10,"Figure 9 TPC-C, Plain in its table only",Plain,PostgreSQL,4,300,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-nocc-a0.0666667-o300
 E10,Figure 9 TPC-C,Long-SSI,PostgreSQL,4,300,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-postgres-a0.0666667-o300
+E10,Figure 9 TPC-C; Dory backends TPC-C,Dory (PG),PostgreSQL,4,300,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0666667-o300
 E10,"Figure 9 TPC-C, Plain in its table only",Plain,PostgreSQL,2,200,s = 1.5,,,,,10,300,100,48,42,eval-e10-s1.5-pg-r1,cross-nocc-a0.0333333-o200
 E10,Figure 9 TPC-C,Long-SSI,PostgreSQL,2,200,s = 1.5,,,,,10,300,100,48,42,eval-e10-s1.5-pg-r1,cross-postgres-a0.0333333-o200
+E10,Figure 9 TPC-C,Dory (PG),PostgreSQL,2,200,s = 1.5,,,,,10,300,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0333333-o200
 E10,"Figure 9 TPC-C, Plain in its table only",Plain,PostgreSQL,6,200,s = 1.5,,,,,12,120,100,48,42,eval-e10-s1.5-pg-r1,cross-nocc-a0.1-o200
 E10,Figure 9 TPC-C,Long-SSI,PostgreSQL,6,200,s = 1.5,,,,,12,120,100,48,42,eval-e10-s1.5-pg-r1,cross-postgres-a0.1-o200
 E10,Figure 9 TPC-C,Dory (PG),PostgreSQL,6,200,s = 1.5,,,,,12,120,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.1-o200
-E10,Figure 9 TPC-C; Dory backends TPC-C,Dory (PG),PostgreSQL,4,100,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0666667-o100
-E10,Figure 9 TPC-C; Dory backends TPC-C,Dory (PG),PostgreSQL,4,200,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0666667-o200
-E10,Figure 9 TPC-C; Dory backends TPC-C,Dory (PG),PostgreSQL,4,300,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0666667-o300
-E10,Figure 9 TPC-C,Dory (PG),PostgreSQL,2,200,s = 1.5,,,,,10,300,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.0333333-o200
