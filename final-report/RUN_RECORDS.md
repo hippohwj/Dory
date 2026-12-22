@@ -9,7 +9,7 @@ figures and tables under `figures/`; `config/runs.csv` has the settings of every
 
 | Item | Record |
 | --- | --- |
-| Commit | 5776965 holds the code the runs used. |
+| Commit | 5776965 holds the code the runs used, except for nine of Dory's points, which ran with the change to `dory-core` of 2026-12-22 (`dory-core/dory/_backoff.py`: a random wait after a conflict in V that doubles with each further one, up to 1 s, and at most four validating transactions open at once): Figure 7 (a)'s seven, and in Figure 6's TPC-C version 128 a minute and s = 2.5. By the records of the other points' runs the change does not matter there: at most three conflicts in a request, or, in Figure 9, a single request with more. |
 | Program | Every method is an OpenAI Agents SDK program (openai-agents 0.24.0, Python 3.12); Dory is `DoryRunner` with views and handles (dory-c2) and early validation (repair); every line calls the same tools. |
 | Model | The LLM replay (`tau-bench/src/premise_bench/replay_model.py`): each call takes one recorded real call of its kind, its answer with the request's own values put in and its latency. The recorded calls: GPT-4o on Azure OpenAI (deployment gpt-4o, served model gpt-4o-2024-11-20, temperature 0), made on 2026-12-19 (TPC-C's with views and handles 2026-12-21); task 8 replays 500 of them (`tau-bench/results/eval-calibration-gpt-4o/task8-replay.json`), TPC-C 1,011 (`agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json`). No real model call was made in the experiments. How to use it: [LLM_REPLAY.md](LLM_REPLAY.md). Token cost: the tokens of the real calls replayed, at GPT-4o's list price of 2026-12-19 ($2.50, $1.25 cached, $10 a million input, cached input and output tokens). |
 | Machine A | Azure Standard_D8s_v4, Intel Xeon Platinum 8272CL, 8 vCPU, 32 GB; the client and the databases on the same machine, the databases in containers. |
@@ -50,7 +50,7 @@ figures and tables under `figures/`; `config/runs.csv` has the settings of every
 
 | Item | Record |
 | --- | --- |
-| Date | 2026-12-21, 13:03 to 15:15 (21 of the 72 points run: (a)(b) at 64 and 128 a minute without Dory, Long-SSI's at 32, (c)(d) at s = 2 and 2.5 without Dory) and 2026-12-22, 03:14 to 04:47 (the other 51); machine B |
+| Date | 2026-12-21, 13:03 to 15:15 (21 of the 72 points run: (a)(b) at 64 and 128 a minute without Dory, Long-SSI's at 32, (c)(d) at s = 2 and 2.5 without Dory) and 2026-12-22, 03:14 to 04:47 (the other 51); Dory at 128 a minute and at s = 2.5 again 2026-12-22, 08:48 to 08:55, with the change to `dory-core` named above; machine B |
 | Command | `eval-tpcc-run.sh SET e3`; `SKEWNESS=S E3_RATES="64/min" eval-tpcc-run.sh SET e3` (S = 0.5, 1, 2, 2.5) |
 | Model | The LLM replay of the TPC-C agent's calls |
 | Hardware limits | The database containers' CPUs not limited (8), 16 GB each; PostgreSQL's `max_connections` 600 |
@@ -63,8 +63,8 @@ figures and tables under `figures/`; `config/runs.csv` has the settings of every
 
 | Item | Record |
 | --- | --- |
-| Date | 2026-12-19, started 20:08 (pg), 20:31 (2pl), 21:34 (occ), machine A |
-| Command | `eval-task8-run.sh SET e5` |
+| Date | 2026-12-19, started 20:08 (pg), 20:31 (2pl), 21:34 (occ); Dory again 2026-12-22, 08:47 to 08:55, with the change to `dory-core` named above; machine A |
+| Command | `eval-task8-run.sh SET e5`, with 3 requests a worker (`--requests-per-worker 3`; the script now asks for 1) |
 | Model | No replay: every call takes a fixed delay d and gets task 8's scripted answer |
 | Hardware limits | As E1 |
 | Databases | As E1 |
@@ -156,3 +156,6 @@ under `final-report/data` and `final-report/machine-comparison`:
 | `superseded-skew0-*` | TPC-C at skewness 0 |
 | `superseded-machine-a-*` | First runs of five E10 sets |
 | `machine-comparison/` | The A/B runs that compared the two machines |
+
+Dory's nine points from before the change to `dory-core` of 2026-12-22 are in commit e58b301, in the sets of the same names
+under `final-report/data`.
