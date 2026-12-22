@@ -54,6 +54,13 @@
 #             the model whole with its answer (*.exchanges.jsonl.gz; a
 #             call's exchanges name its lines there)
 #
+#   build-replay
+#             the LLM replay's files, which the runs read, from the calls that
+#             build left (no model call, no database): OUT/task8-replay.json,
+#             TPCC_OUT/tpcc-replay.json (premise_bench.replay_model) and
+#             OUT/history-from-task8.json. They are not in the repository:
+#             make them once
+#
 # Run it from tau-bench/ with the environment of the README's "Running Task 8"
 # section and the model's (TASK8_LLM_MODEL, TASK8_LLM_BASE_URL and the key in
 # TASK8_LLM_API_KEY; the TPC-C parts get them as OPENAI_MODEL, OPENAI_BASE_URL
@@ -63,18 +70,19 @@
 # key goes into a file.
 #
 # usage: final-report/scripts/eval-calibration-run.sh task8|tpcc-raw|tpcc-c2|tpcc-c2-check|history|check|history-check CAP
-#        final-report/scripts/eval-calibration-run.sh build|build-history|build-history-from-task8
+#        final-report/scripts/eval-calibration-run.sh build|build-replay|build-history|build-history-from-task8
 #   OUT       task 8's directory, default results/eval-calibration-gpt-4o
 #   TPCC_OUT  TPC-C's, default ../agent-tpcc/results/eval-calibration-gpt-4o
 cd "$(dirname "$0")/../../tau-bench" || exit 1
 PY=${PY:-uv run python}
 TPCC_PY=${TPCC_PY:-$PY}
-USAGE="usage: $0 task8|tpcc-raw|tpcc-c2|tpcc-c2-check|history|check|history-check CAP, or $0 build|build-history|build-history-from-task8"
+USAGE="usage: $0 task8|tpcc-raw|tpcc-c2|tpcc-c2-check|history|check|history-check CAP, or $0 build|build-replay|build-history|build-history-from-task8"
 PART=${1:?$USAGE}
 OUT=${OUT:-results/eval-calibration-gpt-4o}
 HERE=$(pwd)
 TPCC=$HERE/../agent-tpcc
 TPCC_OUT=${TPCC_OUT:-$TPCC/results/eval-calibration-gpt-4o}
+MODEL=${TASK8_LLM_MODEL:-gpt-4o}  # the model's name in the built files
 mkdir -p "$OUT" "$TPCC_OUT"
 note() { echo "$(date -u +%FT%TZ) $*"; }
 
@@ -133,9 +141,35 @@ print(db.agent_url())') || return 1
     > "$TPCC_OUT/$4.log" 2>&1 < /dev/null)
 }
 
+history_from_task8() {
+  local DATE
+  # The day of the calls, from the first one's run ID (...-20261219T152841Z).
+  DATE=$(head -1 "$OUT/task8.calls.jsonl" | sed -E 's/.*"run_id": "[^"]*-([0-9]{4})([0-9]{2})([0-9]{2})T[0-9]{6}Z".*/\1-\2-\3/')
+  $PY - "$OUT" <<'EOF' || return 1
+import json, sys
+from pathlib import Path
+
+out = Path(sys.argv[1])
+reviews = [f"review_history_{k}" for k in range(1, 7)]
+with (out / "history-from-task8.calls.jsonl").open("w") as f:
+    for line in (out / "task8.calls.jsonl").read_text().splitlines():
+        call = json.loads(line)
+        f.write(json.dumps(call) + "\n")
+        if call["stage"] == "pick_history":
+            for stage in reviews:
+                f.write(json.dumps({**call, "stage": stage}) + "\n")
+EOF
+  $PY -m premise_bench.sampled_model build "$OUT/history-from-task8.calls.jsonl" \
+    --workload task8-openai-agents-history-c2-from-task8 --model "$MODEL" --class-field stage \
+    --seconds-field model_seconds --date "$DATE" \
+    --classes lookup_user,pick_history,review_history_1,review_history_2,review_history_3,review_history_4,review_history_5,review_history_6,search_params,confirm_booking,final_response \
+    --out "$OUT/history-from-task8.json" &&
+  $PY -m premise_bench.sampled_model show "$OUT/history-from-task8.json"
+}
+
 case "$PART" in
   task8 | tpcc-raw | tpcc-c2 | tpcc-c2-check | history | check | history-check) CAP=${2:?$USAGE} ;;
-  build | build-history | build-history-from-task8) ;;
+  build | build-replay | build-history | build-history-from-task8) ;;
   *) echo "$USAGE" >&2; exit 1 ;;
 esac
 note "begin: $PART${CAP:+, cap $CAP}, output $OUT and $TPCC_OUT"
@@ -154,10 +188,10 @@ case "$PART" in
     DATE=$(date -u +%F)
     copy task8 || exit 1
     $PY -m premise_bench.sampled_model build "$OUT/task8.calls.jsonl" --workload task8-openai-agents-c2 \
-      --model gpt-4o --class-field stage --seconds-field model_seconds --date "$DATE" \
+      --model "$MODEL" --class-field stage --seconds-field model_seconds --date "$DATE" \
       --classes lookup_user,pick_history,search_params,confirm_booking,final_response --out "$OUT/task8.json" &&
     $PY -m premise_bench.sampled_model build "$TPCC_OUT/tpcc-raw.calls.jsonl" "$TPCC_OUT/tpcc-c2.calls.jsonl" \
-      --workload agent-tpcc-w1 --model gpt-4o --class-field class --seconds-field model_seconds --date "$DATE" \
+      --workload agent-tpcc-w1 --model "$MODEL" --class-field class --seconds-field model_seconds --date "$DATE" \
       --classes get_latest_order,get_order_lines,inspect_items,place_new_order,reply,c2/get_latest_order,c2/get_order_lines,c2/inspect_items,c2/place_new_order,c2/reply \
       --out "$TPCC_OUT/tpcc.json" &&
     $PY -m premise_bench.sampled_model show "$OUT/task8.json" &&
@@ -166,32 +200,17 @@ case "$PART" in
     DATE=$(date -u +%F)
     copy history || exit 1
     $PY -m premise_bench.sampled_model build "$OUT/history.calls.jsonl" \
-      --workload task8-openai-agents-history-c2-k7 --model gpt-4o --class-field stage \
+      --workload task8-openai-agents-history-c2-k7 --model "$MODEL" --class-field stage \
       --seconds-field model_seconds --date "$DATE" \
       --classes lookup_user,pick_history,review_history_1,review_history_2,review_history_3,review_history_4,review_history_5,review_history_6,search_params,confirm_booking,final_response \
       --out "$OUT/history.json" &&
     $PY -m premise_bench.sampled_model show "$OUT/history.json" ;;
-  build-history-from-task8)
-    DATE=$(date -u +%F)
-    $PY - "$OUT" <<'EOF' || exit 1
-import json, sys
-from pathlib import Path
-
-out = Path(sys.argv[1])
-reviews = [f"review_history_{k}" for k in range(1, 7)]
-with (out / "history-from-task8.calls.jsonl").open("w") as f:
-    for line in (out / "task8.calls.jsonl").read_text().splitlines():
-        call = json.loads(line)
-        f.write(json.dumps(call) + "\n")
-        if call["stage"] == "pick_history":
-            for stage in reviews:
-                f.write(json.dumps({**call, "stage": stage}) + "\n")
-EOF
-    $PY -m premise_bench.sampled_model build "$OUT/history-from-task8.calls.jsonl" \
-      --workload task8-openai-agents-history-c2-from-task8 --model gpt-4o --class-field stage \
-      --seconds-field model_seconds --date "$DATE" \
-      --classes lookup_user,pick_history,review_history_1,review_history_2,review_history_3,review_history_4,review_history_5,review_history_6,search_params,confirm_booking,final_response \
-      --out "$OUT/history-from-task8.json" &&
-    $PY -m premise_bench.sampled_model show "$OUT/history-from-task8.json" ;;
+  build-history-from-task8) history_from_task8 ;;
+  build-replay)
+    $PY -m premise_bench.replay_model build task8 "$OUT/task8.calls.jsonl" --model "$MODEL" \
+      --out "$OUT/task8-replay.json" &&
+    $PY -m premise_bench.replay_model build tpcc "$TPCC_OUT/tpcc-raw.calls.jsonl" "$TPCC_OUT/tpcc-c2.calls.jsonl" \
+      --model "$MODEL" --out "$TPCC_OUT/tpcc-replay.json" &&
+    history_from_task8 ;;
 esac
 note "end: $PART exit=$?"

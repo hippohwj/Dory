@@ -395,12 +395,27 @@ def test_the_run_the_summary_uses():
 
 
 @pytest.fixture
-def without_processes(monkeypatch: pytest.MonkeyPatch):
+def replay_file(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """history-from-task8.json built from the recorded calls (it is not in the repository), as CALIBRATION."""
+
+    out = tmp_path_factory.mktemp("calibration")
+    (out / "task8.calls.jsonl").write_bytes(CALIBRATION.with_name("task8.calls.jsonl").read_bytes())
+    environ = {**os.environ, "PY": sys.executable, "OUT": str(out), "TPCC_OUT": str(out),
+               "PYTHONPATH": os.pathsep.join([str(TAU_BENCH / "src"), os.environ.get("PYTHONPATH", "")])}
+    environ.pop("TASK8_LLM_MODEL", None)
+    script = TAU_BENCH.parent / "final-report" / "scripts" / "eval-calibration-run.sh"
+    subprocess.run(["bash", str(script), "build-history-from-task8"], env=environ, check=True, capture_output=True)
+    monkeypatch.setattr(sys.modules[__name__], "CALIBRATION", out / CALIBRATION.name)
+    return out / CALIBRATION.name
+
+
+@pytest.fixture
+def without_processes(replay_file: Path, monkeypatch: pytest.MonkeyPatch):
     """The runner with task8_compare.run_method giving made-up results, and no database: what it was asked to run."""
 
     from premise_bench import sampled_model
 
-    calibration = sampled_model.load(CALIBRATION).sha256
+    calibration = sampled_model.load(replay_file).sha256
     asked: list[str] = []
     slow: list[str] = []  # the configurations whose next run stalls
     broken: list[str] = []  # and those whose next run gives no output

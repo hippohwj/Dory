@@ -29,5 +29,6 @@ export GO_TPC_OPEN='<go-tpc-open, built by agent-tpcc/openai_agents/go-tpc-open/
 export DB_CONTAINER='<the PostgreSQL container of the experiment>' MSSQL_DB_CONTAINER='<the TPC-C SQL Server container>'
 
 # --- The LLM replay ---
-# Nothing to set: no model is called and no key is needed. LLM_REPLAY.md says how to use another recording
+# Nothing to set: no model is called and no key is needed. Build its files once:
+# final-report/scripts/eval-calibration-run.sh build-replay. LLM_REPLAY.md says how to use another recording
 # (CALIBRATION=FILE, HISTORY_CALIBRATION=FILE).

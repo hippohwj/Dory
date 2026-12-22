@@ -11,3 +11,6 @@ dory-dbos/**/*.sqlite
 dory-langgraph/**/*.sqlite
 agent-tpcc/repro/*.log
 agent-tpcc/repro/results/
+# The LLM replay's files: built from the recorded calls (final-report/LLM_REPLAY.md)
+**/eval-calibration-gpt-4o/*-replay.json
+**/eval-calibration-gpt-4o/history-from-task8.json

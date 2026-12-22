@@ -53,12 +53,14 @@ also has Figure 7 (b)'s data.
 
 1. Make the databases and their templates (`config/databases.md`).
 2. Copy `config/environment.example.sh`, fill it in and source it.
-3. Run the scripts of the table above. They go to `tau-bench/` or `agent-tpcc/` themselves and write a set into that
+3. Build the LLM replay's files, once: `final-report/scripts/eval-calibration-run.sh build-replay` (a few seconds, no
+   model is called).
+4. Run the scripts of the table above. They go to `tau-bench/` or `agent-tpcc/` themselves and write a set into that
    tree's `results/`; a point that is already there is not run again. Each script's header describes its points.
-4. Copy the sets into one directory and draw them with `--results`.
+5. Copy the sets into one directory and draw them with `--results`.
 
-The run scripts answer every model call from the LLM replay by themselves; no key is needed. `LLM_REPLAY.md` says how it
-works and how to use another recording.
+The run scripts answer every model call from the LLM replay; no key is needed. `LLM_REPLAY.md` says how it works and how
+to use another recording.
 
 ## Reading the numbers
 

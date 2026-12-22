@@ -4,12 +4,13 @@ No experiment here calls a model. GPT-4o was called once, beforehand, and every 
 experiment each model call takes one of those recorded calls: its answer, with the values of the request at hand
 put in, and its latency. So a run costs nothing, needs no key, and meets real answers and real latencies.
 
-There are three steps. The first two are done; to run an experiment again, only the third is needed.
+There are three steps. The first is done, and its calls are in the repository. The replay files are not: after a clone,
+build them once (step 2), then run the experiments (step 3).
 
 | Step | Command | Calls a model |
 | --- | --- | --- |
 | 1. Record real calls | `scripts/eval-calibration-run.sh PART CAP` | yes |
-| 2. Build a replay file from them | `python -m premise_bench.replay_model build ...` | no |
+| 2. Build the replay files from them | `scripts/eval-calibration-run.sh build-replay` | no |
 | 3. Run the experiments on it | `scripts/eval-task8-run.sh`, `eval-tpcc-run.sh`, `eval-ablation-run.sh` | no |
 
 All commands below run from the repository's root, in the environment of `config/environment.example.sh`.
@@ -49,7 +50,7 @@ not recorded. E5 uses no recorded calls: each call takes the fixed delay d.
 | `tau-bench/results/eval-calibration-gpt-4o/history-from-task8.json` | E6, E7 (latencies only) | `task8.calls.jsonl` | the same 500; each `review_history_k` has `pick_history`'s |
 
 The model was gpt-4o-2024-11-20, at temperature 0, on 2026-12-19 (Dory's TPC-C calls on 2026-12-21). SHA-256 of the
-files the runs used:
+files the runs used, which step 2 gives again:
 
 ```
 8e6bfaa197f8e7f5c36bf126ef2a89ad0ab2e03f2bc214861fcbf089d6f479fe task8-replay.json
@@ -57,9 +58,29 @@ files the runs used:
 c493e52c4e700a753cb9965bc6dee369903995a4a93cd91e85352d5ac272e785 tpcc-replay.json
 ```
 
+## Step 2: build the files
+
+From the recorded calls in the repository, in a few seconds, with no model, key or database:
+
+```bash
+final-report/scripts/eval-calibration-run.sh build-replay
+```
+
+It writes the three files of the table above, byte for byte those the runs used. Beside each `NAME.calls.jsonl` the
+build reads `NAME.exchanges.jsonl.gz` (the conversations) and the requests' outcomes (`NAME.requests.jsonl` or
+`NAME.records.jsonl`); calls with an error or a retry, and those of requests that failed, are left out. The script calls
+`premise_bench.replay_model build` for the first two and `premise_bench.sampled_model build` for the third. To look into
+a file, and to test the replay (no database either):
+
+```bash
+cd tau-bench
+PYTHONPATH=src python -m premise_bench.replay_model show results/eval-calibration-gpt-4o/task8-replay.json
+PYTHONPATH=src python -m pytest -q tests/test_replay_model.py
+```
+
 ## Step 3: run with the replay
 
-The run scripts use these files by default, so nothing has to be set:
+The run scripts use these files by default, so once they are built nothing has to be set:
 
 ```bash
 final-report/scripts/eval-task8-run.sh pg e1-rate-32        # task8-replay.json
@@ -84,29 +105,6 @@ How to see it in the results:
   `*.records.jsonl` under `calls`, and in the `model_calls.jsonl` that a task 8 run writes (not kept here).
 - Tokens and dollars are the recorded calls', at GPT-4o's list price. Nothing was billed.
 
-## Step 2: build the files
-
-From the recorded calls, in a few seconds, with no model, key or database:
-
-```bash
-cd tau-bench
-T=results/eval-calibration-gpt-4o; P=../agent-tpcc/results/eval-calibration-gpt-4o
-PYTHONPATH=src python -m premise_bench.replay_model build task8 $T/task8.calls.jsonl --out $T/task8-replay.json
-PYTHONPATH=src python -m premise_bench.replay_model build tpcc $P/tpcc-raw.calls.jsonl $P/tpcc-c2.calls.jsonl \
-    --out $P/tpcc-replay.json
-../final-report/scripts/eval-calibration-run.sh build-history-from-task8
-```
-
-This gives the first two files byte for byte, and the third with the day it was built as its date. Beside each
-`NAME.calls.jsonl` the build reads `NAME.exchanges.jsonl.gz` (the conversations) and the requests' outcomes
-(`NAME.requests.jsonl` or `NAME.records.jsonl`); calls with an error or a retry, and those of requests that failed, are
-left out. To look into a file, and to test the replay (no database either):
-
-```bash
-PYTHONPATH=src python -m premise_bench.replay_model show $T/task8-replay.json   # calls, latency and tokens a class
-PYTHONPATH=src python -m pytest -q tests/test_replay_model.py
-```
-
 ## Step 1: record new calls
 
 Only for another model, or after a change to the agents' prompts or tools: a replay file fits the conversations it was
@@ -121,13 +119,14 @@ final-report/scripts/eval-calibration-run.sh task8 520         # 10 x 10 request
 final-report/scripts/eval-calibration-run.sh tpcc-raw 520
 final-report/scripts/eval-calibration-run.sh tpcc-c2 550
 final-report/scripts/eval-calibration-run.sh build
+final-report/scripts/eval-calibration-run.sh build-replay
 ```
 
 The number is a hard limit on the calls, retries included. The requests run without contention, on PostgreSQL (task 8's
-database and TPC-C's one-warehouse template, `config/databases.md`). `build` puts the calls in `$OUT` and `$TPCC_OUT`;
-then build the replay files from them as in step 2, with `--model <model>` for another model, and give them to the run
-scripts with `CALIBRATION`. Dollars are computed at GPT-4o's price whatever the model. The key and the URL are written to
-no file.
+database and TPC-C's one-warehouse template, `config/databases.md`). `build` puts the calls in `$OUT` and `$TPCC_OUT`,
+and `build-replay` the replay files beside them; give those to the run scripts with `CALIBRATION` and
+`HISTORY_CALIBRATION` (step 3). Dollars are computed at GPT-4o's price whatever the model. The key and the URL are
+written to no file.
 
 ## Code
 
