@@ -105,6 +105,12 @@ its path in this repository):
                     writes every request sent whole with its answer (the
                     call's exchanges name its lines)
 
+    TPCC_RETRY_TO_DEADLINE=1
+                    with --deadline: a request is tried until its deadline,
+                    under every method, as task 8's requests are
+                    (RETRY_TO_DEADLINE); the summary says so
+                    (retry_to_deadline)
+
 Each record lists its model calls (calls: class, seconds, tokens, ...)
 and their totals (model_usage), with a sampled latency also what they
 would have cost the calibrated model (model_cost: the classes' mean
@@ -117,13 +123,16 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextvars
+import csv
 import dataclasses
 import importlib.util
+import itertools
 import json
 import logging
 import math
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -237,6 +246,10 @@ DISTRICT_IDS = tuple(range(1, 11))
 MAX_TURNS = 20
 AGENT_TIMEOUT = 180.0  # an attempt of the baselines
 MAX_RETRIES = 3  # M: the baselines' retries after the first attempt
+# TPCC_RETRY_TO_DEADLINE=1 (with --deadline): a request is tried until its deadline, as task 8's are, in place of
+# his limits: a baseline starts attempts until then (MAX_RETRIES does not apply), and Dory validates again until
+# then (DORY_TO_DEADLINE in place of the open loop's max_attempts, max_validations and max_step_executions).
+RETRY_TO_DEADLINE = os.environ.get("TPCC_RETRY_TO_DEADLINE", "") not in ("", "0")
 BASE_BACKOFF_SECONDS = 1.0
 MAX_BACKOFF_SECONDS = 8.0
 
@@ -261,6 +274,9 @@ DORY_OPEN_LOOP = {
     "engine_kwargs": {"pool_size": 128, "max_overflow": 0, "pool_timeout": 30, "pool_pre_ping": True},
     "early_validation": "repair",
 }
+
+# Task 8's limits (task8_openai_agents.dory_settings), so high that only the deadline ends a request.
+DORY_TO_DEADLINE = {"max_attempts": 1000, "max_validations": None, "max_step_executions": 100_000}
 
 INSTRUCTIONS = """
 You are an internal supply chain operations agent
@@ -321,8 +337,7 @@ With these tools, work in five turns:
    such as {"$ref": "order_id_1"}, and
    observe [{"name": "item_id", "expr": "item_id"}, {"name": "quantity", "expr": "quantity"}].
 3. For each distinct item of those lines (at most 15), call
-   get_item_details with observe [{"name": "found", "expr": "item != null"}],
-   then find_alternative_warehouses with the two warehouses after the
+   find_alternative_warehouses with the two warehouses after the
    customer's (for warehouse 1: [2, 3]) and
    observe [{"name": "high", "expr": "stock_quantity >= 50"}, {"name": "medium", "expr": "stock_quantity >= 20"}].
 4. Call place_new_order with each item once, supplied by the warehouse of
@@ -1185,7 +1200,8 @@ class Retried(Method):
     error, or no order) up to MAX_RETRIES more, each after min(1 * 2**n,
     8) s; each attempt cut at AGENT_TIMEOUT and run on a fresh request.
     With a deadline (REQUEST_DEADLINE) an attempt is also cut there and no
-    attempt starts after it; the record then says timed_out.
+    attempt starts after it; the record then says timed_out. With
+    RETRY_TO_DEADLINE there are as many attempts as fit before it.
     """
 
     async def attempt(self, req: Request) -> Any:
@@ -1194,7 +1210,8 @@ class Retried(Method):
     async def execute(self, req: Request, label: str) -> dict[str, Any]:
         history = []
         deadline = REQUEST_DEADLINE.get()
-        for n in range(MAX_RETRIES + 1):
+        last = math.inf if RETRY_TO_DEADLINE and deadline is not None else MAX_RETRIES
+        for n in itertools.count():
             fresh = dataclasses.replace(req)
             timeout = AGENT_TIMEOUT if deadline is None else min(AGENT_TIMEOUT, deadline - time.perf_counter())
             try:
@@ -1208,10 +1225,10 @@ class Retried(Method):
             except Exception as e:
                 history.append({"attempt": n, **error_info(e)})
                 late = deadline is not None and time.perf_counter() >= deadline
-                if n >= MAX_RETRIES or late:
+                if n >= last or late:
                     return {"status": "FAILED", "attempts": n + 1, "attempt_history": history,
                             "timed_out": late, **error_info(e)}
-                pause = min(BASE_BACKOFF_SECONDS * 2 ** n, MAX_BACKOFF_SECONDS)
+                pause = min(BASE_BACKOFF_SECONDS * 2 ** min(n, 10), MAX_BACKOFF_SECONDS)
                 if deadline is not None:
                     pause = min(pause, max(0.0, deadline - time.perf_counter()))
                 await asyncio.sleep(pause)
@@ -1386,6 +1403,31 @@ class DoryEvents(logging.Handler):
             return {name: counts[name] for name in self.PATTERNS}
 
 
+def end_waits_at_deadline(engine: Engine) -> None:
+    """
+    SQL Server, the long transactions: each statement gets the time its request has left (REQUEST_DEADLINE) as
+    the driver's query timeout, in whole seconds, as task 8's long transaction does. A statement that waits for
+    a lock holds up the event loop's thread, where asyncio cannot end the attempt: without the timeout a request
+    past its deadline waited on, and kept its own locks from the others meanwhile.
+    """
+
+    from sqlalchemy import event
+
+    def left(conn: Any, *_: Any) -> None:
+        deadline = REQUEST_DEADLINE.get()
+        conn.connection.dbapi_connection.timeout = (
+            0 if deadline is None else max(1, math.ceil(deadline - time.perf_counter())))
+
+    def timed_out(context: Any) -> None:
+        # The driver's query timeout has the login timeout's SQLSTATE, which SQLAlchemy reads as a lost connection.
+        args = getattr(context.original_exception, "args", ())
+        if len(args) > 1 and args[0] == "HYT00" and "Query timeout" in str(args[1]):
+            context.is_disconnect = False
+
+    event.listen(engine, "before_execute", left)
+    event.listen(engine, "handle_error", timed_out)
+
+
 def make_method(name: str, model: Model, open_loop: bool,
                 deadline: Optional[float] = None) -> tuple[Method, Callable[[], None]]:
     """The method and what closes it; deadline (--deadline) becomes Dory's deadline_seconds."""
@@ -1403,6 +1445,8 @@ def make_method(name: str, model: Model, open_loop: bool,
     agent = agent.clone(model_settings=model_settings())
     if name == "nocc":
         return NoCC(agent), engine.dispose
+    if MSSQL and name in ("postgres", "postgres-cache"):
+        end_waits_at_deadline(engine)
     if name == "postgres":
         return Postgres(agent, engine), engine.dispose
     if name == "postgres-cache":
@@ -1413,6 +1457,10 @@ def make_method(name: str, model: Model, open_loop: bool,
             settings["early_validation"] = EARLY_VALIDATION
         if deadline is not None:
             settings["deadline_seconds"] = deadline
+            if RETRY_TO_DEADLINE:
+                settings.update(DORY_TO_DEADLINE, progress_stall_seconds=deadline)
+        if "engine_kwargs" in settings:
+            settings["engine_kwargs"] = {**settings["engine_kwargs"], "pool_size": max(128, POOL_SIZE)}
         runner = DoryRunner(engine, **settings)
 
         def close() -> None:
@@ -1595,14 +1643,20 @@ def transactions_in(t0: float, duration: float, path: str) -> dict[str, Any]:
 
     with _TRANSACTIONS_LOCK:
         rows = sorted(_TRANSACTIONS)
+    return write_transactions([(began - t0, seconds, how) for began, seconds, how in rows], duration, path)
+
+
+def write_transactions(rows: list[tuple[float, float, str]], duration: float, path: str) -> dict[str, Any]:
+    """Transactions (began after t0, seconds, how), in order, as transactions_in writes and counts them."""
+
     with open(path, "w", encoding="utf-8") as f:
         f.write("began_s,ms,how\n")
         for began, seconds, how in rows:
-            f.write(f"{began - t0:.3f},{seconds * 1000:.3f},{how}\n")
-    kept = [seconds * 1000 for began, seconds, _ in rows if 0 <= began - t0 <= duration]
+            f.write(f"{began:.3f},{seconds * 1000:.3f},{how}\n")
+    kept = [seconds * 1000 for began, seconds, _ in rows if 0 <= began <= duration]
     return {
         "count": len(kept),
-        "commits": sum(1 for began, _, how in rows if 0 <= began - t0 <= duration and how == "commit"),
+        "commits": sum(1 for began, _, how in rows if 0 <= began <= duration and how == "commit"),
         "ms": latency_stats(kept),
     }
 
@@ -1612,9 +1666,10 @@ def open_loop(method: Method, customers: Customers, args: argparse.Namespace,
     """His run_open_loop: arrivals at a fixed rate for a fixed window, then the drain."""
 
     rate, duration = args.arrival_rate, args.duration
-    # 1e-6: a rate a minute given as a second's (1/30 a second as 0.0333333333) still plans rate x duration
-    count_planned = math.floor(rate * duration + 1e-6)
-    plan = customers.arrival_plan(count_planned, args.seed)
+    count_planned = planned_arrivals(args)
+    plan = list(enumerate(customers.arrival_plan(count_planned, args.seed)))
+    if args.part is not None:  # one client of several: every N-th request of the one plan, at its own time
+        plan = plan[args.part[0]::args.part[1]]
     local = threading.local()
 
     def execute(arrival_id: int, req: Request, scheduled: float, enqueued: float, t0: float) -> dict[str, Any]:
@@ -1642,12 +1697,13 @@ def open_loop(method: Method, customers: Customers, args: argparse.Namespace,
 
     futures = []
     with ThreadPoolExecutor(max_workers=args.max_inflight, thread_name_prefix="agent-open") as pool:
-        start_epoch = time.time()
-        t0 = time.perf_counter()
+        # A client of several is told the time all of them count from, once every one is ready.
+        start_epoch = time.time() if args.part is None else told_start()
+        t0 = time.perf_counter() + (start_epoch - time.time())
         deadline = t0 + duration
         print(f"[MEASUREMENT START] epoch={start_epoch:.6f} duration={duration} rate={rate} "
-              f"planned={count_planned}", flush=True)
-        for i, req in enumerate(plan):
+              f"planned={len(plan)}", flush=True)
+        for i, req in plan:
             scheduled = t0 + i / rate
             time.sleep(max(0.0, scheduled - time.perf_counter()))
             enqueued = time.perf_counter()
@@ -1656,10 +1712,25 @@ def open_loop(method: Method, customers: Customers, args: argparse.Namespace,
             futures.append(pool.submit(execute, i, req, scheduled, enqueued, t0))
         time.sleep(max(0.0, deadline - time.perf_counter()))
         print(f"[MEASUREMENT END] epoch={start_epoch + duration:.6f} submitted={len(futures)} "
-              f"planned={count_planned} unfinished={sum(not f.done() for f in futures)}", flush=True)
+              f"planned={len(plan)} unfinished={sum(not f.done() for f in futures)}", flush=True)
         results = [f.result() for f in futures]
     elapsed = time.perf_counter() - t0
+    stats = open_loop_stats(results, elapsed, start_epoch, len(plan), args)
+    if args.transactions:
+        stats["transactions_in_window"] = transactions_in(t0, duration, args.transactions)
+    return results, elapsed, stats
 
+
+def planned_arrivals(args: argparse.Namespace) -> int:
+    # 1e-6: a rate a minute given as a second's (1/30 a second as 0.0333333333) still plans rate x duration
+    return math.floor(args.arrival_rate * args.duration + 1e-6)
+
+
+def open_loop_stats(results: list[dict[str, Any]], elapsed: float, start_epoch: float, count_planned: int,
+                    args: argparse.Namespace) -> dict[str, Any]:
+    """The open loop's numbers from its requests' records, one client's or those of several together."""
+
+    rate, duration = args.arrival_rate, args.duration
     started = [r for r in results if r["started_s"] < duration]
     completed = [r for r in results if r["finished_s"] <= duration]
     success = sum(r["status"] == "SUCCESS" for r in completed)
@@ -1670,22 +1741,22 @@ def open_loop(method: Method, customers: Customers, args: argparse.Namespace,
     for _, delta in moves:
         active += delta
         peak = max(peak, active)
-    stats = {
+    return {
         "arrival_rate_target": rate,
         "measurement_duration_s": duration,
         "measurement_start_epoch": start_epoch,
         "measurement_end_epoch": start_epoch + duration,
         "seed": args.seed,
         "planned_arrivals": count_planned,
-        "submitted_arrivals": len(futures),
-        "missed_arrivals": count_planned - len(futures),
-        "actual_submission_rate": len(futures) / duration,
+        "submitted_arrivals": len(results),
+        "missed_arrivals": count_planned - len(results),
+        "actual_submission_rate": len(results) / duration,
         "started_in_window": len(started),
         "completed_in_window": len(completed),
         "successful_in_window": success,
         "failed_in_window": len(completed) - success,
         "goodput_in_window": success / duration,
-        "queued_at_cutoff": len(futures) - len(started),
+        "queued_at_cutoff": len(results) - len(started),
         "running_at_cutoff": len(started) - len(completed),
         "peak_active_in_window": peak,
         "mean_active_in_window": sum(min(r["finished_s"], duration) - r["started_s"] for r in started) / duration,
@@ -1694,9 +1765,105 @@ def open_loop(method: Method, customers: Customers, args: argparse.Namespace,
         "end_to_end_latency_seconds": latency_stats([r["end_to_end_latency_s"] for r in results]),
         "drain_seconds": max(0.0, elapsed - duration),
     }
+
+
+READY = "[CLIENT READY]"
+
+
+def told_start() -> float:
+    """A client of several: say it is ready, then the start (seconds since the epoch) the parent answers with."""
+
+    print(READY, flush=True)
+    line = sys.stdin.readline()
+    start_epoch = float(line) if line.strip() else 0.0
+    if start_epoch <= time.time():
+        raise SystemExit("a client was not told a start in the future")
+    return start_epoch
+
+
+def client_command(args: argparse.Namespace, part: int, stem: Path) -> list[str]:
+    command = [sys.executable, "-u", str(Path(__file__).resolve()), "--method", args.method,
+               "--skewness", repr(args.skewness), "--arrival-rate", repr(args.arrival_rate),
+               "--duration", repr(args.duration), "--max-inflight", str(math.ceil(args.max_inflight / args.clients)),
+               "--seed", str(args.seed), "--part", f"{part}/{args.clients}",
+               "--out", f"{stem}.summary.json", "--records", f"{stem}.records.jsonl"]
+    if args.deadline is not None:
+        command += ["--deadline", repr(args.deadline)]
     if args.transactions:
-        stats["transactions_in_window"] = transactions_in(t0, duration, args.transactions)
-    return results, elapsed, stats
+        command += ["--transactions", f"{stem}.transactions.csv"]
+    return command
+
+
+def clients_open_loop(args: argparse.Namespace) -> tuple[list[dict[str, Any]], float, dict[str, Any]]:
+    """
+    The open loop with its requests spread over --clients processes, so that
+    no one Python process (one core) limits it: client i sends requests i,
+    i + N, i + 2N... of the plan one client would send, each at the same
+    time, and max-inflight is divided between them. Every client is ready
+    before the start is set. The records, the transactions and the numbers
+    are those of one open loop.
+    """
+
+    import tempfile
+
+    n = args.clients
+    with tempfile.TemporaryDirectory(prefix="tpcc-clients-") as directory:
+        stems = [Path(directory) / f"client-{i}" for i in range(n)]
+        clients: list[subprocess.Popen[str]] = []
+        ready = [threading.Event() for _ in range(n)]
+        readers = []
+
+        def read(i: int, out: Any) -> None:
+            for line in out:
+                if line.strip() == READY:
+                    ready[i].set()
+                else:
+                    print(f"[client {i}] {line}", end="", flush=True)
+
+        try:
+            for i in range(n):
+                clients.append(subprocess.Popen(client_command(args, i, stems[i]), stdin=subprocess.PIPE,
+                                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
+                readers.append(threading.Thread(target=read, args=(i, clients[i].stdout), daemon=True))
+                readers[i].start()
+            until = time.monotonic() + 120
+            for i in range(n):
+                while not ready[i].wait(0.2):
+                    if clients[i].poll() is not None or time.monotonic() > until:
+                        raise SystemExit(f"client {i} did not get ready (exit {clients[i].poll()})")
+            start_epoch = time.time() + 1.0
+            for client in clients:
+                client.stdin.write(f"{start_epoch!r}\n")
+                client.stdin.flush()
+            time.sleep(max(0.0, start_epoch - time.time()))
+            print(f"[MEASUREMENT START] epoch={start_epoch:.6f} duration={args.duration} rate={args.arrival_rate} "
+                  f"planned={planned_arrivals(args)} clients={n}", flush=True)
+            cores = []
+            for i, client in enumerate(clients):
+                _, status, usage = os.wait4(client.pid, 0)
+                client.returncode = os.waitstatus_to_exitcode(status)
+                if client.returncode != 0:
+                    raise SystemExit(f"client {i} ended with exit {client.returncode}")
+                cores.append(usage.ru_utime + usage.ru_stime)
+            for reader in readers:
+                reader.join()
+        finally:
+            for client in clients:
+                if client.returncode is None and client.poll() is None:
+                    client.kill()
+                    client.wait()
+        records = [json.loads(line) for stem in stems
+                   for line in Path(f"{stem}.records.jsonl").read_text(encoding="utf-8").splitlines() if line]
+        records.sort(key=lambda r: r["arrival_id"])
+        elapsed = max(json.loads(Path(f"{stem}.summary.json").read_text(encoding="utf-8"))["wall_seconds"]
+                      for stem in stems)
+        stats = open_loop_stats(records, elapsed, start_epoch, planned_arrivals(args), args)
+        stats["clients"] = {"processes": n, "cores": [round(c / elapsed, 2) for c in cores]}
+        if args.transactions:
+            rows = sorted((float(row["began_s"]), float(row["ms"]) / 1000, row["how"]) for stem in stems
+                          for row in csv.DictReader(Path(f"{stem}.transactions.csv").open(encoding="utf-8")))
+            stats["transactions_in_window"] = write_transactions(rows, args.duration, args.transactions)
+    return records, elapsed, stats
 
 
 def summed(parts: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1727,6 +1894,7 @@ def summarize(method: str, model: str, records: list[dict[str, Any]], wall_secon
         "failure_count": sum(r["status"] == "FAILED" for r in records),
         "no_order_count": sum(r["status"] == "NO_ORDER" for r in records),
         "deadline_seconds": getattr(args, "deadline", None),
+        "retry_to_deadline": RETRY_TO_DEADLINE and getattr(args, "deadline", None) is not None,
         "timed_out_count": sum(bool(r.get("timed_out")) for r in records),
         "wall_seconds": wall_seconds,
         "latency_seconds": latency_stats([r["latency_seconds"] for r in records]),
@@ -1751,7 +1919,7 @@ def summarize(method: str, model: str, records: list[dict[str, Any]], wall_secon
         served = summary["sampled"].get("served_models") or [summary["sampled"].get("model") or "unknown"]
         summary["model"] = f"{'llm-replay' if REPLAY is not None else 'sampled-latency'}:{','.join(served)}"
     if method in ("postgres", "nocc", "postgres-cache"):
-        summary["max_retries"] = MAX_RETRIES
+        summary["max_retries"] = None if summary["retry_to_deadline"] else MAX_RETRIES
         summary["total_retries"] = sum(r["attempts"] - 1 for r in records)
         errors: Counter[str] = Counter()
         for r in records:
@@ -1793,6 +1961,10 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--arrival-rate", type=float, default=None, help="open loop: requests a second")
     parser.add_argument("--duration", type=float, default=300.0, help="open loop: the arrival window in seconds")
     parser.add_argument("--max-inflight", type=int, default=128, help="open loop: requests run at once")
+    parser.add_argument("--clients", type=int, default=1,
+                        help="open loop: the processes the requests are spread over (one runs on one core), "
+                             "max-inflight divided between them")
+    parser.add_argument("--part", default=None, help=argparse.SUPPRESS)  # I/N: this process is client I of N
     parser.add_argument("--seed", type=int, default=42, help="open loop: the arrival plan's seed")
     parser.add_argument("--transactions", default=None,
                         help="open loop: time every transaction (SQLAlchemy's begin to commit or rollback) into "
@@ -1821,6 +1993,17 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
             parser.error("--duration must be finite and positive")
         if args.arrival_rate * args.duration < 1:
             parser.error("arrival rate * duration must schedule at least one request")
+    if args.part is not None:
+        i, _, n = args.part.partition("/")
+        args.part = (int(i), int(n))
+    if args.clients < 1:
+        parser.error("--clients must be positive")
+    if args.clients > 1:
+        if args.arrival_rate is None:
+            parser.error("--clients is for the open loop")
+        if args.exchanges or args.dory_log or real_model():
+            parser.error("--clients takes neither a real model (its call cap is a process's) nor --exchanges "
+                         "or --dory-log")
     return args
 
 
@@ -1855,9 +2038,14 @@ def main(argv: Optional[list[str]] = None) -> dict[str, Any]:
     if args.exchanges and real_model():
         EXCHANGES = sm.Exchanges(args.exchanges)
     model = CountedModel(model_name(), observing=args.method == "dory-c2", sampler=SAMPLER, replay=REPLAY)
-    method, close = make_method(args.method, model, open_mode, args.deadline)
+    if args.clients > 1:
+        method, close = None, lambda: None  # the clients have their own
+    else:
+        method, close = make_method(args.method, model, open_mode, args.deadline)
     try:
-        if open_mode:
+        if args.clients > 1:
+            records, wall, open_stats = clients_open_loop(args)
+        elif open_mode:
             records, wall, open_stats = open_loop(method, customers, args, events)
         else:
             records, wall = closed_loop(method, customers, args.concurrency, args.k, events)
@@ -1881,7 +2069,8 @@ def main(argv: Optional[list[str]] = None) -> dict[str, Any]:
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump(summary, f, indent=2, default=str)
             f.write("\n")
-    print(json.dumps(summary, indent=2, default=str), flush=True)
+    if args.part is None:
+        print(json.dumps(summary, indent=2, default=str), flush=True)
     return summary
 
 

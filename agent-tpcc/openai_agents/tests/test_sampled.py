@@ -179,6 +179,10 @@ def test_the_cross_runs_long_occ_cache_on_occ(monkeypatch: pytest.MonkeyPatch, c
     part = cross.model_part(args)
     assert part["model_seconds"] is None
     assert part["sampled_latency"]["sha256"] == hashlib.sha256(calibration.read_bytes()).hexdigest()
+    assert "TPCC_RETRY_TO_DEADLINE" not in env and "TPCC_POOL_SIZE" not in env
+    wide = cross.parse_args(["agents", "postgres", "128/min", "--max-inflight", "256", "--retry-to-deadline"])
+    env = cross.agent_env(wide, cross.Postgres())
+    assert env["TPCC_RETRY_TO_DEADLINE"] == "1" and env["TPCC_POOL_SIZE"] == "256"
     plain = cross.parse_args(["point", "4/min", "200"])
     assert "TPCC_SAMPLED_LATENCY" not in cross.agent_env(plain, cross.Postgres())
     assert cross.model_part(plain) == {"model_seconds": 3.0}
@@ -201,21 +205,23 @@ def test_the_eval_script_s_commands_are_cross_s(tmp_path: Path, calibration: Pat
         return [shlex.split(line)[1:] for line in done.stdout.splitlines() if line.endswith(str(tmp_path / "out"))]
 
     e3 = commands("pg", "e3")
-    rates = (2, 4, 8, 16, 32, 64)
+    rates = (2, 4, 8, 16, 32, 64, 128, 256)
     assert [c[1] for c in e3] == [m for m in ("nocc", "postgres", "dory-c2") for _ in rates]
     for argv, n in zip(e3, rates * 3):
         args = cross.parse_args(argv)
         # 2 minutes, but at least 10 requests: max(2N, 10) at N a minute.
         assert args.rates == [pytest.approx(n / 60)] and args.seconds == max(2 * n, 10) * 60 // n
-        assert (args.skewness, args.deadline, args.max_inflight, args.seed) == (1.5, 100.0, 48, 42)
+        assert (args.skewness, args.deadline, args.max_inflight, args.seed) == (1.5, 100.0, 512, 42)
+        assert args.retry_to_deadline and n * args.deadline / 60 < args.max_inflight  # none waits its turn
+        assert args.clients == 1
         assert args.sampled_latency == str(calibration)
-    assert [cross.parse_args(c).seconds for c in e3[:6]] == [300, 150, 120, 120, 120, 120]
+    assert [cross.parse_args(c).seconds for c in e3[:8]] == [300, 150] + [120] * 6
     # E10's points take E3's window of the agent's rate: 2.5 minutes at 4 a minute, 5 at 2, 2 at 6.
     [occ] = commands("occ", "e10-T3", rep="3")
     args = cross.parse_args(occ)
     assert (args.agent_rate, args.oltp_rate, args.methods, args.seed) == (pytest.approx(0.1), 200.0,
                                                                          ["long-occ", "long-occ-cache"], 44)
-    assert args.seconds == 120
+    assert args.seconds == 120 and args.max_inflight == 48 and args.retry_to_deadline
     windows = {"e10-A1": 150, "e10-A2": 150, "e10-A3": 150, "e10-T1": 300, "e10-T3": 120}
     assert {p: cross.parse_args(commands("pg", p)[0]).seconds for p in windows} == windows
     [alone] = commands("2pl", "e10-oltp")
@@ -225,6 +231,7 @@ def test_the_eval_script_s_commands_are_cross_s(tmp_path: Path, calibration: Pat
     assert [a.method for a in agents] == ["long-occ"] * 3 + ["long-occ-cache"] * 3
     assert [(a.rates, a.seconds) for a in agents] == [([pytest.approx(2 / 60)], 300), ([pytest.approx(4 / 60)], 150),
                                                       ([pytest.approx(6 / 60)], 120)] * 2
+    assert all(a.retry_to_deadline and a.clients == 1 for a in agents)
 
 
 def test_e3_s_warehouse_points(tmp_path: Path, calibration: Path) -> None:

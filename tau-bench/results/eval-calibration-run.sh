@@ -17,11 +17,12 @@
 #             calls a request, 500 calls (classes get_latest_order,
 #             get_order_lines, inspect_items, place_new_order, reply)
 #   tpcc-c2   the same with dory-c2's tools, Dory (classes c2/<turn>; a
-#             repair may call the model again): gpt-4o makes the mock's one
-#             inspection turn in two (each item's get_item_details, then its
-#             find_alternative_warehouses), 6 calls a request, so the build
-#             joins a request's consecutive c2/inspect_items calls into one
-#             sample, their seconds and tokens summed
+#             repair may call the model again): 5 calls a request, 500 calls
+#             (until 2026-12-21 the agent's steps had a get_item_details turn
+#             of their own, 6 calls a request; tpcc-raw's model does not make
+#             it, and the steps no longer ask for it)
+#   tpcc-c2-check
+#             that with 2 requests (10 calls), to see the model agree first
 #   history   E6's: task 8's history family on the SDK
 #             (task8_openai_agents_history_compare, stage eval-calibration)
 #             at K = 7, dory-c2's tools, plain on PostgreSQL, hotspot:0, 10
@@ -61,13 +62,13 @@
 # TPCC_PY, the Python with agent-tpcc's packages, default PY). No base URL or
 # key goes into a file.
 #
-# usage: results/eval-calibration-run.sh task8|tpcc-raw|tpcc-c2|history|check|history-check CAP
+# usage: results/eval-calibration-run.sh task8|tpcc-raw|tpcc-c2|tpcc-c2-check|history|check|history-check CAP
 #        results/eval-calibration-run.sh build|build-history|build-history-from-task8
 #   OUT       task 8's directory, default results/eval-calibration-gpt-4o
 #   TPCC_OUT  TPC-C's, default ../agent-tpcc/results/eval-calibration-gpt-4o
 PY=${PY:-uv run python}
 TPCC_PY=${TPCC_PY:-$PY}
-USAGE="usage: $0 task8|tpcc-raw|tpcc-c2|history|check|history-check CAP, or $0 build|build-history|build-history-from-task8"
+USAGE="usage: $0 task8|tpcc-raw|tpcc-c2|tpcc-c2-check|history|check|history-check CAP, or $0 build|build-history|build-history-from-task8"
 PART=${1:?$USAGE}
 OUT=${OUT:-results/eval-calibration-gpt-4o}
 HERE=$(pwd)
@@ -132,7 +133,7 @@ print(db.agent_url())') || return 1
 }
 
 case "$PART" in
-  task8 | tpcc-raw | tpcc-c2 | history | check | history-check) CAP=${2:?$USAGE} ;;
+  task8 | tpcc-raw | tpcc-c2 | tpcc-c2-check | history | check | history-check) CAP=${2:?$USAGE} ;;
   build | build-history | build-history-from-task8) ;;
   *) echo "$USAGE" >&2; exit 1 ;;
 esac
@@ -141,6 +142,7 @@ case "$PART" in
   task8) task8 10 10 "$OUT/task8-run" ;;
   tpcc-raw) tpcc nocc 10 10 tpcc-raw ;;
   tpcc-c2) tpcc dory-c2 10 10 tpcc-c2 ;;
+  tpcc-c2-check) tpcc dory-c2 2 1 check-tpcc-c2 ;;
   history) history_run 10 10 "$OUT/history-run" ;;
   history-check) history_run 1 1 "$OUT/check-history-run" ;;
   check)
@@ -156,7 +158,7 @@ case "$PART" in
     $PY -m premise_bench.sampled_model build "$TPCC_OUT/tpcc-raw.calls.jsonl" "$TPCC_OUT/tpcc-c2.calls.jsonl" \
       --workload agent-tpcc-w1 --model gpt-4o --class-field class --seconds-field model_seconds --date "$DATE" \
       --classes get_latest_order,get_order_lines,inspect_items,place_new_order,reply,c2/get_latest_order,c2/get_order_lines,c2/inspect_items,c2/place_new_order,c2/reply \
-      --join c2/inspect_items --out "$TPCC_OUT/tpcc.json" &&
+      --out "$TPCC_OUT/tpcc.json" &&
     $PY -m premise_bench.sampled_model show "$OUT/task8.json" &&
     $PY -m premise_bench.sampled_model show "$TPCC_OUT/tpcc.json" ;;
   build-history)

@@ -1,0 +1,154 @@
+{
+  "method": "dory-c2",
+  "mode": "open_loop",
+  "model": "llm-replay:gpt-4o-2024-11-20",
+  "concurrency": 512,
+  "workflows_per_thread": null,
+  "skewness": 1.5,
+  "logical_workflow_count": 512,
+  "completed_count": 512,
+  "success_count": 472,
+  "failure_count": 40,
+  "no_order_count": 0,
+  "deadline_seconds": 100.0,
+  "retry_to_deadline": true,
+  "timed_out_count": 40,
+  "wall_seconds": 205.99915800933377,
+  "latency_seconds": {
+    "mean": 29.78040052895065,
+    "p50": 16.2574098365003,
+    "p95": 101.00300343370036,
+    "p99": 101.11637311362429,
+    "max": 103.94399933201203
+  },
+  "throughput": 2.2912715011127074,
+  "total_model_calls": 4476,
+  "model_calls_per_request": 8.7421875,
+  "loop_runs_per_request": 4.025390625,
+  "place_new_order_calls": 1989,
+  "model_usage": {
+    "calls": 4476,
+    "model_seconds": 5.712231,
+    "seconds": 10435.335156,
+    "prompt_tokens": 18084519,
+    "cached_tokens": 14917504,
+    "completion_tokens": 521500,
+    "errors": 26,
+    "sampled_seconds": 10440.445617
+  },
+  "model_cost": {
+    "calls": 4476,
+    "prompt_tokens": 18662337.4,
+    "cached_tokens": 14855078.5,
+    "completion_tokens": 579215.4,
+    "dollars": 33.879182
+  },
+  "sampled": {
+    "path": "agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json",
+    "sha256": "c493e52c4e700a753cb9965bc6dee369903995a4a93cd91e85352d5ac272e785",
+    "workload": "agent-tpcc-w1",
+    "model": "gpt-4o",
+    "served_models": [
+      "gpt-4o-2024-11-20"
+    ],
+    "dates": [
+      "2026-12-19",
+      "2026-12-21"
+    ],
+    "classes": {
+      "get_latest_order": 100,
+      "get_order_lines": 100,
+      "inspect_items": 102,
+      "place_new_order": 101,
+      "reply": 100,
+      "c2/get_latest_order": 100,
+      "c2/get_order_lines": 100,
+      "c2/inspect_items": 100,
+      "c2/place_new_order": 103,
+      "c2/reply": 105
+    },
+    "replay": "replay-1",
+    "rules": "tpcc"
+  },
+  "dory": {
+    "validates": 1513,
+    "commits": 472,
+    "conflicts": 307,
+    "deviations": 734,
+    "repairs": 1549,
+    "attempts": 512,
+    "model_runs": 4482,
+    "model_reused": 0,
+    "early_repairs": 823,
+    "early_ends": 183
+  },
+  "early_validation": "repair",
+  "dory_errors": {
+    "DoryError:CANCELLED": 40
+  },
+  "replies_with_the_order_id": 472,
+  "open_loop": {
+    "arrival_rate_target": 4.26666666667,
+    "measurement_duration_s": 120.0,
+    "measurement_start_epoch": 1797872147.5497153,
+    "measurement_end_epoch": 1797872267.5497153,
+    "seed": 42,
+    "planned_arrivals": 512,
+    "submitted_arrivals": 512,
+    "missed_arrivals": 0,
+    "actual_submission_rate": 4.266666666666667,
+    "started_in_window": 512,
+    "completed_in_window": 361,
+    "successful_in_window": 355,
+    "failed_in_window": 6,
+    "goodput_in_window": 2.9583333333333335,
+    "queued_at_cutoff": 0,
+    "running_at_cutoff": 151,
+    "peak_active_in_window": 151,
+    "mean_active_in_window": 88.04059131332761,
+    "queue_wait_seconds": {
+      "mean": 0.0009865293868642766,
+      "p50": 0.00020827950356760994,
+      "p95": 0.004163721499935489,
+      "p99": 0.01587635376636169,
+      "max": 0.03167159800068475
+    },
+    "dispatch_lag_seconds": {
+      "mean": 0.004270315145475934,
+      "p50": 0.00021649944392265752,
+      "p95": 0.01019997326802695,
+      "p99": 0.15459762197802746,
+      "max": 0.21264830738073215
+    },
+    "end_to_end_latency_seconds": {
+      "mean": 29.78635128349495,
+      "p50": 16.257962061456055,
+      "p95": 101.00459778936929,
+      "p99": 101.11705879630637,
+      "max": 104.07922976736154
+    },
+    "drain_seconds": 85.99915800933377,
+    "clients": {
+      "processes": 4,
+      "cores": [
+        0.66,
+        0.66,
+        0.4,
+        0.64
+      ]
+    },
+    "transactions_in_window": {
+      "count": 16484,
+      "commits": 6400,
+      "ms": {
+        "mean": 123.82755411307934,
+        "p50": 22.4635,
+        "p95": 688.2378499999969,
+        "p99": 1221.4768100000001,
+        "max": 2445.527
+      }
+    }
+  },
+  "cohort_success_rate": 0.921875,
+  "counter_scope": "all submitted workflows, including drain"
+}

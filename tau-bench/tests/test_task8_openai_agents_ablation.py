@@ -1,0 +1,534 @@
+"""
+Figure 8's ablation on the OpenAI Agents SDK (task8_openai_agents_ablation, its
+launcher, its runner, its run script and its figure), without a database:
+
+- the lines and Dory's settings each gives; the place of the search at each a;
+  the instructions (the search after the first reservations, the route and the
+  date only, the handle's number); install() and uninstall();
+- a request at every a run by the SDK's Runner on canned tools and the fake
+  model: 11 calls in the order of the stages, the search without a flight
+  number, the booking and the reply of the family; the same for dory-c2a's and
+  dory-c2's calls, answered call by call;
+- the commit probe's summary, the check of a plain-tools reply, the events'
+  patterns on Dory's lines;
+- the runner: the 67 runs and their order, a run's checks, a stalled run made
+  again and the run the summary uses, --resume, the summary's files and the
+  figure drawn from them (the method process replaced by made-up results).
+
+From tau-bench/:
+
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
+        python -m pytest -q tests/test_task8_openai_agents_ablation.py
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import importlib.util
+import json
+import logging
+import os
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+os.environ.setdefault("TASK8_DATABASE", "tau2_task8_agents_test")
+
+import pytest
+
+pytest.importorskip("agents", reason="needs openai-agents")
+pytest.importorskip("dory_openai_agents", reason="needs dory-openai-agents")
+
+from premise_bench import task8_common as t8
+from premise_bench import task8_compare as compare
+from premise_bench import task8_history as hist
+from premise_bench import task8_openai_agents as agents
+from premise_bench import task8_openai_agents_ablation as ab
+from premise_bench import task8_openai_agents_ablation_compare as rc
+from premise_bench import task8_openai_agents_history as family
+
+TAU_BENCH = Path(__file__).resolve().parents[1]
+CALIBRATION = TAU_BENCH / "results" / "eval-calibration-gpt-4o" / "history-from-task8.json"
+
+_spec = importlib.util.spec_from_file_location(
+    "history_tests", Path(__file__).with_name("test_task8_openai_agents_history.py")
+)
+canned = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(canned)  # its canned tools and the program run on them
+
+
+@pytest.fixture(autouse=True)
+def nothing_installed():
+    yield
+    ab.uninstall()
+    if family._installed["history"] is not None:
+        family.uninstall()
+
+
+# ============================================================
+# The lines and the search's place
+# ============================================================
+
+def test_each_line_adds_one_thing():
+    assert list(ab.LINES) == ["base", "pushdown", "early", "full"]
+    assert [(x.variant, x.early_validation, x.repair_mode) for x in ab.LINES.values()] == [
+        ("dory", "off", "lineage"), ("dory-c2a", "off", "lineage"),
+        ("dory-c2a", "repair", "lineage"), ("dory-c2", "repair", "lineage"),
+    ]
+    assert ab.CONTROLS["prefix"].dory_settings() == {"repair_mode": "prefix", "early_validation": "off"}
+
+
+def test_the_configuration_comes_from_the_environment():
+    given = {"TASK8_SDK_ABLATION": '{"position": 8, "line": "early"}'}
+    assert ab.configuration_from_env(given) == ab.Configuration(8, "early")
+    for bad in ({}, {"TASK8_SDK_ABLATION": "[]"}, {"TASK8_SDK_ABLATION": '{"position": 8}'},
+                {"TASK8_SDK_ABLATION": '{"position": 3, "line": "early"}'},
+                {"TASK8_SDK_ABLATION": '{"position": 8, "line": "C2"}'}):
+        with pytest.raises(ValueError):
+            ab.configuration_from_env(bad)
+
+
+@pytest.mark.parametrize("position,first", [(2, 7), (4, 5), (6, 3), (8, 1)])
+def test_the_calls_after_the_search(position, first):
+    stages = ab.stages(position)
+    assert ab.opened_first(position) == first
+    assert len(stages) == 11 and set(stages) == set(family.stages(7))
+    assert len(stages) - stages.index("search_params") - 1 == position  # a: the calls after the search's
+    assert stages.index("search_params") == 1 + first  # sent the profile and the first reservations
+    if position == 2:
+        assert stages == family.stages(7)  # the family's own order
+
+
+@pytest.mark.parametrize("position", ab.POSITIONS)
+def test_the_instructions_put_the_search_where_it_is(position):
+    first = ab.opened_first(position)
+    texts = ab.instructions(position)
+    for name, text in texts.items():
+        steps = [line for line in text.splitlines() if line.startswith("3. ")]
+        assert len(steps) == 1 and "3. Then search the direct flights of that route on the date" in steps[0]
+        if first == 7:
+            assert "open every reservation their profile lists" in text and "After the search open" not in text
+        else:
+            assert "open every reservation" not in text
+            assert f"After the search open the other {7 - first} reservations, one a turn" in steps[0]
+            assert (f"open the first {first} of the reservations" if first > 1 else "open the first of the reservations") in text
+    # No line's search names a flight: what it asks for is the same at every a.
+    assert "without a flight number" in texts["INSTRUCTIONS"] and "without a flight number" in texts["C2A_INSTRUCTIONS"]
+    assert "flight_number null" in texts["C2_INSTRUCTIONS"]
+    assert agents.C2_MARK in texts["C2_INSTRUCTIONS"] and agents.C2_MARK not in texts["C2A_INSTRUCTIONS"]
+    assert set(re.findall(r"fare_(\d+)_HAT271", texts["C2_INSTRUCTIONS"])) == {str(first + 2)}
+    digests = {ab.instructions_sha256(ab.Configuration(position, line)) for line in ab.ALL_LINES}
+    assert len(digests) == 3  # pushdown and early are told the same, base and prefix too
+
+
+def test_install_and_uninstall():
+    names = ("STAGES", "MAX_TURNS", "INSTRUCTIONS", "C2A_INSTRUCTIONS", "C2_INSTRUCTIONS", "fake_answer", "result_of")
+    before = {name: getattr(agents, name) for name in names}
+    common_before = {name: getattr(t8, name) for name in
+                     ("DORY_EXTRA", "prepare_business_database", "run_workers", "business_check", "STAGES")}
+    patterns = agents.AgentDoryEvents.PATTERNS
+
+    config = ab.install(ab.Configuration(8, "early"))
+    assert agents.STAGES == ab.stages(8) and agents.MAX_TURNS == 16
+    settings = agents.dory_settings(300.0)
+    assert (settings["repair_mode"], settings["early_validation"]) == ("lineage", "repair")
+    resolved = agents.DoryConfig.from_settings({**settings, "database_url": "postgresql+psycopg://user@host/db"})
+    assert (resolved.repair_mode, resolved.early_validation) == ("lineage", "repair")
+    with pytest.raises(RuntimeError):
+        ab.install(config)
+    with pytest.raises(ValueError):
+        ab.run({}, "RUN", variant="dory-c2")  # early runs dory-c2a
+    ab.uninstall()
+
+    assert {name: getattr(agents, name) for name in names} == before
+    assert {name: getattr(t8, name) for name in common_before} == common_before
+    assert agents.AgentDoryEvents.PATTERNS is patterns and family._installed["history"] is None
+
+
+# ============================================================
+# A request, on canned tools
+# ============================================================
+
+@pytest.mark.parametrize("position", ab.POSITIONS)
+def test_a_request_searches_after_the_first_reservations(position):
+    data = canned.seen(7)
+    first = ab.opened_first(position)
+    ab.install(ab.Configuration(position, "base"))
+    result, calls, sent = canned.run_canned(data)
+    record = agents.result_of(data["req"], [item.to_input_item() for item in result.new_items], result.final_output)
+    stages = [agents.STAGES[sum(1 for m in r.messages if m.get("role") == "tool")] for r in sent]
+    ab.uninstall()
+
+    opened = [("get_reservation_details", rid) for rid in data["user"]["reservations"]]
+    assert calls == [
+        ("get_user_details", data["req"]["customer_id"]),
+        *opened[:first],
+        ("search_direct_flight", (t8.ORIGIN, t8.DESTINATION, data["req"]["date"])),
+        *opened[first:],
+        ("book_reservation", [{"flight_number": t8.TARGET_FLIGHT, "date": data["req"]["date"]}]),
+    ]
+    assert stages == list(ab.stages(position)) and len(sent) == 11
+    assert record["outcome"] == "booked" and record["search_seats"] == 400
+
+    # The family's own order gives the same reply, which names the charge.
+    family.install(7, {})
+    expected, _, _ = canned.run_canned(data)
+    family.uninstall()
+    assert result.final_output == expected.final_output
+    charge = 2 * t8.TARGET_PRICE
+    booked = [{"request_id": "r", "reply": result.final_output}]
+    assert ab.wrong_replies(booked, {"r": charge}) == []
+    assert ab.wrong_replies(booked, {"r": charge + 1})[0]["wrong"] == ["reply"]
+    assert ab.wrong_replies(booked, {})[0]["charge"] is None
+
+
+@pytest.mark.parametrize("position", ab.POSITIONS)
+@pytest.mark.parametrize("line", ["pushdown", "early", "full"])
+def test_the_calls_with_views_and_handles(position, line):
+    data = canned.seen(7)
+    first = ab.opened_first(position)
+    ab.install(ab.Configuration(position, line))
+    told = agents.C2_INSTRUCTIONS if line == "full" else agents.C2A_INSTRUCTIONS
+    handle = f"fare_{first + 2}_HAT271"
+    messages: list[dict] = [{"role": "user", "content": agents.request_input(data["req"])}]
+    made: list[tuple[str, Any]] = []
+    for _ in range(12):
+        answer = agents.fake_answer(canned.chat(told, messages))
+        if isinstance(answer, str):
+            made.append(("reply", answer))
+            break
+        call = answer.tool_calls[0]
+        made.append((call.name, dict(call.arguments)))
+        if call.name == "get_user_details":
+            output: Any = data["user"]
+        elif call.name == "get_reservation_details":
+            output = data["reservations"][call.arguments["reservation_id"]]
+        elif call.name == "search_direct_flight":
+            read = {"seats_for_2": True, "seats_for_1": True}
+            read.update({"two_fares_fit": True, "fare": {"$ref": handle}} if line == "full" else {"price": t8.TARGET_PRICE})
+            output = [{"flight_number": "HAT139", "seats_for_2": False, "seats_for_1": True},
+                      {"flight_number": t8.TARGET_FLIGHT, **read}]
+        else:
+            output = {"booked": True}
+        messages += [{"role": "assistant", "content": None}, {"role": "tool", "content": agents.dump(output)}]
+    ab.uninstall()
+
+    details = ["get_reservation_details"]
+    assert [name for name, _ in made] == [
+        "get_user_details", *details * first, "search_direct_flight", *details * (7 - first), "book_reservation", "reply",
+    ]
+    assert [args["reservation_id"] for name, args in made if name in details] == data["user"]["reservations"]
+    search = made[first + 1][1]
+    assert "flight_number" not in search and search["date"] == data["req"]["date"]
+    assert [x["name"] for x in search["observe"]] == (
+        ["seats_for_2", "seats_for_1", "two_fares_fit"] if line == "full" else ["price", "seats_for_2", "seats_for_1"])
+    assert ("bind" in search) == (line == "full")
+    booking = made[-2][1]
+    assert booking["flights"] == [{"flight_number": t8.TARGET_FLIGHT, "date": data["req"]["date"]}]
+    amount = booking["payment_methods"][0]["amount"]
+    assert amount == ({"$expr": f"{handle} * 2"} if line == "full" else 2 * t8.TARGET_PRICE)
+    if line == "full":
+        assert f"{{{{{handle} * 2}}}}" in made[-1][1]
+    else:
+        assert agents.names_amount(made[-1][1], 2 * t8.TARGET_PRICE)
+
+
+# ============================================================
+# The commit probe and Dory's events
+# ============================================================
+
+def test_the_probe_s_summary():
+    commits = [(None, 9.0), (0.2, 0.001), (0.7, 0.002), (1.2, 0.003), (1.7, 1.25)]
+    summary = ab.probe_summary(commits)
+    assert summary["commits"] == 4  # the one before the release is left out
+    assert summary["max_seconds"] == 1.25 and summary["stalled_commits"] == 1 and summary["median_seconds"] == 0.003
+    assert summary["slowest"][0] == {"start": 1.7, "seconds": 1.25}
+    empty = ab.probe_summary([], error="OperationalError: gone")
+    assert empty["max_seconds"] is None and empty["stalled_commits"] == 0 and empty["error"]
+
+
+def test_dory_s_events_are_counted():
+    lines = {
+        "a1 PREPARE execute 1:model:fake-model": ("reasoning_runs", "reasoning_first_runs"),
+        "a1 REPAIR execute 5:model:fake-model": ("reasoning_runs", "reasoning_reruns"),
+        "a2 PREPARE execute 5:model:fake-model": ("reasoning_runs", "reasoning_reruns"),
+        "a1 REPAIR claim 3:model:fake-model: not affected": ("reasoning_claimed",),
+        "a1 REPAIR claim 3:model:fake-model": ("reasoning_claimed",),
+        "a1 REPAIR reuse 5:model:fake-model: input unchanged": ("reasoning_reused",),
+        "a1 PREPARE early check 6:get_reservation_details: 2 steps match": ("early_checks",),
+        "a1 PREPARE early miss 4:search_direct_flight: recorded [], now []": ("early_misses",),
+        "a1 PREPARE early repair: deviation at step 4": ("early_repairs",),
+        "a1 PREPARE run outside V 4:search_direct_flight: []": ("db_outside_v",),
+        "a1 PREPARE 40001 outside V, try again 20:book_reservation": ("retries_outside_v",),
+        "a1 VALIDATE deviation 4:search_direct_flight: recorded [], now []": ("deviations",),
+        "a1 VALIDATE commit": (),
+    }
+    ab.install(ab.Configuration(8, "early"))
+    for text, names in lines.items():
+        events = agents.AgentDoryEvents()
+        events.emit(logging.LogRecord("dory", 10, "", 0, f"Dory wf {text}", (), None))
+        counted = {name for name, n in events.of("wf").items() if n}
+        assert counted == set(names), text
+
+
+# ============================================================
+# The runner
+# ============================================================
+
+def test_the_planned_runs():
+    runs = rc.planned("eval-ablation")
+    assert len(runs) == 67 and len(set(runs)) == 67
+    sweep = [r for r in runs if r.condition == rc.SWEEP and r.line != "prefix"]
+    assert len(sweep) == 64
+    for a in ab.POSITIONS:
+        assert {line: sum(r.line == line and r.position == a for r in sweep) for line in ab.LINES} == rc.SEEDS
+    # The lines of a seed and an a run one after the other, backward on an odd seed.
+    assert [r.line for r in runs[:4]] == ["base", "pushdown", "early", "full"]
+    second = [r for r in runs if r.seed == 1]
+    assert [r.line for r in second[:4]] == ["full", "early", "pushdown", "base"]
+    assert [r.position for r in second] == [a for a in ab.POSITIONS for _ in range(4)]
+    assert [(r.line, r.position, r.seed, r.condition) for r in runs if r not in sweep] == [
+        ("prefix", 8, 0, rc.SWEEP), ("base", 8, 0, rc.CALM), ("full", 8, 0, rc.CALM)]
+    assert runs[0].key() == "w16-h0.9-d0-r1-k45-pf-a2-base-fake"
+    assert rc.SWEEP.b_oltp() == {
+        "ratio": 1.0, "threads": 16, "think": 45.0, "price": "fine",
+        "mix": {"seat_hold": 34, "price_change": 33, "ops_retime": 33},
+    }
+    assert rc.CALM.b_oltp() is None
+    # What a run's process is told is what the module reads.
+    for r in runs:
+        assert ab.configuration_from_env(rc.run_environment({}, r)) == r.configuration()
+        assert rc.METHODS[r.line] == (rc.LAUNCHER, ["--variant", ab.ALL_LINES[r.line].variant])
+    smoke = rc.planned("eval-ablation-smoke")
+    assert len(smoke) == 8 and {r.condition.workers for r in smoke} == {4}
+
+
+LLM = {"backend": "fake", "model": t8.FAKE_MODEL, "temperature": 0.0, "json_mode": True, "extra_body": {},
+       "timeout": 120.0, "max_retries": 3}
+
+
+def made_up(run: rc.Run, manifest: dict, calibration: str, latency: float = 30.0, slowest: float = 0.01,
+            **changes: Any) -> dict:
+    """A method's output that passes every check, its tasks taking latency seconds."""
+
+    config = run.configuration()
+    records = [{
+        "request_id": req["request_id"], "task_number": req["task_number"], "outcome": "booked", "latency": latency + i,
+        "pool_waits": {"seconds": 0.0, "count": 0}, "reasoning": {"confirm_booking": 11}, "tool_attempts": {},
+        "tool_seconds": {}, "dory": {"validates": 1, "deviations": 0, "repairs": 0}, "model_cost": {"dollars": 0.01},
+        "window": {"search_at": 1.0, "commit_at": 21.0, "seconds": 20.0, "search_missed": False},
+        "trace": [{"kind": "reason", "stage": "confirm_booking", "start": 0.0, "seconds": 2.0}],
+    } for i, req in enumerate(manifest["requests"])]
+    oltp = run.condition.b_oltp()
+    result = {
+        "records": records, "history": 7, "manifest_sha256": manifest["sha256"],
+        "llm": rc.expected_llm(LLM), "sampled": {"sha256": calibration},
+        "system_database": {"missing": [], "unexpected": [], "found": 1, "expected": 1},
+        "workflows": {r["request_id"]: "SUCCESS" for r in records}, "business_check": [], "consistency_check": [],
+        "batch_seconds": 60.0, "pools": {}, "launch": {"dory_limits": config.settings.dory_settings()},
+        "ablation": {**config.to_dict(), "instructions_sha256": ab.instructions_sha256(config)},
+        "commit_probe": ab.probe_summary([(0.5, 0.004), (1.0, slowest)]),
+    }
+    if oltp:
+        result["b_oltp"] = {
+            "spec": {k: v for k, v in oltp.items() if k != "ratio"}, "seconds": 60.0, "transactions": 20, "failed": 0,
+            "skipped": 0, "tpm": 20.0, "latency_ms": {"p90": 3.0}, "lock_wait_ms": {"mean": 0.1}, "hottest": None,
+        }
+        result["b_oltp_check"] = []
+    result.update(changes)
+    return result
+
+
+def test_a_run_s_checks(tmp_path):
+    run = rc.Run("early", 8, 0, rc.SMOKE)
+    manifest = hist.make_manifest(7, 4, "hotspot:0.9", 0, 1)
+
+    def line(of: rc.Run = run, **changes: Any) -> dict:
+        ran = {"exit_code": 0, "process_seconds": 61.0, "result": made_up(of, manifest, "CAL", **changes)}
+        return rc.run_line("eval-ablation-smoke", of, "RUN", manifest, ran, LLM, "CAL", tmp_path)
+
+    good = line()
+    assert good["valid"] and not good["stalled"], good["problems"]
+    assert (good["method"], good["line"], good["position"], good["config"]) == (
+        "early", "early", 8, "w4-h0.9-d0-r1-k45-pf-a8-early-fake")
+    assert line(slowest=0.8)["stalled"] and line(slowest=0.8)["valid"]
+    # A task timed out is an outcome, a failed one is not.
+    records = made_up(run, manifest, "CAL")["records"]
+    records[0]["outcome"] = "timed_out"
+    assert line(records=records)["valid"]
+    records[0]["outcome"] = "failed"
+    assert line(records=records)["problems"] == ["1 failed"]
+    assert line(consistency_check=[{}])["problems"] == ["1 inconsistent bookings or replies"]
+    assert line(launch={"dory_limits": {"repair_mode": "lineage", "early_validation": "off"}})["problems"] == [
+        "Dory ran with early_validation 'off', not 'repair'"]
+    assert line(sampled={"sha256": "another"})["problems"] == ["the run's calibration is not the one asked for"]
+    assert "is not" in line(ablation={})["problems"][0]
+    assert line(commit_probe={"commits": 0, "error": "gone"})["problems"] == ["the commit probe: gone"]
+    assert line(history=1)["problems"] == ["the run had history 1, not 7"]
+    assert "b_oltp" in line(b_oltp=None)["problems"][0]
+
+    # Private dates and no OLTP: a deviation is a bug.
+    calm = rc.Run("full", 8, 0, rc.Condition(4, "private", 1))
+    assert line(calm)["valid"]
+    records = made_up(calm, manifest, "CAL")["records"]
+    records[0]["dory"]["deviations"] = 2
+    assert line(calm, records=records)["problems"] == ["2 deviations though nothing the tasks read was written"]
+
+
+def test_the_run_the_summary_uses():
+    def made(key: str, name: str, slowest: float, valid: bool = True) -> dict:
+        return {"config": key, "seed": 0, "run_id": name, "valid": valid, "stalled": slowest > ab.STALL_SECONDS,
+                "commit_probe": {"max_seconds": slowest}}
+
+    lines = [made("k", "a", 2.0), made("k", "b", 0.1), made("k", "c", 0.05)]
+    assert not rc.finished(lines[:1], "k", 0) and rc.finished(lines[:2], "k", 0)
+    assert [x["run_id"] for x in rc.used_runs(lines)] == ["b"]  # the first that did not stall
+    stalled = [made("k", "a", 2.0), made("k", "b", 0.9), made("k", "c", 1.5)]
+    assert not rc.finished(stalled[:2], "k", 0) and rc.finished(stalled, "k", 0)
+    assert [x["run_id"] for x in rc.used_runs(stalled)] == ["b"]  # all stalled: the least
+    invalid = [made("k", "a", 0.1, valid=False)]
+    assert not rc.finished(invalid, "k", 0) and rc.used_runs(invalid) == []
+
+
+@pytest.fixture
+def without_processes(monkeypatch: pytest.MonkeyPatch):
+    """The runner with task8_compare.run_method giving made-up results, and no database: what it was asked to run."""
+
+    from premise_bench import sampled_model
+
+    calibration = sampled_model.load(CALIBRATION).sha256
+    asked: list[str] = []
+    slow: list[str] = []  # the configurations whose next run stalls
+    broken: list[str] = []  # and those whose next run gives no output
+    latency = {"base": 80.0, "pushdown": 40.0, "early": 32.0, "full": 25.0, "prefix": 81.0}
+
+    def run_method(method, path, run_id, d, output, timeout, deadline, calls, env, spec):
+        assert compare.METHODS is rc.METHODS and d == 0.0 and deadline == 300.0 and env["TASK8_LLM"] == "fake"
+        assert os.environ["TASK8_SAMPLED_LATENCY"] == str(CALIBRATION)
+        config = ab.configuration_from_env(env)
+        assert config.line == method
+        key = run_id.rsplit("-s", 1)[0]
+        asked.append(re.sub(r"-\d{8}T\d{6}Z$", "", run_id))
+        if key in broken:
+            broken.remove(key)
+            return {"exit_code": 1, "process_seconds": 1.0, "result": None}
+        manifest = json.loads(Path(path).read_text())
+        condition = rc.SMOKE if spec else rc.CALM
+        run = rc.Run(config.line, config.position, manifest["seed"], condition)
+        slowest = 0.7 if key in slow else 0.01
+        if key in slow:
+            slow.remove(key)
+        result = made_up(run, manifest, calibration, latency[method] + config.position, slowest)
+        return {"exit_code": 0, "process_seconds": 61.0, "result": result}
+
+    ids = iter(range(10**6))  # runs begin in the same second here: their IDs must differ all the same
+    monkeypatch.setattr(compare, "new_run_id", lambda key, seed: f"{key}-s{seed}-20261221T{next(ids):06d}Z")
+    monkeypatch.setattr(compare, "run_method", run_method)
+    monkeypatch.setattr(t8, "build_template", lambda: False)
+    monkeypatch.setattr(t8, "server_settings", lambda: {"max_connections": "400"})
+    monkeypatch.setattr(t8, "versions", lambda: {})
+    monkeypatch.setenv("TASK8_SAMPLED_LATENCY", "")
+    return argparse.Namespace(asked=asked, slow=slow, broken=broken)
+
+
+def arguments(output: Path, **given: Any) -> argparse.Namespace:
+    return argparse.Namespace(**{
+        "stage": "eval-ablation-smoke", "lines": None, "positions": None, "seeds": None, "deadline": 300.0,
+        "sampled_latency": CALIBRATION, "output": output, "resume": False, **given,
+    })
+
+
+def jsonl(path: Path) -> list[dict]:
+    return [json.loads(text) for text in path.read_text().splitlines()]
+
+
+def test_a_stage_from_the_first_run_to_the_summary(tmp_path, without_processes, capsys):
+    out = tmp_path / "set"
+    stalled = "w4-h0.9-d0-r1-k45-pf-a2-pushdown-fake"
+    without_processes.slow.append(stalled)
+    without_processes.broken.append("w4-h0.9-d0-r1-k45-pf-a8-early-fake")
+    with pytest.raises(SystemExit, match="stopped: w4-h0.9-d0-r1-k45-pf-a8-early-fake seed 0: no output"):
+        rc.run(arguments(out))
+    asked = list(without_processes.asked)
+    assert asked.count(f"{stalled}-s0") == 2 and len(asked) == 8  # one made again, stopped at the seventh
+    with pytest.raises(SystemExit, match="holds runs"):
+        rc.run(arguments(out))
+    with pytest.raises(SystemExit, match="deadline_seconds"):
+        rc.run(arguments(out, resume=True, deadline=100.0))
+
+    rc.run(arguments(out, resume=True))
+    assert without_processes.asked[8:] == ["w4-h0.9-d0-r1-k45-pf-a8-early-fake-s0", "w4-h0.9-d0-r1-k45-pf-a8-full-fake-s0"]
+    lines = jsonl(out / "runs.jsonl")
+    assert len(lines) == 10 and sum(line["stalled"] for line in lines) == 1  # nothing made is dropped
+    assert sum(not line["valid"] for line in lines) == 1
+    assert len({line["manifest_sha256"] for line in lines}) == 1  # one seed, one manifest
+    assert len(jsonl(out / "requests.jsonl")) == 9 * 4
+
+    runs = list(csv.DictReader((out / "runs.csv").open()))
+    assert len(runs) == 10 and sum(r["used"] == "True" for r in runs) == 8
+    assert [r["used"] for r in runs if r["line"] == "pushdown" and r["position"] == "2"] == ["False", "True"]
+    sweep = {(r["line"], r["position"]): r for r in csv.DictReader((out / "sweep.csv").open())}
+    assert len(sweep) == 8 and sweep[("base", "8")]["latency_mean_s"] == "89.5"  # 88 to 91 s
+    assert sweep[("base", "8")]["reasoning_per_request"] == "11"
+    pairs = {(p["position"], p["step"], p["metric"]): p for p in csv.DictReader((out / "pairs.csv").open())}
+    assert float(pairs[("8", "base -> pushdown", "latency_mean_s")]["mean_difference"]) == -40.0
+    assert ("8", "prefix -> base", "latency_mean_s") not in pairs
+    summary = (out / "summary.md").read_text()
+    assert "no output" in summary and "No real model was called" in summary
+    assert not re.search(r"[^\x00-\x7f]", summary)
+
+    # Everything is there: nothing runs again.
+    rc.run(arguments(out, resume=True))
+    assert len(without_processes.asked) == 10 and len(jsonl(out / "runs.jsonl")) == 10
+    capsys.readouterr()
+
+
+def test_the_figure(tmp_path, monkeypatch):
+    sys.path.insert(0, str(TAU_BENCH / "plots" / "task8"))
+    try:
+        plot = pytest.importorskip("plot_eval_ablation")
+    finally:
+        sys.path.pop(0)
+    assert plot.CONDITION == rc.SWEEP.key(0.0) and [line for line, _, _ in plot.BARS] == list(ab.LINES)
+    latencies = [90.0, 100.0, 110.0]  # of the three requests of every bar
+    with (tmp_path / "sweep.csv").open("w", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=["condition", *plot.COLUMNS, "runs", "batch_s"])
+        writer.writeheader()
+        for a in ab.POSITIONS:
+            for i, line in enumerate(ab.LINES):
+                writer.writerow({"condition": plot.CONDITION, "position": a, "line": line, "latency_mean_s": 100 - 20 * i,
+                                 "latency_run_min_s": 90 - 20 * i, "latency_run_max_s": 110 - 20 * i,
+                                 "requests": 3, "booked": 3, "runs": 1, "batch_s": 90,
+                                 "latency_all_p95_s": plot.percentile(latencies, .95)})
+        writer.writerow({"condition": rc.CALM.key(0.0), "position": 8, "line": "base", "latency_mean_s": 25})
+    (tmp_path / "requests.jsonl").write_text("".join(
+        json.dumps({"config": f"{plot.CONDITION}-a{a}-{line}-fake", "latency": seconds}) + "\n"
+        for a in ab.POSITIONS for line in ab.LINES for seconds in latencies))
+    monkeypatch.setattr(sys, "argv", ["plot", "--runs", str(tmp_path), "--out-dir", str(tmp_path / "figures")])
+    plot.main()
+    assert {p.name for p in (tmp_path / "figures").iterdir()} == {"ablation.pdf", "ablation.png", "ablation.csv"}
+    drawn = list(csv.DictReader((tmp_path / "figures" / "ablation.csv").open()))
+    assert len(drawn) == 16
+    assert {(r["booked_per_min"], float(r["success_rate"]), float(r["latency_all_p99_s"])) for r in drawn} == {
+        ("2.00", 1.0, round(plot.percentile(latencies, .99), 2))}
+
+
+def test_the_run_script(tmp_path):
+    out = tmp_path / "out"
+    script = TAU_BENCH / "results" / "eval-ablation-run.sh"
+    environ = {**os.environ, "PY": "echo", "OUT": str(out)}
+    environ.pop("TASK8_DATABASE_URL", None)
+    subprocess.run(["bash", str(script), "sweep", "--positions", "8"], cwd=TAU_BENCH, env=environ, check=True,
+                   capture_output=True)
+    given = shlex.split(Path(f"{out}.runner.log").read_text())
+    assert given[:3] == ["-m", "premise_bench.task8_openai_agents_ablation_compare", "run"]
+    options = dict(zip(given[3::2], given[4::2]))
+    assert options == {"--stage": "eval-ablation", "--sampled-latency": str(CALIBRATION.relative_to(TAU_BENCH)),
+                       "--output": str(out), "--positions": "8"}
+    refused = subprocess.run(["bash", str(script), "sweep"], cwd=TAU_BENCH, capture_output=True, text=True,
+                             env={**environ, "TASK8_DATABASE_URL": "mssql+pyodbc://host/db"})
+    assert refused.returncode == 1 and "PostgreSQL" in refused.stderr

@@ -1419,6 +1419,12 @@ def oltp_alone(
 # The harness
 # ============================================================
 
+# One client process of several (task8_eval_method): (i, n, told) takes every n-th request from the i-th on, in the
+# order they arrive, at its own time in the one plan, and told() gives the release all of them count from (monotonic,
+# which the machine's processes share).
+_client: dict[str, Any] = {"part": None}
+
+
 def open_workers(
     manifest: dict[str, Any],
     execute: Callable[[dict[str, Any]], dict[str, Any]],
@@ -1471,8 +1477,14 @@ def open_workers(
     limit = common.MAX_WORKERS if in_flight is None else in_flight
     if not requests or limit < 1:
         raise ValueError(f"{len(requests)} requests, at most {limit} in flight")
-    threads = min(len(requests), limit)
     times = arrivals(manifest, rate, start, ramp)
+    told = None
+    if _client["part"] is not None:
+        if b_oltp is not None:
+            raise ValueError("a client of several runs the requests alone, without OLTP transactions")
+        number, clients, told = _client["part"]
+        requests = requests[number::clients]
+    threads = min(len(requests), limit)
     check_loop(oltp_loop)
     oltp_seconds = check_oltp_seconds(oltp_seconds)
     if oltp_seconds is not None and (b_oltp is None or oltp_loop != "open"):
@@ -1493,7 +1505,7 @@ def open_workers(
     released: list[float] = []
 
     def release() -> None:
-        released.append(time.monotonic())
+        released.append(time.monotonic() if told is None else told())
         common._release[0] = released[0]
         if oltp is not None:
             oltp.start(at=released[0])

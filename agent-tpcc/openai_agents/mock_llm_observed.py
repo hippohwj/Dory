@@ -7,9 +7,11 @@ call says what the model reads (observe) and what it passes on unread
     1. get_latest_order: reads the order's warehouse, binds its ID
     2. get_order_lines: the bound ID passed as {"$ref": ...}; reads each
        line's item and quantity
-    3. for each of the first 15 distinct items: get_item_details (reads
-       whether the item exists) and find_alternative_warehouses for the
-       next two warehouses (reads whether each has 50 or more, 20 or more)
+    3. for each of the first 15 distinct items: find_alternative_warehouses
+       for the next two warehouses (reads whether each has 50 or more, 20
+       or more); no get_item_details, which his mock calls beside it: the
+       order's lines join the item table, so an item of theirs exists, and
+       a real model given his tools does not call it either
     4. place_new_order: each item from its healthiest warehouse (ties to
        the lower warehouse ID), quantity as in the latest order capped at
        10; reads the status, binds the new order's ID
@@ -38,7 +40,6 @@ LATEST_ORDER = {
     "bind": [{"name": "order_id", "path": "order.order_id"}],
 }
 ORDER_LINES = {"observe": [{"name": "item_id", "expr": "item_id"}, {"name": "quantity", "expr": "quantity"}]}
-ITEM = {"observe": [{"name": "found", "expr": "item != null"}]}
 STOCK = {
     "observe": [
         {"name": "high", "expr": "stock_quantity >= 50"},
@@ -91,14 +92,10 @@ def _decide(messages: list[dict[str, Any]], warehouses: int) -> tuple[list[tuple
 
     if not results["find_alternative_warehouses"]:
         others = [(home + offset - 1) % warehouses + 1 for offset in (1, 2)]
-        calls: list[tuple[str, dict[str, Any]]] = []
-        for item_id in selected:
-            calls.append(("get_item_details", {"item_id": item_id, **ITEM}))
-            calls.append(("find_alternative_warehouses", {"item_id": item_id, "warehouse_ids": others, **STOCK}))
-        return calls, None
+        return [("find_alternative_warehouses", {"item_id": item_id, "warehouse_ids": others, **STOCK})
+                for item_id in selected], None
 
     if not results["place_new_order"]:
-        found = {int(args["item_id"]): result["found"] for args, result in results["get_item_details"]}
         stock = {int(args["item_id"]): result for args, result in results["find_alternative_warehouses"]}
 
         def score(row: dict[str, Any]) -> tuple[int, int]:
@@ -107,8 +104,6 @@ def _decide(messages: list[dict[str, Any]], warehouses: int) -> tuple[list[tuple
 
         items = []
         for item_id, line in selected.items():
-            if not found.get(item_id):
-                raise RuntimeError(f"Missing item {item_id}")
             candidates = stock.get(item_id) or []
             if not candidates:
                 raise RuntimeError(f"Missing stock for item {item_id}")

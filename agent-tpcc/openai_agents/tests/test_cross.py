@@ -195,6 +195,42 @@ def test_a_baseline_starts_no_attempt_after_the_deadline() -> None:
     assert record["error_type"] == "DeadlineExceeded"
 
 
+def test_retry_to_deadline_tries_a_request_until_then(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ta, "BASE_BACKOFF_SECONDS", 0.0)
+    method = Slow(0.01, error=True)
+    record = run_with_deadline(method, 0.3)
+    assert method.calls == ta.MAX_RETRIES + 1 and not record["timed_out"]  # his rule: up to 3 retries
+    monkeypatch.setattr(ta, "RETRY_TO_DEADLINE", True)
+    method = Slow(0.01, error=True)
+    record = run_with_deadline(method, 0.3)
+    assert method.calls > ta.MAX_RETRIES + 1 and record["timed_out"]
+
+
+def test_dory_s_limits_with_retry_to_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    made: list[dict[str, Any]] = []
+
+    class Runner:
+        def __init__(self, engine: Any, **settings: Any) -> None:
+            made.append(settings)
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(ta, "DoryRunner", Runner)
+    monkeypatch.setattr(ta, "TPCC_DATABASE_URL", "postgresql+psycopg://nobody@127.0.0.1:1/none")
+    monkeypatch.setenv("MOCK_LLM", "1")
+    model = ta.CountedModel(ta.model_name(), observing=True)
+    ta.make_method("dory-c2", model, True, 100.0)
+    monkeypatch.setattr(ta, "RETRY_TO_DEADLINE", True)
+    monkeypatch.setattr(ta, "POOL_SIZE", 256)
+    ta.make_method("dory-c2", model, True, 100.0)
+    before, after = made
+    assert (before["max_attempts"], before["max_validations"], before["max_step_executions"]) == (3, 8, 256)
+    assert (after["max_attempts"], after["max_validations"], after["max_step_executions"]) == (1000, None, 100_000)
+    assert before["engine_kwargs"]["pool_size"] == 128 and after["engine_kwargs"]["pool_size"] == 256
+    assert before["deadline_seconds"] == after["deadline_seconds"] == after["progress_stall_seconds"] == 100.0
+
+
 def test_a_baseline_without_a_deadline_keeps_its_retries() -> None:
     method = Slow(0.0)
     record = asyncio.run(method.execute(ta.Request(warehouse_id=1, district_id=1, customer_id=1), "x"))
@@ -495,3 +531,78 @@ def test_agents_skips_the_rates_it_has(tmp_path: Path, monkeypatch: pytest.Monke
     with pytest.raises(RuntimeError, match="stop here"):
         cross.agents(args)
     assert resets == ["reset"]
+
+
+CLIENT = """
+import asyncio, sys, time
+sys.path.insert(0, {directory!r})
+import tpcc_agents as ta
+
+class Quick(ta.Method):
+    name = "nocc"
+
+    async def execute(self, req, label):
+        await asyncio.sleep(0.01)
+        return {{"status": "SUCCESS", "customer_id": req.customer_id, "attempts": 1, "attempt_history": []}}
+
+ta.make_method = lambda *a: (Quick(), lambda: None)
+ta.main(sys.argv[1:])
+"""
+
+
+def test_several_clients_send_the_one_plan_s_requests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MOCK_LLM", "1")
+    monkeypatch.delenv("TPCC_SAMPLED_LATENCY", raising=False)
+    monkeypatch.setattr(ta, "SAMPLED_LATENCY", None)
+    script = tmp_path / "client.py"
+    script.write_text(CLIENT.format(directory=str(Path(ta.__file__).parent)))
+    real = ta.client_command
+    monkeypatch.setattr(ta, "client_command", lambda args, part, stem: [
+        str(script) if x.endswith("tpcc_agents.py") else x for x in real(args, part, stem)])
+    out, records, transactions = (tmp_path / x for x in ("s.json", "r.jsonl", "t.csv"))
+    summary = ta.main(["--method", "nocc", "--arrival-rate", "10", "--duration", "2", "--max-inflight", "10",
+                       "--clients", "3", "--skewness", "1.5", "--deadline", "100", "--out", str(out),
+                       "--records", str(records), "--transactions", str(transactions)])
+    rows = [json.loads(line) for line in records.read_text().splitlines()]
+    plan = ta.Customers(1.5, sort=True).arrival_plan(20, 42)
+    assert [r["arrival_id"] for r in rows] == list(range(20))  # each once, in the plan's order
+    assert [r["customer_id"] for r in rows] == [req.customer_id for req in plan]
+    assert [r["scheduled_s"] for r in rows] == pytest.approx([i / 10 for i in range(20)], abs=1e-3)
+    assert all(0 <= r["dispatch_lag_s"] < 0.5 for r in rows)
+    stats = summary["open_loop"]
+    assert (stats["planned_arrivals"], stats["submitted_arrivals"], stats["missed_arrivals"]) == (20, 20, 0)
+    assert stats["arrival_rate_target"] == 10 and stats["clients"]["processes"] == 3
+    assert len(stats["clients"]["cores"]) == 3
+    assert stats["transactions_in_window"]["count"] == 0
+    assert json.loads(out.read_text())["success_count"] == 20
+    line = cross.agent_line(summary, rows, 100)
+    assert (line["planned"], line["submitted"], line["succeeded"]) == (20, 20, 20)
+
+
+def test_a_client_that_fails_ends_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MOCK_LLM", "1")
+    monkeypatch.setattr(ta, "SAMPLED_LATENCY", None)
+    monkeypatch.setattr(ta, "client_command", lambda args, part, stem: [sys.executable, "-c", "raise SystemExit(3)"])
+    with pytest.raises(SystemExit, match="did not get ready"):
+        ta.main(["--method", "nocc", "--arrival-rate", "1", "--duration", "1", "--clients", "2"])
+
+
+def test_clients_are_for_the_open_loop_and_the_mock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MOCK_LLM", "1")
+    with pytest.raises(SystemExit):
+        ta.parse_args(["--method", "nocc", "--clients", "2"])
+    monkeypatch.setenv("MOCK_LLM", "0")
+    with pytest.raises(SystemExit):
+        ta.parse_args(["--method", "nocc", "--arrival-rate", "1", "--clients", "2"])
+
+
+def test_the_pool_holds_a_client_s_share(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TPCC_POOL_SIZE", raising=False)
+    db = type("Db", (), {"agent_url": lambda self: "x"})()
+    four = cross.parse_args(["agents", "postgres", "4/min", "--max-inflight", "512", "--clients", "4"])
+    assert "TPCC_POOL_SIZE" not in cross.agent_env(four, db)  # 128 each, the default
+    command = cross.agent_command(four, "postgres", four.rates[0], Path("out"), "x")
+    assert command[command.index("--clients") + 1] == "4"
+    one = cross.parse_args(["agents", "postgres", "4/min", "--max-inflight", "512"])
+    assert cross.agent_env(one, db)["TPCC_POOL_SIZE"] == "512"
+    assert "--clients" not in cross.agent_command(one, "postgres", one.rates[0], Path("out"), "x")

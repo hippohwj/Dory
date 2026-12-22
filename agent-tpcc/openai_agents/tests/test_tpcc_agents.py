@@ -13,13 +13,15 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import sqlite3
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -134,12 +136,12 @@ def mock_model(monkeypatch: pytest.MonkeyPatch) -> ta.CountedModel:
     return ta.CountedModel(ta.model_name())
 
 
-def check_order(tools: FakeTools, req: ta.Request, counts: Counter[str]) -> None:
+def check_order(tools: FakeTools, req: ta.Request, counts: Counter[str], details: int = 6) -> None:
     assert req.order_created and req.new_order == {"order_id": 3001}
     names = [name for name, _ in tools.calls]
     assert names[:2] == ["get_latest_order", "get_order_lines"]
     assert names[-1] == "place_new_order"
-    assert names.count("get_item_details") == names.count("find_alternative_warehouses") == 6
+    assert names.count("get_item_details") == details and names.count("find_alternative_warehouses") == 6
     # His mock asks for the next two warehouses and supplies from the healthier one.
     asked = [args["warehouse_ids"] for name, args in tools.calls if name == "find_alternative_warehouses"]
     assert all(w == [HOME + 1, HOME + 2] for w in asked)
@@ -339,7 +341,7 @@ def test_dory_c2_s_mock_reads_less_and_places_the_same_order(
         return counts, (result, env)
 
     counts, (result, env) = asyncio.run(attempt())
-    check_order(tools, req, counts)
+    check_order(tools, req, counts, details=0)  # the lines say all it needs of an item
     assert tools.calls[1] == ("get_order_lines", {"order_id": 77})  # the bound ID, resolved
     sent = {
         item.raw_item.get("call_id"): json.loads(item.output) for item in result.new_items
@@ -348,12 +350,11 @@ def test_dory_c2_s_mock_reads_less_and_places_the_same_order(
     outputs = list(sent.values())
     assert outputs[0] == {"order_id": {"$ref": "order_id_1"}, "warehouse_id": HOME}
     assert outputs[1][0] == {"line_number": 1, "item_id": 101, "quantity": 7}
-    assert outputs[2] == {"found": True}
-    assert outputs[3] == [
+    assert outputs[2] == [
         {"warehouse_id": HOME + 1, "high": False, "medium": False},
         {"warehouse_id": HOME + 2, "high": True, "medium": True},
     ]
-    step = 3 + 2 * 6  # two lookups, then two calls an item, then the order
+    step = 3 + 6  # two lookups, then a call an item, then the order
     assert outputs[-1] == {"status": "PLACED", "order_id": {"$ref": f"order_id_{step}"}}
     assert result.final_output == "Follow-up order {{order_id_%d}} placed successfully." % step
     assert toolspec.render(result.final_output, env.values) == "Follow-up order 3001 placed successfully."
@@ -416,3 +417,24 @@ def test_sql_server_s_conflicts_get_postgresql_s_sqlstates(monkeypatch: pytest.M
     assert ta.sqlstate(odbc(1205)) == "40P01"
     assert ta.sqlstate(odbc(41302)) == "40001"
     assert ta.sqlstate(odbc(2627)) == "42000"
+
+
+def test_a_statement_waits_no_longer_than_its_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SQL Server's long transactions: each statement's driver timeout is the request's time left."""
+
+    class Driver(sqlite3.Connection):
+        """The driver's connection, whose timeout (seconds, 0 for none) counts from the next cursor on."""
+
+        timeout = 0
+
+    engine = create_engine("sqlite://", creator=lambda: sqlite3.connect(":memory:", factory=Driver))
+    ta.end_waits_at_deadline(engine)
+    now = time.perf_counter()
+    monkeypatch.setattr(ta.time, "perf_counter", lambda: now)
+    with engine.connect() as conn:
+        for left, timeout in ((41.2, 42), (0.3, 1), (-5, 1), (None, 0)):
+            token = ta.REQUEST_DEADLINE.set(None if left is None else now + left)
+            conn.execute(text("SELECT 1"))
+            ta.REQUEST_DEADLINE.reset(token)
+            assert conn.connection.dbapi_connection.timeout == timeout
+    engine.dispose()

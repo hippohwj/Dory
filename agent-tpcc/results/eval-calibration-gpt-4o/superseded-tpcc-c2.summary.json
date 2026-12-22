@@ -1,0 +1,52 @@
+{
+  "method": "dory-c2",
+  "mode": "closed_loop",
+  "model": "gpt-4o",
+  "concurrency": 10,
+  "workflows_per_thread": 10,
+  "skewness": 0.0,
+  "logical_workflow_count": 100,
+  "completed_count": 100,
+  "success_count": 100,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "deadline_seconds": null,
+  "timed_out_count": 0,
+  "wall_seconds": 173.81667440599995,
+  "latency_seconds": {
+    "mean": 14.694562829248607,
+    "p50": 13.498093563976,
+    "p95": 22.969357285363362,
+    "p99": 27.187241747148803,
+    "max": 27.67100258503342
+  },
+  "throughput": 0.5753187968975899,
+  "total_model_calls": 630,
+  "model_calls_per_request": 6.3,
+  "loop_runs_per_request": 1.01,
+  "place_new_order_calls": 101,
+  "model_usage": {
+    "calls": 630,
+    "model_seconds": 1377.276158,
+    "seconds": 1381.707946,
+    "prompt_tokens": 2725223,
+    "cached_tokens": 1949824,
+    "completion_tokens": 140353,
+    "errors": 0
+  },
+  "dory": {
+    "validates": 109,
+    "commits": 100,
+    "conflicts": 8,
+    "deviations": 1,
+    "repairs": 1,
+    "attempts": 100,
+    "model_runs": 630,
+    "model_reused": 0,
+    "early_repairs": 0,
+    "early_ends": 0
+  },
+  "early_validation": "off",
+  "dory_errors": {},
+  "replies_with_the_order_id": 0
+}

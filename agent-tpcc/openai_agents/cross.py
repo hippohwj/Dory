@@ -74,6 +74,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import resource
@@ -176,6 +177,20 @@ class Postgres:
     The four lines' database: PostgreSQL, reached as psql reaches it. The run
     database is made again from the template before every run, its commits
     not waiting for the log's flush (synchronous_commit off on it only).
+
+    Its plans use the indexes (enable_seqscan off, since 2026-12-21): with
+    few warehouses the planner reads the whole of district (10 rows a
+    warehouse, a page or two) for one of its rows, and SSI then holds a
+    read lock on the table, so that every NewOrder conflicts with every
+    other, whatever their districts. PostgreSQL's documentation names this
+    cost of a sequential scan under SERIALIZABLE and the remedy, index
+    scans (13.2.3). Every method and go-tpc have the same setting.
+
+    With it goes jit off: a table without an index is then still read
+    sequentially, at a cost of 1e10, which makes the server compile the
+    statement (about 0.1 s, for a table of two rows too). Dory clears such
+    a table, its commit guard, in every db step; no other statement of the
+    agent's or go-tpc's comes near the cost from which the server compiles.
     """
 
     kind = "pg"
@@ -198,6 +213,9 @@ class Postgres:
             conn.execute(f'DROP DATABASE IF EXISTS "{self.database}" WITH (FORCE)')
             conn.execute(f'CREATE DATABASE "{self.database}" TEMPLATE "{self.template}" STRATEGY FILE_COPY')
             conn.execute(f'ALTER DATABASE "{self.database}" SET synchronous_commit = off')
+            # SSI (see the class text): no sequential scan where an index serves.
+            conn.execute(f'ALTER DATABASE "{self.database}" SET enable_seqscan = off')
+            conn.execute(f'ALTER DATABASE "{self.database}" SET jit = off')
         return time.perf_counter() - begin
 
     def consistency(self) -> dict[str, Any]:
@@ -733,6 +751,14 @@ def agent_env(args: argparse.Namespace, db: Any) -> dict[str, str]:
                 "OPENAI_MODEL": "mock-tpcc", "TPCC_DATABASE_URL": db.agent_url()})
     env.pop("TPCC_EARLY_VALIDATION", None)
     env.pop("TPCC_SAMPLED_LATENCY", None)
+    env.pop("TPCC_RETRY_TO_DEADLINE", None)
+    if args.retry_to_deadline:
+        env["TPCC_RETRY_TO_DEADLINE"] = "1"
+    # A long transaction keeps its connection for the whole request: a pool for every request in flight (each
+    # client's of its own, when there are several).
+    inflight = math.ceil(args.max_inflight / getattr(args, "clients", 1))
+    if inflight > 128 and "TPCC_POOL_SIZE" not in env:
+        env["TPCC_POOL_SIZE"] = str(inflight)
     if getattr(args, "sampled_latency", None):
         env.update({"TPCC_SAMPLED_LATENCY": str(Path(args.sampled_latency).resolve()), "MOCK_LLM_DELAY": "0"})
     return env
@@ -755,6 +781,7 @@ def agent_command(args: argparse.Namespace, method: str, rate: float, out: Path,
             "--arrival-rate", f"{rate:.12g}", "--duration", str(args.seconds),
             "--max-inflight", str(args.max_inflight), "--skewness", f"{args.skewness:g}",
             "--seed", str(args.seed), "--deadline", f"{args.deadline:g}",
+            *(["--clients", str(args.clients)] if getattr(args, "clients", 1) > 1 else []),
             "--out", str(out / f"{name}.summary.json"), "--records", str(out / f"{name}.records.jsonl"),
             "--transactions", str(out / f"{name}.transactions.csv")]
 
@@ -801,7 +828,9 @@ def agents(args: argparse.Namespace) -> None:
         records = [json.loads(x) for x in (out / f"{name}.records.jsonl").read_text().splitlines() if x]
         line = {"run": name, "method": args.method, "database": db.kind, "warehouses": WAREHOUSES,
                 "skewness": args.skewness,
-                "deadline_s": args.deadline, "seed": args.seed,
+                "deadline_s": args.deadline, "seed": args.seed, "max_inflight": args.max_inflight,
+                "retry_to_deadline": args.retry_to_deadline, "clients": args.clients,
+                "client_cores_each": summary["open_loop"].get("clients", {}).get("cores"),
                 **model_part(args), **agent_line(summary, records, args.deadline),
                 "usage": usage.result, "reset_s": round(reset_s, 1)}
         append(out / "agents.jsonl", line)
@@ -941,7 +970,8 @@ def point(args: argparse.Namespace) -> None:
         line = {"run": name, "method": method, "database": db.kind, "warehouses": WAREHOUSES,
                 "agent_rate": args.agent_rate,
                 "oltp_rate": args.oltp_rate,
-                "skewness": args.skewness, "deadline_s": args.deadline, "seed": args.seed, **model_part(args),
+                "skewness": args.skewness, "deadline_s": args.deadline, "seed": args.seed,
+                "max_inflight": args.max_inflight, "retry_to_deadline": args.retry_to_deadline, **model_part(args),
                 "seconds": args.seconds, "oltp_start_offset_s": round(go.started_epoch - begin, 3),
                 "go_tpc_exit": go_status, "agent": agent_line(summary, records, args.deadline), "oltp": oltp_part,
                 "usage": {**usage.result, "agent_cores": round(agent_cpu / usage.result["wall_s"], 2),
@@ -1099,7 +1129,12 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p.add_argument("--model-seconds", type=float, default=3.0, help="the mock model's time a call")
     p.add_argument("--sampled-latency", default=None, metavar="FILE",
                    help="each model call held to a latency drawn from this calibration (module text)")
-    p.add_argument("--max-inflight", type=int, default=128)
+    p.add_argument("--max-inflight", type=int, default=128, help="requests run at once; the others wait their turn")
+    p.add_argument("--clients", type=int, default=1,
+                   help="the client processes the requests are spread over, --max-inflight divided between them")
+    p.add_argument("--retry-to-deadline", action="store_true",
+                   help="a request is tried until its deadline under every method, as task 8's are, not up to 3 "
+                        "retries (tpcc_agents.py's TPCC_RETRY_TO_DEADLINE)")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--stop-when-behind", action="store_true",
                    help="no higher rate once a rate is behind (under 90%% placed, or 1%% of arrivals missed)")
@@ -1122,7 +1157,10 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p.add_argument("--model-seconds", type=float, default=3.0, help="the mock model's time a call")
     p.add_argument("--sampled-latency", default=None, metavar="FILE",
                    help="each model call held to a latency drawn from this calibration (module text)")
-    p.add_argument("--max-inflight", type=int, default=128)
+    p.add_argument("--max-inflight", type=int, default=128, help="requests run at once; the others wait their turn")
+    p.add_argument("--retry-to-deadline", action="store_true",
+                   help="a request is tried until its deadline under every method, as task 8's are, not up to 3 "
+                        "retries (tpcc_agents.py's TPCC_RETRY_TO_DEADLINE)")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--out", default=None)
     p.set_defaults(func=point)

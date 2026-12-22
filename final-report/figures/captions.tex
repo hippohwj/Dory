@@ -5,8 +5,6 @@
 
 % ---------------------------------------------------------------------------------------------------------
 % Figure 6 (task 8): scaling.pdf
-% Not drawn: 512 tasks/min, measured on all six lines (Plain 461.8 bookings/min; Dory 20.1, no better than the
-% long transactions' 18.1 to 21.6).
 % ---------------------------------------------------------------------------------------------------------
 \begin{figure*}[t]
   \centering
@@ -15,10 +13,7 @@
   replays a recorded GPT-4o call, its answer and its latency. We vary the arrival rate at $h=0.9$ in (a,b) and
   skewness $h$ at 64 tasks/min in (c,d). A request that times out counts until it ends, at its 100\,s deadline
   from its arrival or a few seconds later. All vertical axes use log scales. Plain, Long-SSI, and \sys run on
-  PostgreSQL. Long-2PL, Long-OCC, and Long-OCC + Cache run on SQL Server. At 256 tasks/min the setup is
-  enlarged to send that many: 1,024 request fixtures instead of 160 (2,128 seats a date instead of 400), up to
-  256 requests in flight instead of 48, 600 PostgreSQL connections instead of 200, and the client's open-file
-  limit raised from 1,024 to 65,536.}}
+  PostgreSQL. Long-2PL, Long-OCC, and Long-OCC + Cache run on SQL Server.}}
   \label{fig:evalnew:scale}
 \end{figure*}
 
@@ -31,25 +26,23 @@
   \caption{\textbf{Concurrent new orders (TPC-C).} \normalfont{Requests arrive at a fixed rate, and each LLM
   call replays a recorded GPT-4o call. A request's district and customer follow a Zipf distribution of
   skewness $s$; with one warehouse and $s=1.5$ the hottest district receives half of the requests. We vary the
-  arrival rate with one warehouse and $s=1.5$ in (a,b), and the skewness with one warehouse at 32 tasks/min in
-  (c,d). The points at 64 tasks/min are means of three runs with different random requests, with error bars from
-  the lowest to the highest run; the other points are single runs. A request that times out counts as its
-  100\,s deadline. All vertical axes use log scales. Plain, Long-SSI, and \sys run on PostgreSQL. Long-2PL,
+  arrival rate at $s=1.5$ in (a,b), and the skewness at 64 tasks/min in (c,d). A request that times out counts
+  as its 100\,s deadline. All vertical axes use log scales. Plain, Long-SSI, and \sys run on PostgreSQL. Long-2PL,
   Long-OCC, and Long-OCC + Cache run on SQL Server.}}
   \label{fig:evalnew:scale-tpcc}
 \end{figure*}
 
 % ---------------------------------------------------------------------------------------------------------
-% Figure 6, TPC-C version, by warehouses: scaling-tpcc-warehouses.pdf
+% Dory on each database (task 8): backends.pdf
 % ---------------------------------------------------------------------------------------------------------
 \begin{figure}[t]
   \centering
-  \includegraphics[width=\columnwidth]{figures/07/revised/scaling-tpcc-warehouses.pdf}
-  \caption{\textbf{Concurrent new orders by warehouses (TPC-C).} \normalfont{32 tasks/min at skewness
-  $s=1.5$ over the districts of 1 to 16 warehouses: more warehouses spread the requests over more districts
-  (the hottest district receives 50\% of them with one warehouse and 41\% with 16). (a) Orders a minute and
-  (b) mean latency; a request that times out counts as its 100\,s deadline. Vertical axes use log scales.}}
-  \label{fig:evalnew:scale-tpcc-warehouses}
+  \includegraphics[width=\columnwidth]{figures/07/revised/backends.pdf}
+  \caption{\textbf{\sys on three concurrency controls.} \normalfont{The bookings of
+  Figure~\ref{fig:evalnew:scale} (a,b) at $h=0.9$, with \sys on PostgreSQL (SSI), on SQL Server with the seat
+  rows read under update locks (2PL), and on SQL Server's memory-optimized tables (OCC). (a) Bookings a minute
+  and (b) mean latency; a request that times out counts until it ends. Panel (a) uses log scales.}}
+  \label{fig:evalnew:backends}
 \end{figure}
 
 % ---------------------------------------------------------------------------------------------------------
@@ -59,12 +52,28 @@
   \centering
   \includegraphics[width=\textwidth]{figures/07/revised/sensitivity.pdf}
   \caption{\textbf{Sensitivity.} \normalfont{Panels (a) and (c) share the top legend and use $h=0.9$.
-  Panel (a) gives every call a fixed delay $d$, with 30 workers and one task each. Both axes use log scales.
+  Panel (a) gives every call a fixed delay $d$, with 30 workers and three tasks each. Both axes use log scales.
   Panel (b) shows the latency CDF for 360 calls per model. Panel (c) varies the calls per task with
-  16 workers and one task each; each call takes the latency of a recorded GPT-4o call. Plain and \sys nearly
+  16 workers and three tasks each; each call takes the latency of a recorded GPT-4o call. Plain and \sys nearly
   overlap.}}
   \label{fig:evalnew:sensitivity}
 \end{figure*}
+
+% ---------------------------------------------------------------------------------------------------------
+% Figure 8: ablation.pdf
+% ---------------------------------------------------------------------------------------------------------
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/07/revised/ablation.pdf}
+  \caption{\textbf{Dory's optimizations, one at a time.} \normalfont{Mean latency of a booking against the
+  number of model calls after the flight search, $a$. Each bar adds one optimization to the one before it.
+  16 workers with two tasks each at $h=0.9$, beside OLTP transactions; each LLM call takes the latency of a
+  recorded GPT-4o call. Bars are means over the runs (three seeds for Base and \sys, five for the other two),
+  with error bars from the lowest to the highest run. A task has a 300\,s deadline: of Base's 96 tasks a
+  point, 15, 31, and 43 timed out at $a=4$, 6, and 8, and of Predicate pushdown's 160, 2 at $a=8$; they count
+  with the time they took, so Base's bars understate it there.}}
+  \label{fig:evalnew:ablation}
+\end{figure}
 
 % ---------------------------------------------------------------------------------------------------------
 % Figure 9 (task 8): hybrid-panels.pdf

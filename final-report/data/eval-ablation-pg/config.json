@@ -1,0 +1,156 @@
+{
+  "stage": "eval-ablation",
+  "llm": {
+    "backend": "fake",
+    "model": "task8-fake",
+    "temperature": 0.0,
+    "json_mode": true,
+    "extra_body": {},
+    "timeout": 120.0,
+    "max_retries": 3,
+    "prompt_sha256": "805ca0d165e4759326b4bccea7648dc014e2ec8c32e60b722c8aacdccc553870"
+  },
+  "deadline_seconds": 300.0,
+  "calibration_sha256": "618a0884f67f6bb923644f7f0894127cf572ee3030c051b26f31f38173adf1f9",
+  "calibration": "history-from-task8.json",
+  "conditions": {
+    "w16-h0.9-d0-r1-k45-pf": {
+      "workers": 16,
+      "policy": "hotspot:0.9",
+      "requests_per_worker": 2,
+      "b_oltp_ratio": 1.0,
+      "think": 45.0,
+      "price": "fine"
+    },
+    "w16-priv-d0": {
+      "workers": 16,
+      "policy": "private",
+      "requests_per_worker": 2,
+      "b_oltp_ratio": 0.0,
+      "think": null,
+      "price": "ladder"
+    }
+  },
+  "lines": {
+    "base": {
+      "variant": "dory",
+      "early_validation": "off",
+      "repair_mode": "lineage"
+    },
+    "pushdown": {
+      "variant": "dory-c2a",
+      "early_validation": "off",
+      "repair_mode": "lineage"
+    },
+    "early": {
+      "variant": "dory-c2a",
+      "early_validation": "repair",
+      "repair_mode": "lineage"
+    },
+    "full": {
+      "variant": "dory-c2",
+      "early_validation": "repair",
+      "repair_mode": "lineage"
+    },
+    "prefix": {
+      "variant": "dory",
+      "early_validation": "off",
+      "repair_mode": "prefix"
+    }
+  },
+  "history": 7,
+  "synchronous_commit": "off",
+  "commit_probe": {
+    "interval_seconds": 0.5,
+    "stall_seconds": 0.5,
+    "max_tries": 3
+  },
+  "order": [
+    "w16-h0.9-d0-r1-k45-pf-a2-base-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a2-pushdown-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a2-early-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a2-full-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a4-base-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a4-pushdown-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a4-early-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a4-full-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a6-base-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a6-pushdown-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a6-early-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a6-full-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a8-base-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a8-pushdown-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a8-early-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a8-full-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a8-prefix-fake-s0",
+    "w16-h0.9-d0-r1-k45-pf-a2-full-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a2-early-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a2-pushdown-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a2-base-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a4-full-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a4-early-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a4-pushdown-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a4-base-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a6-full-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a6-early-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a6-pushdown-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a6-base-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a8-full-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a8-early-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a8-pushdown-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a8-base-fake-s1",
+    "w16-h0.9-d0-r1-k45-pf-a2-base-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a2-pushdown-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a2-early-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a2-full-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a4-base-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a4-pushdown-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a4-early-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a4-full-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a6-base-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a6-pushdown-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a6-early-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a6-full-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a8-base-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a8-pushdown-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a8-early-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a8-full-fake-s2",
+    "w16-h0.9-d0-r1-k45-pf-a2-early-fake-s3",
+    "w16-h0.9-d0-r1-k45-pf-a2-pushdown-fake-s3",
+    "w16-h0.9-d0-r1-k45-pf-a4-early-fake-s3",
+    "w16-h0.9-d0-r1-k45-pf-a4-pushdown-fake-s3",
+    "w16-h0.9-d0-r1-k45-pf-a6-early-fake-s3",
+    "w16-h0.9-d0-r1-k45-pf-a6-pushdown-fake-s3",
+    "w16-h0.9-d0-r1-k45-pf-a8-early-fake-s3",
+    "w16-h0.9-d0-r1-k45-pf-a8-pushdown-fake-s3",
+    "w16-h0.9-d0-r1-k45-pf-a2-pushdown-fake-s4",
+    "w16-h0.9-d0-r1-k45-pf-a2-early-fake-s4",
+    "w16-h0.9-d0-r1-k45-pf-a4-pushdown-fake-s4",
+    "w16-h0.9-d0-r1-k45-pf-a4-early-fake-s4",
+    "w16-h0.9-d0-r1-k45-pf-a6-pushdown-fake-s4",
+    "w16-h0.9-d0-r1-k45-pf-a6-early-fake-s4",
+    "w16-h0.9-d0-r1-k45-pf-a8-pushdown-fake-s4",
+    "w16-h0.9-d0-r1-k45-pf-a8-early-fake-s4",
+    "w16-priv-d0-a8-base-fake-s0",
+    "w16-priv-d0-a8-full-fake-s0"
+  ],
+  "server": {
+    "server_version": "16.11",
+    "deadlock_timeout": "1000ms",
+    "default_transaction_isolation": "read committed",
+    "max_connections": "200",
+    "max_pred_locks_per_page": "2",
+    "max_pred_locks_per_relation": "-2",
+    "max_pred_locks_per_transaction": "64",
+    "shared_buffers": "163848kB",
+    "synchronous_commit": "on"
+  },
+  "versions": {
+    "dbos": "3.3.0a9+dory",
+    "dory": "0.1.0",
+    "sqlalchemy": "2.1.6",
+    "psycopg": "3.3.6",
+    "commit": null
+  },
+  "pool_size": 53
+}

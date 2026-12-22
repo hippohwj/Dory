@@ -29,18 +29,34 @@
 #               1024 requests a minute, and 128 again as a check against
 #               e1-rate-128; on pg Plain and Dory (METHODS=long-ssi for
 #               Long-SSI), on 2pl and occ the set's lines. 1024 request
-#               fixtures and up to 256 requests in flight
-#               (TASK8_REQUEST_FIXTURES, TASK8_MAX_WORKERS), in databases of
-#               their own (tau2_task8_f1024, tau2_task8_ulock_f1024 and
+#               fixtures (TASK8_REQUEST_FIXTURES), in databases of their own
+#               (tau2_task8_f1024, tau2_task8_ulock_f1024 and
 #               tau2_task8_occ_f1024, with 2128 economy seats a date, so
 #               the hot date never runs out); E1's window up to the 1024
 #               fixtures (515, 1020 and 1020 requests: 2.01, 1.99 and 1.0
-#               minutes; 128 keeps e1-rate-128's 160 requests in 75 s). PostgreSQL's max_connections must cover 256 workers
-#               (532 connections).
+#               minutes; 128 keeps e1-rate-128's 160 requests in 75 s). One
+#               client process sends the requests, as at every other point,
+#               with up to 256 in flight (TASK8_MAX_WORKERS). TASK8_CLIENTS=N
+#               spreads them over N processes (the runs of 2026-12-21 with
+#               four and 512 in flight were set aside: one client process is
+#               kept, 2026-12-22). PostgreSQL's max_connections must cover
+#               the workers (1044 connections for 512).
 #   e1-skew     E1 (Figure 6 (c)(d)): 8 requests a minute (RATE=R for another
 #               point of the rate curve), hotspot:0 to 1, the same window
 #   e1-skew-64  the same at 64 requests a minute, without hotspot:0.9, which
 #               is e1-rate-64's run
+#   e1-wide-64, e1-wide-128
+#               the long transactions' points of E1 that reached the 48
+#               requests in flight, so that requests waited their turn in the
+#               client (2026-12-21): the same requests with up to 256 in
+#               flight (TASK8_MAX_WORKERS), more than a point has, so none
+#               waits; hotspot:0.5, 0.75, 0.9 and 1 at 64 a minute, and
+#               hotspot:0.9 at 128. They take the place of those points of
+#               e1-rate and e1-skew-64 in Figure 6. On pg Long-SSI only:
+#               Plain and Dory had at most 30 in flight
+#   e1-dory-R   Dory on each database: e1-rate-R (R = 2 to 128, up to 256 in
+#               flight) and e1-high-R (R = 256) with Dory (dory-c2) alone, on
+#               2pl and occ; on pg they are e1-rate-R's and e1-high-R's runs
 #   e5          E5 (Figure 7a): closed loop, 30 workers x 1 request (one
 #               round; 3 a worker until 2026-12-20, which Figure 7a's data
 #               were run with),
@@ -89,10 +105,17 @@ POINT=${2:?$USAGE}
 GIVEN_METHODS=${METHODS:-}
 FIXTURES=160
 case "$POINT" in
-  e1-high-*)
+  e1-wide-*) export TASK8_MAX_WORKERS=256 ;;
+  e1-dory-256) ;;
+  e1-dory-*) export TASK8_MAX_WORKERS=256 ;;
+esac
+case "$POINT" in
+  e1-high-* | e1-dory-256)
     FIXTURES=1024
     case "$SET" in 2pl) OWN=ulock_ ;; occ) OWN=occ_ ;; *) OWN= ;; esac
-    export TASK8_REQUEST_FIXTURES=$FIXTURES TASK8_MAX_WORKERS=256 TASK8_DATABASE=tau2_task8_${OWN}f$FIXTURES ;;
+    # One client process, 256 requests in flight (256 a minute x the 100 s deadline is 427: the rest wait their turn).
+    export TASK8_REQUEST_FIXTURES=$FIXTURES TASK8_MAX_WORKERS=${TASK8_MAX_WORKERS:-256} TASK8_CLIENTS=${TASK8_CLIENTS:-1} \
+      TASK8_DATABASE=tau2_task8_${OWN}f$FIXTURES ;;
 esac
 case "$SET" in
   pg) METHODS=${METHODS:-plain,long-ssi,dory-c2} ;;
@@ -151,6 +174,27 @@ case "$POINT" in
     # shellcheck disable=SC2206
     ARGS=(--stage eval-skew --policies hotspot:0,hotspot:0.25,hotspot:0.5,hotspot:0.75,hotspot:1
           --arrival-rate "$(rate "$R")" $WINDOW) ;;
+  e1-wide-64)
+    EXPERIMENT=e1-wide
+    if [ "$SET" = pg ]; then METHODS=${GIVEN_METHODS:-long-ssi}; fi
+    WINDOW=$(window 64) || exit 1
+    # shellcheck disable=SC2206
+    ARGS=(--stage eval-skew --policies hotspot:0.5,hotspot:0.75,hotspot:0.9,hotspot:1
+          --arrival-rate "$(rate 64)" $WINDOW) ;;
+  e1-wide-128)
+    EXPERIMENT=e1-wide
+    if [ "$SET" = pg ]; then METHODS=${GIVEN_METHODS:-long-ssi}; fi
+    WINDOW=$(window 128) || exit 1
+    # shellcheck disable=SC2206
+    ARGS=(--stage eval-rate --arrival-rate "$(rate 128)" $WINDOW) ;;
+  e1-dory-2 | e1-dory-4 | e1-dory-8 | e1-dory-16 | e1-dory-32 | e1-dory-64 | e1-dory-128 | e1-dory-256)
+    R=${POINT#e1-dory-}
+    # The enlarged database's point has a directory of its own, as e1-high has.
+    if [ "$R" = 256 ]; then EXPERIMENT=e1-dory-high; else EXPERIMENT=e1-dory; fi
+    METHODS=${GIVEN_METHODS:-dory-c2}
+    WINDOW=$(window "$R") || exit 1
+    # shellcheck disable=SC2206
+    ARGS=(--stage eval-rate --arrival-rate "$(rate "$R")" $WINDOW) ;;
   e5)
     EXPERIMENT=e5
     EVAL=(-m premise_bench.task8_openai_agents_compare)

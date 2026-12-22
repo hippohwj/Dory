@@ -12,6 +12,7 @@ From tau-bench/:
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import subprocess
@@ -96,10 +97,10 @@ def test_e1_rate_points(tmp_path: Path) -> None:
 
 def test_e1_high_points(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Above 128 a minute: Plain and Dory on pg (Long-SSI with METHODS), the set's lines on 2pl and occ; 1024 request
-    # fixtures and up to 256 requests in flight, in databases of their own; E1's window up to the fixtures, and 128
-    # again with e1-rate-128's window.
+    # fixtures and up to 256 requests in flight from one client process, in databases of their own; E1's window up to
+    # the fixtures, and 128 again with e1-rate-128's window.
     fake = tmp_path / "python"
-    fake.write_text('#!/bin/bash\necho "$TASK8_REQUEST_FIXTURES $TASK8_MAX_WORKERS $TASK8_DATABASE"\necho "$@"\n')
+    fake.write_text('#!/bin/bash\necho "$TASK8_REQUEST_FIXTURES $TASK8_MAX_WORKERS $TASK8_CLIENTS $TASK8_DATABASE"\necho "$@"\n')
     fake.chmod(0o755)
     monkeypatch.setattr(common, "MAX_WORKERS", 256)
     monkeypatch.setattr(common, "REQUEST_FIXTURES", 1024)
@@ -118,7 +119,7 @@ def test_e1_high_points(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
             subprocess.run(["bash", str(SCRIPT), set_name, f"e1-high-{rate}"], cwd=TAU_BENCH, check=True,
                            capture_output=True, env={**environ, **given, "PY": str(fake), "OUT": str(out)})
             env_line, args_line = log.read_text().splitlines()[:2]
-            assert env_line == f"1024 256 {database}"
+            assert env_line == f"1024 256 1 {database}"
             _, matrix, resolved = chosen(shlex.split(args_line))
             assert matrix["methods"] == methods and matrix["policies"] == ["hotspot:0.9"]
             assert matrix["workers"] == [workers] and matrix["requests_per_worker"] == 5
@@ -190,6 +191,51 @@ def test_e8_points(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert resolved.oltp_durability == "relaxed" and resolved.seconds == 150
 
 
+def test_e1_wide_and_dory_points(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # e1-wide: e1-rate's and e1-skew-64's requests with 256 in flight at most, more than any point has.
+    # e1-dory: e1-rate's and e1-high's points with Dory alone, on SQL Server.
+    fake = tmp_path / "python"
+    fake.write_text('#!/bin/bash\necho "${TASK8_REQUEST_FIXTURES:-160} $TASK8_MAX_WORKERS ${TASK8_DATABASE:-own}"\n'
+                    'echo "$@"\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(common, "MAX_WORKERS", 256)
+    environ = {k: v for k, v in os.environ.items() if not k.startswith("TASK8_") and k != "METHODS"}
+    mssql = {"TASK8_DATABASE_URL": "mssql+pyodbc://u:p@h:1/master?driver=x"}
+
+    def run(set_name: str, point: str) -> tuple[str, dict[str, Any], Any]:
+        out = tmp_path / "out"
+        log = Path(f"{out}.runner.log")
+        log.unlink(missing_ok=True)
+        subprocess.run(["bash", str(SCRIPT), set_name, point], cwd=TAU_BENCH, check=True, capture_output=True,
+                       env={**environ, **({} if set_name == "pg" else mssql), "PY": str(fake), "OUT": str(out)})
+        env_line, args_line = log.read_text().splitlines()[:2]
+        _, matrix, resolved = chosen(shlex.split(args_line))
+        return env_line, matrix, resolved
+
+    _, at_64, resolved_64 = chosen(command(tmp_path, "pg", "e1-rate-64"))
+    _, at_128, resolved_128 = chosen(command(tmp_path, "pg", "e1-rate-128"))
+    for set_name, methods in (("pg", ["long-ssi"]), ("2pl", ["long-ssi"]), ("occ", ["long-ssi", "long-cache"])):
+        env_line, matrix, resolved = run(set_name, "e1-wide-64")
+        assert env_line == "160 256 own" and matrix["methods"] == methods
+        assert matrix["policies"] == ["hotspot:0.5", "hotspot:0.75", "hotspot:0.9", "hotspot:1"]
+        assert {**matrix, "policies": None, "methods": None} == {**at_64, "policies": None, "methods": None}
+        assert (resolved.deadline, resolved.measure) == (resolved_64.deadline, resolved_64.measure)
+        env_line, matrix, resolved = run(set_name, "e1-wide-128")
+        assert env_line == "160 256 own" and {**matrix, "methods": None} == {**at_128, "methods": None}
+        assert (resolved.deadline, resolved.measure) == (resolved_128.deadline, resolved_128.measure)
+    for set_name, database in (("2pl", "tau2_task8_ulock_f1024"), ("occ", "tau2_task8_occ_f1024")):
+        for rate in (2, 4, 8, 16, 32, 64, 128):
+            env_line, matrix, resolved = run(set_name, f"e1-dory-{rate}")
+            _, at, as_rate = chosen(command(tmp_path, "pg", f"e1-rate-{rate}"))
+            assert env_line == "160 256 own" and matrix["methods"] == ["dory-c2"]
+            assert {**matrix, "methods": None} == {**at, "methods": None} and resolved.measure == as_rate.measure
+        monkeypatch.setattr(common, "REQUEST_FIXTURES", 1024)
+        env_line, matrix, resolved = run(set_name, "e1-dory-256")
+        monkeypatch.setattr(common, "REQUEST_FIXTURES", 160)
+        assert env_line == f"1024 256 {database}" and matrix["methods"] == ["dory-c2"]
+        assert matrix["workers"] == [103] and resolved.measure == 120.703125
+
+
 def test_e8_dory_on_2pl_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Dory (2PL): dory-c2 in the 2pl set, in a directory of its own. E8's relaxed durability leaves Change
     # Tracking off on SQL Server's disk-based tables, so Dory counts, with hybrid-ol's limits (not SQLite's 5 and 3).
@@ -227,3 +273,76 @@ def test_the_script_refuses_a_wrong_database(tmp_path: Path) -> None:
     done = subprocess.run(["bash", str(SCRIPT), "occ", "e1-skew"], cwd=TAU_BENCH, env=environ, capture_output=True,
                           text=True)
     assert done.returncode == 1 and "set TASK8_DATABASE_URL" in done.stderr
+
+
+CLIENT = """
+import json, os, sys, time
+from premise_bench import task8_eval_method as em
+part, out, manifest = sys.argv[1], sys.argv[2], json.load(open(sys.argv[3]))
+i, n = map(int, part.split("/"))
+release = em.told_release()
+time.sleep(max(0.0, release - time.monotonic()))
+mine = manifest["requests"][i::n]
+records = [{"request_id": r["request_id"], "arrival": 0.1 * (i + n * k), "start": 0.1 * (i + n * k) + 0.01 * i,
+            "end": 1.0 + i, "outcome": "booked"} for k, r in enumerate(mine)]
+json.dump({"method": "dory-c2", "released": release, "env": os.environ["TASK8_MAX_WORKERS"], "records": records,
+           "batch_seconds": 1.0 + i, "pools": [{"database": "business", "size": 5}],
+           "hybrid_ol": {"rate": 10.0, "requests": len(mine), "in_flight_limit": 4, "waited": i, "oltp": None},
+           "transactions": [[0.5 - 0.1 * i, 1.0, "commit"]],
+           "workflows": {r["request_id"]: "SUCCESS" if r in mine else None for r in manifest["requests"]}},
+          open(out, "w"))
+"""
+
+
+def test_several_clients_make_one_run(tmp_path: Path) -> None:
+    from premise_bench import task8_eval_method as em
+
+    manifest = {"requests": [{"request_id": f"r{i}"} for i in range(7)]}
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    outputs, cores = em.run_clients(3, [], 10, lambda part, argv, out: [
+        sys.executable, "-c", CLIENT, part, str(out), str(path)])
+    assert len(cores) == 3 and {o["env"] for o in outputs} == {"4"}  # the requests in flight, divided
+    assert len({o["released"] for o in outputs}) == 1  # one release
+    result = em.together(outputs, manifest, cores)
+    assert [r["request_id"] for r in result["records"]] == [f"r{i}" for i in range(7)]  # each once, in order
+    assert [r["arrival"] for r in result["records"]] == pytest.approx([0.1 * i for i in range(7)])
+    block = result["hybrid_ol"]
+    assert (block["rate"], block["requests"], block["in_flight_limit"], block["waited"]) == (10.0, 7, 12, 3)
+    assert block["max_in_flight"] == 7 and block["clients"] == 3 and block["client_cores"] == cores
+    assert block["start_lag_seconds"] == {"mean": pytest.approx(0.06 / 7, abs=1e-6), "max": 0.02}
+    assert result["batch_seconds"] == 3.0 and [t[0] for t in result["transactions"]] == pytest.approx([0.3, 0.4, 0.5])
+    assert [p["client"] for p in result["pools"]] == [0, 1, 2]
+    assert result["workflows"] == {f"r{i}": "SUCCESS" for i in range(7)}
+    names = {f"task8-dory-c2-RUN-r{i}" for i in range(7)}
+    assert em.system_database(result, "RUN", "dory-c2", names) == {
+        "expected": 7, "found": 7, "missing": [], "unexpected": []}
+    result["workflows"]["r3"] = "NOT_STARTED"
+    assert em.system_database(result, "RUN", "dory-c2", names)["unexpected"] == ["task8-dory-c2-RUN-r3"]
+    with pytest.raises(SystemExit, match="did not get ready"):
+        em.run_clients(2, [], 10, lambda part, argv, out: [sys.executable, "-c", "raise SystemExit(3)"])
+
+
+def test_a_client_runs_its_share_at_the_plan_s_times(monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    from premise_bench import task8_eval_method as em
+    from premise_bench import task8_hybrid_ol as ol
+
+    manifest = common.make_manifest(5, "hotspot:0.9", 0, 2)
+    plan = ol.arrivals(manifest, 20.0)
+    told = time.monotonic() + 0.3
+    seen: dict[str, float] = {}
+    for number in range(3):
+        monkeypatch.setitem(ol._client, "part", (number, 3, lambda: told))
+        outcome = ol.open_workers(manifest, lambda req: {**common.ended(req, "failed", "x")}, 20.0, deadline=5.0)
+        seen.update({r["request_id"]: r["arrival"] for r in outcome["records"]})
+        assert len(outcome["records"]) == len(range(number, 10, 3))
+    assert seen == plan  # every request once, at the time it has in the whole plan
+    argv = ["--variant", "plain", "--out", "a.json", "--manifest", "m.json"]
+    command = em.client_command("1/4", argv, Path("b.json"))
+    assert command[3:] == ["premise_bench.task8_eval_method", "--part", "1/4", "--variant", "plain", "--manifest",
+                           "m.json", "--out", "b.json"]
+    assert em.clients_from_env({}) == 1 and em.clients_from_env({"TASK8_CLIENTS": "4"}) == 4
+    with pytest.raises(ValueError):
+        em.clients_from_env({"TASK8_CLIENTS": "0"})
