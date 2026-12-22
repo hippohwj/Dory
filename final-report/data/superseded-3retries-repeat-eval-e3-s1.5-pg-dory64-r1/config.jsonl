@@ -1,1 +1,0 @@
-{"time": "2026-12-21T03:44:07Z", "warehouses": 1, "skip_done": true, "method": "dory-c2", "rates": [1.0666666666666667], "seconds": 120, "skewness": 1.5, "deadline": 100.0, "model_seconds": null, "sampled_latency": "agent-tpcc/openai_agents/../results/eval-calibration-gpt-4o/tpcc-replay.json", "max_inflight": 48, "seed": 42, "stop_when_behind": false}

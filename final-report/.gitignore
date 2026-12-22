@@ -1,2 +1,5 @@
-# Per-call model traces stay out of git (as in the repository's other result sets).
+# Result data only: no per-call traces, no logs, no run directories.
 model_calls.jsonl
+*.log
+runs/
+__pycache__/

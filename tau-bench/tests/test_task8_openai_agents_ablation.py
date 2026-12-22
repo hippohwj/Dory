@@ -488,7 +488,7 @@ def test_a_stage_from_the_first_run_to_the_summary(tmp_path, without_processes, 
 
 
 def test_the_figure(tmp_path, monkeypatch):
-    sys.path.insert(0, str(TAU_BENCH / "plots" / "task8"))
+    sys.path.insert(0, str(TAU_BENCH.parent / "final-report" / "scripts"))
     try:
         plot = pytest.importorskip("plot_eval_ablation")
     finally:
@@ -519,7 +519,7 @@ def test_the_figure(tmp_path, monkeypatch):
 
 def test_the_run_script(tmp_path):
     out = tmp_path / "out"
-    script = TAU_BENCH / "results" / "eval-ablation-run.sh"
+    script = TAU_BENCH.parent / "final-report" / "scripts" / "eval-ablation-run.sh"
     environ = {**os.environ, "PY": "echo", "OUT": str(out)}
     environ.pop("TASK8_DATABASE_URL", None)
     subprocess.run(["bash", str(script), "sweep", "--positions", "8"], cwd=TAU_BENCH, env=environ, check=True,

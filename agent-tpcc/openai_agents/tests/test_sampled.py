@@ -195,7 +195,7 @@ def test_the_eval_script_s_commands_are_cross_s(tmp_path: Path, calibration: Pat
     import shlex
     import subprocess
 
-    script = Path(cross.__file__).resolve().parent / "eval_run.sh"
+    script = Path(cross.__file__).resolve().parents[2] / "final-report" / "scripts" / "eval-tpcc-run.sh"
 
     def commands(database: str, point: str, rep: str = "1") -> list[list[str]]:
         env = {**os.environ, "PY": "echo", "CALIBRATION": str(calibration), "OUT": str(tmp_path / "out"),
@@ -239,7 +239,7 @@ def test_e3_s_warehouse_points(tmp_path: Path, calibration: Path) -> None:
     import shlex
     import subprocess
 
-    script = Path(cross.__file__).resolve().parent / "eval_run.sh"
+    script = Path(cross.__file__).resolve().parents[2] / "final-report" / "scripts" / "eval-tpcc-run.sh"
     py = tmp_path / "py"
     py.write_text('#!/bin/sh\necho "W=$CROSS_WAREHOUSES" "$@"\n')
     py.chmod(0o755)
@@ -263,7 +263,7 @@ def test_the_eval_script_s_skewness_names_its_sets(tmp_path: Path, calibration: 
     import shlex
     import subprocess
 
-    script = Path(cross.__file__).resolve().parent / "eval_run.sh"
+    script = Path(cross.__file__).resolve().parents[2] / "final-report" / "scripts" / "eval-tpcc-run.sh"
     text = script.read_text()
     assert 'case "$SKEWNESS" in 0 | 0.0) SK= ;; *) SK=-s$SKEWNESS ;; esac' in text
     assert 'elif [ "$EXPERIMENT" = e10-oltp ]; then OUT=${OUT:-$HERE/../results/eval-$EXPERIMENT-$SET-r$REP}' in text

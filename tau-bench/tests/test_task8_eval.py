@@ -1,5 +1,5 @@
 """
-results/eval-task8-run.sh's points as the runner reads them, without a
+final-report/scripts/eval-task8-run.sh's points as the runner reads them, without a
 database: the script builds each command line (with echo in place of
 Python), and the runner's own parser, stage and matrix turn it into what
 would run (task8_eval_compare installed: its methods and stages).
@@ -29,7 +29,7 @@ from premise_bench import task8_eval_compare as ev
 from premise_bench import task8_hybrid_ol_compare as ol_compare
 
 TAU_BENCH = Path(__file__).resolve().parents[1]
-SCRIPT = TAU_BENCH / "results" / "eval-task8-run.sh"
+SCRIPT = TAU_BENCH.parent / "final-report" / "scripts" / "eval-task8-run.sh"
 
 
 @pytest.fixture(autouse=True)

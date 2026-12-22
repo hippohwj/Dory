@@ -17,7 +17,7 @@ database:
 - the runner: its methods, stages and call count in task8_history_compare's
   tables; N is K + 3 and does not count the profile's call; a plain run
   whose request makes one call less is not valid;
-- results/eval-task8-run.sh's e6 point and the calibration script's history
+- final-report/scripts/eval-task8-run.sh's e6 point and the calibration script's history
   part, as the runner reads them;
 
 and with a database (PostgreSQL through TAU2_POSTGRES_*, or the SQL Server
@@ -439,7 +439,7 @@ def script_command(tmp_path: Path, script: str, args: list[str], **env: str) -> 
     out = tmp_path / "out"
     environ = {**os.environ, "PY": "echo", "OUT": str(out), **env}
     environ.pop("TASK8_DATABASE_URL", None)
-    subprocess.run(["bash", str(TAU_BENCH / "results" / script), *args], cwd=TAU_BENCH, env=environ,
+    subprocess.run(["bash", str(TAU_BENCH.parent / "final-report" / "scripts" / script), *args], cwd=TAU_BENCH, env=environ,
                    check=True, capture_output=True)
     return environ, out
 

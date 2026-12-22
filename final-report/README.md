@@ -1,96 +1,83 @@
 # Final report: Section 7 rerun
 
-The final, valid result sets of the Section 7 rerun, the figures and tables made from them, and how to run each
-experiment again. Every experiment runs on the OpenAI Agents SDK (`dory-openai-agents/`, `dory-core/`,
-`toolspec/`). Every model call is the LLM replay: a real GPT-4o call (gpt-4o-2024-11-20) of the same kind, its
-answer with the request's values put in and its latency (`tau-bench/src/premise_bench/replay_model.py`; task 8
-replays 500 recorded calls, TPC-C 1,011). E5 gives every call a fixed delay d instead, and E6 uses the replay's
-latencies only.
+The final results of the Section 7 rerun, with the scripts and the configuration that made them. Every experiment
+runs on the OpenAI Agents SDK. No real model was called: every model call is the LLM replay, a recorded GPT-4o call
+(gpt-4o-2024-11-20) of the same kind, its answer with the request's values put in and its latency (E5 gives every
+call a fixed delay d instead, and E6 and E7 use the recorded latencies only).
 
-## Experiments
+| Directory | What |
+| --- | --- |
+| `figures/` | The figures (PDF, PNG), the numbers behind them (CSV), the LaTeX tables, and `captions.tex` |
+| `data/` | The result sets the figures and tables use, one directory a set, as the run scripts wrote them, and beside each its `.environment.json` (the machine, the database container's limits). No logs |
+| `config/` | `runs.csv`: the settings of each of the 446 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
+| `scripts/` | The run scripts, the plot scripts and `list_runs.py`, which writes `config/runs.csv` |
+| `LLM_REPLAY.md` | How the LLM replay works and how to use it: run with it, build its files, record new calls |
+| `RUN_RECORDS.md` | A table an experiment: date, command, machine, databases, parameters, results; and where the runs differ from the plan |
 
-| Experiment | Figure / table | Run from | Command |
-| --- | --- | --- | --- |
-| Calibration of the LLM replay | - | `tau-bench/` | `results/eval-calibration-run.sh task8\|tpcc-raw\|tpcc-c2 CAP` (real model calls, at most CAP), then `results/eval-calibration-run.sh build` and `build-history-from-task8` |
-| E1, concurrent agents, task 8 | Figure 6, Table 3 | `tau-bench/` | `results/eval-task8-run.sh SET e1-rate-R` (R = 2, 4, 8, 16, 32, 64, 128), then `results/eval-task8-run.sh SET e1-skew-64` for (c)(d) (h = 0.9 is `e1-rate-64`'s run); `e1-wide-64` and `e1-wide-128` for the long transactions' points with more than 48 requests in flight; `METHODS="plain dory-c2 long-ssi" results/eval-task8-run.sh pg e1-high-256` and `results/eval-task8-run.sh SET e1-high-256` on `2pl` and `occ` for 256 a minute, which the figures leave out (1,024 request fixtures, up to 256 requests in flight; PostgreSQL's `max_connections` 600 or more) |
-| E1, Dory on each database | Dory backends (`backends.pdf`) | `tau-bench/` | `results/eval-task8-run.sh SET e1-dory-R` (R = 2 to 128, and 256, not drawn; SET `2pl` and `occ`; on `pg` they are E1's runs) |
-| E3, concurrent agents, TPC-C | Figure 6 (TPC-C), Table 3 (TPC-C) | `agent-tpcc/` | `openai_agents/eval_run.sh SET e3` for (a)(b) (2 to 128 a minute, and 256, not drawn); `SKEWNESS=S E3_RATES="64/min" openai_agents/eval_run.sh SET e3` (S = 0.5, 1, 2, 2.5; 1.5 is (a)(b)'s run) for (c)(d); once before, `CROSS_WAREHOUSES=1 python openai_agents/cross.py template --database SET` |
-| E5, inference latency | Figure 7a | `tau-bench/` | `results/eval-task8-run.sh SET e5` |
-| E6, task complexity | Figure 7c | `tau-bench/` | `results/eval-task8-run.sh SET e6` |
-| E7, ablation | Figure 8 | `tau-bench/` | `results/eval-ablation-run.sh sweep` (PostgreSQL; `smoke` first, 8 short runs that check a machine); drawn with `python tau-bench/plots/task8/plot_eval_ablation.py --runs final-report/data/eval-ablation-pg --out-dir final-report/figures` from the repository root |
-| E8, hybrid, task 8 | Figure 9 | `tau-bench/` | `results/eval-task8-run.sh SET e8-P` (P = A1, A2, A3, T1, T3), `e8-agents-R` (R = 2, 4, 6), `e8-oltp`; Dory (2PL): `METHODS=dory-c2 OUT=results/eval-e8-2pl-dory results/eval-task8-run.sh 2pl e8-P` and `METHODS=dory-c2 OUT=results/eval-e8-agents-2pl-dory results/eval-task8-run.sh 2pl e8-agents-R` |
-| E10, hybrid, TPC-C | Figure 9 (TPC-C) | `agent-tpcc/` | `openai_agents/eval_run.sh SET e10-P` (P = A1, A2, A3, T1, T3), `e10-agents`, `e10-oltp` |
-| Figures and tables | Figures 6, 7, 9; Table 3 | repository root | `python tau-bench/plots/task8/plot_eval_section7.py --results final-report/data --out-dir final-report/figures` |
+## Which script and which data made each figure
 
-SET is `pg` (PostgreSQL: Plain, Long-SSI, Dory), `2pl` (SQL Server, disk-based tables with the hot rows read
-under update locks: Long-2PL) or `occ` (SQL Server, memory-optimized tables: Long-OCC, Long-OCC + Cache). Dory
-is dory-c2 (views and handles) with early validation (repair). Each run script's header gives the settings of
-every point and the environment it needs. One client process sends a point's requests. The TPC-C requests'
-districts and customers follow a Zipf distribution of skewness 1.5 (`SKEWNESS`, the run script's default);
-task 8's requests book one hot date with probability h (0.9 in E1, E5 and E6, 0.8 in E8).
+SET is `pg` (PostgreSQL: Plain, Long-SSI, Dory), `2pl` (SQL Server, disk-based tables with the hot rows read under
+update locks: Long-2PL) or `occ` (SQL Server, memory-optimized tables: Long-OCC, Long-OCC + Cache). Dory is dory-c2
+(views and handles) with early validation (repair).
 
-## Layout
+| Figure, table | In `figures/` | x-axis | In `data/` | Runs (`scripts/`) |
+| --- | --- | --- | --- | --- |
+| Figure 6, task 8 (E1) | `scaling` | (a)(b) 2, 4, 8, 16, 32, 64, 128 tasks/min at h = 0.9; (c)(d) h = 0, .25, .5, .75, .9, 1 at 64/min | `eval-e1-rate-SET`, `eval-e1-skew-64-SET`, `eval-e1-wide-SET` | `eval-task8-run.sh SET e1-rate-R` for each R, `... e1-skew-64`, `... e1-wide-64`, `... e1-wide-128` |
+| Figure 6, TPC-C (E3) | `scaling-tpcc` | (a)(b) the same rates at skewness 1.5; (c)(d) s = 0.5, 1, 1.5, 2, 2.5 at 64/min | `eval-e3-s<S>-SET-r1` | `eval-tpcc-run.sh SET e3`; `SKEWNESS=S E3_RATES="64/min" eval-tpcc-run.sh SET e3` |
+| Table 3, task 8 and TPC-C | `table3-booking-cost`, `table3-tpcc-cost` | 32 tasks/min | `eval-e1-rate-SET`, `eval-e3-s1.5-SET-r1` | Figure 6's |
+| Figure 7 (a) (E5) | `sensitivity` | d = 0.25, 0.5, 1, 2, 4, 5, 8 s | `eval-e5-SET` | `eval-task8-run.sh SET e5` |
+| Figure 7 (b) | `sensitivity` | measured call latency | the paper's own data, not run again | |
+| Figure 7 (c) (E6) | `sensitivity` | N = 4, 6, 8, 10 calls | `eval-e6-SET` | `eval-task8-run.sh SET e6` |
+| Dory on SSI, 2PL and OCC | `backends` | Figure 6 (a)(b)'s | `eval-e1-dory-{2pl,occ}`, `eval-e1-rate-pg` | `eval-task8-run.sh SET e1-dory-R` for each R (`2pl`, `occ`) |
+| Figure 8 (E7) | `ablation` | a = 2, 4, 6, 8 calls after the search | `eval-ablation-pg` | `eval-ablation-run.sh sweep` |
+| Figure 9, task 8 (E8) | `hybrid-panels` | OLTP 500, 700, 900 a second at 4 tasks/min; 2, 4, 6 tasks/min at 700 | `eval-e8-SET`, `eval-e8-2pl-dory`; alone: `eval-e8-agents-*`, `eval-e8-oltp-SET` | `eval-task8-run.sh SET e8-P` (P = A1, A2, A3, T1, T3), `... e8-agents-R` (R = 2, 4, 6), `... e8-oltp`; Dory (2PL): the same on `2pl` with `METHODS=dory-c2 OUT=results/eval-e8-2pl-dory` (alone: `OUT=results/eval-e8-agents-2pl-dory`) |
+| Figure 9, TPC-C (E10) | `hybrid-panels-tpcc` | OLTP 100, 200, 300 a second at 4 tasks/min; 2, 4, 6 tasks/min at 200 | `eval-e10-s1.5-SET-r1`; alone: `eval-e10-agents-s1.5-SET-r1`, `eval-e10-oltp-SET-r1` | `eval-tpcc-run.sh SET e10-P`, `... e10-agents`, `... e10-oltp` |
 
-- `data/`: one directory a result set, as the run scripts write them (result data only: no `runs/`, no logs),
-  and beside each its `.environment.json` (the machine, the database container's limits). Paths inside the
-  result files are relative to the repository's root; the per-call traces (`model_calls.jsonl`) are not in git.
-  - `eval-e1-rate-<set>`: E1, Figure 6 (a)(b), task 8, and Table 3; `eval-e1-skew-64-<set>`: its (c)(d), at 64
-    requests a minute (h = 0.9 from `eval-e1-rate-<set>`); `eval-e1-skew-<set>`: the same at 32 a minute, not
-    drawn; `eval-e1-wide-<set>`: the long transactions' points at 64 and 128 a minute again with up to 256
-    requests in flight, drawn in place of `eval-e1-rate-*`'s and `eval-e1-skew-64-*`'s; `eval-e1-dory-<set>`:
-    Dory on SQL Server, the Dory backends figure; `eval-e1-high-<set>` and `eval-e1-dory-high-<set>`: both at
-    256 a minute, not drawn.
-  - `eval-e3-s<S>-<set>-r1`: E3, Figure 6's TPC-C version: S = 1.5 (a)(b) and Table 3 (TPC-C), the other
-    skewnesses (c)(d), at 64 a minute (not drawn: S = 1.5 at 256 a minute, and the baselines at 128 with
-    S = 2 and 2.5).
-  - `eval-e5-<set>`, `eval-e6-<set>`: E5 and E6, Figure 7.
-  - `eval-ablation-pg`: E7, Figure 8 (its three control runs, in `summary.md`, are not drawn).
-  - `eval-e8-<set>`, `eval-e8-agents-<set>`, `eval-e8-oltp-<set>`: E8, Figure 9, task 8, and each load
-    alone; `eval-e8-2pl-dory` and `eval-e8-agents-2pl-dory`: Dory (2PL).
-  - `eval-e10-s1.5-<set>-r1`, `eval-e10-agents-s1.5-<set>-r1`, `eval-e10-oltp-<set>-r1`: E10, Figure 9's
-    TPC-C version, and each load alone (go-tpc's OLTP load is not skewed, so its sets have no skewness).
-  - `superseded-*`: sets replaced by a later run, kept as they were: `superseded-skew0-*`, TPC-C at skewness 0;
-    `superseded-3retries-*`, TPC-C where the long transactions gave up after three retries;
-    `superseded-fourclients-*`, points whose requests four client processes sent;
-    `superseded-beside-tpcc-*`, Dory on SQL Server at 256 a minute while TPC-C runs used the same machine;
-    `superseded-jit-*`, Dory on TPC-C while PostgreSQL compiled its commit guard's statement
-    (`agent-tpcc/openai_agents/cross.py`, `Postgres`).
-  - `<set>`: `pg`, `2pl` or `occ`, as above.
-- `RUN_RECORDS.md`: each experiment's run record (date, command, model, hardware and its limits, databases,
-  parameters, raw results, deliverables) and where the runs differ from the plan.
-- `machine-comparison/`: the A/B runs that compared the two test machines before the formal runs.
-- `figures/`: the figures (PDF, PNG), the CSVs behind them and the LaTeX tables, made by the plot script, and
-  `captions.tex`, the LaTeX of each figure (caption, label, Figure 9's panel captions). `superseded-*` there are
-  figures no longer used: TPC-C at skewness 0, and E3 by the number of warehouses.
+`eval-e1-wide-*` are the long transactions' points at 64 and 128 a minute with up to 256 requests in flight; they
+take the place of the same points of `eval-e1-rate-*` and `eval-e1-skew-64-*`, which allowed 48. A few runs in these
+sets are in no figure (`not drawn` in `config/runs.csv`): TPC-C at 256 a minute, and at 128 with s = 2 and 2.5.
 
-The CSVs give every point of E1 and E3 the plan's cost metrics too: success rate, P99 latency, and model calls,
-tokens and dollars per succeeded task (all of the point's calls over its succeeded tasks; the tokens are those of
-the real calls replayed; GPT-4o's list price of 2026-12-19, $2.50, $1.25 cached and $10 a million input, cached
-input and output tokens).
+## Draw the figures again
 
-The TPC-C summaries made before 2026-12-20 12:10 UTC named the client's model, `mock-tpcc` (the mock answers to any
-name), and their config lines the mock's 3 s a call, which the LLM replay does not use. In this copy their
-`"model"` says what answered the calls, `llm-replay:gpt-4o-2024-11-20`, and `"model_seconds"` is null; nothing
-else was changed. Later runs record it so themselves.
+```bash
+python final-report/scripts/plot_eval_section7.py    # Figures 6, 7 and 9, Dory's backends, Table 3
+python final-report/scripts/plot_eval_ablation.py    # Figure 8
+python final-report/scripts/list_runs.py --check     # config/runs.csv against data/ and the figures' numbers
+```
+
+They read `data/` and write `figures/` (`--results` or `--runs`, and `--out-dir`, for other places), and need
+matplotlib and numpy. The style is the paper's: they import `tau-bench/plots/task8/plot_task8_evaluation.py`, which
+also has Figure 7 (b)'s data.
+
+## Run an experiment again
+
+1. Make the databases and their templates (`config/databases.md`).
+2. Copy `config/environment.example.sh`, fill it in and source it.
+3. Run the scripts of the table above. They go to `tau-bench/` or `agent-tpcc/` themselves and write a set into that
+   tree's `results/`; a point that is already there is not run again. Each script's header describes its points.
+4. Copy the sets into one directory and draw them with `--results`.
+
+The run scripts answer every model call from the LLM replay by themselves; no key is needed. `LLM_REPLAY.md` says how it
+works and how to use another recording.
+
+## Reading the numbers
+
+- Latency counts from a task's arrival, waits and retries included; a task that timed out counts as its deadline.
+- Task 8's P95 is interpolated between two requests; TPC-C's is one request's latency. No figure draws P95.
+- The CSVs of E1 and E3 have the cost too: model calls, tokens and dollars per succeeded task (all of the point's
+  calls over its succeeded tasks, at GPT-4o's list price of 2026-12-19: $2.50, $1.25 cached and $10 a million input,
+  cached input and output tokens).
+- In TPC-C's sets the fields `model` (`llm-replay:gpt-4o-2024-11-20`) and `model_seconds` (null) of the runs before
+  2026-12-20 12:10 UTC were corrected afterwards: they had named the mock client. Paths inside the result files are
+  relative to the repository's root. Nothing else was changed.
 
 ## Code
 
 | Path | What |
 | --- | --- |
-| `dory-core/` | Dory's runtime (`dory` package) |
-| `dory-openai-agents/` | Dory's adapter for the OpenAI Agents SDK (`DoryRunner`, `@db_step`) |
-| `toolspec/` | Tools as data; views and handles (`Observed`) |
-| `tau-bench/src/premise_bench/task8_openai_agents.py` | Task 8 as an SDK agent: Plain, the long transaction (Long-SSI, Long-2PL, Long-OCC by database), Long-OCC + Cache, Dory |
-| `tau-bench/src/premise_bench/replay_model.py` | The LLM replay |
-| `tau-bench/src/premise_bench/sampled_model.py` | The calibration's records and the latency draws |
-| `tau-bench/src/premise_bench/task8_eval_compare.py` | E1 and E8's runner (open loop) |
-| `tau-bench/src/premise_bench/task8_openai_agents_compare.py` | E5's runner |
-| `tau-bench/src/premise_bench/task8_openai_agents_history*.py` | E6: task 8 with K earlier reservations |
-| `tau-bench/src/premise_bench/task8_openai_agents_ablation*.py`, `tau-bench/results/eval-ablation-run.sh`, `tau-bench/plots/task8/plot_eval_ablation.py` | E7: the lines of the ablation, its runner, run script and figure |
-| `tau-bench/src/premise_bench/task8_hybrid_ol*.py` | The open-loop OLTP transactions beside the agents (E8) |
-| `tau-bench/results/eval-task8-run.sh`, `eval-calibration-run.sh` | The task 8 experiments' and the calibration's run scripts |
-| `agent-tpcc/openai_agents/tpcc_agents.py` | The TPC-C agent on the SDK: Plain, Long-SSI, Long-2PL, Long-OCC, Long-OCC + Cache, Dory |
-| `agent-tpcc/openai_agents/cross.py` | E3 and E10's runner: the agent and go-tpc's transactions at fixed rates |
-| `agent-tpcc/openai_agents/go-tpc-open/` | The open-loop patches of go-tpc |
-| `agent-tpcc/openai_agents/eval_run.sh` | The TPC-C experiments' run script |
-| `tau-bench/plots/task8/plot_eval_section7.py` | Figures 6, 7 and 9 and Table 3 from the result sets |
+| `dory-core/`, `dory-openai-agents/`, `toolspec/` | Dory's runtime, its adapter for the OpenAI Agents SDK, and views and handles |
+| `tau-bench/src/premise_bench/task8_openai_agents.py` | Task 8 as an SDK agent: Plain, the long transaction, Long-OCC + Cache, Dory |
+| `tau-bench/src/premise_bench/task8_eval_compare.py` | E1 and E8's runner; `task8_openai_agents_compare.py` is E5's, `..._history*.py` E6's, `..._ablation*.py` E7's, `task8_hybrid_ol*.py` E8's OLTP load |
+| `tau-bench/src/premise_bench/replay_model.py`, `sampled_model.py` | The LLM replay |
+| `agent-tpcc/openai_agents/tpcc_agents.py`, `cross.py` | The TPC-C agent, and E3 and E10's runner |
+| `agent-tpcc/openai_agents/go-tpc-open/` | go-tpc's open-loop patches |
