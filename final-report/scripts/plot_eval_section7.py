@@ -410,7 +410,8 @@ def backends() -> None:
 
 
 # Dory on each database beside TPC-C's OLTP load (E10's A1, A2, A3): the sets and Dory's method in them.
-BACKENDS_TPCC = {"Dory (SSI)": (["eval-e10-s1.5-pg-r1"], "dory-c2"),
+BACKENDS_TPCC = {"Dory (SSI)": (["eval-e10-s1.5-pg-r1", "eval-e10-s1.5-pg-r1-again1", "eval-e10-s1.5-pg-r1-again2"],
+                                "dory-c2"),
                  "Dory (2PL)": (["eval-e10-s1.5-2pl-dory-r1", "eval-e10-s1.5-2pl-dory-r1-again1",
                                  "eval-e10-s1.5-2pl-dory-r1-again2"], "dory-2pl"),
                  "Dory (OCC)": (["eval-e10-s1.5-occ-dory-r1"], "dory-occ")}
@@ -685,11 +686,15 @@ def calls_and_success(directory: Path, method: str, run_id: str) -> tuple[float 
 
 
 def e10_points() -> list[dict]:
+    """A point's repetitions: its runs in eval-e10-s<S>-<set>-r<REP> and those made again with the same seed, in
+    eval-e10-s<S>-<set>-r<REP>-again<N>; the row holds their mean."""
+
     rows = []
     for name, _, _, set_name, _, method in LINES:
         by_point: dict[str, list[dict]] = defaultdict(list)
         for rep, lines in tpcc_lines("e10", E10_SKEWNESS, set_name, "cross.jsonl").items():
-            for r in lines:
+            again = sorted(TPCC.glob(f"eval-e10-s{E10_SKEWNESS:g}-{set_name}-r{rep}-again*/cross.jsonl"))
+            for r in [*lines, *(r for path in again for r in jsonl(path))]:
                 if r["method"] != method:
                     continue
                 key = (per_minute(r["agent_rate"]), round(r["oltp_rate"]))

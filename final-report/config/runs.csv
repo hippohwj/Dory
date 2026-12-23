@@ -519,3 +519,5 @@ E10,Figure 9 TPC-C,Dory (PG),PostgreSQL,2,200,s = 1.5,,,,,10,300,100,48,42,eval-
 E10,"Figure 9 TPC-C, Plain in its table only",Plain,PostgreSQL,6,200,s = 1.5,,,,,12,120,100,48,42,eval-e10-s1.5-pg-r1,cross-nocc-a0.1-o200
 E10,Figure 9 TPC-C,Long-SSI,PostgreSQL,6,200,s = 1.5,,,,,12,120,100,48,42,eval-e10-s1.5-pg-r1,cross-postgres-a0.1-o200
 E10,Figure 9 TPC-C,Dory (PG),PostgreSQL,6,200,s = 1.5,,,,,12,120,100,48,42,eval-e10-s1.5-pg-r1,cross-dory-c2-a0.1-o200
+E10,Figure 9 TPC-C; Dory backends TPC-C,Dory (PG),PostgreSQL,4,300,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1-again1,cross-dory-c2-a0.0666667-o300
+E10,Figure 9 TPC-C; Dory backends TPC-C,Dory (PG),PostgreSQL,4,300,s = 1.5,,,,,10,150,100,48,42,eval-e10-s1.5-pg-r1-again2,cross-dory-c2-a0.0666667-o300

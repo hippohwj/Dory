@@ -55,7 +55,7 @@
   minute ($s=1.5$, one warehouse) beside go-tpc's standard TPC-C mix, with \sys on PostgreSQL (SSI), on SQL
   Server's disk-based tables (2PL), and on its memory-optimized tables (OCC). (a) Orders a minute, (b) mean
   latency of a request, where one that times out counts 100\,s, and (c) mean OLTP latency on a log scale. The
-  2PL point at 300 transactions/s is the mean of three runs, with a bar from the lowest to the highest.}}
+  SSI and 2PL points at 300 transactions/s are means of three runs, with bars from the lowest to the highest.}}
   \label{fig:evalnew:backends-tpcc}
 \end{figure*}
 
@@ -126,6 +126,6 @@
   TPC-C mix, which $s$ does not skew. Each LLM call replays a recorded GPT-4o call. Panel (b) shows mean OLTP
   latency on a log scale. In (d), the solid A-line varies the OLTP arrival rate as in (a), and the dashed
   T-line varies the agent arrival rate as in (b,c). Filled markers indicate the shared setting of 4 tasks/min
-  and 200 transactions/s.}}
+  and 200 transactions/s. \sys at 300 transactions/s is the mean of three runs.}}
   \label{fig:evalnew:fixed-tpcc}
 \end{figure*}

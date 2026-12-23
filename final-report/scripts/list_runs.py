@@ -204,7 +204,8 @@ def check(rows: list[dict]) -> None:
          Counter((r["line"], r["calls_after_search"], r["seed"]) for r in rows if r["used_in"] == "Figure 8"))
     for name, experiment in (("e8-hybrid", "E8"), ("e10-hybrid-tpcc", "E10")):
         same("Figure 9" + (" TPC-C" if experiment == "E10" else ""),
-             Counter((r["line"], float(r["tasks_per_min"]), float(r["oltp_per_s"])) for r in figure(name)),
+             Counter({(r["line"], float(r["tasks_per_min"]), float(r["oltp_per_s"])): int(r.get("repetitions", 1))
+                      for r in figure(name)}),
              Counter((r["line"], float(r["tasks_per_min"]), float(r["oltp_per_s"])) for r in rows
                      if r["experiment"] == experiment and r["used_in"].startswith("Figure 9")))
 
