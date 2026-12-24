@@ -27,6 +27,9 @@ All commands below run from the repository's root, in the environment of `config
 3. The recorded answer is returned with this request's values in the place of the recorded one's: the customer, the
    dates, the certificate, the order, its items and quantities. Which tools are called, how, and the wording stay
    GPT-4o's.
+   TPC-C's calls were recorded at one warehouse. In a run on more (Figure 6 (c)(d)) the stock is asked of the two
+   warehouses after the customer's, and each line is supplied by the one whose stock looked healthier; an item whose
+   stock the recorded answer did not ask for is supplied by the customer's own.
 4. The call takes the recorded latency.
 
 Example, from Figure 6's runs: Plain's `request_0001` at `confirm_booking` drew the call recorded for `request_0070`.
