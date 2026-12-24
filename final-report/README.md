@@ -9,7 +9,7 @@ call a fixed delay d instead, and E6 and E7 use the recorded latencies only).
 | --- | --- |
 | `figures/` | The figures (PDF, PNG), the numbers behind them (CSV), the LaTeX tables, and `captions.tex` |
 | `data/` | The result sets the figures and tables use, one directory a set, as the run scripts wrote them but without the runs that nothing uses (task 8's `config.json` still names their points), and beside each its `.environment.json` (the machine, the database container's limits). No logs |
-| `config/` | `runs.csv`: the settings of each of the 481 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
+| `config/` | `runs.csv`: the settings of each of the 487 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
 | `scripts/` | The run scripts, the plot scripts and `list_runs.py`, which writes `config/runs.csv` |
 | `LLM_REPLAY.md` | How the LLM replay works and how to use it: run with it, build its files, record new calls |
 | `RUN_RECORDS.md` | A table an experiment: date, command, machine, databases, parameters, results; and where the runs differ from the plan |
@@ -23,7 +23,7 @@ update locks: Long-2PL) or `occ` (SQL Server, memory-optimized tables: Long-OCC,
 | Figure, table | In `figures/` | x-axis | In `data/` | Runs (`scripts/`) |
 | --- | --- | --- | --- | --- |
 | Figure 6, task 8 (E1) | `scaling` | (a)(b) 4, 8, 16, 32, 64, 128 tasks/min at h = 0.9; (c)(d) h = 0, .25, .5, .75, .9, 1 at 64/min | `eval-e1-rate-SET`, `eval-e1-skew-64-SET`, `eval-e1-wide-SET` | `eval-task8-run.sh SET e1-rate-R` for each R, `... e1-skew-64`, `... e1-wide-64`, `... e1-wide-128` |
-| Figure 6, TPC-C (E3) | `scaling-tpcc` | (a)(b) the same rates at skewness 1.5; (c)(d) s = 0, 0.5, 1, 1.5, 2, 2.5 at 64/min | `eval-e3-s<S>-SET-r1` | `eval-tpcc-run.sh SET e3`; `SKEWNESS=S E3_RATES="64/min" eval-tpcc-run.sh SET e3` (at s = 0 with `OUT` naming the directory: the script leaves out `-s0`) |
+| Figure 6, TPC-C (E3) | `scaling-tpcc` | (a)(b) the same rates at skewness 1.5, one warehouse; (c)(d) s = 0, 0.5, 1, 1.5, 2, 2.5 at 64/min, 8 warehouses | `eval-e3-s1.5-SET-r1`, `eval-e3-w8-s<S>-SET-r1` | `eval-tpcc-run.sh SET e3`; `SKEWNESS=S E3_W_RATE=64/min eval-tpcc-run.sh SET e3-w8` (at s = 0 with `OUT` naming the directory: the script leaves out `-s0`) |
 | Table 3, task 8 and TPC-C | `table3-booking-cost`, `table3-tpcc-cost` | 32 tasks/min | `eval-e1-rate-SET`, `eval-e3-s1.5-SET-r1` | Figure 6's |
 | Figure 7 (a) (E5) | `sensitivity` | d = 0.25, 0.5, 1, 2, 4, 5, 8 s | `eval-e5-SET` | `eval-task8-run.sh SET e5`, 3 requests a worker (`--requests-per-worker 3`; the script asks for 1) |
 | Figure 7 (b) | `sensitivity` | measured call latency | the paper's own data, not run again | |

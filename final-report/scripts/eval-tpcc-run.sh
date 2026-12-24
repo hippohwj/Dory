@@ -33,11 +33,13 @@
 #                kept, 2026-12-22). Until 2026-12-21 the baselines gave up after
 #                3 retries, Dory after 3 attempts of 8 validates, and 48 were
 #                in flight at most; those sets are named superseded-3retries-*
-#   e3-wN        E3 (Figure 6 (c)(d)): contention set by the number of
-#                warehouses, N (1, 2, 4, 8, 16): the requests alone at
+#   e3-wN        E3 at N warehouses (1, 2, 4, 8, 16): the requests alone at
 #                E3_W_RATE (32/min by default) for E3's window, in a
 #                directory of its own,
-#                results/eval-e3-wN-<set>-r<REP>; needs N warehouses'
+#                results/eval-e3-wN-s<SKEWNESS>-<set>-r<REP>. Figure 6
+#                (c)(d) is e3-w8 with E3_W_RATE=64/min and SKEWNESS 0, 0.5,
+#                1, 1.5, 2 and 2.5: at one warehouse the requests overlap in
+#                its ten districts at skewness 0 too. Needs N warehouses'
 #                templates (CROSS_WAREHOUSES=N python openai_agents/cross.py
 #                template --database SET)
 #   e10-A1, e10-A2, e10-A3, e10-T1, e10-T3

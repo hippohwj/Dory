@@ -18,7 +18,7 @@ from pathlib import Path
 
 REPORT = Path(__file__).resolve().parents[1]
 DATA, OUT = REPORT / "data", REPORT / "config" / "runs.csv"
-COLUMNS = ["experiment", "used_in", "line", "database", "tasks_per_min", "oltp_per_s", "skewness", "delay_s",
+COLUMNS = ["experiment", "used_in", "line", "database", "tasks_per_min", "oltp_per_s", "skewness", "warehouses", "delay_s",
            "calls_without_retries", "calls_after_search", "clients", "requests", "arrival_seconds", "deadline_s",
            "in_flight_limit", "seed", "set", "run_id"]
 DATABASE = {"pg": "PostgreSQL", "2pl": "SQL Server, disk-based tables", "occ": "SQL Server, memory-optimized tables"}
@@ -111,7 +111,8 @@ def tpcc(directory: Path, database: str, experiment: str) -> list[dict]:
         together = "oltp_rate" in r
         rate, s = number((r["agent_rate"] if together else r["rate"]) * 60), r["skewness"]
         line = LINE[database, r["method"]]
-        row = {"line": line, "tasks_per_min": rate, "skewness": f"s = {s:g}", "deadline_s": number(r["deadline_s"]),
+        row = {"line": line, "tasks_per_min": rate, "skewness": f"s = {s:g}", "warehouses": r["warehouses"],
+               "deadline_s": number(r["deadline_s"]),
                "requests": r["agent"]["planned"] if together else r["planned"], "seed": r["seed"],
                "arrival_seconds": number(r["seconds"]), "in_flight_limit": r["max_inflight"], "run_id": r["run"]}
         if together:
@@ -124,13 +125,14 @@ def tpcc(directory: Path, database: str, experiment: str) -> list[dict]:
         elif experiment == "e10-agents":
             row |= {"line": "Dory (PG)" if line == "Dory" else line, "used_in": "each load alone (Figure 9 TPC-C)"}
         else:
-            where = ["Figure 6 TPC-C (a)(b)"] if s == 1.5 and 4 <= rate <= 128 else []
-            where += ["Figure 6 TPC-C (c)(d)"] if rate == 64 else []
-            where += ["Table 3 TPC-C"] if s == 1.5 and rate == 32 else []
+            one = r["warehouses"] == 1  # (a)(b) and Table 3; (c)(d) are at 8 (plot_eval_section7.E3_SKEW_WAREHOUSES)
+            where = ["Figure 6 TPC-C (a)(b)"] if one and s == 1.5 and 4 <= rate <= 128 else []
+            where += ["Figure 6 TPC-C (c)(d)"] if r["warehouses"] == 8 and rate == 64 else []
+            where += ["Table 3 TPC-C"] if one and s == 1.5 and rate == 32 else []
             row["used_in"] = "; ".join(where) or NOT_DRAWN
         rows.append(row)
     for r in jsonl(directory / "oltp.jsonl"):
-        rows.append({"line": "OLTP alone", "oltp_per_s": number(r["rate"]), "arrival_seconds": number(r["seconds"]),
+        rows.append({"line": "OLTP alone", "oltp_per_s": number(r["rate"]), "warehouses": r["warehouses"], "arrival_seconds": number(r["seconds"]),
                      "used_in": (LIMIT if experiment.endswith("-limit") else "each load alone") + " (Figure 9 TPC-C)",
                      "run_id": r["run"]})
     return rows

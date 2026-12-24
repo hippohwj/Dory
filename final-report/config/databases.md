@@ -51,7 +51,7 @@ With the variables of `environment.example.sh`:
 
 ```bash
 cd tau-bench && python -m premise_bench.task8_common build-template                       # and with each of 2pl's and occ's variables
-cd agent-tpcc && CROSS_WAREHOUSES=1 python openai_agents/cross.py template --database SET  # SET: pg, 2pl, occ
+cd agent-tpcc && CROSS_WAREHOUSES=1 python openai_agents/cross.py template --database SET  # SET: pg, 2pl, occ; for E3 (c)(d) also with CROSS_WAREHOUSES=8
 ```
 
 The OLTP load of E10 is go-tpc with the patches of `agent-tpcc/openai_agents/go-tpc-open/`

@@ -178,6 +178,50 @@ def test_tpcc_replayed_calls_name_the_requests_items(tpcc: dict) -> None:
                                    for e in placed[0]["arguments"]["items"])
 
 
+@pytest.mark.parametrize("prefix", ["", "c2/"])
+def test_with_more_warehouses_a_line_is_supplied_from_the_stock_shown(
+        tpcc: dict, prefix: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The samples' one warehouse supplies itself; at 8 the healthiest of the two after the customer's does."""
+
+    monkeypatch.setattr(rm.TPCC, "warehouses", 8)
+    classes = tpcc["data"]["classes"]
+    items = {str(k): 5 for k in range(101, 108)}
+    order = {"warehouse_id": 7, "district_id": 3, "order_id": 9}
+    lines = [{"item_id": int(k), "quantity": q} for k, q in items.items()]
+    before = [[{"name": "get_latest_order", "arguments": {}, "result": {"order": order}}],
+              [{"name": "get_order_lines", "arguments": {"order_id": 9}, "result": lines if prefix else {"lines": lines}}]]
+    # Warehouses 8 and 1 come after 7: level decides (high at 50, medium at 20), then the lower warehouse.
+    stock = {101: (90, 40), 102: (40, 90), 103: (60, 99), 104: (30, 10), 105: (10, 30), 106: (10, 19), 107: (50, 49)}
+    supplier = {101: 8, 102: 1, 103: 1, 104: 8, 105: 1, 106: 1, 107: 8}
+
+    def rows(item: int) -> object:
+        pair = [{"warehouse_id": w, "stock_quantity": n} for w, n in zip((8, 1), stock[item])]
+        if prefix:
+            return [{"warehouse_id": r["warehouse_id"], "high": r["stock_quantity"] >= 50,
+                     "medium": r["stock_quantity"] >= 20} for r in pair]
+        return {"warehouses": pair}
+
+    user = "Create a new follow-up order for Customer 5\n(Warehouse 7, District 3)."
+    asked = 0
+    for sample in classes[prefix + "inspect_items"]["samples"]:
+        new = rm.TPCC.facts({"user": user, "turns": before})
+        for call in rm.TPCC.answer(sample, new, None)["calls"]:
+            if call["name"] == "find_alternative_warehouses":
+                assert call["arguments"]["warehouse_ids"] == [8, 1]
+                asked += 1
+    assert asked > 100
+    inspected = [{"name": "find_alternative_warehouses", "arguments": {"item_id": i, "warehouse_ids": [8, 1]},
+                  "result": rows(i)} for i in stock]
+    new = rm.TPCC.facts({"user": user, "turns": [*before, inspected]})
+    placed = 0
+    for sample in classes[prefix + "place_new_order"]["samples"]:
+        for call in rm.TPCC.answer(sample, new, None)["calls"]:
+            if call["name"] == "place_new_order":
+                assert all(e["supply_warehouse_id"] == supplier[e["item_id"]] for e in call["arguments"]["items"])
+                placed += 1
+    assert placed > 50
+
+
 def test_tpcc_reply_follows_the_new_order(tpcc: dict) -> None:
     rng = random.Random(4)
     samples = tpcc["data"]["classes"]["reply"]["samples"]

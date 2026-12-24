@@ -28,10 +28,12 @@ WHAT (all by default):
                    requests a minute and 100, 200 and 300 transactions a
                    second; a point with several runs is their mean with a bar
                    from the least to the most
-    scaling-tpcc   E3, Figure 6's TPC-C version, at 1 warehouse: (a)(b) orders
-                   a minute and mean latency against the arrival rate at the
-                   skewness E3_SKEWNESS, (c)(d) the same against the skewness
-                   at E3_SKEW_RATE tasks/min (eval-e3-s<S>-<set>-r<REP>); where
+    scaling-tpcc   E3, Figure 6's TPC-C version: (a)(b) orders a minute and
+                   mean latency against the arrival rate at the skewness
+                   E3_SKEWNESS, 1 warehouse (eval-e3-s<S>-<set>-r<REP>),
+                   (c)(d) the same against the skewness at E3_SKEW_RATE
+                   tasks/min, E3_SKEW_WAREHOUSES warehouses
+                   (eval-e3-w<W>-s<S>-<set>-r<REP>); where
                    a point has several repetitions their mean with a bar from
                    the least to the most; a run made again alone
                    (eval-e3-s<S>-<set>-<what>-alone-r<REP>) replaces the set's
@@ -107,6 +109,7 @@ REPS = (1, 2, 3)
 E3_RATES = [*FIGURE_6_RATES, *RATES_HIGH]
 E3_SKEWNESS = 1.5  # E3 (a)(b)'s and Table 3's skewness (eval-tpcc-run.sh's SKEWNESS)
 E3_SKEW_RATE = 64  # E3 (c)(d)'s arrival rate
+E3_SKEW_WAREHOUSES = 8  # E3 (c)(d)'s warehouses: at one, requests overlap in its ten districts at skewness 0 too
 E3_SKEWS = [0, .5, 1, 1.5, 2, 2.5]
 E10_SKEWNESS = 1.5
 # GPT-4o's list price, dollars a million tokens (input, cached input, output): the calibration's
@@ -481,7 +484,7 @@ def e3_row(panel: str, name: str, x: float, method: str, reps: list[dict]) -> di
     o, olo, ohi = spread(orders)
     lat, llo, lhi = spread(latency)
     records = [x for r in reps for x in tpcc_records(r, method)]
-    return {"panel": panel, "line": name, "x": x, "repetitions": len(reps),
+    return {"panel": panel, "line": name, "x": x, "warehouses": reps[0]["warehouses"], "repetitions": len(reps),
             "orders_per_min": round(o, 3), "orders_min": olo, "orders_max": ohi,
             "latency_mean_s": round(lat, 3), "latency_min_s": llo, "latency_max_s": lhi,
             "latency_p95_s": round(statistics.mean(r["latency_capped_s"]["p95"] for r in reps), 3),
@@ -495,19 +498,22 @@ def e3_row(panel: str, name: str, x: float, method: str, reps: list[dict]) -> di
 
 
 def e3_points() -> list[dict]:
-    """(a)(b): the arrival rates at E3_SKEWNESS; (c)(d): the skewnesses at E3_SKEW_RATE. One warehouse."""
+    """(a)(b): the arrival rates at E3_SKEWNESS, one warehouse; (c)(d): the skewnesses at E3_SKEW_RATE, E3_SKEW_WAREHOUSES."""
 
     rows = []
     for name, _, _, set_name, _, method in LINES:
-        at: dict[tuple[float, float], list[dict]] = defaultdict(list)
-        for k in E3_SKEWS:
-            for rep, lines in tpcc_lines("e3", k, set_name, "agents.jsonl").items():
-                for r in lines:
-                    if r["method"] == method:
-                        assert r["warehouses"] == 1 and r["skewness"] == k, (name, k)
-                        at[k, per_minute(r["rate"])].append({**r, "rep": rep})
-        rows += [e3_row("rate", name, x, method, at[E3_SKEWNESS, x]) for x in E3_RATES if at[E3_SKEWNESS, x]]
-        rows += [e3_row("skew", name, k, method, at[k, E3_SKEW_RATE]) for k in E3_SKEWS if at[k, E3_SKEW_RATE]]
+        at: dict[tuple[int, float, float], list[dict]] = defaultdict(list)
+        for experiment, warehouses, skews in (("e3", 1, [E3_SKEWNESS]),
+                                              (f"e3-w{E3_SKEW_WAREHOUSES}", E3_SKEW_WAREHOUSES, E3_SKEWS)):
+            for k in skews:
+                for rep, lines in tpcc_lines(experiment, k, set_name, "agents.jsonl").items():
+                    for r in lines:
+                        if r["method"] == method:
+                            assert r["warehouses"] == warehouses and r["skewness"] == k, (name, warehouses, k)
+                            at[warehouses, k, per_minute(r["rate"])].append({**r, "rep": rep})
+        rows += [e3_row("rate", name, x, method, reps) for x in E3_RATES if (reps := at[1, E3_SKEWNESS, x])]
+        rows += [e3_row("skew", name, k, method, reps) for k in E3_SKEWS
+                 if (reps := at[E3_SKEW_WAREHOUSES, k, E3_SKEW_RATE])]
     return rows
 
 
@@ -542,7 +548,7 @@ def rate_axis(ax, rates: list) -> None:
 
 
 def corner_note(axes: tuple, text: str) -> None:
-    """(c)(d)'s arrival rate at the left, where no line is: below the throughputs and above the latencies."""
+    """(c)(d)'s arrival rate (and TPC-C's warehouses) at the left, where no line is: below the throughputs and above the latencies."""
 
     for ax, y, va in ((axes[0], .05, "bottom"), (axes[1], .94, "top")):
         ax.text(.04, y, text, transform=ax.transAxes, ha="left", va=va, fontsize=7, color="#555555")
@@ -561,7 +567,9 @@ def scaling_tpcc() -> None:
     ev.setup(lr, "(b) Arrival rate (tasks/min)", "Mean latency (s)")
     ev.setup(tk, "(c) Skewness", "Orders/min")
     ev.setup(lk, "(d) Skewness", "Mean latency (s)")
-    corner_note((tk, lk), f"{E3_SKEW_RATE:g} tasks/min")
+    corner_note((tk, lk), f"{E3_SKEW_RATE:g} tasks/min\n{E3_SKEW_WAREHOUSES} warehouses")
+    for ax in (tr, lr):
+        ax.text(.04, .94, "1 warehouse", transform=ax.transAxes, ha="left", va="top", fontsize=7, color="#555555")
     save(fig, "scaling-tpcc")
 
 
