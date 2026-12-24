@@ -255,11 +255,11 @@ OK = [{"name": "ok", "expr": "error == null"}]
 
 
 def committed_once(events: Events) -> bool:
-    """The run's one validate committed: no deviation, no repair."""
+    """The run's one validate committed: no request changed, no repair."""
     [wid] = events.workflows()
     lines = events.of(wid)
     return (
-        not any(" VALIDATE miss " in x or " REPAIR " in x for x in lines)
+        not any(" VALIDATE request changed " in x or " REPAIR " in x for x in lines)
         and sum(1 for x in lines if x.endswith("VALIDATE commit")) == 1
         and any(x.startswith("committed SUCCESS") for x in lines)
     )
@@ -307,7 +307,7 @@ def test_observe_keeps_a_premise(
     assert result.final_output == "fare 180"
     assert len(fake.server.requests) == 3  # the model asked again after the search
     [wid] = events.workflows()
-    assert any(" VALIDATE miss " in x and ":search" in x for x in events.of(wid)), events.of(wid)
+    assert any(" VALIDATE changed " in x and ":search" in x for x in events.of(wid)), events.of(wid)
 
 
 def order_script(app: Shop, changed: list[bool], *, observe: list[dict[str, str]] | None = None) -> Callable[..., Any]:
@@ -389,7 +389,7 @@ def test_a_bound_value_that_is_also_observed(
     assert result.final_output == "Order 2 created."
     assert len(fake.server.requests) == 5  # three in prepare, the two after next_order again
     [wid] = events.workflows()
-    assert any(" VALIDATE miss " in x and ":next_order" in x for x in events.of(wid)), events.of(wid)
+    assert any(" VALIDATE changed " in x and ":next_order" in x for x in events.of(wid)), events.of(wid)
 
 
 def test_inspect_is_a_read_like_any_other(
@@ -414,7 +414,7 @@ def test_inspect_is_a_read_like_any_other(
     assert result.final_output == "big: True"
     assert len(fake.server.requests) == 4
     [wid] = events.workflows()
-    assert any(" VALIDATE miss " in x and ":inspect" in x for x in events.of(wid)), events.of(wid)
+    assert any(" VALIDATE changed " in x and ":inspect" in x for x in events.of(wid)), events.of(wid)
 
 
 def test_a_failed_step_leaves_no_handle(

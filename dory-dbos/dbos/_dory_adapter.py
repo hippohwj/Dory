@@ -9,6 +9,7 @@ functions below, and converts its own data on the way:
         DBOSContext.workflow_id                         → workflow_id
         DBOSContext.owner_xid                           → execution_id
         DBOS's CANCELLED status                         → cancelled()
+        the workflow's rows in operation_outputs        → records
     a DoryError UNKNOWN_OUTCOME                           → the workflow stays
                                                           PENDING and is
                                                           re-enqueued
@@ -24,8 +25,14 @@ functions below, and converts its own data on the way:
 
 So an @ds.transaction() function is a db step of the Dory workflow, and an
 @DBOS.step(dory=True) function a compute step. A call of either returns its
-result as DBOS would; Dory records which step it came from, and the results
-a later call gets give it its parents (Dory design §3.1).
+result as DBOS would. Dory runs the workflow function again in V, the
+transaction that commits: there the db steps run in V, and a compute step
+returns its recorded output as long as its input is the same.
+
+The steps Dory completes outside V are steps of the DBOS workflow: DBOS
+records each in operation_outputs, and when it recovers the workflow after a
+crash Dory takes their results instead of executing them again
+(WorkflowSteps).
 """
 
 from __future__ import annotations
@@ -33,12 +40,15 @@ from __future__ import annotations
 import inspect
 import logging
 import threading
-from typing import TYPE_CHECKING, Any, Callable, Optional, Union
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Optional, Union
 
 from dory import _runtime as dory
 from dory._errors import DoryError, Reason
+from dory._records import StepRecord
 from dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy
 
+from ._error import DBOSWorkflowConflictIDError
+from ._serialization import DBOSPortableJSON, serialize_value_as
 from ._utils import INTERNAL_QUEUE_NAME, GlobalParams
 
 if TYPE_CHECKING:
@@ -118,6 +128,7 @@ def run_workflow(
     return runtime.run(
         ctx.workflow_id, ctx.owner_xid, name, func, args, kwargs, options,
         cancelled=_cancelled(sys_db, ctx.workflow_id),
+        records=WorkflowSteps(runtime, sys_db, ctx.workflow_id, ctx.owner_xid),
     )
 
 
@@ -136,7 +147,63 @@ async def run_workflow_async(
     return await runtime.run_async(
         ctx.workflow_id, ctx.owner_xid, name, func, args, kwargs, options,
         cancelled=_cancelled(sys_db, ctx.workflow_id),
+        records=WorkflowSteps(runtime, sys_db, ctx.workflow_id, ctx.owner_xid),
     )
+
+
+class WorkflowSteps:
+    """Dory's records of a workflow's completed steps (dory._records), as
+    rows of operation_outputs in DBOS's system database, where DBOS records
+    its own steps: DBOS lists them, copies them to a fork and deletes them with
+    the workflow.
+
+    A row's function_id counts the records of the workflow, 1 for the first:
+    a repair gives a call another result and records it again, in a row of its
+    own, and the latest row of a call is the one that holds. The output is the
+    record in DBOS's portable JSON, the call's error included, so error is
+    always empty. An execution that no longer owns the workflow cannot write a
+    row: DBOS checks owner_xid in the same transaction, and Dory's run ends."""
+
+    def __init__(
+        self, runtime: DoryRuntime, sys_db: SystemDatabase, workflow_id: str, owner_xid: str
+    ) -> None:
+        self._runtime = runtime
+        self._sys_db = sys_db
+        self._workflow_id = workflow_id
+        self._owner_xid = owner_xid
+        self._last = 0  # the workflow's last function_id
+
+    def load(self) -> Iterator[StepRecord]:
+        for step in self._sys_db.list_workflow_steps(self._workflow_id):
+            self._last = max(self._last, step["function_id"])
+            record = StepRecord.from_dict(step["output"])
+            if record is not None:
+                yield record
+
+    def save(self, record: StepRecord) -> None:
+        output, serialization = serialize_value_as(
+            record.to_dict(), DBOSPortableJSON.name(), self._sys_db.serializer
+        )
+        try:
+            self._sys_db.record_operation_result(
+                {
+                    "workflow_uuid": self._workflow_id,
+                    "function_id": self._last + 1,
+                    "function_name": record.function_name,
+                    "output": output,
+                    "error": None,
+                    "serialization": serialization,
+                    "started_at_epoch_ms": None,  # Dory gives the completion only
+                    "child_workflow_id": None,
+                },
+                owner_xid=self._owner_xid,
+                in_transaction=self._runtime.not_progress,
+            )
+        except DBOSWorkflowConflictIDError as exc:
+            cancelled = _cancelled(self._sys_db, self._workflow_id)()
+            reason = Reason.CANCELLED if cancelled else Reason.LOST_OWNERSHIP
+            raise DoryError(reason, workflow_id=self._workflow_id) from exc
+        self._last += 1
 
 
 def leave_pending(dbos: DBOS, workflow_id: str, error: BaseException) -> bool:

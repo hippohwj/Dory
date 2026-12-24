@@ -13,7 +13,7 @@ through the task:
   pointed at the declared-input view, where each call sees only the
   entries it declares, as they returned them (nothing shrunk);
 - the configurations: C0 (repair_mode prefix, the raw search,
-  early_validation off), C1 (lineage), C2 (the predicate search,
+  early_validation off), C1 (repair_mode reuse), C2 (the predicate search,
   task8_tools), C3 (early_validation repair), and C2-observe, a
   diagnostic (early_validation observe). Dory's two settings go into
   task8_common.DORY_EXTRA, which task8_dory.dory_settings() merges.
@@ -82,14 +82,14 @@ from toolspec import ToolSpec, check_observation
 HISTORY = 7  # K: the reservations a task opens (N = K + 3 reasoning calls)
 POSITIONS = (2, 4, 6, 8)  # a: the reasoning calls after the search
 
-REPAIR_MODES = ("lineage", "prefix")
+REPAIR_MODES = ("reuse", "prefix")  # "reuse" is "lineage" in the result sets up to 2026-12
 EARLY_VALIDATION = ("off", "observe", "repair")
 LINES = {
     "C0": {"repair_mode": "prefix", "search": "raw", "early_validation": "off"},
-    "C1": {"repair_mode": "lineage", "search": "raw", "early_validation": "off"},
-    "C2": {"repair_mode": "lineage", "search": "predicate", "early_validation": "off"},
-    "C2-observe": {"repair_mode": "lineage", "search": "predicate", "early_validation": "observe"},
-    "C3": {"repair_mode": "lineage", "search": "predicate", "early_validation": "repair"},
+    "C1": {"repair_mode": "reuse", "search": "raw", "early_validation": "off"},
+    "C2": {"repair_mode": "reuse", "search": "predicate", "early_validation": "off"},
+    "C2-observe": {"repair_mode": "reuse", "search": "predicate", "early_validation": "observe"},
+    "C3": {"repair_mode": "reuse", "search": "predicate", "early_validation": "repair"},
 }
 AGENTS = {"react": "dory", "workflow": "dory-facts"}  # agent -> task8_dory's variant
 
@@ -103,7 +103,7 @@ class Configuration:
     """One line at one position: Dory's two settings, the search's shape and a."""
 
     position: int
-    repair_mode: str = "lineage"
+    repair_mode: str = "reuse"
     early_validation: str = "off"
     search: str = "raw"
 

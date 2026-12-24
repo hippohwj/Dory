@@ -22,7 +22,7 @@ class ComputeRetry(TypedDict, total=False):
     backoff_rate: float
 
 
-REPAIR_MODES = ("lineage", "prefix")
+REPAIR_MODES = ("reuse", "prefix")
 EARLY_VALIDATION = ("off", "observe", "repair")
 
 
@@ -38,8 +38,9 @@ class DorySettings(TypedDict, total=False):
     max_step_executions: int
     deadline_seconds: float
     max_step_deviations: Optional[int]
-    repair_mode: Literal["lineage", "prefix"]
+    repair_mode: Literal["reuse", "prefix"]
     early_validation: Literal["off", "observe", "repair"]
+    replay_writers_only: bool
     progress_stall_seconds: float
     conflict_backoff_seconds: float
     conflict_backoff_max_seconds: float
@@ -68,32 +69,46 @@ class DoryConfig:
     # override Dory's defaults, which are those of DBOS's system database.
     engine_kwargs: Mapping[str, Any] = field(default_factory=dict)
     # Budgets (§4.9, §8.2), persisted in dory_meta.workflow_status.
-    # Each attempt starts with prepare; within one, validate runs again after
-    # each failure (a repair after deviations) as long as the database makes
+    # An execution makes one attempt: prepare, then validate again after each
+    # failure (with a repair after a deviation) as long as the database makes
     # progress (_progress.py): a validate that failed while someone else
     # committed was contention, and the workflow waits for its turn. With
-    # max_validations set, an attempt ends after that many validates anyway.
+    # max_validations set, the workflow fails after that many validates
+    # anyway. max_attempts bounds the attempts over all executions of the
+    # workflow, such as its recoveries after a crash.
     max_attempts: int = 3
     max_validations: Optional[int] = None
     max_step_executions: int = 32
     deadline_seconds: float = 600.0
-    # A step whose result changed though nothing was committed on the
-    # database since it read fails the workflow with NONDETERMINISTIC_STEP
-    # (§8.6). With max_step_deviations set, so does a step whose result
-    # changed that many times with the same input, whatever the reason.
+    # A db step whose changed result changed a compute step's request though
+    # nothing was committed on the database since it read fails the workflow
+    # with NONDETERMINISTIC_STEP (§8.6). With max_step_deviations set, so does
+    # one that did it that many times with the same input, whatever the
+    # reason. A changed result that changes no request is no deviation.
     max_step_deviations: Optional[int] = None
-    # How repair runs again what the deviations reach (§4.4). "lineage", the
-    # default: claim the steps they do not affect, and let an affected compute
-    # step reuse its old output when its input is unchanged. "prefix": run
-    # every step at or after the first deviation again and reuse nothing, as
-    # the base protocol does; for measuring what lineage saves.
-    repair_mode: str = "lineage"
+    # What repair does from the deviation on (§4.4). "reuse", the default: a
+    # compute step whose request is unchanged takes its old result again.
+    # "prefix": from the first changed request on every step runs again, as
+    # in the base protocol; for measuring what the reuse saves.
+    repair_mode: str = "reuse"
     # Early validation (§4.5): each transaction outside V re-executes the
     # run's earlier db steps; compare their results with the memo. "off", the
     # default: they are not compared. "observe": a mismatch is logged and
-    # nothing else changes. "repair": the run ends at the first mismatch and
-    # repair starts from that step at once, without V.
+    # nothing else changes. "repair": the run ends at the first mismatch that
+    # others' commits explain, and repair starts from that step at once,
+    # without V.
     early_validation: str = "off"
+    # What a transaction outside V re-executes before its db step (§4.5). Off,
+    # the default: every earlier db step of the run. On: only the earlier ones
+    # that write; Dory counts the rows each db step changes and leaves out
+    # the ones that changed none and bound no handle. V always runs every
+    # step. Three things to know. Early validation finds a change by
+    # re-executing the reads, so while it is on nothing is left out. What a
+    # step leaves in the transaction without changing a row (SET LOCAL or
+    # set_config, a sequence's currval) does not reach the later steps outside
+    # V. And counting costs a transaction outside V two short queries for each
+    # step it measures.
+    replay_writers_only: bool = False
     # When validate keeps failing and nothing at all is committed on the
     # database for this long, the workflow fails with STALLED.
     progress_stall_seconds: float = 30.0

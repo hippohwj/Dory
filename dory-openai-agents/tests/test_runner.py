@@ -72,15 +72,17 @@ def test_a_run_commits_once(
             "a1 PREPARE run outside V 3:write",
             "a1 PREPARE execute 4:model:m1",
             "a1 VALIDATE take recorded output 0:model:m1",
-            "a1 VALIDATE replay 1:read",
-            "a1 VALIDATE replay 3:write",
+            "a1 VALIDATE run in V 1:read",
+            "a1 VALIDATE take recorded output 2:model:m1",
+            "a1 VALIDATE run in V 3:write",
+            "a1 VALIDATE take recorded output 4:model:m1",
             "a1 VALIDATE commit",
             "committed SUCCESS",
         ],
     ), events.of(wid)
 
 
-def test_a_concurrent_write_makes_validate_miss_and_repair_run(
+def test_a_concurrent_write_changes_the_request_and_repair_runs(
     business: Business, dory_runner: Runners, events: Events, fake_model: Callable[..., FakeModel]
 ) -> None:
     refunds, others = refunds_so_far(business)
@@ -100,19 +102,21 @@ def test_a_concurrent_write_makes_validate_miss_and_repair_run(
     agent = Agent(name="reviewer", instructions="Review the refund.", model=fake.model, tools=[others])
     result = dory_runner().run_sync(agent, "Refund 20000?")
     assert json.loads(result.final_output) == {"amount_cents": 10000}
-    # prepare asked twice (others 10000); validate asked nothing and missed at
-    # others; repair ran the loop again: it took the first answer from the
-    # memo and asked only the second again (40000).
+    # prepare asked twice (others 10000); V asked nothing and read 40000 in
+    # others, so the second request changed; repair ran the loop again, took
+    # what V had up to there and asked only that second request.
     assert asked == [10000, 40000] and len(fake.server.requests) == 3
     [wid] = events.workflows()
     assert in_order(
         events.of(wid),
         [
-            "a1 VALIDATE miss 1:others",
-            "a1 VALIDATE skip 2:model:m1: a parent is affected",
+            "a1 VALIDATE changed 1:others: recorded 10000, now 40000",
+            "a1 VALIDATE request changed 2:model:m1",
+            "a1 VALIDATE deviation at step 2: roll back V",
             "a1 REPAIR claim 0:model:m1",
-            "a1 REPAIR affected 2:model:m1: a parent is affected",
+            "a1 REPAIR claim 1:others",
             "a1 REPAIR execute 2:model:m1",
+            "a1 VALIDATE commit",
             "committed SUCCESS",
         ],
     ), events.of(wid)
@@ -371,11 +375,11 @@ def test_a_handoff_stays_in_the_workflow(
 def test_an_agent_run_as_a_tool_is_one_compute_step(
     business: Business, dory_runner: Runners, events: Events, fake_model: Callable[..., FakeModel]
 ) -> None:
-    """others deviates. The policy agent, run as a tool, is one compute
-    step as a whole, whose parent is the model call that asked for it: it
-    is not affected, so repair takes its old output and its model is not
-    asked again. The last model call reads the whole conversation, so it
-    runs again."""
+    """The policy agent, run as a tool, is one compute step as a whole.
+    others reads another value in V, but what the policy agent is asked
+    stays the same: V and repair take its recorded output, and its model is
+    not asked again. The last model call reads the whole conversation, so
+    its request changed."""
     refunds, others = refunds_so_far(business)
     asked: list[str] = []
 
@@ -409,11 +413,11 @@ def test_an_agent_run_as_a_tool_is_one_compute_step(
             "a1 PREPARE run outside V 1:others",
             "a1 PREPARE execute 2:policy",
             "a1 PREPARE execute 3:model:m1",
-            "a1 VALIDATE miss 1:others",
+            "a1 VALIDATE changed 1:others",
             "a1 VALIDATE take recorded output 2:policy",
-            "a1 VALIDATE skip 3:model:m1: a parent is affected",
-            "a1 REPAIR claim 2:policy: not affected",
-            "a1 REPAIR affected 3:model:m1: a parent is affected",
+            "a1 VALIDATE request changed 3:model:m1",
+            "a1 REPAIR claim 2:policy",
+            "a1 REPAIR execute 3:model:m1",
             "a1 VALIDATE commit",
         ],
     ), story
@@ -529,13 +533,12 @@ def test_run_on_the_caller_s_event_loop_with_async_tools(
     assert threads["tool"] == threads["loop"]  # the run loop ran on the caller's event loop
 
 
-def test_an_agent_run_by_a_guardrail_is_workflow_code(
+def test_a_guardrail_is_a_compute_step(
     business: Business, dory_runner: Runners, events: Events, fake_model: Callable[..., FakeModel]
 ) -> None:
-    """The guardrail runs an agent with the SDK's own Runner: that run is
-    not Dory's and its model call is not a step, so the checker is asked
-    again in the repair after others deviates. The run's own model calls are
-    steps: repair asks only the answer again."""
+    """The guardrail runs an agent with the SDK's own Runner. The guardrail
+    as a whole is one compute step, so the checker is asked once, whatever
+    Dory runs again: not in V, and not in the repair after others changed."""
     from agents import GuardrailFunctionOutput, input_guardrail
 
     refunds, others = refunds_so_far(business)
@@ -568,13 +571,15 @@ def test_an_agent_run_by_a_guardrail_is_workflow_code(
     )
     result = dory_runner().run_sync(agent, "go")
     assert result.final_output == "40000"
-    assert sorted(asked) == ["answer", "answer", "check", "check", "first"]
+    assert sorted(asked) == ["answer", "answer", "check", "first"]
+    [checked] = result.input_guardrail_results  # the application's guardrail and what it returned
+    assert checked.guardrail is check and checked.output.output_info == "fine"
     [wid] = events.workflows()
     story = events.of(wid)
     assert not any("model:checker" in line for line in story), story
-    assert in_order(
-        story, ["a1 VALIDATE miss 1:others", "a1 REPAIR claim 0:model:m1", "a1 VALIDATE commit"]
-    ), story
+    for taken in ("VALIDATE take recorded output", "REPAIR claim"):
+        assert any(f"{taken} " in x and ":guardrail:check" in x for x in story), story
+    assert in_order(story, ["a1 VALIDATE changed 2:others", "a1 REPAIR", "a1 VALIDATE commit"]), story
 
 
 def test_each_run_of_the_run_loop_gets_a_copy_of_the_context(
@@ -609,10 +614,10 @@ def test_each_run_of_the_run_loop_gets_a_copy_of_the_context(
     agent = Agent(name="a", instructions="Sum.", model=fake_model(script).model, tools=[others])
     result = dory_runner().run_sync(agent, "go", context=context)
     assert result.final_output == "40000"
-    # The caller's context is untouched; prepare and repair each started from
-    # a copy of it (validate replays a tool with the context of its run), and
-    # the result has the copy of the run of the loop that committed.
-    assert context == [] and seen[0] == [] and seen.count([]) == 2, seen
+    # The caller's context is untouched. Every run of the loop started from a
+    # copy of it: prepare, V, and V again after the repair, which took others
+    # from V's run. The result has the copy of the run that committed.
+    assert context == [] and seen == [[], [], []], seen
     assert result.context_wrapper.context is not context and result.context_wrapper.context[0] == 40000
 
 

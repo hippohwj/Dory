@@ -23,16 +23,13 @@ gets an environment of the adapter's (DoryEnvironment).
 So the whole conversation, the user simulator's turns included, is one
 Dory workflow: its tool calls commit together, once, or not at all. The
 orchestrator's loop, the agent's and the user simulator's state and the
-messages they build are workflow code. A model reply's tool calls carry the
-lineage of the agent step that made them into the tool call's db step, and
-the messages a model call gets carry that of the steps they came from; the
-user simulator rebuilds its messages, so its calls have no lineage of their
-own (Dory then compares their input). Dory's memo compares messages by what
-the model sees: role, content and tool calls (the projection rules below),
+messages they build are workflow code, which Dory also runs in V, where the
+tools work in V itself and every model call takes its recorded reply. Dory
+compares messages by what the model sees: role, content and tool calls (the projection rules below),
 not by timestamps, costs or token counts. τ²'s agent sends the whole
 conversation with every model call, so after a deviation every later agent
-call sees the change and runs again; repair claims what came before it and
-the user simulator's calls whose input did not change.
+call sees the change and runs again; repair takes what came before it from
+V's run, and reuses the user simulator's calls whose input did not change.
 
 The simulation's cost is what its model calls cost when they were made, in
 every run of the workflow function; info["dory"] says what Dory did.
@@ -223,8 +220,8 @@ class DoryEnvironment(Environment):
 class Ledger:
     """What one simulation's model calls and tool calls did, in all runs."""
 
-    runs: int = 0  # runs of the workflow function: prepares and repairs
-    tool_runs: int = 0  # executions of a tool call's db step, replays in V included
+    runs: int = 0  # runs of the workflow function: prepares, repairs and runs in V
+    tool_runs: int = 0  # executions of a tool call's db step, in V included
     calls: Counter[str] = field(default_factory=Counter)
     cost: dict[str, float] = field(default_factory=dict)
     tokens: Counter[str] = field(default_factory=Counter)

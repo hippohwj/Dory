@@ -103,7 +103,7 @@ psql -d refund_demo -c "SELECT * FROM refunds"
 psql -d refund_demo -c "SELECT tenant_id, workflow_id, status, attempts_used, step_executions_used,
                                convert_from(output_bytes, 'UTF8') AS output FROM dory_meta.workflow_status"
 psql -d refund_demo_dbos_sys -c "SELECT workflow_uuid, name, status FROM dbos.workflow_status"
-psql -d refund_demo_dbos_sys -c "SELECT count(*) AS step_checkpoints FROM dbos.operation_outputs"
+psql -d refund_demo_dbos_sys -c "SELECT count(*) AS steps FROM dbos.operation_outputs"
 ```
 
 ```
@@ -119,12 +119,12 @@ psql -d refund_demo_dbos_sys -c "SELECT count(*) AS step_checkpoints FROM dbos.o
 ---------------+--------------+---------
  refund-0001   | refund_agent | SUCCESS
 
- step_checkpoints
-------------------
-                0
+ steps
+-------
+     6
 ```
 
-`step_executions_used` counts the compute step executions; there are three. DBOS records the workflow's status but no step checkpoints: in a Dory workflow, the memo in memory takes their place.
+`step_executions_used` counts the compute step executions; there are three. DBOS records the workflow's status and a row for each step Dory completed outside V: after a crash, DBOS recovers the workflow and Dory takes those results instead of executing the steps again.
 
 If you run the script again, it prints the same result and runs nothing. DBOS finds `refund-0001` already SUCCESS (at DEBUG: `Workflow refund-0001 already run with status SUCCESS`), and `refunds` still holds one row. Even without DBOS's record (after dropping the system database), Dory finds its own row in `dory_meta` and returns the recorded outcome (`Dory refund-0001 is SUCCESS already: return the recorded outcome`).
 

@@ -5,9 +5,8 @@ DBOSConfig["dory"], @DBOS.workflow(dory=True) on the agent, and dory=True on
 its steps (the two model steps and apply_cap). Database access is DBOS's own
 @ds.transaction() with ds.sql_session(). In Dory's terms each
 @ds.transaction() call is a db step and each @DBOS.step(dory=True) call a
-compute step. Dory finds each step call's parents itself, from where its
-arguments came from; apply_cap is a step so that the amount it computes
-carries the lineage too.
+compute step. apply_cap computes only and could be plain code of the
+workflow; as a step it runs once for the same arguments.
 
 The two model steps call a chat model through the OpenAI Python client, over
 any OpenAI-compatible API. With neither DORY_LLM_BASE_URL nor an API key
@@ -193,23 +192,23 @@ def apply_cap(
 
 # The agent: a plain DBOS workflow with dory=True. Its writes commit
 # together, in one transaction, or not at all. When validate finds that
-# what it read has changed, Dory repairs it and validates again, and after
-# max_validations it starts a new attempt from prepare (max_attempts).
+# what it read has changed a model step's arguments, Dory repairs it and
+# validates again.
 @DBOS.workflow(dory=True)
 def refund_agent(customer_id: str, order_id: str) -> dict[str, Any]:
     wid = DBOS.workflow_id
     assert wid is not None
-    # Dory records which step each result came from: the results a call gets
-    # give it its parents, and a db step also has the db step before it. When
-    # validate finds a deviation, repair runs again only the steps it affects.
+    # Dory runs this function again in the transaction that commits. When a
+    # compute step gets other arguments there than before, repair runs from
+    # that step on again, and a step with the same arguments keeps its result.
     order = read_order(order_id)  # step 0, db step
     proposal = propose_refund(LLM_MODEL, order)  # step 1, compute step
     create_refund(wid, customer_id, proposal["amount_cents"])  # step 2, db step, write
     total = read_refund_total(customer_id)  # step 3, db step
     decision = review_refund(LLM_MODEL, proposal, total, CAP_CENTS)  # step 4, compute step
     amount = apply_cap(proposal, total, decision, CAP_CENTS)  # step 5, compute step
-    # Code outside steps runs again whenever prepare or repair runs the
-    # function, which repair does from the top.
+    # Code outside steps runs again whenever Dory runs the function, which it
+    # does from the top: to prepare, in V and in every repair.
     if amount != proposal["amount_cents"]:
         adjust_refund(wid, amount)  # step 6, db step, write
     return {"amount_cents": amount}

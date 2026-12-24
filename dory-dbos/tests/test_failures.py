@@ -336,9 +336,10 @@ def test_a_second_execution_waits_for_the_first(
     dbos: None, business: Business, monkeypatch: pytest.MonkeyPatch, events: Events
 ) -> None:
     """A recovery starts a second execution of a workflow whose first one is
-    still running in this process. It waits for the first, then returns
-    the outcome the first committed, which DBOS records (§8.2). Refusing it
-    would have DBOS record an error while the first one commits."""
+    still running in this process. It waits for the first (§8.2), which no
+    longer owns the workflow and ends when its step is to be recorded; then
+    the second takes the workflow over and commits it. Refusing it would have
+    DBOS record an error while the first one may still commit."""
     entered, gate = threading.Event(), threading.Event()
     calls: list[int] = []
 
@@ -381,7 +382,7 @@ def test_a_second_execution_waits_for_the_first(
     runner.join(20)
     assert results == [42]
     assert [h.get_result() for h in handles] == [42]
-    assert calls == [21]  # the step ran once
+    assert calls == [21, 21]  # the first execution's was not recorded
     status = DBOS.get_workflow_status(wid)
     assert status is not None and status.status == "SUCCESS"
     story = events.of(wid)
@@ -390,7 +391,8 @@ def test_a_second_execution_waits_for_the_first(
         [
             "taken by execution ",
             "waits for the execution running in this process",
+            "fails: LOST_OWNERSHIP",
+            "taken by execution ",
             "committed SUCCESS in attempt 1",
-            "is SUCCESS already: return the recorded outcome",
         ],
     ), story

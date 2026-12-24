@@ -5,13 +5,13 @@ a value passed on unread).
 Each business transaction, V or one outside V, has an environment: a map
 from handle ID to value, in memory, empty when the transaction begins and
 gone when it ends (BusinessTx.env). A db step binds values in it and reads
-the values earlier steps of the same transaction bound. Dory's replay
-rebuilds it: a transaction outside V re-executes the run's earlier db steps
-in order, and V re-executes all of them, so a producer runs once in every
-transaction, at its recorded place, and binds the value that transaction
-reads; a consumer gets that value, never one carried over from another
-transaction. Only what a step returns is recorded and compared; a bound
-value never is.
+the values earlier steps of the same transaction bound. Every transaction
+builds its own: one outside V re-executes the run's earlier db steps in
+order, and in V the workflow function runs all of them. So a producer runs
+once in every transaction, at its place, and binds the value that
+transaction reads; a consumer gets that value, never one carried over from
+another transaction. Only what a step returns is recorded; a bound value
+never is.
 
 A step's new bindings take effect when the step ends with a result: when
 its savepoint is released (on SQL Server's memory-optimized tables, which
@@ -21,7 +21,7 @@ back, leaves none.
 The handle IDs are the host's (a tool wrapper builds them from a field's
 name, the step's number and a row's key); Dory gives the number of the
 executing db step, 1 for the run's first, compute steps not counted, which
-is the same in every replay.
+is the same in every run that made the same calls.
 """
 
 from __future__ import annotations

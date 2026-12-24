@@ -15,7 +15,7 @@ Each run refunds an order and keeps each customer's refunds within 50000 cents. 
 | 4 | db step | `create_refund` | inserts the refund under the request's ID, lowered in code if it would pass the cap |
 | 5 | compute step | the model | answers with the amount refunded (the agent's `output_type`) |
 
-The program is the SDK's: `build` makes the agent and its three `@function_tool` tools, each of which runs its SQL in a transaction of its own. The request's ID, which the refund is recorded under, is in the run's context. Two things make a run a Dory workflow. The three tools use the business database, so each is marked `@db_step`, under `@function_tool` (a tool that does not use the database gets no mark, and runs as the SDK runs it). And the script runs the agent with a `DoryRunner`, which `dory_runner` makes once for the business database, in place of the SDK's `Runner`: `runner.run_sync(...)`, with the request's ID as the workflow's. The whole run is one workflow, from its input to the model's answer. Nothing else in the program knows Dory, and it makes no Dory runtime: the tools' sessions come from SQLAlchemy's own `sessionmaker(engine)`, and in such a run the transaction of a tool is a savepoint in the step. Run with the SDK's own `Runner.run_sync`, the same program runs on the SDK alone, each tool committing by itself. Nothing is said about the model calls: each is a compute step, named after the model, whose input is the whole request. The two tool calls of step 0's turn run one at a time, in the order the model gave them. No tool names parents: a tool call's parent is the model call that asked for it, a db tool also has the db tool before it, and a model call's parents are the steps that wrote the conversation items it reads. When validate finds a deviation, repair runs again only what it affects: the deviated step and its descendants. The cap is a business rule, so `create_refund` enforces it in code, whatever amount the model asked for. The model calls are retried as Dory's setting `compute_retry` says, which `dory_runner` gives the runner (3 tries): an API error such as a rate limit fails that try, and every try counts in Dory's step budget. `ModelSettings.retry` on the agent would take its place.
+The program is the SDK's: `build` makes the agent and its three `@function_tool` tools, each of which runs its SQL in a transaction of its own. The request's ID, which the refund is recorded under, is in the run's context. Two things make a run a Dory workflow. The three tools use the business database, so each is marked `@db_step`, under `@function_tool` (a tool that does not use the database gets no mark, and runs as the SDK runs it). And the script runs the agent with a `DoryRunner`, which `dory_runner` makes once for the business database, in place of the SDK's `Runner`: `runner.run_sync(...)`, with the request's ID as the workflow's. The whole run is one workflow, from its input to the model's answer. Nothing else in the program knows Dory, and it makes no Dory runtime: the tools' sessions come from SQLAlchemy's own `sessionmaker(engine)`, and in such a run the transaction of a tool is a savepoint in the step. Run with the SDK's own `Runner.run_sync`, the same program runs on the SDK alone, each tool committing by itself. Nothing is said about the model calls: each is a compute step, named after the model, whose input is the whole request. The two tool calls of step 0's turn run one at a time, in the order the model gave them. When something the run read has changed before it commits, Dory asks the model again only from the first request that changed with it. The cap is a business rule, so `create_refund` enforces it in code, whatever amount the model asked for. The model calls are retried as Dory's setting `compute_retry` says, which `dory_runner` gives the runner (3 tries): an API error such as a rate limit fails that try, and every try counts in Dory's step budget. `ModelSettings.retry` on the agent would take its place.
 
 By default the script starts a fake model server in its own process, `dory.FakeLLMServer`, which answers after 0.5 to 1.5 seconds with the answers of `refund_model.py`: the two reads, a refund of the order's amount within the cap, and the amount refunded. "Use a real model" below switches to a model of your own.
 
@@ -69,11 +69,12 @@ Dory refund-0001 a1 PREPARE result 5:model:gpt-5.4-mini: {"output":[{"content":[
 Dory refund-0001 a1 PREPARE memo complete
 Dory refund-0001 a1 VALIDATE begin V
 Dory refund-0001 a1 VALIDATE take recorded output 0:model:gpt-5.4-mini
-Dory refund-0001 a1 VALIDATE replay 1:read_order
-Dory refund-0001 a1 VALIDATE replay 2:read_refund_total
+Dory refund-0001 a1 VALIDATE run in V 1:read_order
+Dory refund-0001 a1 VALIDATE run in V 2:read_refund_total
 Dory refund-0001 a1 VALIDATE take recorded output 3:model:gpt-5.4-mini
-Dory refund-0001 a1 VALIDATE replay 4:create_refund
+Dory refund-0001 a1 VALIDATE run in V 4:create_refund
 Dory refund-0001 a1 VALIDATE take recorded output 5:model:gpt-5.4-mini
+Dory refund-0001 a1 VALIDATE exported
 Dory refund-0001 a1 VALIDATE commit
 Dory refund-0001 committed SUCCESS in attempt 1
 ```
@@ -81,7 +82,7 @@ Dory refund-0001 committed SUCCESS in attempt 1
 The workflow ID is the request's ID, which the script passes as `run_sync`'s `workflow_id`. A model step's result is the model's response: its tool calls, or its message. The two phases are:
 
 - **prepare** (`PREPARE`) runs the SDK's run loop outside V. Each db tool runs in a SERIALIZABLE transaction that first re-executes the earlier db tools; the transaction is then rolled back. Each turn asks the model once.
-- **validate** (`VALIDATE`) opens V, a single SERIALIZABLE transaction. It replays the db tools with their recorded inputs and takes the model's recorded responses without asking the model. Every result matches, so V commits the refund and the outcome together.
+- **validate** (`VALIDATE`) runs the run loop again inside V, a single SERIALIZABLE transaction. The db tools run in V, and a model call whose request is the recorded one takes the recorded response without asking the model. Every request is the same, so V commits the refund and the outcome together.
 
 ## 4. Look at the outcome
 
@@ -104,9 +105,9 @@ psql -d refund_demo -c "SELECT tenant_id, workflow_id, status, attempts_used, st
 
 If you run the script again, it prints the same result and writes nothing, and it asks no model. The same request has the same workflow ID: Dory finds its row in `dory_meta` and returns the recorded outcome (`Dory refund-0001 is SUCCESS already: return the recorded outcome`). On the SDK alone a second run would try to insert the refund again.
 
-## 5. A concurrent refund: validate misses, repair
+## 5. A concurrent refund: a changed request, repair
 
-The script runs one agent at a time, so validate always matches. `tests/test_example.py` runs the same agent while another workflow commits a refund of 30000 for the same customer, during the model call that decides the amount. It needs pytest and a disposable database; each test creates and drops a schema of its own there:
+The script runs one agent at a time, so nothing it read ever changes. `tests/test_example.py` runs the same agent while another workflow commits a refund of 30000 for the same customer, during the model call that decides the amount. It needs pytest and a disposable database; each test creates and drops a schema of its own there:
 
 ```bash
 pip install pytest pytest-timeout
@@ -129,37 +130,32 @@ Dory refund-0001 a1 PREPARE result 5:model:m1: {"output":[{"content":[{"annotati
 Dory refund-0001 a1 PREPARE memo complete
 Dory refund-0001 a1 VALIDATE begin V
 Dory refund-0001 a1 VALIDATE take recorded output 0:model:m1
-Dory refund-0001 a1 VALIDATE replay 1:read_order
-Dory refund-0001 a1 VALIDATE replay 2:read_refund_total
-Dory refund-0001 a1 VALIDATE miss 2:read_refund_total: recorded 0, now 30000
-Dory refund-0001 a1 VALIDATE others committed since it read 2:read_refund_total
-Dory refund-0001 a1 VALIDATE skip 3:model:m1: a parent is affected
-Dory refund-0001 a1 VALIDATE skip 4:create_refund: a parent is affected
-Dory refund-0001 a1 VALIDATE skip 5:model:m1: a parent is affected
-Dory refund-0001 a1 VALIDATE deviation at step 2: roll back V
-Dory refund-0001 a1 REPAIR run the function, deviations at steps 2
+Dory refund-0001 a1 VALIDATE run in V 1:read_order
+Dory refund-0001 a1 VALIDATE run in V 2:read_refund_total
+Dory refund-0001 a1 VALIDATE changed 2:read_refund_total: recorded 0, now 30000
+Dory refund-0001 a1 VALIDATE request changed 3:model:m1: recorded ...b4fd86e9","output":"0","type":"function_call_output"}],"inst..., now ...b4fd86e9","output":"30000","type":"function_call_output"}],"...
+Dory refund-0001 a1 VALIDATE deviation at step 3: roll back V
+Dory refund-0001 a1 VALIDATE others committed since the run before read
+Dory refund-0001 a1 REPAIR run the function from step 3
 Dory refund-0001 a1 REPAIR claim 0:model:m1
 Dory refund-0001 a1 REPAIR claim 1:read_order
-Dory refund-0001 a1 REPAIR affected 2:read_refund_total: it deviated
-Dory refund-0001 a1 REPAIR run outside V 2:read_refund_total: 30000
-Dory refund-0001 a1 REPAIR affected 3:model:m1: a parent is affected
+Dory refund-0001 a1 REPAIR claim 2:read_refund_total
 Dory refund-0001 a1 REPAIR execute 3:model:m1
-Dory refund-0001 a1 REPAIR result 3:model:m1: {"output":[{"arguments":"{\"customer_id\": \"c-17\", \"amount_cents\": 20000}","call_id":"call_dc5490eb52a649e3b2ed9d...
-Dory refund-0001 a1 REPAIR affected 4:create_refund: a parent is affected
+Dory refund-0001 a1 REPAIR result 3:model:m1: {"output":[{"arguments":"{\"customer_id\": \"c-17\", \"amount_cents\": 20000}","call_id":"call_85286569ead742329d49e0...
 Dory refund-0001 a1 REPAIR run outside V 4:create_refund: {"amount_cents":20000}
-Dory refund-0001 a1 REPAIR affected 5:model:m1: a parent is affected
 Dory refund-0001 a1 REPAIR execute 5:model:m1
 Dory refund-0001 a1 REPAIR result 5:model:m1: {"output":[{"content":[{"annotations":[],"logprobs":[],"text":"{\"amount_cents\": 20000}","type":"output_text"}],"id"...
 Dory refund-0001 a1 REPAIR memo complete
 Dory refund-0001 a1 VALIDATE begin V
 ...
-Dory refund-0001 a1 VALIDATE replay 4:create_refund
+Dory refund-0001 a1 VALIDATE run in V 4:create_refund
 Dory refund-0001 a1 VALIDATE take recorded output 5:model:m1
+Dory refund-0001 a1 VALIDATE exported
 Dory refund-0001 a1 VALIDATE commit
 Dory refund-0001 committed SUCCESS in attempt 1
 ```
 
-In prepare the model read a total of 0 and asked for 40000. The other refund committed while it decided, so `create_refund` already lowered the amount to 20000: the cap holds in code. But the model decided on a total that is no longer true, and validate finds that: it replays `read_refund_total` and gets 30000 instead of the recorded 0. It skips the steps that depend on it and rolls V back before any model call. repair runs the run loop again outside V on a new memo: it claims steps 0 and 1 from the old memo; step 2 deviated and runs again, and steps 3 to 5 read its result, so they run too. The model now asks for 20000, and `create_refund` writes it. The second validate matches every step and commits. The customer's refunds are now 20000 and 30000, 50000 in all; the first model call was asked once, the two others twice.
+In prepare the model read a total of 0 and asked for 40000. The other refund committed while it decided, so `create_refund` already lowered the amount to 20000: the cap holds in code. But the model decided on a total that is no longer true, and validate finds that: in V `read_refund_total` reads 30000 instead of the recorded 0, so the model's next request is another one. V is rolled back there, before any model call. repair runs the run loop again outside V on a new memo: steps 0 to 2 take what they had in V, the model is asked step 3 with the new total and now asks for 20000, `create_refund` writes it, and step 5's request changed with it. In the second validate every request is the recorded one, and V commits. The customer's refunds are now 20000 and 30000, 50000 in all; the first model call was asked once, the two others twice.
 
 ## Start over
 

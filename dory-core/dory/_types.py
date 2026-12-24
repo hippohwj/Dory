@@ -7,7 +7,7 @@ reaches it. The host converts its own data at its call sites (§6).
     execution     one run of a workflow by the host: the first call, a retry,
                   a recovery after a crash; identified by its execution ID
     attempt       within one execution: prepare, then validate and repair
-                  in turn; numbered from 1
+                  in turn
     step          one call the workflow function makes to a step function:
                   a db step (SQL on the business database) or a compute step
                   (no database access, usually one model call)
@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
+    from ._records import StepRecords
+
 
 class WorkflowStatus(str, enum.Enum):
     """Status of a Dory workflow in dory_meta.workflow_status (§8.1)."""
@@ -37,7 +39,7 @@ class WorkflowStatus(str, enum.Enum):
     CANCELLED = "CANCELLED"
 
 
-# The export hook: (the recorded output, V's environment) -> the output the
+# The export hook: (the function's output, V's environment) -> the output the
 # workflow commits and its caller gets.
 ExportHook = Callable[[Any, Mapping[str, Any]], Any]
 
@@ -49,8 +51,8 @@ class DoryWorkflowOptions(TypedDict, total=False):
     and not handled, are committed as the workflow's ERROR outcome in V,
     with its writes undone (§8.4).
 
-    export: called inside V, after every entry of the memo has hit and
-    before the commit, with the workflow function's recorded output and V's
+    export: called inside V, after the workflow function has run there and
+    before the commit, with the output it returned and V's
     environment, the handles V's db steps bound (_handles.py); what it
     returns is the output that commits, that the caller gets and that a
     later execution of the workflow returns. The host turns references to
@@ -75,7 +77,7 @@ class DoryStepOptions(TypedDict, total=False):
 class StepKind(str, enum.Enum):
     """The two kinds of step a Dory workflow calls."""
 
-    DB = "db"  # SQL on the business database; validate replays it in V
+    DB = "db"  # SQL on the business database; validate runs it in V
     COMPUTE = "compute"  # no database access, usually one model call
 
 
@@ -113,8 +115,7 @@ DbStepInvoker = Callable[["Session", tuple[Any, ...], dict[str, Any]], Any]
 @dataclass(frozen=True, eq=False)
 class Invocation:
     """The callable and arguments of one step call, kept in process memory.
-    validate and the executions outside V re-execute db steps from it
-    (§4.2, §4.5). For a db step fn is its DbStepInvoker; `retry` is the
+    The transactions outside V re-execute earlier db steps from it (§4.5). For a db step fn is its DbStepInvoker; `retry` is the
     retry policy of a compute step."""
 
     fn: Callable[..., Any]
@@ -136,7 +137,7 @@ class StepCall:
     input_bytes: bytes  # canonical encoding of the projected input (§3.4, §7.2)
     invocation: Invocation = field(compare=False, repr=False)
     # A db step's number in its run: 1 for the run's first db step, compute
-    # steps not counted. The same in every replay of the run, it makes the
+    # steps not counted. The same in every run up to there, it makes the
     # host's handle IDs stable (_handles.py). None for compute steps.
     db_number: Optional[int] = field(default=None, compare=False, repr=False)
 
@@ -144,10 +145,17 @@ class StepCall:
 @dataclass(frozen=True)
 class StepResult:
     """Canonical result of one execution. Equality of results is byte
-    equality of output and error (§3.4)."""
+    equality of output and error (§3.4).
+
+    left  a db step's: whether its execution left something in its
+          transaction that a later db step can see, rows it changed or
+          handles it bound. Measured outside V with the setting
+          replay_writers_only; None where it was not, or could not be, which
+          counts as yes. Not part of the result."""
 
     output: Optional[bytes] = None
     error: Optional[CanonicalError] = None
+    left: Optional[bool] = field(default=None, compare=False)
 
     @property
     def is_error(self) -> bool:
@@ -164,8 +172,8 @@ class Outcome:
     output          it returned; committed in V as SUCCESS
     business_error  it raised a business error; committed in V as ERROR,
                     with the workflow's writes undone
-    error           it raised any other exception; once validate confirms
-                    the memo, the workflow is recorded as ERROR"""
+    error           it raised any other exception; when it does so in V,
+                    the workflow is recorded as ERROR"""
 
     kind: Literal["output", "business_error", "error"]
     payload: bytes  # canonical bytes
@@ -181,16 +189,19 @@ class WorkflowSpec:
     function         the workflow function, called once per run; it may
                      be async
     business_errors  from DoryWorkflowOptions (§8.4)
-    loop             the event loop an async function runs on (§3.3);
-                     None for a sync function
+    loop             the event loop an async function runs on outside V
+                     (§3.3); None for a sync function
     export           from DoryWorkflowOptions; None: the output commits
-                     as recorded"""
+                     as the function returned it
+    records          the host's records of the workflow's completed steps
+                     (_records.py); None when it keeps none"""
 
     name: str
     function: Callable[..., Any]
     business_errors: tuple[type[BaseException], ...] = ()
     loop: Optional[asyncio.AbstractEventLoop] = None
     export: Optional[ExportHook] = None
+    records: Optional[StepRecords] = None
 
 
 @dataclass(frozen=True)

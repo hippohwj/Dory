@@ -1,6 +1,9 @@
-"""Tests of the Dory core without a host: on SQL Server (dory/_mssql.py,
-test_mssql.py), and handles with the export hook (test_handles.py), which
-also run on PostgreSQL with DORY_TEST_DATABASE_URL set.
+"""Tests of the Dory core without a host: what validate and repair do with
+each request (test_requests.py), handles with the export hook
+(test_handles.py), and validates that wait for a turn
+(test_validate_turns.py), on SQL Server and, with DORY_TEST_DATABASE_URL
+set, on PostgreSQL; and the SQL Server binding (dory/_mssql.py,
+test_mssql.py).
 
 Set DORY_TEST_MSSQL_URL to the SQLAlchemy URL of a disposable SQL Server
 database, for example
@@ -12,7 +15,7 @@ on in that database and leave it on, and some create and drop a database of
 their own (one with a memory-optimized filegroup), so the login needs the
 rights for that. Each test works in a schema and a tenant of its own.
 
-Otherwise the core is tested on PostgreSQL through its hosts (dory-dbos,
+The core is also tested through its hosts (dory-dbos,
 dory-langgraph, dory-openai-agents).
 """
 

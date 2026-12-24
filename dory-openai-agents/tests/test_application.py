@@ -52,8 +52,8 @@ def test_a_run_of_the_runner_is_a_dory_workflow(
             "a1 PREPARE execute 0:model:m1",
             "a1 PREPARE run outside V 1:read",
             "a1 PREPARE run outside V 3:write",
-            "a1 VALIDATE replay 1:read",
-            "a1 VALIDATE replay 3:write",
+            "a1 VALIDATE run in V 1:read",
+            "a1 VALIDATE run in V 3:write",
             "a1 VALIDATE commit",
             "committed SUCCESS",
         ],
@@ -139,7 +139,7 @@ def test_db_step_marks_the_tool_s_function(
     agent = Agent(name="counter", instructions="Double.", model=fake_model(counter_script).model, tools=[read, app.write])
     assert dory_runner().run_sync(agent, "a").final_output == "a is now 2" and app.value("a") == 2
     [wid] = events.workflows()
-    assert in_order(events.of(wid), ["a1 PREPARE run outside V 1:read", "a1 VALIDATE replay 1:read"]), events.of(wid)
+    assert in_order(events.of(wid), ["a1 PREPARE run outside V 1:read", "a1 VALIDATE run in V 1:read"]), events.of(wid)
 
     with pytest.raises(TypeError, match="under @function_tool"):
         db_step("read")  # type: ignore[type-var]
@@ -283,7 +283,7 @@ def test_a_tool_that_is_not_a_db_tool_runs_as_the_sdk_runs_it(
     tools = [others, refund, note, half]
     agent = Agent(name="a", instructions="Go.", model=fake.model, tools=tools, mcp_servers=[server])
     result = dory_runner().run_sync(agent, "go")
-    # others was 10000 in prepare and 40001 in validate: repair asked the
+    # others was 10000 in prepare and 40001 in V: repair asked the
     # model again, which asked half for another value, and that one failed
     # as it fails in the SDK: the model got the SDK's message for it.
     assert halved == [10000, 40001]
@@ -301,7 +301,7 @@ def test_a_tool_that_is_not_a_db_tool_runs_as_the_sdk_runs_it(
             "a1 PREPARE execute 2:lookup",
             "a1 PREPARE run outside V 3:others",
             "a1 PREPARE execute 5:half",
-            "a1 VALIDATE miss 3:others",
+            "a1 VALIDATE changed 3:others",
             "a1 REPAIR claim 1:note",
             "a1 REPAIR claim 2:lookup",
             "a1 REPAIR execute 5:half",
@@ -357,7 +357,7 @@ def test_a_tool_after_the_database_work_runs_before_the_commit(
         story,
         [
             "a1 PREPARE execute 5:tell",
-            "a1 VALIDATE miss 1:read",
+            "a1 VALIDATE changed 1:read",
             "a1 REPAIR claim 0:model:m1",
             "a1 REPAIR execute 5:tell",
             "a1 VALIDATE commit",
@@ -442,14 +442,14 @@ def test_a_concurrent_write_is_repaired_under_the_application_s_own_sessions(
 
     agent = Agent(name="reviewer", instructions="Review.", model=fake_model(reviewer).model, tools=[others, refund])
     assert dory_runner().run_sync(agent, "Refund 20000?").final_output == "done"
-    # Prepare decided on 10000 of others; validate missed, and repair asked
-    # again with 40000: the refund that committed is the one for what is there.
+    # Prepare decided on 10000 of others; V read 40000, and repair asked
+    # again with that: the refund that committed is the one for what is there.
     assert asked == [10000, 40000]
     with business.engine.connect() as conn:
         rows = conn.exec_driver_sql(f"SELECT workflow_id, amount_cents FROM {refunds} ORDER BY 1").all()
     assert [tuple(row) for row in rows] == [("earlier", 10000), ("mine", 10000), ("other", 30000)]
     [wid] = events.workflows()
-    assert in_order(events.of(wid), ["a1 VALIDATE miss 1:others", "a1 REPAIR", "committed SUCCESS"]), events.of(wid)
+    assert in_order(events.of(wid), ["a1 VALIDATE changed 1:others", "a1 REPAIR", "committed SUCCESS"]), events.of(wid)
 
 
 def test_the_application_s_transaction_is_a_savepoint_of_the_step(
@@ -632,9 +632,10 @@ def test_a_context_that_cannot_be_copied_whole(
     agent = Agent(name="a", instructions="Sum.", model=fake_model(script).model, tools=[others])
     result = dory_runner().run_sync(agent, "go", context=context)
     assert result.final_output == "40000"
-    # Every run of the run loop got the same engine and notes of its own.
+    # Every run of the run loop (prepare, V, and V after the repair) got the
+    # same engine and notes of its own.
     assert context.notes == [] and {engine for engine, _ in seen} == {id(business.engine)}
-    assert [notes for _, notes in seen].count([]) == 2, seen
+    assert [notes for _, notes in seen].count([]) == 3, seen
     # The caller's context is untouched, and the result has the copy of the
     # run of the loop that committed.
     copied = result.context_wrapper.context

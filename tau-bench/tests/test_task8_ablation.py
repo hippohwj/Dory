@@ -220,13 +220,13 @@ def test_the_predicate_variant_keeps_the_step_name_and_traces_the_raw_digest(ses
 
 def test_the_lines_and_a_configuration():
     c3 = ab.Configuration.from_dict({"position": 8, "line": "C3"})
-    assert c3 == ab.Configuration(8, "lineage", "repair", "predicate") and c3.line == "C3"
+    assert c3 == ab.Configuration(8, "reuse", "repair", "predicate") and c3.line == "C3"
     assert ab.Configuration(2, "prefix").line == "C0"
     assert ab.Configuration(4).line == "C1"
     assert ab.Configuration.from_dict({"position": 6, "line": "C2", "early_validation": "observe"}).line == "C2-observe"
     assert ab.Configuration(4, "prefix", "repair").line is None
-    assert c3.dory_settings() == {"repair_mode": "lineage", "early_validation": "repair"}
-    assert c3.to_dict() == {"position": 8, "repair_mode": "lineage", "early_validation": "repair",
+    assert c3.dory_settings() == {"repair_mode": "reuse", "early_validation": "repair"}
+    assert c3.to_dict() == {"position": 8, "repair_mode": "reuse", "early_validation": "repair",
                             "search": "predicate", "line": "C3"}
     assert ab.configuration_from_env({"TASK8_ABLATION": '{"position": 2, "line": "C0"}'}).line == "C0"
     for bad, why in (
@@ -357,11 +357,11 @@ def test_install_and_uninstall_put_everything_back():
              "llm_client", "run_on_dbos", "DORY_EXTRA", "INJECTIONS", "STAGES")
     before = {name: getattr(t8, name) for name in names}
     table, patterns = dict(t8.TOOLS), DoryEvents.PATTERNS
-    config = ab.install(ab.Configuration(8, "lineage", "repair", "predicate"), environ={})
+    config = ab.install(ab.Configuration(8, "reuse", "repair", "predicate"), environ={})
     try:
         assert ab.installed() == config and hist._installed["history"] == ab.HISTORY
         assert t8.task8_body is ab.ablation_body and t8.facts_view is ab.declared_view
-        assert t8.DORY_EXTRA == {"repair_mode": "lineage", "early_validation": "repair"}
+        assert t8.DORY_EXTRA == {"repair_mode": "reuse", "early_validation": "repair"}
         assert t8.PROMPT_SHA256 == ab.prompt_sha256("predicate") and "review_history" in t8.STAGES
         assert tools.installed() == "predicate"
         assert set(ab.DORY_PATTERNS) <= set(DoryEvents.PATTERNS)
@@ -703,7 +703,7 @@ def test_a_runs_environment():
     assert env["TASK8_ABLATION_INJECT"] == ""  # a variable left in the shell injects nothing
     config = ab.configuration_from_env(env)
     assert config == rc.configuration(6, rc.OBSERVE) and config.line == "C2-observe"
-    assert config.dory_settings() == {"repair_mode": "lineage", "early_validation": "observe"}
+    assert config.dory_settings() == {"repair_mode": "reuse", "early_validation": "observe"}
     cell = rc.Cell("workflow", "C0", 8, (0,), ("after_search", "price_change"))
     env = rc.run_environment({}, cell)
     assert json.loads(env["TASK8_ABLATION_INJECT"]) == {"point": "after_search", "write": "price_change"}
@@ -856,7 +856,7 @@ def test_a_run_lines_checks(tmp_path):
     assert line(records=records)["valid"]
     assert line(history=1)["problems"] == ["the run had history 1, not 7"]
     assert "is not" in line(ablation={**ran_result(cell, manifest)["ablation"], "search": "raw"})["problems"][0]
-    assert line(launch={"dory_limits": {"repair_mode": "lineage", "early_validation": "off"}})["problems"] == [
+    assert line(launch={"dory_limits": {"repair_mode": "reuse", "early_validation": "off"}})["problems"] == [
         "Dory ran with early_validation 'off', not 'repair'"]
     assert line(consistency_check=[{"request_id": "request_0001"}])["problems"] == ["1 inconsistent bookings"]
     assert line(injected=[{"point": "after_search", "write": "seat_hold"}])["problems"] == [

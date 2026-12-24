@@ -28,14 +28,15 @@ from sqlalchemy.orm import Session
 import sqlalchemy as sa
 
 from dory import DoryError, Reason, _lifecycle
-from dory._attempt import Attempt, Validation
+from dory._attempt import Attempt, Committed, Deviation
 from dory._backoff import growing_wait
 from dory._config import DoryConfig
 from dory._errors import ValidationConflict
 from dory._lifecycle import LifecycleController
+from dory._memo import Memo
 from test_handles import Db, db, db_step, run  # noqa: F401  (db is a fixture)
 
-COMMITTED: Any = SimpleNamespace(committed="committed", deviations=())
+COMMITTED = Committed(outcome="committed", attempt=1)  # type: ignore[arg-type]
 
 
 class StandIn:
@@ -59,8 +60,9 @@ class StandIn:
         self.validates += 1
         return self._validate(self.validates)
 
-    def repair(self, memo: Any, deviations: Any) -> None:
+    def repair(self, memo: Any, step_id: int) -> Any:
         self.repairs += 1
+        return memo
 
 
 def controller(check_deadline: Optional[Callable[[Any], None]] = None, **settings: Any) -> LifecycleController:
@@ -74,7 +76,7 @@ def controller(check_deadline: Optional[Callable[[Any], None]] = None, **setting
 
 def go(c: LifecycleController, attempt: StandIn, seconds: float = 100.0) -> Any:
     """Run the attempt, its deadline `seconds` from now."""
-    return c._run_attempt(attempt, time.monotonic() + seconds)  # type: ignore[arg-type]
+    return c._run_attempt(attempt, time.monotonic() + seconds).outcome  # type: ignore[arg-type]
 
 
 def conflict(until: int) -> Callable[[int], Any]:
@@ -102,13 +104,31 @@ def test_the_waits_after_conflicts_in_v(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(_lifecycle.time, "sleep", slept.append)
 
     def validate(n: int) -> Any:
-        return SimpleNamespace(committed=None, deviations=(0,)) if n == 3 else conflict(9)(n)
+        return Deviation(Memo(), 0) if n == 3 else conflict(9)(n)
 
     attempt = StandIn(validate)
     assert go(controller(), attempt) == "committed"
     assert (attempt.validates, attempt.repairs, len(slept)) == (9, 1, 7)
     for wait, full in zip(slept, (0.05, 0.1, 0.2, 0.4, 0.8, 1.0, 1.0)):
         assert full / 2 <= wait <= full
+
+
+def test_the_validates_run_out() -> None:
+    """With max_validations = 3 the third validate that fails ends the
+    workflow, whether by a conflict or a deviation: no repair after it, and
+    no start from prepare."""
+    for last in ("conflict", "deviation"):
+
+        def validate(n: int) -> Any:
+            if n == 2 or (n == 3 and last == "deviation"):
+                return Deviation(Memo(), 0)
+            raise ValidationConflict("40001")
+
+        attempt = StandIn(validate)
+        with pytest.raises(DoryError) as failed:
+            go(controller(max_validations=3, conflict_backoff_seconds=0.0), attempt)
+        assert failed.value.reason is Reason.BUDGET_EXHAUSTED
+        assert (attempt.validates, attempt.repairs) == (3, 1)
 
 
 @pytest.mark.parametrize("limit, most", [(2, 2), (None, 8)])
@@ -189,7 +209,7 @@ def test_workflows_that_update_one_row_at_once(db: Db, monkeypatch: pytest.Monke
     now = highest = 0
     validate = Attempt.validate
 
-    def counted(self: Attempt, memo: Any) -> Validation:
+    def counted(self: Attempt, memo: Any) -> Any:
         nonlocal now, highest
         with here:
             now += 1

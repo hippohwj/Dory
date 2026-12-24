@@ -11,7 +11,7 @@
 | the orchestrator's loop, the agent's and the user's state, the messages | workflow code |
 | the airline database | a copy of its own per simulation (below) |
 
-Dory's memo compares messages by what the model sees (role, content, tool calls), not by timestamps, costs or token counts. A model reply's tool calls pass the lineage of the agent step that made them on to the db step. The user simulator rebuilds its messages, so its calls carry no lineage and Dory compares their input instead.
+Dory's memo compares messages by what the model sees (role, content, tool calls), not by timestamps, costs or token counts.
 
 τ²'s agent sends the whole conversation with every model call. So after a deviation, every later agent call sees the change and runs again. Repair claims the steps before the first deviation, plus the user simulator's calls whose input did not change.
 

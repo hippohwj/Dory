@@ -7,7 +7,7 @@ as DBOS creates its system database at launch). The model steps call the
 fake model server the script starts (they need openai), with a
 short latency. The test checks what the script prints, the Dory events it
 logs and the refunds it commits. On PostgreSQL it also checks dory_meta,
-that DBOS writes no step checkpoints, and that Dory returns the recorded
+that DBOS has one row for each step, and that Dory returns the recorded
 outcome once DBOS's record is gone.
 """
 
@@ -136,8 +136,8 @@ def test_refund_agent(example: Example) -> None:
             " FROM dory_meta.workflow_status WHERE workflow_id = 'refund-0001'",
         )
         assert tuple(status) == ("SUCCESS", 1, 3, '{"amount_cents":40000}')
-        [(checkpoints,)] = example.query(example.system_url, "SELECT count(*) FROM dbos.operation_outputs")
-        assert checkpoints == 0
+        [(steps,)] = example.query(example.system_url, "SELECT count(*) FROM dbos.operation_outputs")
+        assert steps == 6
 
     # A second run returns DBOS's record and refunds nothing more.
     printed, log = example.run("refund_agent.py")

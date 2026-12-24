@@ -199,10 +199,33 @@ def _query_timeout_is_no_disconnect(context: Any) -> None:
         context.is_disconnect = False
 
 
+def _count_savepoint_statement(conn: Connection, *args: Any) -> None:
+    """savepoint, rollback_savepoint: one more savepoint statement on the
+    connection (rows_written)."""
+    conn.info[_SAVEPOINT_STATEMENTS] = conn.info.get(_SAVEPOINT_STATEMENTS, 0) + 1
+
+
 def listen(engine: Engine) -> None:
     """The engine events a SQL Server business database needs."""
     if not sa.event.contains(engine, "handle_error", _query_timeout_is_no_disconnect):
         sa.event.listen(engine, "handle_error", _query_timeout_is_no_disconnect)
+    for name in ("savepoint", "rollback_savepoint"):
+        if not sa.event.contains(engine, name, _count_savepoint_statement):
+            sa.event.listen(engine, name, _count_savepoint_statement)
+
+
+def rows_written(conn: Connection) -> int:
+    """How many rows the connection's transaction changed so far, as
+    DatabaseBinding.rows_written: its log records and memory-optimized write
+    set (WRITES), less one log record for each savepoint statement issued on
+    the connection. SQL Server logs one record for SAVE TRANSACTION, once the
+    transaction has logged anything, and one for a ROLLBACK TRANSACTION to a
+    savepoint with nothing written since; a db step's function sets one
+    whenever an application session joins the step (begin_nested), and the
+    step's own savepoint, set first, has begun the log. A rollback to a
+    savepoint after a write logs more than one record, and counts as a
+    write. Only the difference between two counts means anything."""
+    return int(conn.exec_driver_sql(WRITES).scalar() or 0) - conn.info.get(_SAVEPOINT_STATEMENTS, 0)
 
 
 def set_statement_timeout(conn: Connection, milliseconds: Optional[int]) -> None:
@@ -221,6 +244,18 @@ def _lock_wait(milliseconds: Optional[int]) -> int:
 _VERSION = "SELECT CHANGE_TRACKING_CURRENT_VERSION()"
 _MEMORY_OPTIMIZED = "SELECT COUNT(*) FROM sys.tables WHERE is_memory_optimized = 1"
 _TRANSACTION_ID = "SELECT CURRENT_TRANSACTION_ID()"
+# The rows the current transaction changed so far (rows_written): its log
+# records in this database for disk-based tables, which a lock or a read does
+# not write but a savepoint statement does, and its write set on
+# memory-optimized tables, which log only at commit.
+_SAVEPOINT_STATEMENTS = "dory_savepoint_statements"  # in Connection.info
+WRITES = (
+    "SELECT ISNULL((SELECT SUM(database_transaction_log_record_count)"
+    " FROM sys.dm_tran_database_transactions"
+    " WHERE transaction_id = CURRENT_TRANSACTION_ID() AND database_id = DB_ID()), 0)"
+    " + ISNULL((SELECT SUM(write_set_row_count) FROM sys.dm_db_xtp_transactions"
+    " WHERE transaction_id = CURRENT_TRANSACTION_ID()), 0)"
+)
 
 
 def begin(

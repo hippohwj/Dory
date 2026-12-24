@@ -14,8 +14,8 @@ no Dory runtime: in such a run the tools' sessions are in Dory's
 transaction, their own transactions savepoints in it. Run with the SDK's
 own Runner.run, the same program runs on the SDK alone, each tool committing
 by itself. In Dory's terms each model call is a compute step and each tool
-call a db step. Dory finds each step's parents itself: the steps that wrote
-the conversation items it reads.
+call a db step. Dory runs the agent again in the transaction that commits,
+where a model call with the same request takes its recorded answer.
 
 The agent calls a chat model over any OpenAI-compatible API. With neither
 DORY_LLM_BASE_URL nor an API key set, the script starts a fake model server

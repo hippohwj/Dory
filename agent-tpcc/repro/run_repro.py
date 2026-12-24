@@ -83,7 +83,7 @@ def summarize(events: list[str]) -> dict:
     deviated = collections.Counter(
         m.group(1)
         for e in events
-        if (m := re.match(r"a\d+ REPAIR affected \d+:(\w+): it deviated", e))
+        if (m := re.match(r"a\d+ VALIDATE changed \d+:(\w+): ", e))
     )
     outcome = next(
         (e for e in reversed(events) if e.startswith(("committed ", "fails: "))), "?"

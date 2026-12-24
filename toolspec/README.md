@@ -1,8 +1,8 @@
 # toolspec
 
-Tools as data, and observation reduction declared on them. A tool returns only what the agent's decision needs; the write that acts on the decision checks the exact value itself. A runtime that validates what each step returned, such as Dory (`../dory-core`), then sees no deviation when only the part the tool leaves out changes: no rollback, no repair, no model call.
+Tools as data, and observation reduction declared on them. A tool returns only what the agent's decision needs; the write that acts on the decision checks the exact value itself. A runtime that asks the model again only when its request changed, such as Dory (`../dory-core`), then asks the model nothing again when only the part the tool leaves out changes: no rollback, no repair, no model call.
 
-The reduction happens inside the tool, not in the prompt. A view or middleware that trims the prompt still leaves the raw result in what the runtime records and validates, so a changed count still costs a repair round; only the model call is saved.
+The reduction happens inside the tool, not in the prompt. For Dory, which compares the requests, a view or middleware that trims the prompt has the same effect; done in the tool it holds for every reader of the result, and for a runtime that validates what each step returned.
 
 The package imports no runtime, no agent framework and no application (working name: `toolspec`).
 
@@ -32,7 +32,7 @@ A procedure tool:
 
 1. every inner call uses the session the procedure was given;
 2. it opens no transaction, never commits, and calls tools, never the host's steps (Dory fails a workflow that calls a step inside a step);
-3. each execution, a replay in V included, starts with fresh local values and computes them again;
+3. each execution, the one in V included, starts with fresh local values and computes them again;
 4. only its return value reaches the agent and the runtime.
 
 These bindings live inside one procedure. A value bound in one step and used in a later one without being shown to the agent is not part of this package.

@@ -1,42 +1,40 @@
-"""Memo (design §2.4, §3.1, §7).
+"""Memo (design §2.4, §3.1, §7): the record of one run of the workflow
+function.
 
-The memo has one entry per step call of the workflow function, by step_id,
-db and compute steps alike: its key, kind, function name, version,
-canonical input, canonical result and parent steps; and the function's
-outcome once a run reached the end.
+It has one entry per step call, by step_id, db and compute steps alike: the
+call (its key, kind, function name, version and canonical input), its
+canonical result, and for a db step the snapshot it read on.
 
-prepare starts from an empty memo and writes an entry for every call.
-validate checks it entry by entry: a db step hits when V re-executes it
-with the recorded input and gets the recorded result; a compute step is
-taken as recorded. A step that deviates makes its descendants affected,
-through the parents of the entries, and validate skips those. repair runs
-the function again on a new memo: the entries of steps that are not
-affected are claimed from the old memo, an affected compute step whose
-input did not change reuses its old output, and the other calls execute
-(§4.4). There are no versions: a run writes the memo anew. A run that
-ends early (§4.5) writes the entries up to its end; the old ones past it
-stay, and the next repair compares its calls there with them, while
-validate checks only the run's own entries. The memo is never looked up by
-input elsewhere than at the same position.
+Every run of the function writes a memo of its own, prepare and repair
+outside V and validate in V, and reads the one before it: validate takes the
+compute steps' results from it, and repair also the results before the
+deviation (_attempt.py). A result is taken only for the same call: the same
+position in the run, the same step and version, and an input that is equal
+byte for byte. The memo is never looked up by input at another position.
 
-The entries are a list whose index is the step_id: every run of the
-function numbers its calls from 0, and each call is appended, executed or
-claimed. An async compute step, which other steps may overtake, reserves
-its entry when it starts and fills it when it returns (reserve, fill).
+A run that ended before the function did (validate at a deviation, a run
+outside V that ended early, §4.5) has entries up to its end only. The
+entries the memo before it had from there on are its tail: results that are
+still good for a call that turns out to be the same.
 
-The memo lives in the attempt's process memory only. Persisting it is
-future work: nothing needs it to commit correctly, since a new execution
-after a crash prepares again from an empty memo.
+The entries are a list whose index is the step_id: every run numbers its
+calls from 0, and each call is appended, executed or taken. An async compute
+step, which other steps may overtake, reserves its entry when it starts and
+fills it when it returns (reserve, fill).
+
+The memo lives in the attempt's process memory only: nothing needs it to
+commit correctly. A host that makes workflows durable keeps a record of each
+completed step, from which a new execution after a crash prepares again
+(_records.py).
 """
 
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Optional
 
-from ._types import Outcome, StepCall, StepKey, StepKind, StepResult
+from ._types import StepCall, StepKind, StepResult
 
 
 # The result of a reserved entry whose step has not returned yet.
@@ -47,34 +45,28 @@ PENDING = StepResult()
 class MemoEntry:
     call: StepCall
     result: StepResult
-    # The earlier steps whose results or database writes the call reads
-    # (§3.1): those its arguments came from and those the host gave, and for
-    # a db step the run's previous db step.
-    parents: tuple[StepKey, ...] = ()
+    # A db step's: the snapshot of the transaction it ran in (_progress.py).
+    snapshot: Optional[str] = None
+    # An async step's: how many steps started while it ran, and whether the
+    # function cancelled it. A run that takes its result does the same again
+    # (Attempt._in_turn).
+    overtaken: int = 0
+    cancelled: bool = False
 
-    def depends_on(self, affected: Collection[int]) -> bool:
-        """Whether a parent of the call is among the affected step_ids."""
-        return depends_on(self.parents, affected)
-
-
-def depends_on(parents: tuple[StepKey, ...], affected: Collection[int]) -> bool:
-    """Whether a step with these parents is affected by the affected earlier
-    steps."""
-    return any(p.step_id in affected for p in parents)
+    def records(self, call: StepCall) -> bool:
+        """Whether this is the entry of the same call, with its result."""
+        return self.call == call and self.result is not PENDING
 
 
 class Memo:
-    """The memo of one attempt, in process memory."""
+    """The memo of one run of the workflow function, in process memory."""
 
-    def __init__(self) -> None:
-        self._entries: list[MemoEntry] = []
-        # Set when a run reached the end; None while the memo is incomplete,
-        # as after a run that ended early (§4.5).
-        self.outcome: Optional[Outcome] = None
-        # The entries the current run started from (start_run), and after a
-        # run that ended early, those of them past its end.
-        self._old: tuple[MemoEntry, ...] = ()
-        self._past_end: tuple[MemoEntry, ...] = ()
+    def __init__(self, entries: tuple[MemoEntry, ...] = (), tail: tuple[MemoEntry, ...] = ()) -> None:
+        self._entries: list[MemoEntry] = list(entries)
+        # The entries of the memo before this one from this run's end on, set
+        # when the run has ended: tail[0] is at position len(self).
+        self.tail = tail
+        self.complete = False  # the run reached the function's end
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -86,50 +78,50 @@ class Memo:
     def entries(self) -> tuple[MemoEntry, ...]:
         return tuple(self._entries)
 
-    @property
-    def complete(self) -> bool:
-        return self.outcome is not None
+    # --- read by the next run -------------------------------------------------
 
-    def start_run(self) -> tuple[MemoEntry, ...]:
-        """Begin a run of the function: drop the entries and the outcome, and
-        return the entries the run may claim (repair) or ignore (prepare):
-        the last run's, and when it ended early, the old ones past its end."""
-        self._old = tuple(self._entries) + self._past_end
-        self._entries.clear()
-        self._past_end = ()
-        self.outcome = None
-        return self._old
+    def own(self, step_id: int) -> Optional[MemoEntry]:
+        """The run's own entry at this position, not one of the tail."""
+        return self._entries[step_id] if step_id < len(self._entries) else None
 
-    def end_early(self) -> None:
-        """The run ended early (§4.5): keep the entries it started from that
-        lie past its end, for the next run to compare with."""
-        self._past_end = self._old[len(self._entries):]
+    def past_end(self, step_id: int) -> Optional[MemoEntry]:
+        """The tail's entry at this position, past the run's end."""
+        i = step_id - len(self._entries)
+        return self.tail[i] if 0 <= i < len(self.tail) else None
 
-    def add(
-        self, call: StepCall, result: StepResult, parents: tuple[StepKey, ...] = ()
-    ) -> MemoEntry:
+    def rest(self, step_id: int) -> tuple[MemoEntry, ...]:
+        """The entries from this position on, the tail's included."""
+        return (*self._entries, *self.tail)[step_id:]
+
+    # --- written by the run ---------------------------------------------------
+
+    def add(self, entry: MemoEntry) -> MemoEntry:
         # The index is the step_id: a call is appended right after the ones before it.
-        assert call.key.step_id == len(self._entries), (call.key, len(self._entries))
-        entry = MemoEntry(call, result, parents)
+        assert entry.call.key.step_id == len(self._entries), (entry.call.key, len(self._entries))
         self._entries.append(entry)
         return entry
 
-    def reserve(self, call: StepCall, parents: tuple[StepKey, ...] = ()) -> None:
+    def reserve(self, call: StepCall) -> None:
         """The entry of a step that has started; fill gives its result."""
-        self.add(call, PENDING, parents)
+        self.add(MemoEntry(call, PENDING))
 
-    def fill(self, step_id: int, result: StepResult) -> None:
+    def fill(self, step_id: int, result: StepResult, overtaken: int, cancelled: bool) -> None:
         entry = self._entries[step_id]
         assert entry.result is PENDING, entry.call.key
-        self._entries[step_id] = dataclasses.replace(entry, result=result)
+        self._entries[step_id] = dataclasses.replace(
+            entry, result=result, overtaken=overtaken, cancelled=cancelled
+        )
 
-    def db_steps(self) -> list[StepCall]:
-        """The db step calls in the memo, in call order; a db step outside V
-        re-executes them first (§4.5). These are always this run's earlier
-        db steps, executed or claimed."""
-        return [e.call for e in self._entries if e.call.kind is StepKind.DB]
+    def learn(self, step_id: int, left: Optional[bool]) -> None:
+        """What a db step left in its transaction, measured when it was
+        executed again (StepResult.left)."""
+        entry = self._entries[step_id]
+        self._entries[step_id] = dataclasses.replace(
+            entry, result=dataclasses.replace(entry.result, left=left)
+        )
 
     def db_entries(self) -> list[MemoEntry]:
-        """The db step entries of db_steps, with the results the run took:
-        what early validation compares the re-executed steps with (§4.5)."""
+        """The run's db steps so far, in call order: a db step outside V
+        re-executes them first (§4.5), or those of them that left something
+        there (Attempt._run_outside_v)."""
         return [e for e in self._entries if e.call.kind is StepKind.DB]

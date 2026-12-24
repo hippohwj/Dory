@@ -152,7 +152,7 @@ def test_uncombined_the_model_reads_the_id_and_runs_again(
     assert note == "order 101 confirmed"
     assert calls["confirm"] == 2  # the model read the ID, which changed
     story = events.of(wid)
-    assert any("VALIDATE miss 0:" in e and "allocate_order_id" in e for e in story), story
+    assert any("VALIDATE changed 0:" in e and "allocate_order_id" in e for e in story), story
     assert sum("VALIDATE begin V" in e for e in story) == 2
     assert committed_orders(business) == {100: "coffee", 101: "tea"}
 
@@ -192,7 +192,7 @@ def test_combined_the_procedure_keeps_the_id_and_v_matches(
     assert calls["confirm"] == 1  # no deviation: the model ran once
     story = events.of(wid)
     assert sum("VALIDATE begin V" in e for e in story) == 1
-    assert not any("VALIDATE miss" in e for e in story), story
+    assert not any("VALIDATE changed" in e for e in story), story
     # V allocated the order's ID again: 101, after the other order's 100.
     assert committed_orders(business) == {100: "coffee", 101: "tea"}
     # prepare's run and V's replay: the allocation changed, the procedure's result did not.

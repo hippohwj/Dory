@@ -370,7 +370,7 @@ def test_a_dory_workflow_commits_once(started: None, business: Business, counter
             "committed SUCCESS",
         ],
     ), story
-    assert recorded(business, workflow) == 0  # DBOS writes no checkpoints inside a Dory workflow
+    assert recorded(business, workflow) == 0  # the datasource writes no checkpoints inside a Dory workflow
     with business.engine.connect() as conn:
         status = conn.execute(
             text("SELECT status FROM dory_meta.workflow_status WHERE workflow_id = :wid"), {"wid": workflow}

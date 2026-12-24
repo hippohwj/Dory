@@ -7,8 +7,8 @@ things differ: the nodes that use the database are marked "db" in their
 metadata and run their SQL through dory_langgraph.sql_session(), the nodes
 that call the model, and apply_cap, are marked "compute", and the compiled
 graph is wrapped by dory_langgraph.graph(...). In Dory's terms each db node
-is a db step and each compute node a compute step. Dory finds each node's
-parents itself: the nodes that wrote the state it reads.
+is a db step and each compute node a compute step, whose input is the state
+it is given.
 
 The two model nodes call a chat model through LangChain's ChatOpenAI, over
 any OpenAI-compatible API. With neither DORY_LLM_BASE_URL nor an API key
@@ -159,8 +159,7 @@ def build(llm: BaseChatModel) -> StateGraph:
         return {"decision": parse_amount(reply.content, proposal["amount_cents"])}
 
     # The cap is a business rule: the code enforces it, whatever the model said.
-    # As a compute node, apply_cap is a step: its result comes from it, and the
-    # nodes that wrote the state it reads are its parents.
+    # It computes only; as a compute node it runs once for the same state.
     def apply_cap(state: RefundState) -> RefundState:
         proposed = state["proposal"]["amount_cents"]
         allowed = max(0, CAP_CENTS - (state["total_cents"] - proposed))
@@ -176,9 +175,8 @@ def build(llm: BaseChatModel) -> StateGraph:
     def adjusted(state: RefundState) -> str:
         return "adjust_refund" if state["amount_cents"] != state["proposal"]["amount_cents"] else END
 
-    # The parents of a node are the nodes that wrote the state it reads, and a
-    # db node also has the db node before it: when validate finds a deviation,
-    # repair runs again only the nodes it affects.
+    # Dory runs the graph again in the transaction that commits: when a compute
+    # node is given another state there, repair runs from that node on again.
     builder = StateGraph(RefundState)
     builder.add_node("read_order", read_order, metadata={"dory": "db"})  # step 0
     builder.add_node("propose_refund", propose_refund, metadata={"dory": "compute"})  # step 1

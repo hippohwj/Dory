@@ -129,7 +129,7 @@ def test_outside_v_nothing_is_committed(runtime: DoryRuntime, engine: sa.Engine,
     """A step outside V sees the earlier steps' writes, and all is rolled back."""
     binding = runtime._binding
     earlier = sql(f"UPDATE {counters} SET n = n + 10 WHERE name = 'a'")
-    result, snapshot = binding.run_outside_v(
+    result, snapshot, _ = binding.run_outside_v(
         [call(0)], call(1), lambda c: earlier if c.key.step_id == 0 else sql(f"SELECT n FROM {counters} WHERE name = 'a'")
     )
     assert value_of(runtime, result) == [[11]]
@@ -247,7 +247,7 @@ def test_a_lock_timeout_outside_v_is_retried(runtimes: Runtimes, engine: sa.Engi
         assert failed.value.sqlstate == "55P03"  # native 1222, which ODBC reports as 42000
         assert time.monotonic() - started < 3
         holder.rollback()
-    result, _ = runtime._binding.run_outside_v([], call(), lambda c: read)
+    result, *_ = runtime._binding.run_outside_v([], call(), lambda c: read)
     assert value_of(runtime, result) == [[1]]
 
 
@@ -255,13 +255,13 @@ def test_a_statement_timeout_outside_v_is_retried(runtimes: Runtimes) -> None:
     """The driver cancels the statement; the connection stays in the pool."""
     runtime = runtimes(outside_v_statement_timeout_ms=1000, engine_kwargs={"pool_size": 1, "max_overflow": 0})
     session = sql("SELECT @@SPID")
-    before, _ = runtime._binding.run_outside_v([], call(), lambda c: session)
+    before, *_ = runtime._binding.run_outside_v([], call(), lambda c: session)
     started = time.monotonic()
     with pytest.raises(RetryableDbError) as failed:
         runtime._binding.run_outside_v([], call(), lambda c: sql("WAITFOR DELAY '00:00:05'"))
     assert failed.value.sqlstate == "57014"  # the driver's HYT00
     assert time.monotonic() - started < 4
-    after, _ = runtime._binding.run_outside_v([], call(), lambda c: session)
+    after, *_ = runtime._binding.run_outside_v([], call(), lambda c: session)
     assert value_of(runtime, after) == value_of(runtime, before)
 
 
@@ -583,10 +583,26 @@ def test_outside_v_nothing_is_committed_there(occ: tuple[DoryRuntime, sa.Engine]
     runtime, own = occ
     binding = runtime._binding
     earlier = sql(f"UPDATE {COUNTERS} SET n = n + 10 WHERE name = 'a'")
-    result, _ = binding.run_outside_v(
+    result, *_ = binding.run_outside_v(
         [call(0)], call(1), lambda c: earlier if c.key.step_id == 0 else sql(f"SELECT n FROM {COUNTERS} WHERE name = 'a'")
     )
     assert value_of(runtime, result) == [[11]]
+    assert n_of(own, COUNTERS, "a") == 1
+
+
+def test_what_counts_as_a_write_there(occ: tuple[DoryRuntime, sa.Engine]) -> None:
+    """Memory-optimized tables log only at commit: what a db step changed is
+    counted by the transaction's write set there (replay_writers_only)."""
+    rt, own = occ
+
+    def left(statement: str) -> object:
+        done = rt._binding.run_outside_v([], call(0), lambda c: sql(statement), None, {0})
+        assert done.result is not None
+        return done.result.left
+
+    assert left(f"SELECT n FROM {COUNTERS} WHERE name = 'a'") is False
+    assert left(f"UPDATE {COUNTERS} SET n = 0 WHERE name = 'none'") is False
+    assert left(f"UPDATE {COUNTERS} SET n = n + 1 WHERE name = 'a'") is True
     assert n_of(own, COUNTERS, "a") == 1
 
 

@@ -1,18 +1,23 @@
 """Lifecycle controller: one Dory workflow from its first execution to its
 recorded outcome (design §2.4, §4, §8).
 
-    init_workflow                        # take the workflow for this execution
-    attempt 1: prepare
-               validate → commit, or repair → validate → ...  (while others commit,
-                                                               up to the deadline)
-               (early_validation = "repair": a run that found an earlier db step
-                changed ends there, and repair runs at once, before any validate)
-    attempt 2: prepare again ...                                (max_attempts)
+    init_workflow             # take the workflow for this execution
+    prepare
+    validate → commit
+             → conflict       # validate again on the same memo
+             → deviation      # repair from there, then validate again
+
+An execution makes one attempt, and goes on while others commit (up to the
+deadline, _progress.py) or up to max_validations validates. max_attempts
+bounds the attempts over all executions of the workflow, such as its
+recoveries. Where the host keeps records of the completed steps, a recovery's
+prepare takes their results (_records.py). With early_validation = "repair"
+a run outside V that found an earlier db step changed ends there, and repair
+runs at once, before any validate.
 
 The controller works at the level of the workflow: it records the running
-execution's ID, runs attempts until one commits or a budget runs out, and
-returns the committed output. What happens inside an attempt is
-Attempt's.
+execution's ID, runs the attempt until it commits or a budget runs out, and
+returns the committed output. What a phase does is Attempt's.
 """
 
 from __future__ import annotations
@@ -26,13 +31,13 @@ from contextlib import contextmanager
 from typing import Any, Callable, Optional
 
 from . import _progress as progress
-from ._attempt import Attempt, Committed, DeviationTracker
+from ._attempt import Attempt, Committed
 from ._backoff import growing_wait
 from ._binding import DatabaseBinding
 from ._codec import Canonicalizer
 from ._config import DoryConfig
-from ._memo import Memo
-from ._errors import DoryError, Nondeterminism, Reason, ValidationConflict
+from ._errors import DoryError, Reason, ValidationConflict
+from ._records import RecordedSteps
 from ._status import BudgetKind, InitResult, WorkflowStatusManager
 from ._types import Outcome, WorkflowExecution, WorkflowSpec, WorkflowStatus
 
@@ -85,8 +90,8 @@ class LifecycleController:
     ) -> Any:
         """Run one execution of the workflow (§2.5): take the workflow for
         execution_id, or return its recorded outcome if it has finished; then
-        run attempts. DoryRuntime.run calls it for every execution: the first
-        call, a retry, a recovery after a crash.
+        run an attempt. DoryRuntime.run calls it for every execution: the
+        first call, a retry, a recovery after a crash.
 
         Once the row is taken, the host is asked whether it cancelled the
         workflow. A cancel that came before the row existed found nothing to
@@ -100,55 +105,41 @@ class LifecycleController:
             assert init.execution is not None
             _event(workflow_id, f"taken by execution {execution_id}")
             if cancelled is not None and cancelled():
-                _event(workflow_id, "cancelled by the host before the first attempt")
+                _event(workflow_id, "cancelled by the host before the attempt")
                 self._status.cancel(workflow_id)
                 raise DoryError(Reason.CANCELLED, workflow_id=workflow_id)
-            return self._run_attempts(spec, init.execution, args, kwargs)
+            return self._execute(spec, init.execution, args, kwargs)
 
-    def _run_attempts(
+    def _execute(
         self,
         spec: WorkflowSpec,
         execution: WorkflowExecution,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
     ) -> Any:
-        """Attempts until one commits (§4.1). Each attempt starts with
-        prepare; when validate has failed max_validations times, the next
-        attempt starts again with prepare."""
+        """Run this execution's attempt and return the committed output; a
+        failure is recorded as the workflow's (§4.1)."""
         workflow_id = execution.workflow_id
-        deviations = DeviationTracker(self._deviation_limit())
         ends_at = time.monotonic() + self._config.deadline_seconds  # later than the database's, if at all
-        strikes = 0
         try:
-            for n in itertools.count(1):
-                self._status.reserve(execution, BudgetKind.ATTEMPT)
-                attempt = Attempt(
-                    attempt=n,
-                    execution=execution,
-                    spec=spec,
-                    args=args,
-                    kwargs=kwargs,
-                    binding=self._binding,
-                    status=self._status,
-                    canon=self._canon,
-                    config=self._config,
-                    deviations=deviations,
-                )
-                try:
-                    committed = self._run_attempt(attempt, ends_at)
-                except Nondeterminism as exc:
-                    strikes += 1
-                    _event(workflow_id, f"a{n} repair could not claim the memo: {exc}")
-                    if strikes > 1:
-                        raise DoryError(
-                            Reason.NONDETERMINISTIC_WORKFLOW, str(exc), attempt=n
-                        ) from exc
-                    continue
-                if committed is not None:
-                    status = "SUCCESS" if committed.outcome.kind == "output" else "ERROR (business error)"
-                    _event(workflow_id, f"committed {status} in attempt {n}")
-                    return self._deliver(workflow_id, committed.outcome)
-            raise AssertionError("unreachable")
+            self._status.reserve(execution, BudgetKind.ATTEMPT)
+            attempt = Attempt(
+                attempt=1,
+                execution=execution,
+                spec=spec,
+                args=args,
+                kwargs=kwargs,
+                binding=self._binding,
+                status=self._status,
+                canon=self._canon,
+                config=self._config,
+                deviation_limit=self._deviation_limit(),
+                records=RecordedSteps(spec.records, self._canon.digest, workflow_id),
+            )
+            committed = self._run_attempt(attempt, ends_at)
+            status = "SUCCESS" if committed.outcome.kind == "output" else "ERROR (business error)"
+            _event(workflow_id, f"committed {status} in attempt {attempt.attempt}")
+            return self._deliver(workflow_id, committed.outcome)
         except DoryError as exc:
             _event(workflow_id, f"fails: {exc}")
             exc.workflow_id = exc.workflow_id or workflow_id
@@ -171,11 +162,14 @@ class LifecycleController:
             return progress.DEVIATIONS_WITHOUT_PROGRESS
         return limit
 
-    def _run_attempt(self, attempt: Attempt, ends_at: float) -> Optional[Committed]:
+    def _run_attempt(self, attempt: Attempt, ends_at: float) -> Committed:
         """prepare, then validate and repair in turn, for as long as others
         commit while validate fails (_progress.py) and the deadline has not
-        passed. None when validate failed max_validations times, if that is
-        set (on SQLite, 5 times). ends_at is the deadline by time.monotonic()."""
+        passed. A conflict in V validates the same memo again; a deviation
+        repairs from it. The workflow fails when validate has failed
+        max_validations times, if that is set (where Dory cannot tell
+        whether others commit, 15 times). ends_at is the deadline by
+        time.monotonic()."""
         limit = self._validation_limit()
         name = f"a{attempt.attempt}"
         workflow_id = attempt.execution.workflow_id
@@ -183,45 +177,51 @@ class LifecycleController:
             memo = attempt.prepare()
             progressed_at = time.monotonic()
             since: Optional[str] = None  # the snapshot of the last failed validate's V
-            conflicts = 0  # validates of this attempt that met a conflict or a timing error
+            conflicts = 0  # validates that met a conflict or a timing error
             for n in itertools.count(1):
-                if limit is not None and n > limit:
-                    break
-                if self._repair_early(attempt, memo):
+                while attempt.early_deviation is not None:
+                    # Early repair (§4.5): others had committed since the step
+                    # read. Not a validate: max_validations does not count it.
+                    self._status.check_deadline(attempt.execution)
+                    memo = attempt.repair(memo, attempt.early_deviation)
                     progressed_at = time.monotonic()
                 try:
                     with self._turn_to_validate(attempt.execution, ends_at):
                         result = attempt.validate(memo)
+                    if isinstance(result, Committed):
+                        return result
+                    progressed_at, since = self._progress(attempt, progressed_at, since)
                 except ValidationConflict as exc:
                     # 40001/40P01/timing in V: back off, validate the same memo again.
                     progressed_at, since = self._progress(attempt, progressed_at, since)
-                    conflicts += 1
-                    delay = growing_wait(
-                        self._config.conflict_backoff_seconds,
-                        self._config.conflict_backoff_max_seconds,
-                        conflicts,
+                    if n != limit:
+                        conflicts += 1
+                        delay = growing_wait(
+                            self._config.conflict_backoff_seconds,
+                            self._config.conflict_backoff_max_seconds,
+                            conflicts,
+                        )
+                        _event(
+                            workflow_id,
+                            f"{name} VALIDATE {exc.sqlstate}: validate again in {delay * 1000:.0f} ms",
+                        )
+                        time.sleep(delay)
+                        continue
+                if n == limit:
+                    raise DoryError(
+                        Reason.BUDGET_EXHAUSTED,
+                        f"validate failed {limit} times (max_validations)",
+                        attempt=attempt.attempt,
                     )
-                    _event(
-                        workflow_id,
-                        f"{name} VALIDATE {exc.sqlstate}: validate again in {delay * 1000:.0f} ms",
-                    )
-                    time.sleep(delay)
-                    continue
-                if result.committed is not None:
-                    return result.committed
-                assert result.deviations
-                progressed_at, since = self._progress(attempt, progressed_at, since)
-                if limit is None or n < limit:
-                    attempt.repair(memo, result.deviations)  # runs again what the deviations affect
-            _event(workflow_id, f"{name} validate failed {limit} times: the attempt ends")
-            return None
+                memo = attempt.repair(result.memo, result.step_id)
+            raise AssertionError("unreachable")
 
     @contextmanager
     def _turn_to_validate(self, execution: WorkflowExecution, ends_at: float) -> Iterator[None]:
         """Hold one of the process's max_concurrent_validates places while V
-        is open. The deadline is checked before V: a round that claims or
-        reuses every compute step reserves no budget, so nothing else would
-        check it. A workflow that waits for a place asks the database only
+        is open. The deadline is checked before V: a round that takes every
+        compute step's recorded result reserves no budget, so nothing else
+        would check it. A workflow that waits for a place asks the database only
         when its deadline has passed by this process's clock (ends_at), and
         every WAITING_CHECK_SECONDS for a cancel or a deadline an earlier
         execution started: many workflows wait when the process has too much
@@ -239,21 +239,6 @@ class LifecycleController:
             yield
         finally:
             self._validates.release()
-
-    def _repair_early(self, attempt: Attempt, memo: Memo) -> bool:
-        """Early repair (early_validation = "repair", §4.5): while the last
-        run ended because a transaction outside V found an earlier db step
-        changed, repair from that step at once, without V, after checking
-        the deadline. Early repairs are not validates: max_validations does
-        not count them. Returns whether one of them proved progress: others
-        had committed since the step read (or that cannot be told)."""
-        progressed = False
-        while attempt.early_deviation is not None:
-            if attempt.early_progressed is not False:
-                progressed = True
-            self._status.check_deadline(attempt.execution)
-            attempt.repair(memo, (attempt.early_deviation,))
-        return progressed
 
     def _progress(
         self, attempt: Attempt, progressed_at: float, since: Optional[str]

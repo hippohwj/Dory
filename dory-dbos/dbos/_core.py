@@ -840,8 +840,9 @@ def _workflow_body(
 ) -> Callable[[], Any]:
     """The workflow function as DBOS runs it, called or started, enqueued or
     recovered. A Dory workflow's function goes to the Dory runtime, which runs
-    it in attempts and commits it once; DBOS writes no step checkpoints for
-    it (Dory design §6.1)."""
+    it in attempts and commits it once. The steps the runtime completes are
+    recorded in operation_outputs, as DBOS's own steps are, and a recovery goes
+    on from them (dory_adapter.WorkflowSteps)."""
     fi = get_func_info(func)
     if fi is not None and fi.dory is not None:
         options = fi.dory
@@ -1221,9 +1222,7 @@ async def _execute_workflow_async(
             )
             try:
                 result = Pending[R](
-                    _dropping_datasource_checkpoints(
-                        dbos, functools.partial(func, *args, **kwargs)
-                    )
+                    _workflow_body(dbos, func, args, kwargs)
                 ).then(_get_wf_invoke_func(dbos, status, entry.release))
                 return await result()
             except Exception as e:

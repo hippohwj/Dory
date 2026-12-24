@@ -14,9 +14,13 @@ class Reason(str, enum.Enum):
     WORKFLOW_ERROR = "WORKFLOW_ERROR"  # any other exception, confirmed by validate
     BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
     DEADLINE_EXCEEDED = "DEADLINE_EXCEEDED"
-    NONDETERMINISTIC_STEP = "NONDETERMINISTIC_STEP"  # another result with nothing committed since it read
+    # The model's requests changed because a db step gave another result, with
+    # nothing committed since it read.
+    NONDETERMINISTIC_STEP = "NONDETERMINISTIC_STEP"
     STALLED = "STALLED"  # validate kept failing while nothing was committed on the database
-    NONDETERMINISTIC_WORKFLOW = "NONDETERMINISTIC_WORKFLOW"  # repair could not claim the kept memo entries, twice
+    # The workflow function made another request although every db step before
+    # it gave the same result.
+    NONDETERMINISTIC_WORKFLOW = "NONDETERMINISTIC_WORKFLOW"
     UNSUPPORTED = "UNSUPPORTED"  # violates Appendix A
     CANCELLED = "CANCELLED"
     INPUT_MISMATCH = "INPUT_MISMATCH"  # same workflow ID, different input
@@ -125,8 +129,9 @@ class DorySignal(BaseException):
 
 
 class ValidationConflict(DorySignal):
-    """Serialization failure, deadlock or timing error while V is open.
-    V is rolled back; validate runs again on the same memo (§4.7)."""
+    """Serialization failure, deadlock or timing error while V is open,
+    raised into the workflow function. V is rolled back; validate runs again
+    on the same memo (§4.7)."""
 
     def __init__(self, sqlstate: str) -> None:
         super().__init__(sqlstate)
@@ -146,14 +151,25 @@ class EarlyEnd(DorySignal):
 class EarlyDeviation(DorySignal):
     """Early validation (early_validation = "repair"): a transaction outside
     V re-executed an earlier db step of the run and got another result than
-    the memo's. The run ends where it stands and repair starts from that
-    step at once, without V (§4.5)."""
+    the memo's, others having committed since it read. The run ends where it
+    stands and repair starts from that step at once, without V (§4.5)."""
 
     def __init__(self, step_id: int) -> None:
         super().__init__(f"step {step_id} deviated")
         self.step_id = step_id
 
 
-class Nondeterminism(DorySignal):
-    """The workflow function did not call the memo's steps in the same
-    order with the same inputs during repair (§4.4)."""
+class RequestChanged(DorySignal):
+    """Validate ends at a deviation (§4.3): the function, running in V, made
+    a call for which the memo has no result, a compute step whose request
+    changed or that was not made before; or it came to something that must
+    not happen while V is open (_runtime.leave_v). V is rolled back, and
+    repair starts at step_id."""
+
+    def __init__(self, step_id: int, *, changed: bool, where: str = "") -> None:
+        super().__init__(f"deviation at step {step_id}")
+        self.step_id = step_id
+        self.where = where or f"step {step_id}"  # the call V's run made there
+        # The run the memo is of made another call here, or ended: the two
+        # runs differ, which is not always so (that run may have ended early).
+        self.changed = changed

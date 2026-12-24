@@ -138,9 +138,10 @@ def test_a_concurrent_refund_makes_repair_run(
     business: Business, events: Events, refund_agent: Any, fake_model: Callable[..., FakeModel]
 ) -> None:
     """While the model decides the amount, another workflow commits a refund
-    of 30000 for the same customer. validate misses at read_refund_total,
-    repair claims steps 0 and 1 and runs from step 2 on: the model lowers the
-    refund to 20000, and create_refund writes it."""
+    of 30000 for the same customer. V reads it in read_refund_total, so the
+    model's next request changed; repair claims steps 0 to 2 and runs from
+    step 3 on: the model lowers the refund to 20000, and create_refund writes
+    it."""
     if business.backend == "mssql":
         pytest.skip("the example makes its tables as PostgreSQL does; test_runner.py has this case on SQL Server")
     agent_module, model = refund_agent
@@ -182,16 +183,16 @@ def test_a_concurrent_refund_makes_repair_run(
     assert in_order(
         story,
         [
-            "a1 VALIDATE miss 2:read_refund_total",
-            "a1 VALIDATE skip 3:model:m1: a parent is affected",
-            "a1 VALIDATE deviation at step 2: roll back V",
+            "a1 VALIDATE changed 2:read_refund_total: recorded 0, now 30000",
+            "a1 VALIDATE request changed 3:model:m1",
+            "a1 VALIDATE deviation at step 3: roll back V",
             "a1 REPAIR claim 0:model:m1",
             "a1 REPAIR claim 1:read_order",
-            "a1 REPAIR run outside V 2:read_refund_total",
+            "a1 REPAIR claim 2:read_refund_total",
             "a1 REPAIR execute 3:model:m1",
             "a1 REPAIR run outside V 4:create_refund",
             "a1 REPAIR execute 5:model:m1",
-            "a1 VALIDATE replay 4:create_refund",
+            "a1 VALIDATE run in V 4:create_refund",
             "a1 VALIDATE commit",
             "committed SUCCESS in attempt 1",
         ],

@@ -23,9 +23,9 @@ is one Dory workflow, from its start to its final output: it commits once,
 like one database transaction, or not at all.
 
     runner.run(agent, input, ...)               → DoryRuntime.run_async
-        the SDK's run loop: Runner.run on the   → the workflow function; prepare
-        copy of the agent, from the session's     and every repair run it again
-        items with the input
+        the SDK's run loop: Runner.run on the   → the workflow function; Dory
+        copy of the agent, from the session's     runs it to prepare, again in
+        items with the input                      every repair, and in V
         workflow_id=, or session + start +      → workflow_id
         input
         a new UUID for every run                → execution_id
@@ -42,10 +42,12 @@ like one database transaction, or not at all.
                                                   run again for the same call
     a tool the model's side runs (web search,   → part of the model call
         file search, code interpreter, ...)
+    a guardrail (of an agent, the RunConfig     → run_compute_step around the
+        or a tool)                                whole guardrail: its input is
+                                                  what it checks
+    the tools an MCP server lists               → fetched once per run
     ModelSettings.retry                         → the model call's RetryPolicy;
                                                   the SDK does not retry it
-    the steps that wrote the conversation       → parents
-        items a call reads
     a tool that needs approval, a tool the SDK  → refused when the run starts
         runs here that is not a function (a
         computer, a shell)
@@ -63,48 +65,49 @@ like one database transaction, or not at all.
                                                   input
 
 So a model call is a compute step, a tool marked @db_step a db step, and any
-other function tool a compute step that the SDK runs. The turn loop,
-handoffs, guardrails, hooks and dynamic instructions are workflow code: they
-run again each time Dory runs the run loop again, and they may not use the
-database. Repair runs the loop again as it runs a DBOS workflow function
-again: every model call and tool call of the loop comes to Dory, which gives
-a step that the deviation does not affect its old result (Dory design §4.4).
-So repair does again only what the deviation affects, and a model is called
-again only when its request has changed. The tool calls of one turn run one
-at a time, in the order the model gave them, so every run numbers the steps
-alike.
+other function tool, and a guardrail, a compute step that the SDK runs. The
+turn loop, handoffs, hooks and dynamic instructions are workflow code.
+
+Dory runs the run loop as it runs a DBOS workflow function: from the top, to
+prepare, and again in V, the transaction that commits. In V the db tools run
+in V itself, and every model call, tool call and guardrail gets the answer
+recorded for it as long as its request is the same, byte for byte; at the
+first model call whose request changed V is rolled back, and repair runs the
+loop outside V, asking the model again from there on where its request
+changed. The result the caller gets is that of the run in V. The tool calls
+of one turn run one at a time, in the order the model gave them, so every
+run numbers the steps alike.
+
+While V is open nothing waits for a service: no model, guardrail, tool
+outside the database or MCP server is called, tracing is off, and the models'
+clean-up after a run is left out. What the adapter cannot see is the
+application's workflow code: hooks and dynamic instructions run in V too
+(every one runs at least twice in a run), on an event loop of V's own, so
+they must not call a model or another service, and may not use the database.
 
 A tool that is not a db tool is not part of the transaction: it has acted
 before the commit, and acts again when, after a conflict, the model asks it
 for something else. A run that the run loop starts itself is not a workflow
 of its own and its calls are not steps: an agent run as a tool
-(agent.as_tool) is one compute step as a whole, and an agent that a
-guardrail or a hook runs is workflow code, whose model is called again in
-every run of the loop. Neither may use a db tool.
+(agent.as_tool) and an agent that a guardrail runs are part of one compute
+step as a whole. Neither may use a db tool.
 
-A db step is one synchronous call. The run loop runs on the event loop of
-the caller of run, where a step call must come from, so the adapter calls
-the function itself instead of leaving it to the SDK, which would move a
-sync tool to another thread: on the event loop's thread in prepare and
-repair, and on the attempt's thread when validate replays it in V. An async
-db tool is run the same way, and may not wait for anything.
-
-The SDK passes data through the conversation, not through return values, so
-a step's parents (Dory design §3.1) are the steps that wrote the items it
-reads: a tool call's parent is the model call that asked for it, and a model
-call's parents are the model calls and tool calls that wrote the items of
-its input.
+A db step is one synchronous call. A step call must come from the thread
+that runs the run loop, the caller's event loop in prepare and repair and
+the attempt's thread in V, so the adapter calls the function itself instead
+of leaving it to the SDK, which would move a sync tool to another thread. An
+async db tool is run the same way, and may not wait for anything.
 """
 
 from __future__ import annotations
 
 import asyncio
 import atexit
+import contextlib
 import contextvars
 import copy
 import dataclasses
 import functools
-import hashlib
 import inspect
 import json
 import threading
@@ -134,6 +137,7 @@ from agents import (
     Runner,
     Usage,
     WebSearchTool,
+    trace,
 )
 from agents import run_config as sdk_run_config
 from agents.agent_output import AgentOutputSchemaBase
@@ -158,8 +162,7 @@ from agents.tool_context import ToolContext
 from dory import _runtime as dory
 from dory._binding import ControlledSession, is_retryable_sqlstate, sqlstate_of
 from dory._errors import ComputeStepError, DoryError, Reason, StepError
-from dory._origins import plain
-from dory._types import DoryWorkflowOptions, RetryPolicy, StepKey
+from dory._types import DoryWorkflowOptions, RetryPolicy
 from pydantic_core import to_jsonable_python
 
 if TYPE_CHECKING:
@@ -178,6 +181,8 @@ _HOSTED = (WebSearchTool, FileSearchTool, CodeInterpreterTool, ImageGenerationTo
 MODEL_CALL_VERSION = "dory-openai-agents/model-call/1"
 # And of a tool the SDK runs: the tool's name and the arguments it was sent.
 TOOL_CALL_VERSION = "dory-openai-agents/tool-call/1"
+# And of a guardrail: its name, the agent's or the tool's, and what it checks.
+GUARDRAIL_VERSION = "dory-openai-agents/guardrail/1"
 
 # The kind of the step whose function is running in this context, if any.
 _inside: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
@@ -458,8 +463,8 @@ _AGENT_FIELDS = (
 
 def _restored(result: RunResult, originals: dict[int, Agent[Any]]) -> RunResult:
     """The result of the run of the run loop that committed, as the SDK made
-    it, with the application's agents where the SDK ran the adapter's
-    copies of them. Its context is that run's copy of the caller's."""
+    it, with the application's agents and guardrails where the SDK ran the
+    adapter's copies of them. Its context is that run's copy of the caller's."""
 
     def own(agent: Any) -> Any:
         return originals.get(id(agent), agent)
@@ -472,6 +477,13 @@ def _restored(result: RunResult, originals: dict[int, Agent[Any]]) -> RunResult:
                 fields[name] = own(agent)
                 if ref in fields:
                     fields[ref] = weakref.ref(fields[name])
+    for checked in (
+        *result.input_guardrail_results,
+        *result.output_guardrail_results,
+        *result.tool_input_guardrail_results,
+        *result.tool_output_guardrail_results,
+    ):
+        checked.guardrail = getattr(checked.guardrail, "_dory_original", checked.guardrail)
     last = own(result.last_agent)
     result.__dict__["_last_agent"] = last
     result.__dict__["_last_agent_ref"] = weakref.ref(last)
@@ -663,13 +675,12 @@ class DoryRunner:
 
         async def one_run(run_input: Any) -> dict[str, Any]:
             # The workflow function: the SDK's run loop from its start to
-            # the final output. Dory calls it in prepare and in every repair.
+            # the final output. Dory calls it to prepare, in V, and in every
+            # repair.
             return await call.run(run_input, session, base, runs)
 
-        outcome = plain(
-            await runtime.run_async(
-                wid, uuid.uuid4().hex, call.name or starting_agent.name, one_run, (input,), {}, self._options
-            )
+        outcome = await runtime.run_async(
+            wid, uuid.uuid4().hex, call.name or starting_agent.name, one_run, (input,), {}, self._options
         )
         if session is not None:
             # From where the workflow's run started in the session: a run
@@ -766,7 +777,8 @@ class _Call:
         named = given.workflow_name != _WORKFLOW_NAME
         self.name: Optional[str] = given.workflow_name if named else None
         existing = given.tool_execution or ToolExecutionConfig()
-        # The SDK's own RunConfig, with two things set for the run.
+        self._checked: list[Any] = []  # what each guardrail step's guardrail returned, or the error it raised
+        # The SDK's own RunConfig, with what a Dory run needs set.
         self.config = dataclasses.replace(
             given,
             # The SDK chooses each agent's model and settings as it does
@@ -777,10 +789,11 @@ class _Call:
             # numbers the steps alike.
             tool_execution=dataclasses.replace(existing, max_function_tool_concurrency=1),
         )
+        self.config.input_guardrails = self._guardrails(given.input_guardrails)
+        self.config.output_guardrails = self._guardrails(given.output_guardrails)
         self.clone: Optional[Agent[Any]] = None  # the starting agent as the SDK runs it
         self._names: dict[str, Agent[Any]] = {}
         self._originals: dict[int, Agent[Any]] = {}  # a copy the SDK runs → the application's agent
-        self.passes = 0  # the runs of the run loop made
         # The last run of the run loop: the SDK's result, and it as an outcome.
         self._last: Optional[RunResult] = None
         self._last_outcome: Optional[dict[str, Any]] = None
@@ -788,14 +801,22 @@ class _Call:
     async def run(self, run_input: Any, session: Any, base: list[Any], runs: dict[str, Any]) -> dict[str, Any]:
         """One run of the SDK's run loop, from the session's items with the
         input to the final output, on a copy of the session and of the
-        context that nothing else sees. Returns the workflow's outcome."""
+        context that nothing else sees. Returns the workflow's outcome. In V
+        it is traced nowhere: the runs before it were."""
         assert self.clone is not None
-        self.passes += 1
+        in_v = dory.validating()
         private = _SessionCopy(session, base) if session is not None else None
-        kwargs = {**runs, "context": _fresh(runs.get("context")), "run_config": self.config, "session": private}
+        context = _fresh(runs.get("context"))
+        config = dataclasses.replace(self.config, tracing_disabled=True) if in_v else self.config
+        kwargs = {**runs, "context": context, "run_config": config, "session": private}
         token = _run.set(_Run(self.database_url))
         try:
-            result = await Runner.run(self.clone, run_input, **kwargs)
+            if self.clone.mcp_servers:
+                # Before the first turn, whose guardrails may run beside its
+                # model call: the two then start in the same order in every run.
+                await self.clone.get_mcp_tools(RunContextWrapper(context=context))
+            with trace(config.workflow_name, disabled=True) if in_v else contextlib.nullcontext():
+                result = await Runner.run(self.clone, run_input, **kwargs)
         finally:
             _run.reset(token)
         self._last = result
@@ -803,7 +824,7 @@ class _Call:
         return self._last_outcome
 
     def result(self, starting_agent: Agent[Any], input: Any, outcome: dict[str, Any], context: Any) -> RunResult:
-        """The result of the run that committed. When that was this call's
+        """The result of the run that committed, in V. When that was this call's
         last run of the loop: the SDK's own result of it, with the
         application's agents where the SDK ran the adapter's copies; its
         context is that run's copy of the caller's. When the workflow had
@@ -844,6 +865,10 @@ class _Call:
             clone.model = DoryModel(agent.model)
         clone.tools = [self._tool(agent, tool) for tool in agent.tools]
         clone.handoffs = [self._handoff(item, done) for item in agent.handoffs]
+        clone.input_guardrails = self._guardrails(agent.input_guardrails) or []
+        clone.output_guardrails = self._guardrails(agent.output_guardrails) or []
+        if agent.mcp_servers:
+            clone.get_mcp_tools = _listed_once(agent.name, clone.get_mcp_tools)  # type: ignore[method-assign]
         tools = {id(tool) for tool in clone.tools}
         all_tools = clone.get_all_tools
 
@@ -885,18 +910,62 @@ class _Call:
         mark = _mark(tool)
         clone = copy.copy(tool)
         clone.on_invoke_tool = self._db_tool(tool, mark) if mark is not None else _other_tool(tool)
+        clone.tool_input_guardrails = self._guardrails(tool.tool_input_guardrails)
+        clone.tool_output_guardrails = self._guardrails(tool.tool_output_guardrails)
+        return clone
+
+    def _guardrails(self, guardrails: Optional[list[Any]]) -> Optional[list[Any]]:
+        return None if guardrails is None else [self._guardrail(item) for item in guardrails]
+
+    def _guardrail(self, guardrail: Any) -> Any:
+        """The guardrail the SDK runs in place of this one, of an agent, the
+        RunConfig or a tool: the application's, run as one compute step. So
+        it is not run in V, nor again for what it has checked, and an agent
+        it runs asks its model once."""
+        clone = copy.copy(guardrail)
+        clone._dory_original = guardrail  # for the result (_restored)
+        function, name = guardrail.guardrail_function, guardrail.get_name()
+
+        async def guardrail_function(*args: Any) -> Any:
+            if _run.get() is None or _inside.get() is not None:
+                return await _awaited(function(*args))
+
+            async def step(_: dict[str, Any]) -> dict[str, Any]:
+                token = _inside.set(COMPUTE)
+                try:
+                    answer = await _awaited(function(*args))
+                except DoryError:
+                    raise
+                except Exception as exc:  # the SDK's to handle, as the guardrail raised it
+                    answer = exc
+                finally:
+                    _inside.reset(token)
+                self._checked.append(answer)
+                # The object itself is kept here: output_info may be anything.
+                return {"answer": len(self._checked) - 1, "is": _jsonable(answer)}
+
+            found = await dory.run_compute_step(
+                f"guardrail:{name}", {"version": GUARDRAIL_VERSION}, step,
+                ({"guardrail": name, **_checks(args)},), {}, _ONCE,
+            )
+            answer = self._checked[found["answer"]]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        clone.guardrail_function = guardrail_function
+        clone.name = name
         return clone
 
     def _db_tool(self, tool: FunctionTool, mark: _Mark) -> Callable[..., Any]:
         """The invoker of a tool marked @db_step: each call is one db step.
         Dory calls the tool's function (invoke) outside V in prepare and
-        repair, and in V when validate replays the step."""
+        repair, and in V in the run that commits."""
         name, original = tool.name, tool.on_invoke_tool
         database_url = self.database_url
 
         async def on_invoke_tool(context: ToolContext[Any], arguments_json: str) -> Any:
-            run = _run.get()
-            if run is None or _inside.get() is not None:
+            if _run.get() is None or _inside.get() is not None:
                 return await original(context, arguments_json)
             try:
                 arguments = json.loads(arguments_json) if arguments_json else {}
@@ -906,7 +975,6 @@ class _Call:
             except (ValueError, pydantic.ValidationError) as exc:
                 invalid = ModelBehaviorError(f"Invalid JSON input for tool {name}: {exc}")
                 return await _failed(mark, context, invalid)
-            parents = run.writers_of_call(context.tool_call_id)
 
             def invoke(session: Session, a: tuple[Any, ...], kw: dict[str, Any]) -> Any:
                 # The step's own connection, which the application's sessions join.
@@ -933,13 +1001,51 @@ class _Call:
                 return value
 
             try:
-                result = dory.run_db_step(name, invoke, (arguments,), {}, database_url, parents)
+                return dory.run_db_step(name, invoke, (arguments,), {}, database_url)
             except StepError as exc:
                 return await _failed(mark, context, exc)
-            run.wrote_output(context.tool_call_id, dory.sources_of(result))
-            return plain(result)
 
         return on_invoke_tool
+
+
+async def _awaited(value: Any) -> Any:
+    return await value if inspect.isawaitable(value) else value
+
+
+def _checks(args: tuple[Any, ...]) -> dict[str, Any]:
+    """What a guardrail checks, as its step's input: an agent's input or
+    output (context, agent, what), or a tool's call (one object that says
+    which, with the tool's output when it checks that)."""
+    if len(args) == 1:
+        data = args[0]
+        checked = {"tool": data.context.tool_name, "arguments": data.context.tool_arguments}
+        if hasattr(data, "output"):
+            checked["output"] = data.output
+        return _jsonable({"agent": data.agent.name, **checked})
+    _, agent, what = args
+    return _jsonable({"agent": agent.name, "checks": what})
+
+
+def _listed_once(name: str, fetch: Callable[..., Any]) -> Callable[..., Any]:
+    """An agent's get_mcp_tools for one run of the DoryRunner: the servers
+    are asked for their tools once, and every run of the run loop gets the
+    same ones, or the same error. Never in V."""
+    listed: list[Any] = []
+    failed: list[Exception] = []
+
+    async def get_mcp_tools(run_context: Any) -> list[Any]:
+        if failed:
+            raise failed[0]
+        if not listed:
+            dory.leave_v(f"{name}: the tools of its MCP servers")
+            try:
+                listed.append(await fetch(run_context))
+            except Exception as exc:
+                failed.append(exc)
+                raise
+        return list(listed[0])
+
+    return get_mcp_tools
 
 
 def _other_tool(tool: FunctionTool) -> Callable[..., Any]:
@@ -952,8 +1058,7 @@ def _other_tool(tool: FunctionTool) -> Callable[..., Any]:
     name, original = tool.name, tool.on_invoke_tool
 
     async def on_invoke_tool(context: ToolContext[Any], arguments_json: str) -> Any:
-        run = _run.get()
-        if run is None or _inside.get() is not None:
+        if _run.get() is None or _inside.get() is not None:
             return await original(context, arguments_json)
 
         async def step(_: str) -> Any:
@@ -963,12 +1068,9 @@ def _other_tool(tool: FunctionTool) -> Callable[..., Any]:
             finally:
                 _inside.reset(token)
 
-        parents = run.writers_of_call(context.tool_call_id)
-        result = await dory.run_compute_step(
-            name, {"version": TOOL_CALL_VERSION}, step, (arguments_json,), {}, _ONCE, parents
+        return await dory.run_compute_step(
+            name, {"version": TOOL_CALL_VERSION}, step, (arguments_json,), {}, _ONCE
         )
-        run.wrote_output(context.tool_call_id, dory.sources_of(result))
-        return plain(result)
 
     return on_invoke_tool
 
@@ -1092,15 +1194,24 @@ def _retry(settings: Any) -> RetryPolicy:
 
 
 class _Provider(ModelProvider):
-    """A run's model provider: the models it finds by name are wrapped."""
+    """A run's model provider: the models it finds by name are wrapped. One
+    found outside V serves the whole run; in V no model is called."""
 
     def __init__(self, inner: ModelProvider) -> None:
         self.inner = inner.inner if isinstance(inner, _Provider) else inner
+        self._found: dict[Optional[str], Model] = {}
 
     def get_model(self, model_name: Optional[str]) -> Model:
-        return DoryModel(self.inner.get_model(model_name))
+        model = self._found.get(model_name)
+        if model is None:
+            model = DoryModel(self.inner.get_model(model_name))
+            if not dory.validating():  # a client may belong to the event loop it was made on
+                self._found[model_name] = model
+        return model
 
     async def aclose(self) -> None:
+        if dory.validating():
+            return
         close = getattr(self.inner, "aclose", None)
         if close is not None:
             await close()
@@ -1128,8 +1239,7 @@ class DoryModel(Model):
         tracing: Any,
         **kwargs: Any,
     ) -> ModelResponse:
-        run = _run.get()
-        if run is None or _inside.get() is not None:
+        if _run.get() is None or _inside.get() is not None:
             return await self.inner.get_response(
                 system_instructions, input, model_settings, tools, output_schema, handoffs, tracing, **kwargs
             )
@@ -1157,14 +1267,10 @@ class DoryModel(Model):
                     _inside.reset(token)
                 return _response_data(response)
 
-            data = await dory.run_compute_step(
+            return await dory.run_compute_step(
                 self.step_name, {"version": MODEL_CALL_VERSION}, call, (request,), {},
-                _retry(model_settings.retry), run.readers(items),
+                _retry(model_settings.retry),
             )
-            steps = dory.sources_of(data)
-            data = plain(data)
-            run.wrote_response(data["output"], steps)
-            return data
 
         data = await ask(input)
         if output_schema is None or output_schema.is_plain_text():
@@ -1208,11 +1314,15 @@ class DoryModel(Model):
         return hook(settings, **kwargs) if hook is not None else settings
 
     async def _cleanup_on_run_end(self, owner: object) -> None:
+        if dory.validating():
+            return  # no model was called in V
         hook = getattr(self.inner, "_cleanup_on_run_end", None)
         if hook is not None:
             await hook(owner)
 
     async def close(self) -> None:
+        if dory.validating():
+            return
         hook = getattr(self.inner, "close", None)
         if hook is not None:
             await hook()
@@ -1317,55 +1427,14 @@ def _response(data: dict[str, Any]) -> ModelResponse:
     )
 
 
-# --- lineage: which step wrote each item of the conversation -------------------------
+# --- the run of the run loop in progress ----------------------------------------------
 
 
+@dataclasses.dataclass(frozen=True)
 class _Run:
-    """One run of the run loop: the steps that wrote each conversation item."""
+    """One run of the run loop under Dory."""
 
-    def __init__(self, database_url: str) -> None:
-        self.database_url = database_url
-        self._writers: dict[str, set[StepKey]] = {}
-
-    def readers(self, input: Any) -> set[StepKey]:
-        """The writers of the items a model call reads: its parents."""
-        found: set[StepKey] = set()
-        if isinstance(input, list):
-            for item in input:
-                for key in _keys(item):
-                    found |= self._writers.get(key, set())
-        return found
-
-    def writers_of_call(self, call_id: str) -> set[StepKey]:
-        """The model call that asked for this tool call: its parent."""
-        return set(self._writers.get(f"call:{call_id}", ()))
-
-    def wrote_response(self, output: list[Any], steps: set[StepKey]) -> None:
-        """A model call returned these items."""
-        for item in output:
-            self._add(_keys(item), steps)
-
-    def wrote_output(self, call_id: str, steps: set[StepKey]) -> None:
-        """A tool call returned: its output item comes from these steps."""
-        self._add([f"output:{call_id}"], steps)
-
-    def _add(self, keys: list[str], steps: set[StepKey]) -> None:
-        if steps:
-            for key in keys:
-                self._writers.setdefault(key, set()).update(steps)
-
-
-def _keys(item: Any) -> list[str]:
-    """What a conversation item is known by: a tool call and its output by
-    the call ID, any item by its content."""
-    item = _jsonable(item)
-    keys = ["item:" + hashlib.sha256(json.dumps(item, sort_keys=True).encode()).hexdigest()]
-    if isinstance(item, dict) and isinstance(item.get("call_id"), str):
-        if item.get("type") == "function_call":
-            keys.append(f"call:{item['call_id']}")
-        elif item.get("type") == "function_call_output":
-            keys.append(f"output:{item['call_id']}")
-    return keys
+    database_url: str
 
 
 # The run of the run loop in progress, set by _Call.run.

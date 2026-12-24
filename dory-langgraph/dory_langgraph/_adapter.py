@@ -5,7 +5,8 @@ through it: LangGraph is not changed, and nothing of DBOS is used.
     one invoke of a Dory graph                  → DoryRuntime.run
         the graph, run from the thread's latest → the workflow function; prepare
         checkpoint with the input, writing         and repair run it again
-        nothing to the thread
+        nothing to the thread                     and V, the transaction that
+                                                  commits, does too
         "dory_workflow_id" in configurable, or  → workflow_id
         thread + start checkpoint + input
         a new UUID for every invoke             → execution_id
@@ -13,7 +14,6 @@ through it: LangGraph is not changed, and nothing of DBOS is used.
                                                   through sql_session()
     a node with metadata {"dory": "compute"}    → run_compute_step; the node's
         and its retry_policy                      RetryPolicy becomes Dory's
-    the steps that wrote the state a node gets  → parents
     interrupt() in a node, sql_session()        → refuse
         outside a db node
     a store, a cache, a subgraph, interrupts    → refused when the graph is
@@ -27,18 +27,16 @@ through it: LangGraph is not changed, and nothing of DBOS is used.
 
 So a db node is a db step of the Dory workflow and a compute node a compute
 step; the dict form of a marking is {"kind": "db" or "compute", "version":
-...} (version for compute nodes). Any other node is workflow code: prepare
-and repair run it again, and it may not use the database. The nodes of one
-super-step run one at a time, in LangGraph's task order, on the thread that
-runs the graph, so every run numbers the steps alike.
+...} (version for compute nodes). Any other node is workflow code: Dory
+runs it in every run of the graph, in V too, so it may not use the database
+and may not call a model or another service. The nodes of one super-step run
+one at a time, in LangGraph's task order, on the thread that runs the graph,
+so every run numbers the steps alike.
 
-Nodes pass data through the state, not through return values, so a step's
-parents (Dory design §3.1) are the steps that wrote, earlier in the run, a
-key of the state the node gets: the whole state, or the keys of a TypedDict
-input_schema (a dataclass or pydantic state or input_schema gives the node
-an object, so its parents are the writers of every key). A key that
-workflow code writes gets the writers of the state that code got. A key's writers accumulate; a later write does not replace
-them.
+A compute node's input is the state it gets: the whole state, or the keys of
+its input_schema. In V it keeps its recorded update only as long as that is
+the same, so a node that is given less of the state is asked again less
+often.
 """
 
 from __future__ import annotations
@@ -51,7 +49,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from dory import _runtime as dory
 from dory._errors import DoryError, Reason
-from dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy, StepKey, WorkflowStatus
+from dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy, WorkflowStatus
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langchain_core.runnables.config import ensure_config
 from langgraph._internal._constants import CONFIG_KEY_RUNNER_SUBMIT
@@ -218,11 +216,7 @@ class DoryGraph:
             "metadata": dict(config.get("metadata") or {}),
             "recursion_limit": config["recursion_limit"],
         }
-        token = _lineage.set(_Lineage())
-        try:
-            output = inner.invoke(graph_input, inner_config, durability="exit")
-        finally:
-            _lineage.reset(token)
+        output = inner.invoke(graph_input, inner_config, durability="exit")
         checkpoint = None
         if self.checkpointer is not None:
             final = saver.get_tuple(_thread(thread_id))
@@ -273,12 +267,7 @@ class DoryGraph:
                     finally:
                         _session.reset(token)
 
-                lineage = _lineage.get()
-                update = dory.run_db_step(
-                    name, invoke, (state,), {}, database_url, lineage.parents(state)
-                )
-                lineage.wrote(update, dory.sources_of(update))
-                return update
+                return dory.run_db_step(name, invoke, (state,), {}, database_url)
 
             wrapper: Callable[..., Any] = db_node
         elif kind == COMPUTE:
@@ -289,81 +278,19 @@ class DoryGraph:
                     return _refuse_interrupt(name, lambda: bound.invoke(s, config))
 
                 step.__wrapped__ = function  # type: ignore[attr-defined]  # the contract version digests the node's code
-                lineage = _lineage.get()
-                update = dory.run_compute_step(
-                    name, options, step, (state,), {}, retry, lineage.parents(state)
-                )
-                lineage.wrote(update, dory.sources_of(update))
-                return update
+                return dory.run_compute_step(name, options, step, (state,), {}, retry)
 
             wrapper = compute_node
         else:
 
             def code_node(state: Any, config: RunnableConfig) -> Any:
-                lineage = _lineage.get()
-                update = _refuse_interrupt(name, lambda: bound.invoke(state, config))
-                lineage.wrote(update, lineage.parents(state))
-                return update
+                return _refuse_interrupt(name, lambda: bound.invoke(state, config))
 
             wrapper = code_node
         return node.copy({"bound": RunnableLambda(wrapper, name=name), "retry_policy": None})
 
 
 _OWN_KEYS = frozenset({"thread_id", "checkpoint_ns", "checkpoint_id", "checkpoint_map", "dory_workflow_id"})
-
-
-class _Lineage:
-    """The step calls that wrote each state key in one run of the graph."""
-
-    def __init__(self) -> None:
-        self._writers: dict[str, set[StepKey]] = {}
-        self._anywhere: set[StepKey] = set()  # the writers of updates whose keys are not known
-
-    def parents(self, state: Any) -> set[StepKey]:
-        """The writers of the keys of the state a node gets: its parents."""
-        keys = set(state) if isinstance(state, Mapping) else None
-        found = set(self._anywhere)
-        for key, writers in self._writers.items():
-            if keys is None or key in keys:
-                found |= writers
-        return found
-
-    def wrote(self, update: Any, writers: set[StepKey]) -> None:
-        """A node returned update; writers are the steps it carries."""
-        if not writers:
-            return
-        keys = _written(update)
-        if keys is None:
-            self._anywhere |= writers
-            return
-        for key in keys:
-            self._writers.setdefault(key, set()).update(writers)
-
-
-# The lineage of the run of the graph in progress, set by DoryGraph._run.
-_lineage: contextvars.ContextVar[_Lineage] = contextvars.ContextVar("dory_lineage")
-
-
-def _written(update: Any) -> Optional[set[str]]:
-    """The state keys a node's update writes; None when that is not known."""
-    if update is None:
-        return set()
-    if isinstance(update, Mapping):
-        return set(update)
-    if isinstance(update, Command):
-        return _written(update.update) if update.update is not None else set()
-    if isinstance(update, (list, tuple)):
-        keys: set[str] = set()
-        for item in update:
-            if isinstance(item, tuple) and len(item) == 2 and isinstance(item[0], str):
-                keys.add(item[0])  # a (key, value) pair of Command.update
-                continue
-            written = _written(item)
-            if written is None:
-                return None
-            keys |= written
-        return keys
-    return None
 
 
 def _thread(thread_id: str) -> RunnableConfig:

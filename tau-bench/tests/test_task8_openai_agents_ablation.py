@@ -76,8 +76,8 @@ def nothing_installed():
 def test_each_line_adds_one_thing():
     assert list(ab.LINES) == ["base", "pushdown", "early", "full"]
     assert [(x.variant, x.early_validation, x.repair_mode) for x in ab.LINES.values()] == [
-        ("dory", "off", "lineage"), ("dory-c2a", "off", "lineage"),
-        ("dory-c2a", "repair", "lineage"), ("dory-c2", "repair", "lineage"),
+        ("dory", "off", "reuse"), ("dory-c2a", "off", "reuse"),
+        ("dory-c2a", "repair", "reuse"), ("dory-c2", "repair", "reuse"),
     ]
     assert ab.CONTROLS["prefix"].dory_settings() == {"repair_mode": "prefix", "early_validation": "off"}
 
@@ -135,9 +135,9 @@ def test_install_and_uninstall():
     config = ab.install(ab.Configuration(8, "early"))
     assert agents.STAGES == ab.stages(8) and agents.MAX_TURNS == 16
     settings = agents.dory_settings(300.0)
-    assert (settings["repair_mode"], settings["early_validation"]) == ("lineage", "repair")
+    assert (settings["repair_mode"], settings["early_validation"]) == ("reuse", "repair")
     resolved = agents.DoryConfig.from_settings({**settings, "database_url": "postgresql+psycopg://user@host/db"})
-    assert (resolved.repair_mode, resolved.early_validation) == ("lineage", "repair")
+    assert (resolved.repair_mode, resolved.early_validation) == ("reuse", "repair")
     with pytest.raises(RuntimeError):
         ab.install(config)
     with pytest.raises(ValueError):
@@ -264,7 +264,8 @@ def test_dory_s_events_are_counted():
         "a1 PREPARE early repair: deviation at step 4": ("early_repairs",),
         "a1 PREPARE run outside V 4:search_direct_flight: []": ("db_outside_v",),
         "a1 PREPARE 40001 outside V, try again 20:book_reservation": ("retries_outside_v",),
-        "a1 VALIDATE deviation 4:search_direct_flight: recorded [], now []": ("deviations",),
+        "a1 VALIDATE changed 4:search_direct_flight: recorded [], now []": (),
+        "a1 VALIDATE deviation at step 5: roll back V": ("deviations",),
         "a1 VALIDATE commit": (),
     }
     ab.install(ab.Configuration(8, "early"))
@@ -363,7 +364,7 @@ def test_a_run_s_checks(tmp_path):
     records[0]["outcome"] = "failed"
     assert line(records=records)["problems"] == ["1 failed"]
     assert line(consistency_check=[{}])["problems"] == ["1 inconsistent bookings or replies"]
-    assert line(launch={"dory_limits": {"repair_mode": "lineage", "early_validation": "off"}})["problems"] == [
+    assert line(launch={"dory_limits": {"repair_mode": "reuse", "early_validation": "off"}})["problems"] == [
         "Dory ran with early_validation 'off', not 'repair'"]
     assert line(sampled={"sha256": "another"})["problems"] == ["the run's calibration is not the one asked for"]
     assert "is not" in line(ablation={})["problems"][0]

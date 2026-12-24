@@ -430,7 +430,7 @@ def test_an_unknown_outcome_leaves_the_workflow_pending_and_runs_it_again(
         with SetWorkflowID(wid):
             assert refund(40000) == 20000
         assert len(resolutions) == 1
-        assert decisions == ([40000] if server_commits else [40000, 40000])
+        assert decisions == [40000]  # the second execution takes the recorded decision
         check_committed_once(engine, refunds, tenant, wid)
         status = DBOS.get_workflow_status(wid)
         assert status is not None and status.status == "SUCCESS"

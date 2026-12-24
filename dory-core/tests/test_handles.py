@@ -200,8 +200,8 @@ def test_each_transaction_uses_the_id_it_allocated(db: Db, handle: bool) -> None
     V (57 -> 73). With the handle, the allocation returns the same handle in
     every transaction, each transaction inserts the ID it allocated itself
     (57 in prepare, 73 in V), V commits at once and the model is asked once.
-    With the raw ID, V finds 73 where 41 was recorded: repair asks the
-    model again."""
+    With the raw ID, the model's request in V holds 73 where it held 41:
+    repair asks the model again."""
     rt = db.runtime()
     allocated: list[int] = []
     used: list[Any] = []
@@ -228,8 +228,8 @@ def test_each_transaction_uses_the_id_it_allocated(db: Db, handle: bool) -> None
 @pytest.mark.parametrize(("review_at", "model_calls"), [(50, 2), (100, 1)])
 def test_a_condition_on_a_bound_value_is_compared(db: Db, review_at: int, model_calls: int) -> None:
     """The model reads whether the ID is at least review_at, and the ID is
-    a handle. From 41 to 73 the condition at 50 turns true: V misses and
-    repair asks the model again. At 100 it stays false: V commits at once.
+    a handle. From 41 to 73 the condition at 50 turns true: the request
+    changes and repair asks the model again. At 100 it stays false: V commits at once.
     Either way the order is inserted under V's ID."""
     rt = db.runtime()
     model = Calls(lambda: db.others_order(16))
@@ -247,11 +247,11 @@ def test_a_condition_on_a_bound_value_is_compared(db: Db, review_at: int, model_
     assert db.orders() == [73]
 
 
-def test_validate_skips_the_consumer_of_a_producer_that_missed(db: Db) -> None:
-    """The counter row is gone before V: the allocation fails there, binds
-    nothing, and misses. The insert after it is skipped, so it never looks
-    for the handle in V; repair runs the workflow again, which now ends
-    without an order."""
+def test_the_function_goes_another_way_in_v(db: Db) -> None:
+    """The counter row is gone before V: the allocation fails there and
+    binds nothing, and the function, running in V, ends without an order.
+    No model was to be asked on that way, so V commits it: one V, no
+    repair."""
     rt = db.runtime()
     used: list[Any] = []
     later = Calls(lambda: db.execute(f"DELETE FROM {db.t('counter')}"))
@@ -266,7 +266,8 @@ def test_validate_skips_the_consumer_of_a_producer_that_missed(db: Db) -> None:
         return "placed"
 
     assert run(rt, workflow) == "no counter"
-    assert used == [41]  # prepare only: V skipped it, repair did not call it
+    assert used == [41]  # prepare only: in V the function did not come to it
+    assert later.n == 1
     assert db.orders() == []
 
 
@@ -275,8 +276,8 @@ def test_validate_skips_the_consumer_of_a_producer_that_missed(db: Db) -> None:
 
 def test_a_failed_step_leaves_no_binding(db: Db) -> None:
     """A step binds, writes and fails: its savepoint undoes the write and
-    its binding is dropped, so the next step's lookup is that step's error,
-    which validate compares like any result."""
+    its binding is dropped, so the next step's lookup is that step's
+    error."""
     rt = db.runtime()
 
     def fails(session: Session, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
@@ -375,7 +376,7 @@ def test_a_step_reads_its_own_bindings_and_binds_an_id_once(db: Db) -> None:
 def test_db_steps_are_numbered_the_same_in_every_execution(db: Db) -> None:
     """compute, db, compute, db, db: the db steps are 1, 2 and 3 in prepare,
     in each transaction that re-executes them, in V and in repair (the
-    counter moves before V, so the first db step misses)."""
+    counter moves before V, so the request made from it changes)."""
     rt = db.runtime()
     seen: list[tuple[str, int]] = []
     later = Calls(lambda: db.others_order(1))
@@ -389,15 +390,15 @@ def test_db_steps_are_numbered_the_same_in_every_execution(db: Db) -> None:
 
     def workflow() -> str:
         compute("think", Calls())
-        db_step(db, "a", numbered("a"))
-        compute("decide", later)
+        n = db_step(db, "a", numbered("a"))
+        compute("decide", later, n)
         db_step(db, "b", numbered("b"))
         db_step(db, "c", numbered("c"))
         return "done"
 
     assert run(rt, workflow) == "done"
     assert set(seen) == {("a", 1), ("b", 2), ("c", 3)}
-    assert len(seen) > 10  # prepare 1 + 2 + 3, V, repair and V again
+    assert len(seen) == 15  # prepare 1 + 2 + 3, V 1, repair 2 + 3, V again 3
 
 
 @pytest.mark.parametrize("where", ["workflow", "compute", "no workflow"])
@@ -446,7 +447,8 @@ def resolve(output: Any, env: Any) -> Any:
 def test_the_caller_gets_the_output_exported_with_vs_handles(db: Db) -> None:
     """The workflow returns "Order {{order_id_1}} is placed."; the export
     hook, in V, gives it V's ID. That is what commits, what the caller gets,
-    and what a later execution of the workflow returns, without running it."""
+    and what a later execution of the workflow returns, without running it.
+    The function runs twice, in prepare and in V."""
     rt = db.runtime()
     envs: list[dict[str, Any]] = []
     runs = Calls()
@@ -468,7 +470,7 @@ def test_the_caller_gets_the_output_exported_with_vs_handles(db: Db) -> None:
     assert envs == [{"order_id_1": 73}]
     assert db.orders() == [73]
     assert run(rt, workflow, workflow_id, export=export) == "Order 73 is placed."
-    assert runs.n == 1 and len(envs) == 1
+    assert runs.n == 2 and len(envs) == 1
 
 
 def test_an_export_that_fails_commits_nothing(db: Db) -> None:
@@ -492,7 +494,7 @@ def test_an_export_that_fails_commits_nothing(db: Db) -> None:
     with pytest.raises(DoryError) as again:
         run(rt, workflow, workflow_id, export=resolve)
     assert again.value.reason is Reason.WORKFLOW_ERROR
-    assert runs.n == 1
+    assert runs.n == 2  # prepare and V, both in the first execution
     assert db.orders() == [] and db.counter() == 41
 
 

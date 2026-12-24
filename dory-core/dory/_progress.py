@@ -5,11 +5,16 @@ a snapshot. It tells why validate failed, without parsing SQL:
                                                        made progress, so wait
                                                        for the next turn and
                                                        validate again
-    a db step's result changed and nothing was         the step is not
-        committed since it read                        deterministic:
-                                                       NONDETERMINISTIC_STEP
+    a db step's result changed a compute step's        the step is not
+        request and nothing was committed since        deterministic:
+        it read                                        NONDETERMINISTIC_STEP
     validate keeps failing and nothing is committed    STALLED
         for progress_stall_seconds
+
+A db step's result that changes no request is no failure, whatever made it
+change. A request that changes although every step before it gave the same
+result needs no question to the database: the workflow function is not
+deterministic (NONDETERMINISTIC_WORKFLOW; Attempt._explain).
 
 Every business transaction Dory opens on PostgreSQL takes a snapshot
 (pg_current_snapshot()) when it begins: a db step outside V remembers the
@@ -27,9 +32,9 @@ table is not tracked, so no bookkeeping, of this process or another, counts
 there. It holds for the lock-based isolation levels Dory uses; why is in
 _mssql.py.
 
-SQLite has no snapshots: there Dory counts instead (at most 5 validates per
-attempt, 3 deviations of a step). So does SQL Server with Change Tracking
-off.
+SQLite has no snapshots: there Dory counts instead (at most 15 validates, 3
+deviations that a step's result made). So does SQL Server with Change
+Tracking off.
 """
 
 from __future__ import annotations
@@ -37,7 +42,7 @@ from __future__ import annotations
 import threading
 from collections import deque
 
-VALIDATIONS_WITHOUT_PROGRESS = 5
+VALIDATIONS_WITHOUT_PROGRESS = 15
 DEVIATIONS_WITHOUT_PROGRESS = 3
 
 SNAPSHOT = "SELECT pg_current_snapshot()::text"

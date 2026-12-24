@@ -31,7 +31,7 @@ The lines (LINES), each the one before it and one optimization more:
 
 and prefix, a control: base with repair_mode prefix, which calls the model
 again for everything from the first change on. The others have Dory's
-default, lineage; since every call of a ReAct agent reads the whole
+default, reuse; since every call of a ReAct agent reads the whole
 conversation, the two should do the same work here.
 
 Neither the family's files nor task 8's change. install() installs the
@@ -95,7 +95,7 @@ class Line:
 
     variant: str
     early_validation: str
-    repair_mode: str = "lineage"
+    repair_mode: str = "reuse"  # "lineage" in the result sets up to 2026-12
 
     def dory_settings(self) -> dict[str, str]:
         return {"repair_mode": self.repair_mode, "early_validation": self.early_validation}

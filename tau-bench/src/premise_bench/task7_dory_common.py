@@ -562,7 +562,7 @@ class DoryEvents(logging.Handler):
         "validates": r" VALIDATE begin V$",
         "commits": r" committed (SUCCESS|ERROR) ",
         "conflicts": r" VALIDATE (40001|40P01): validate again",
-        "deviations": r" VALIDATE (miss|deviation) \d+:",
+        "deviations": r" VALIDATE deviation at step \d+: roll back V$",
         "repairs": r" REPAIR run the function",
         "attempts": r" a\d+ PREPARE run the function$",
         "reasoning_runs": r" (PREPARE|REPAIR) execute \d+:\S*reason\S*$",
