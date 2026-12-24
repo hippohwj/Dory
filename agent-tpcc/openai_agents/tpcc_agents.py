@@ -2039,6 +2039,7 @@ def main(argv: Optional[list[str]] = None) -> dict[str, Any]:
             raise SystemExit("TPCC_SAMPLED_LATENCY holds the mock's calls to drawn latencies: MOCK_LLM=1")
         if rm.is_replay(SAMPLED_LATENCY):
             REPLAY = rm.load(SAMPLED_LATENCY, args.seed)
+            rm.TPCC.warehouses = len(WAREHOUSE_IDS)
         else:
             SAMPLER = sm.Sampler(sm.load(SAMPLED_LATENCY), args.seed)
     if SAMPLER is not None or REPLAY is not None or real_model():

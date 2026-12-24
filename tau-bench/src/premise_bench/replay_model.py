@@ -48,7 +48,13 @@ How the request's values are put in:
              item's calls and line are repeated for each further item. A
              quantity equal to the sample's line's (capped to 1-10) becomes
              the request's line's; a warehouse the customer's home or one of
-             the alternatives becomes the request's. The text: the new
+             the alternatives becomes the request's. The samples are of one
+             warehouse, whose stock row was the only one a tool showed, so
+             each line is supplied from home; in a run on more warehouses
+             (TPCC.warehouses) the alternatives a call asks about are as far
+             after the customer's home as the sample's were, and a line's
+             supplier is the healthiest of the stock rows shown for its item,
+             as the instructions say and the mock does. The text: the new
              order's lines go by their place too (a numbered block of the
              reply each: left out, or the last repeated and renumbered),
              then the customer, district, warehouse, order IDs, totals,
@@ -528,6 +534,8 @@ class TPCC:
 
     name = "tpcc"
     needs_scripted = False
+    # The run's number of warehouses (tpcc_agents sets it): with one, the samples' own, nothing below asks about it.
+    warehouses = 1
 
     @staticmethod
     def facts(conversation: Mapping[str, Any]) -> dict[str, Any]:
@@ -556,10 +564,19 @@ class TPCC:
                                 quantity[str(item)] = line.get("quantity")
                         f["items"] = items[:15]
                         f["quantity"] = quantity
-                elif name == "find_alternative_warehouses" and "others" not in f:
+                elif name == "find_alternative_warehouses":
                     arguments = call.get("arguments") or {}
-                    if isinstance(arguments, dict) and isinstance(arguments.get("warehouse_ids"), list):
+                    if not isinstance(arguments, dict):
+                        continue
+                    if "others" not in f and isinstance(arguments.get("warehouse_ids"), list):
                         f["others"] = [_int(w) for w in arguments["warehouse_ids"]]
+                    if TPCC.warehouses > 1:
+                        rows = result.get("warehouses") if isinstance(result, dict) else result
+                        rows = rows if isinstance(rows, list) else []
+                        rows = [r for r in rows if isinstance(r, dict) and _int(r.get("warehouse_id"))]
+                        if rows:
+                            f.setdefault("supplier", {})[str(_int(arguments.get("item_id")))] = _int(
+                                max(rows, key=TPCC._health)["warehouse_id"])
                 elif name == "place_new_order" and isinstance(result, dict):
                     f["placed"] = {k: v for k, v in result.items() if k != "order_lines"}
                     if isinstance(result.get("order_lines"), list):
@@ -600,7 +617,16 @@ class TPCC:
     # -- calls --
 
     @staticmethod
-    def _warehouse(value: Any, old: Mapping[str, Any], new: Mapping[str, Any]) -> Any:
+    def _health(row: Mapping[str, Any]) -> tuple[int, int]:
+        """A stock row's level (high at 50, medium at 20, else low), then the lower warehouse, as the mock ranks them."""
+
+        quantity = _int(row.get("stock_quantity"))
+        high = row.get("high") if quantity is None else quantity >= 50
+        medium = row.get("medium") if quantity is None else quantity >= 20
+        return 3 if high else 2 if medium else 1, -int(row["warehouse_id"])
+
+    @classmethod
+    def _warehouse(cls, value: Any, old: Mapping[str, Any], new: Mapping[str, Any]) -> Any:
         number = _int(value)
         if number is None:
             return value
@@ -609,6 +635,8 @@ class TPCC:
         others_old, others_new = old.get("others") or [], new.get("others") or []
         if number in others_old and len(others_new) == len(others_old):
             return others_new[others_old.index(number)]
+        if cls.warehouses > 1 and old.get("home") and new.get("home"):
+            return (new["home"] + number - old["home"] - 1) % cls.warehouses + 1
         return value
 
     @classmethod
@@ -668,7 +696,8 @@ class TPCC:
                 return entry
             entry["item_id"] = new_items[q]
             if "supply_warehouse_id" in entry:
-                entry["supply_warehouse_id"] = cls._warehouse(entry["supply_warehouse_id"], old, new)
+                supplier = (new.get("supplier") or {}).get(str(new_items[q]))  # with more than one warehouse
+                entry["supply_warehouse_id"] = supplier or cls._warehouse(entry["supply_warehouse_id"], old, new)
             if "quantity" in entry:
                 entry["quantity"] = cls._quantity(entry["quantity"], p, q, old, new)
             return entry
