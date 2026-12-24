@@ -118,7 +118,7 @@ def test_effective_limits(dory):
 
     assert limits["deadline_seconds"] == t8.DEADLINE_SECONDS
     assert limits["K"] == 1_000_000
-    assert limits["repair_mode"] == "selective_reuse"
+    assert limits["repair_mode"] == "selective_reuse" and limits["skip_read_only"] is True
     # Kept at Dory's defaults: they bound transactions outside validate.
     assert (limits["outside_v_lock_timeout_ms"], limits["outside_v_statement_timeout_ms"]) == (2000, 10000)
 

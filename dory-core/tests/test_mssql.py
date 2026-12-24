@@ -40,11 +40,7 @@ def run(binding: DatabaseBinding, tx: BusinessTx, step: Step) -> Result:
 
 
 def run_private(binding: DatabaseBinding, step: Step, *earlier: Step) -> Result:
-    result = binding.run_private(
-        [call(e, n) for n, e in enumerate(earlier)], call(step, len(earlier))
-    ).result
-    assert result is not None
-    return result
+    return binding.run_private([call(s, n) for n, s in enumerate((*earlier, step))])[-1]
 
 
 def sql(statement: str, **params: Any) -> Step:
@@ -382,9 +378,7 @@ def test_what_counts_as_a_write_there(occ: tuple[Dory, sa.Engine]) -> None:
     d, own = occ
 
     def left(statement: str) -> object:
-        done = d._db.run_private([], call(sql(statement)), None, {0})
-        assert done.result is not None
-        return done.result.left
+        return d._db.run_private([call(sql(statement))], {0})[-1].left
 
     assert left(f"SELECT n FROM {COUNTERS} WHERE name = 'a'") is False
     assert left(f"UPDATE {COUNTERS} SET n = 0 WHERE name = 'none'") is False

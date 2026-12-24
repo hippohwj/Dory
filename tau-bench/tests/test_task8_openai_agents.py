@@ -156,11 +156,8 @@ def test_one_worker_books_every_request(agents, variant):
         assert r["reply"].startswith("Your one-way economy reservation")
         tools = {tool: r["tool_attempts"][tool] for tool in t8.TOOLS}
         if variant == "dory":
-            # Each db step outside V re-executes the ones before it, and validate replays all four.
-            assert tools == {
-                "get_user_details": 5, "get_reservation_details": 4,
-                "search_direct_flight": 3, "book_reservation": 2,
-            }
+            # Once outside V, where no later db step runs a read-only one again, and once in V.
+            assert tools == {tool: 2 for tool in t8.TOOLS}
             assert (r["dory"]["validates"], r["dory"]["repairs"], r["dory"]["reasoning_runs"]) == (1, 0, 5)
             assert r["dory"]["status"] == "SUCCESS"
         else:

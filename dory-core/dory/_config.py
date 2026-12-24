@@ -55,19 +55,19 @@ class DoryConfig:
     # keep their results. "selective_reuse": a call whose request is the one
     # recorded at its position keeps the recorded response too.
     repair_mode: str = "prefix"
-    # Early validation: each private execution replays the run's earlier Data
-    # calls anyway; compare what they return with the trace. "observe": only
-    # log a mismatch. "repair": end the run at the first mismatch and repair
-    # from there at once, which takes one of the K attempts as the validation
-    # that would have found it does. The check comes with a Data call: between
-    # two Reason calls without one there is none.
+    # Early validation: once an LLM call has returned, and before the next
+    # call executes, execute the run's Data calls again in a private
+    # transaction of their own and compare what they return with the trace.
+    # "observe": only log a mismatch. "repair": end the run at the first
+    # mismatch and repair from there at once, which takes one of the K attempts
+    # as the validation that would have found it does.
     early_validation: str = "off"
     # Do not replay read-only Data calls (Section 3.4.1): only the earlier ones
-    # that changed rows or bound a handle.
-    # Dory counts the rows each call changes. Early validation needs the reads
-    # too, so with it on nothing is left out. What a call leaves in the
-    # transaction without changing a row (SET LOCAL, a sequence's currval) does
-    # not reach the later private executions; V always runs every call.
+    # that changed rows or bound a handle. Dory counts the rows each call
+    # changes. What a call leaves in the transaction without changing a row
+    # (SET LOCAL, a sequence's currval) does not reach the later private
+    # executions; V always runs every call, and so does early validation's
+    # check.
     skip_read_only: bool = False
 
     # --- running parameters: when things run, not what runs -------------------

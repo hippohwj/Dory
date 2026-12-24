@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from dory import Dory, DoryError, Reason, _protocol
-from dory._binding import DatabaseBinding, Private
+from dory._binding import DatabaseBinding
 from dory._config import DoryConfig
 from dory._errors import RetryableDbError
 from dory._retry import growing_wait
@@ -45,10 +45,10 @@ class StandIn:
         self._v(n)
         return "V"
 
-    def run_private(self, earlier: Any, call: Call, stop: Any, measure: Any) -> Private:
+    def run_private(self, calls: Any, measure: Any = (), stop: Any = None) -> list[Result]:
         self.privates += 1
         self._private(self.privates)
-        return Private(Result(b"1"), [])
+        return [Result(b"1") for _ in calls]
 
     def run_in_savepoint(self, v: Any, call: Call) -> Result:
         return Result(b"1")

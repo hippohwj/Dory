@@ -13,8 +13,10 @@ search.
 
 Dory's limits: deadline_seconds is the request deadline, so Dory's own
 deadline ends a request when the harness's would, and K, the attempts to
-commit it, is too large to end it before; the others keep Dory's defaults.
-run() records the effective limits.
+commit it, is too large to end it before. Repair reuses an answer whose
+request is unchanged, private transactions skip read-only Data calls, and
+TASK8_EARLY_VALIDATION sets early_validation; the others keep Dory's
+defaults. run() records the effective limits.
 
 A business rejection raised inside a Data call reaches the workflow as
 dory.DataCallError, built from canonical fields only; db() turns one whose
@@ -38,6 +40,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import os
 from collections import Counter
 from typing import Any
 
@@ -68,6 +71,9 @@ MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS = 200
 # Dory's attempts to commit a request: its deadline ends it first.
 K = 1_000_000
 
+# Dory's early_validation (off, observe or repair); unset: Dory's default.
+EARLY_VALIDATION = os.environ.get("TASK8_EARLY_VALIDATION") or None
+
 
 def dory_settings(deadline: float) -> dict[str, Any]:
     """DBOSConfig["dory"] for a run: the request deadline, limits that never end a request first."""
@@ -79,6 +85,8 @@ def dory_settings(deadline: float) -> dict[str, Any]:
         "deadline_seconds": deadline,
         "K": K,
         "repair_mode": "selective_reuse",
+        "skip_read_only": True,
+        **({"early_validation": EARLY_VALIDATION} if EARLY_VALIDATION else {}),
         **({"outside_v_lock_timeout_ms": MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS} if common.MSSQL else {}),
         **common.DORY_EXTRA,  # an installed experiment's settings (task8_ablation); none otherwise
     }

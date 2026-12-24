@@ -58,8 +58,8 @@ All are off by default, and none changes what commits. The names are the paper's
 | Setting | What it changes |
 | --- | --- |
 | `repair_mode = "selective_reuse"` | after the deviation, a Reason call whose request is the one recorded at its position keeps its response; `"prefix"` calls the model for all of them, as Algorithm 1 does |
-| `early_validation = "repair"` | the private transactions run the earlier Data calls again anyway; Dory compares what they return with the trace, and at the first difference repair begins there, without waiting for V. It takes one of the `K` attempts. `"observe"` only logs |
-| `skip_read_only = True` | the private transactions leave out the earlier Data calls that changed no row and bound no handle. Early validation needs the reads, so with it nothing is left out |
+| `early_validation = "repair"` | between two model calls, before the next call executes, Dory runs the Data calls so far again in a private transaction of their own and compares what they return with the trace; at the first difference repair begins there, without waiting for V. It takes one of the `K` attempts. `"observe"` only logs |
+| `skip_read_only = True` | a private execution leaves out the earlier Data calls that changed no row and bound no handle. Early validation's check still runs all of them |
 
 The other settings are waits, timeouts and sizes. A V that the database aborted, and a private transaction that met a conflict or a lock timeout, wait before they run again, longer each time; at most `max_concurrent_validates` (4) workflows of a process have a V open at once.
 

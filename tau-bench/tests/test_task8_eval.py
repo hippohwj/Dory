@@ -247,7 +247,7 @@ def test_e8_dory_on_2pl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(common, "MSSQL_MEMORY", False)
     settings = agents.dory_settings(100.0)
     assert settings["outside_v_lock_timeout_ms"] == agents.MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS
-    assert settings["K"] == agents.K
+    assert settings["K"] == agents.K and settings["skip_read_only"] is True
 
 
 def test_e5_is_the_closed_loop_with_fixed_d(tmp_path: Path) -> None:

@@ -63,9 +63,10 @@ his scripts. `run_interference.sh` takes its settings from the environment
 each run's summary, records and logs into `openai_agents/results/`.
 `TPCC_EARLY_VALIDATION=off|observe|repair` sets their `early_validation` in
 place of the loop's own (off in the closed loop, repair in the open loop, as
-in his two scripts): with repair, a transaction outside V that finds an
-earlier Data call's result changed ends the run and repair starts from that
-call at once, before any later model call and without a validate.
+in his two scripts): with repair, a check between two model calls that finds
+a Data call's result changed ends the run and repair starts from that call at
+once, before any later model call and without a validate. Both loops set
+`skip_read_only`.
 
 ## Open loop and the cross
 

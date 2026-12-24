@@ -23,16 +23,17 @@ The lines (LINES), each the one before it and one optimization more:
               a change is found by V, at the commit (Section 3's protocol)
     pushdown  predicate pushdown (5.1): dory-c2a's tools, the search returns
               whether there are seats for 2 and for 1, and the fare
-    early     early repair (5.2): every db step outside V checks the earlier
-              ones too, and repair starts at the first that changed
+    early     early repair (5.2): between two model calls the db steps so far
+              are checked, and repair starts at the first that changed
     full      variable binding (5.1): dory-c2's tools, whether two fares fit
               the budget in place of the fare, which is bound unread and
               charged by an expression. The Dory of the other figures.
 
 and prefix, a control: base with repair_mode prefix, which calls the model
-again for everything from the first change on. The others have Dory's
-default, reuse; since every call of a ReAct agent reads the whole
-conversation, the two should do the same work here.
+again for everything from the first change on. The others reuse an answer
+whose request is unchanged; since every call of a ReAct agent reads the whole
+conversation, the two should do the same work here. Every line skips read-only
+db steps in its transactions outside V (task8_openai_agents.dory_settings).
 
 Neither the family's files nor task 8's change. install() installs the
 family with K = 7 and points names of task8_openai_agents and of

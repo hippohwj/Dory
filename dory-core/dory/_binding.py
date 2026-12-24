@@ -38,7 +38,7 @@ import sys
 import time
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Callable, NamedTuple, NoReturn, Optional
+from typing import Any, Callable, NoReturn, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine, Transaction
@@ -380,15 +380,6 @@ class ControlledTransaction:
             self._session._dory_refuse(f"{what} on the Data call's own savepoint")
 
 
-class Private(NamedTuple):
-    """What a private execution did (run_private): the call's result, None
-    when it stopped before the call, and the results of the earlier Data
-    calls it replayed, in order."""
-
-    result: Optional[Result]
-    earlier: list[Result]
-
-
 class DatabaseBinding:
     """FAKE on SQLite: no isolation levels (SQLite transactions are
     serializable anyway; V uses BEGIN IMMEDIATE for writer exclusion), no
@@ -473,34 +464,29 @@ class DatabaseBinding:
 
     def run_private(
         self,
-        earlier: Sequence[Call],
-        call: Call,
-        stop: Optional[Callable[[int, Result], bool]] = None,
+        calls: Sequence[Call],
         measure: Collection[int] = (),
-    ) -> Private:
-        """ExecPrivate: in a new transaction replay earlier, the run's Data
-        calls before the call, in order, so that their writes are visible,
-        then execute the call, then roll everything back.
+        stop: Optional[Callable[[int, Result], bool]] = None,
+    ) -> list[Result]:
+        """One private transaction: execute the Data calls in order, each
+        seeing the writes of those before it, then roll everything back.
+        Returns their results. ExecPrivate gives the run's earlier Data calls
+        and then the one to execute.
 
-        stop, when given, sees each replayed result with its index in earlier
-        as it comes; when it says so the transaction is rolled back without
-        executing the call, and the result is None. measure holds the
-        positions of the calls whose results are to say what they left
-        (Result.left). Conflict and timing errors raise RetryableDbError."""
+        measure holds the positions of the calls whose results are to say what
+        they left (Result.left). stop, when given, sees each result with its
+        index as it comes; when it says so the calls after that one are not
+        executed. Conflict and timing errors raise RetryableDbError."""
         if measure:
             self.writes_query()  # tried once, before the transaction is open
+        results: list[Result] = []
         tx = self.begin(private=True)
-
-        def execute(c: Call) -> Result:
-            return self.run_in_savepoint(tx, c, measure=c.position in measure)
-
         try:
-            replayed: list[Result] = []
-            for n, c in enumerate(earlier):
-                replayed.append(execute(c))
-                if stop is not None and stop(n, replayed[-1]):
-                    return Private(None, replayed)
-            return Private(execute(call), replayed)
+            for n, call in enumerate(calls):
+                results.append(self.run_in_savepoint(tx, call, measure=call.position in measure))
+                if stop is not None and stop(n, results[-1]):
+                    break
+            return results
         finally:
             self.rollback(tx)
 
