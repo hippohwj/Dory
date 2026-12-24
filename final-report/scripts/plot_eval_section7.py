@@ -289,32 +289,30 @@ def e1_row(panel: str, name: str, x: float, experiment: str, set_name: str, meth
 def e1_points() -> list[dict]:
     """
     The long transactions' points in which requests waited for one of the 48 places in flight were run again with
-    256 (eval-e1-wide-<set>, since 2026-12-21): such a run takes the place of e1-rate's and e1-skew-64's.
+    256 (eval-e1-wide-<set>, since 2026-12-21): such a run is the point's, also where e1-rate or e1-skew-64 has one.
     """
 
     rows = []
     for name, _, _, set_name, method, _ in LINES:
-        wide = {(round(per_minute(r["hybrid_ol"]["rate"])), paper.h_of({"policy": r["policy"]})): r
-                for r in task8_runs("e1-wide", set_name, method)}
+        def points(experiment: str, wanted) -> list[tuple[float, float, str, dict]]:
+            at = {}
+            for source in (experiment, "e1-wide"):
+                for r in task8_runs(source, set_name, method):
+                    rate, h = per_minute(r["hybrid_ol"]["rate"]), paper.h_of({"policy": r["policy"]})
+                    if wanted(rate, h):
+                        at[round(rate), h] = rate, h, source, r
+            return list(at.values())
 
-        def row(panel: str, experiment: str, r: dict) -> dict:
-            rate, h = per_minute(r["hybrid_ol"]["rate"]), paper.h_of({"policy": r["policy"]})
-            again = wide.get((round(rate), h))
-            if again is not None:
-                experiment, r = "e1-wide", again
-            return e1_row(panel, name, rate if panel == "rate" else h, experiment, set_name, method, r)
-
-        for r in task8_runs("e1-rate", set_name, method):
-            if round(per_minute(r["hybrid_ol"]["rate"])) in FIGURE_6_RATES:
-                rows.append(row("rate", "e1-rate", r))
+        for rate, _, source, r in points("e1-rate", lambda rate, h: h == .9 and round(rate) in FIGURE_6_RATES):
+            rows.append(e1_row("rate", name, rate, source, set_name, method, r))
         if (TASK8 / f"eval-e1-high-{set_name}" / "runs.jsonl").exists():
             for r in task8_runs("e1-high", set_name, method):
                 if round(per_minute(r["hybrid_ol"]["rate"])) in RATES_HIGH:
                     rows.append(e1_row("rate", name, per_minute(r["hybrid_ol"]["rate"]), "e1-high", set_name, method, r))
-        for experiment in (f"e1-skew-{SKEW_RATE}", "e1-rate"):  # the rate sweep's run at that rate is h = 0.9
-            for r in task8_runs(experiment, set_name, method):
-                if per_minute(r["hybrid_ol"]["rate"]) == SKEW_RATE:
-                    rows.append(row("skew", experiment, r))
+        # The rate sweep's run at (c)(d)'s arrival rate is h = 0.9.
+        for _, h, source, r in (points(f"e1-skew-{SKEW_RATE}", lambda rate, h: rate == SKEW_RATE and h != .9)
+                                + points("e1-rate", lambda rate, h: rate == SKEW_RATE and h == .9)):
+            rows.append(e1_row("skew", name, h, source, set_name, method, r))
     return rows
 
 

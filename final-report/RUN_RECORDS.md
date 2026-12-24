@@ -24,13 +24,13 @@ figures and tables under `figures/`; `config/runs.csv` has the settings of every
 
 | Item | Record |
 | --- | --- |
-| Date | 2026-12-20, 06:39 to 07:44; the 128 a minute point 13:17 to 13:28; (c)(d) at 64 a minute 2026-12-21, 09:47 to 10:40; machine B |
+| Date | 2026-12-20, 06:44 to 07:36; the 128 a minute point 13:17 to 13:21; (c)(d) at 64 a minute 2026-12-21, 09:47 to 10:29; machine B |
 | Command | `eval-task8-run.sh SET e1-rate-R` (R = 2, 4, 8, 16, 32, 64, 128); `eval-task8-run.sh SET e1-skew-64` |
 | Model | The LLM replay of task 8's calls |
 | Hardware limits | PostgreSQL's container 8 CPUs and 4 GB; SQL Server's 8 CPUs and 16 GB |
 | Databases | PostgreSQL (Plain, Long-SSI, Dory); SQL Server disk-based (Long-2PL) and memory-optimized (Long-OCC, Long-OCC + Cache); full durability |
-| Parameters | Open loop at a fixed rate, at most 48 requests in flight. (a)(b): 2, 4, 8, 16, 32, 64 and 128 requests a minute at h = 0.9; (c)(d): h = 0, 0.25, 0.5, 0.75, 0.9 and 1 at 64 a minute, where h = 0.9 is (a)(b)'s run at 64. A point's requests arrive for about 2 minutes, at least 10 and at most 160, the fixtures (10, 10, 20, 35, 65, 130 and 160 requests by rate, so 128 a minute arrives in 75 s; 130 a skew point), all measured. Deadline 100 s from the arrival, seed 0, one run a point. PostgreSQL's runs went beside SQL Server's. PostgreSQL's `max_connections` was 600 in the 30 runs at 64 a minute of 2026-12-21, 200 in the others, whose requests never waited for a connection either way. |
-| Raw results | `eval-e1-rate-{pg,2pl,occ}` (42 runs, the six at 2 a minute not in Figure 6), `eval-e1-skew-64-{pg,2pl,occ}` (30); all valid. 20 of them, the long transactions' points that reached the 48 requests in flight, are drawn from `eval-e1-wide-*` instead (below) |
+| Parameters | Open loop at a fixed rate, at most 48 requests in flight. (a)(b): 4, 8, 16, 32, 64 and 128 requests a minute at h = 0.9, and Dory at 2 for the Dory backends figure; (c)(d): h = 0, 0.25, 0.5, 0.75, 0.9 and 1 at 64 a minute, where h = 0.9 is (a)(b)'s run at 64. A point's requests arrive for about 2 minutes, at least 10 and at most 160, the fixtures (10, 10, 20, 35, 65, 130 and 160 requests by rate, so 128 a minute arrives in 75 s; 130 a skew point), all measured. Deadline 100 s from the arrival, seed 0, one run a point. PostgreSQL's runs went beside SQL Server's. PostgreSQL's `max_connections` was 600 in the runs of 2026-12-21, 200 in the others, whose requests never waited for a connection either way. |
+| Raw results | `eval-e1-rate-{pg,2pl,occ}` (29 runs), `eval-e1-skew-64-{pg,2pl,occ}` (18); all valid. The long transactions' points at 128 a minute, and at 64 with h = 0.5 to 1, are in `eval-e1-wide-*` (below) |
 | Deliverables | `scaling.pdf`, `table3-booking-cost.tex`, `e1-scaling.csv`, `table3-booking-cost.csv` |
 
 ## E1 again: the long transactions at 64 and 128 a minute, and Dory on each database
@@ -50,13 +50,13 @@ figures and tables under `figures/`; `config/runs.csv` has the settings of every
 
 | Item | Record |
 | --- | --- |
-| Date | 2026-12-21, 13:03 to 15:15 (21 of the 72 points run: (a)(b) at 64 and 128 a minute without Dory, Long-SSI's at 32, (c)(d) at s = 2 and 2.5 without Dory) and 2026-12-22, 03:14 to 04:47 (the other 51); Dory at 128 a minute and at s = 2.5 again 2026-12-22, 08:48 to 08:55, with the change to `dory-core` named above; machine B |
+| Date | 2026-12-21, 13:03 to 15:12 (21 of the 60 points: (a)(b) at 64 and 128 a minute without Dory, Long-SSI's at 32, (c)(d) at s = 2 and 2.5 without Dory) and 2026-12-22, 03:19 to 04:23 (the other 39); Dory at 128 a minute and at s = 2.5 again 2026-12-22, 08:48 to 08:55, with the change to `dory-core` named above; machine B |
 | Command | `eval-tpcc-run.sh SET e3`; `SKEWNESS=S E3_RATES="64/min" eval-tpcc-run.sh SET e3` (S = 0.5, 1, 2, 2.5) |
 | Model | The LLM replay of the TPC-C agent's calls |
 | Hardware limits | The database containers' CPUs not limited (8), 16 GB each; PostgreSQL's `max_connections` 600 |
 | Databases | PostgreSQL (Plain, Long-SSI, Dory); SQL Server disk-based (Long-2PL) and memory-optimized (Long-OCC, Long-OCC + Cache); commits that do not wait for the log's flush on the run database (synchronous_commit off, DELAYED_DURABILITY FORCED); on PostgreSQL also enable_seqscan off and jit off, for every method (the ten rows of the district table are otherwise read by a sequential scan, for which SSI takes a read lock on the whole table); the database is restored from a template before every run |
-| Parameters | Open loop, up to 512 requests in flight (256 in the 21 points of 2026-12-21), more than any of the points had, so none waits its turn. A request's district and customer follow a Zipf distribution of skewness s over the warehouse's ten districts and the district's customers; at s = 1.5 the hottest district gets half of the requests. One warehouse. (a)(b): s = 1.5; 2, 4, 8, 16, 32, 64 and 128 requests a minute, and 256, not drawn; (c)(d): 64 a minute; s = 0.5, 1, 1.5, 2 and 2.5. A point's requests arrive for 2 minutes, at least 10. A request is tried until its deadline, 100 s from the arrival, under every method. Seed 42, one run a point. The runs up to 64 a minute: PostgreSQL's beside SQL Server's; Dory at 128 and every line at 256 one at a time; the 21 points of 2026-12-21 beside runs of task 8 or of the other database. Every planned request was sent and every model call replayed. |
-| Raw results | `eval-e3-s1.5-{pg,2pl,occ}-r1` (48 runs, the twelve at 2 and 256 a minute not drawn), `eval-e3-s{0.5,1,2,2.5}-{pg,2pl,occ}-r1` (24 at 64 a minute, and ten at 128 not drawn). Plain's and Long-SSI's points of 2026-12-21 ran with jit on, which none of their statements costs enough to use. |
+| Parameters | Open loop, up to 512 requests in flight (256 in the 21 points of 2026-12-21), more than any of the points had, so none waits its turn. A request's district and customer follow a Zipf distribution of skewness s over the warehouse's ten districts and the district's customers; at s = 1.5 the hottest district gets half of the requests. One warehouse. (a)(b): s = 1.5; 4, 8, 16, 32, 64 and 128 requests a minute; (c)(d): 64 a minute; s = 0.5, 1, 1.5, 2 and 2.5. A point's requests arrive for 2 minutes, at least 10. A request is tried until its deadline, 100 s from the arrival, under every method. Seed 42, one run a point. The runs up to 64 a minute: PostgreSQL's beside SQL Server's; Dory at 128 on its own; the 21 points of 2026-12-21 beside runs of task 8 or of the other database. Every planned request was sent and every model call replayed. |
+| Raw results | `eval-e3-s1.5-{pg,2pl,occ}-r1` (36 runs), `eval-e3-s{0.5,1,2,2.5}-{pg,2pl,occ}-r1` (24). Plain's and Long-SSI's points of 2026-12-21 ran with jit on, which none of their statements costs enough to use. |
 | Deliverables | `scaling-tpcc.pdf`, `table3-tpcc-cost.tex`, `e3-scaling-tpcc.csv`, `table3-tpcc-cost.csv` |
 
 ## E5: Figure 7a
@@ -132,7 +132,7 @@ figures and tables under `figures/`; `config/runs.csv` has the settings of every
 - Shorter windows: about 2 minutes a point in E1 and E3, 150 to 300 s in E8 and E10.
 - One run a point (the plan asks for at least three in E3); only points that did not look stable were run again.
 - The arrival rates of Figure 6 (E1 and E3) go from 4 to 128 a minute. 2 and 256 a minute were run too and are not
-  drawn; at 2 every line is where it is at 4.
+  drawn (last section); at 2 every line is where it is at 4.
 - (c)(d) are at 64 a minute in E1 and E3.
 - TPC-C runs at Zipf skewness 1.5 (the requests' districts and customers), at one warehouse, in E3 (a)(b) and E10;
   E3 (c)(d) vary that skewness.
@@ -166,3 +166,7 @@ under `final-report/data` and `final-report/machine-comparison`:
 Dory's nine points from before the change to `dory-core` of 2026-12-22 are in commit e58b301, and E10's runs on PostgreSQL
 with its OLTP transactions at READ COMMITTED, without retries, are in commit cea32da, both in the sets of the same names
 under `final-report/data`.
+
+So are, in commit 5c905d7, 47 valid runs of E1 and E3 that no figure or table uses: task 8 at 2 a minute without Dory
+(5) and the long transactions' points with at most 48 requests in flight that `eval-e1-wide-*` has with 256 (20); TPC-C
+at 2 and at 256 a minute (12), and at 128 with s = 2 and 2.5 without Dory (10).

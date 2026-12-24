@@ -8,8 +8,8 @@ call a fixed delay d instead, and E6 and E7 use the recorded latencies only).
 | Directory | What |
 | --- | --- |
 | `figures/` | The figures (PDF, PNG), the numbers behind them (CSV), the LaTeX tables, and `captions.tex` |
-| `data/` | The result sets the figures and tables use, one directory a set, as the run scripts wrote them, and beside each its `.environment.json` (the machine, the database container's limits). No logs |
-| `config/` | `runs.csv`: the settings of each of the 522 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
+| `data/` | The result sets the figures and tables use, one directory a set, as the run scripts wrote them but without the runs that nothing uses (task 8's `config.json` still names their points), and beside each its `.environment.json` (the machine, the database container's limits). No logs |
+| `config/` | `runs.csv`: the settings of each of the 475 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
 | `scripts/` | The run scripts, the plot scripts and `list_runs.py`, which writes `config/runs.csv` |
 | `LLM_REPLAY.md` | How the LLM replay works and how to use it: run with it, build its files, record new calls |
 | `RUN_RECORDS.md` | A table an experiment: date, command, machine, databases, parameters, results; and where the runs differ from the plan |
@@ -35,9 +35,11 @@ update locks: Long-2PL) or `occ` (SQL Server, memory-optimized tables: Long-OCC,
 | Figure 9, TPC-C (E10) | `hybrid-panels-tpcc` | OLTP 100, 200, 300 a second at 4 tasks/min; 2, 4, 6 tasks/min at 200 | `eval-e10-s1.5-SET-r1`, for Dory at 300 a second also `eval-e10-s1.5-pg-r1-again{1,2}`; alone: `eval-e10-agents-s1.5-SET-r1`, `eval-e10-oltp-SET-r1`; alone, up to the limit: `eval-e10-oltp-limit-SET-r1` | `eval-tpcc-run.sh SET e10-P`, `... e10-agents`, `... e10-oltp`, `... e10-oltp-limit` |
 
 `eval-e1-wide-*` are the long transactions' points at 64 and 128 a minute with up to 256 requests in flight; they
-take the place of the same points of `eval-e1-rate-*` and `eval-e1-skew-64-*`, which allowed 48. A few runs in these
-sets are in no figure (`not drawn` in `config/runs.csv`): 2 requests a minute (every line is
-where it is at 4), and TPC-C at 256 a minute, and at 128 with s = 2 and 2.5.
+are not in `eval-e1-rate-*` and `eval-e1-skew-64-*`, which allow 48.
+
+`used_in` in `config/runs.csv` says where each run is used. Three kinds are in no figure: Figure 9's runs of each load
+alone and Plain's beside the OLTP load, which are in the report's tables, and E7's three controls, whose results are in
+`RUN_RECORDS.md`. The runs that nothing uses are in the repository's history (`RUN_RECORDS.md`, last section).
 
 ## Draw the figures again
 
