@@ -107,7 +107,7 @@ REPS = (1, 2, 3)
 E3_RATES = [*FIGURE_6_RATES, *RATES_HIGH]
 E3_SKEWNESS = 1.5  # E3 (a)(b)'s and Table 3's skewness (eval-tpcc-run.sh's SKEWNESS)
 E3_SKEW_RATE = 64  # E3 (c)(d)'s arrival rate
-E3_SKEWS = [.5, 1, 1.5, 2, 2.5]
+E3_SKEWS = [0, .5, 1, 1.5, 2, 2.5]
 E10_SKEWNESS = 1.5
 # GPT-4o's list price, dollars a million tokens (input, cached input, output): the calibration's
 # (premise_bench.sampled_model.GPT_4O_PRICE), as of 2026-12-19. A replayed call counts the tokens of the real
@@ -336,12 +336,7 @@ def scaling() -> None:
     # 128 a minute where the runs have it (the axis keeps the points that were run).
     rates = FIGURE_6_RATES + [x for x in RATES_HIGH if any(r["panel"] == "rate" and round(r["x"]) == x for r in rows)]
     for ax in (tr, lr):
-        ax.set_xscale("log")
-        ev.labels(ax, "x", rates)
-        if len(rates) > len(FIGURE_6_RATES):  # every rate stays labelled, upright where the axis goes past 128
-            for label in ax.get_xticklabels():
-                label.set_rotation(90)
-            fig.subplots_adjust(bottom=.29)
+        rate_axis(ax, rates)
     for ax in (th, lh):
         ax.set_xticks(SKEWS, ["0", ".25", ".5", ".75", ".9", "1"])
     for panel, tput, lat in (("rate", tr, lr), ("skew", th, lh)):
@@ -518,7 +513,7 @@ def e3_points() -> list[dict]:
 
 def tpcc_panels(rows: list[dict], panels: tuple) -> None:
     for name, color, mark, *_ in LINES:
-        for panel, tput, lat, points, _ in panels:
+        for panel, tput, lat, points in panels:
             sample = sorted((r for r in rows if r["line"] == name and r["panel"] == panel), key=lambda r: r["x"])
             if not sample:
                 continue
@@ -530,15 +525,20 @@ def tpcc_panels(rows: list[dict], panels: tuple) -> None:
                  [r["orders_min"] for r in sample], [r["orders_max"] for r in sample])
             line(lat, xs, [r["latency_mean_s"] for r in sample], name, color, mark,
                  [r["latency_min_s"] for r in sample], [r["latency_max_s"] for r in sample])
-    for panel, tput, lat, points, log_x in panels:
+    for panel, tput, lat, points in panels:
         for ax in (tput, lat):
-            if log_x:
-                ax.set_xscale("log")
-                ev.labels(ax, "x", points)
+            if panel == "rate":
+                rate_axis(ax, points)
             else:
                 ax.set_xticks(points, [f"{p:g}" for p in points])
         for ax, column in ((tput, "orders_max"), (lat, "latency_max_s")):
             linear_axis(ax, max(r[column] for r in rows if r["panel"] == panel))
+
+
+def rate_axis(ax, rates: list) -> None:
+    """Figure 6 (a)(b)'s linear axis of arrival rates: a tick at every rate, no number at 8 and 16, which have no room."""
+
+    ax.set_xticks(rates, ["" if rate in (8, 16) else f"{rate:g}" for rate in rates])
 
 
 def corner_note(axes: tuple, text: str) -> None:
@@ -555,17 +555,12 @@ def scaling_tpcc() -> None:
     write_csv("e3-scaling-tpcc", rows)
     fig, (tr, lr, tk, lk) = plt.subplots(1, 4, figsize=(7, 1.78))
     fig.subplots_adjust(left=.067, right=.991, bottom=.235, top=.83, wspace=.51)
-    tpcc_panels(rows, (("rate", tr, lr, E3_RATES, True), ("skew", tk, lk, E3_SKEWS, False)))
+    tpcc_panels(rows, (("rate", tr, lr, E3_RATES), ("skew", tk, lk, E3_SKEWS)))
     ev.key(fig, tr, 1.1)
     ev.setup(tr, "(a) Arrival rate (tasks/min)", "Orders/min")
     ev.setup(lr, "(b) Arrival rate (tasks/min)", "Mean latency (s)")
     ev.setup(tk, "(c) Skewness", "Orders/min")
     ev.setup(lk, "(d) Skewness", "Mean latency (s)")
-    if len(E3_RATES) > len(FIGURE_6_RATES):  # as Figure 6's: every rate stays labelled, upright
-        for ax in (tr, lr):
-            for label in ax.get_xticklabels():
-                label.set_rotation(90)
-        fig.subplots_adjust(bottom=.29)
     corner_note((tk, lk), f"{E3_SKEW_RATE:g} tasks/min")
     save(fig, "scaling-tpcc")
 
