@@ -1,40 +1,33 @@
-"""Errors visible to applications, and internal control signals (design §8.6)."""
+"""The errors an application sees, and the signals the core uses inside."""
 
 from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
+
+if TYPE_CHECKING:
+    from ._trace import Trace
 
 
 class Reason(str, enum.Enum):
-    """Why a Dory workflow failed. Carried by DoryError."""
+    """Why Dory ended a workflow. Carried by DoryError. Whatever the reason,
+    but for UNKNOWN_OUTCOME, nothing the workflow wrote was published."""
 
-    BUSINESS_ERROR = "BUSINESS_ERROR"  # committed in V (§8.4)
-    WORKFLOW_ERROR = "WORKFLOW_ERROR"  # any other exception, confirmed by validate
-    BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
+    ATTEMPTS_EXHAUSTED = "ATTEMPTS_EXHAUSTED"  # K validations failed (Algorithm 1, line 9)
     DEADLINE_EXCEEDED = "DEADLINE_EXCEEDED"
-    # The model's requests changed because a db step gave another result, with
-    # nothing committed since it read.
-    NONDETERMINISTIC_STEP = "NONDETERMINISTIC_STEP"
-    STALLED = "STALLED"  # validate kept failing while nothing was committed on the database
-    # The workflow function made another request although every db step before
-    # it gave the same result.
-    NONDETERMINISTIC_WORKFLOW = "NONDETERMINISTIC_WORKFLOW"
-    UNSUPPORTED = "UNSUPPORTED"  # violates Appendix A
-    CANCELLED = "CANCELLED"
-    INPUT_MISMATCH = "INPUT_MISMATCH"  # same workflow ID, different input
-    SIZE_LIMIT = "SIZE_LIMIT"
-    LOST_OWNERSHIP = "LOST_OWNERSHIP"  # another execution of the workflow took it over
-    UNKNOWN_OUTCOME = "UNKNOWN_OUTCOME"  # whether the workflow committed is unknown (§8.5)
+    UNSUPPORTED = "UNSUPPORTED"  # the workflow did what it cannot do under Dory
+    SIZE_LIMIT = "SIZE_LIMIT"  # an input or a result larger than the settings allow
     COMMIT_FAILED = "COMMIT_FAILED"
+    UNKNOWN_OUTCOME = "UNKNOWN_OUTCOME"  # the connection was lost at COMMIT
+    CANCELLED = "CANCELLED"  # dory.Once.cancel
+    INPUT_MISMATCH = "INPUT_MISMATCH"  # dory.Once: the workflow ID was used with another input
 
 
 @dataclass(frozen=True)
 class CanonicalError:
-    """A step's error result (§3.4). For a db step it is built from
-    PostgreSQL error fields only, so that it compares equal across
-    executions."""
+    """A call's error result. For a Data call it is built from the database's
+    error fields only, so that it compares equal across executions."""
 
     category: str
     sqlstate: Optional[str]
@@ -44,7 +37,8 @@ class CanonicalError:
 
 
 class DoryError(Exception):
-    """A Dory workflow failed. The workflow raises this to its caller (§2.2, §8.6)."""
+    """Dory ended the workflow. It is raised to the workflow's caller, also
+    when the workflow function catches it."""
 
     def __init__(
         self,
@@ -52,86 +46,66 @@ class DoryError(Exception):
         message: str = "",
         *,
         workflow_id: Optional[str] = None,
-        attempt: Optional[int] = None,
-        step_key: Optional[str] = None,
         sqlstate: Optional[str] = None,
-        detail: object = None,
     ) -> None:
         super().__init__(f"{reason.value}: {message}" if message else reason.value)
         self.reason = reason
         self.message = message
         self.workflow_id = workflow_id
-        self.attempt = attempt
-        self.step_key = step_key
         self.sqlstate = sqlstate
-        self.detail = detail
 
     def __reduce__(self) -> tuple[Any, ...]:
-        # A host may record a workflow's error by pickling it; keep every field.
+        # A framework may record a workflow's error by pickling it; keep every field.
         return (DoryError, (self.reason, self.message), self.__dict__)
 
 
-class StepError(Exception):
-    """Raised to the workflow function when a db step ended with an error
-    (§4.6).
+class _CallError(Exception):
+    """A call ended with an error. Built only from the canonical fields, never
+    from the exception itself, so that the workflow function cannot branch on
+    anything that differs from run to run."""
 
-    Built only from the canonical fields, never from the driver's exception,
-    so the function cannot branch on anything validate does not compare (§3.4).
-    """
-
-    def __init__(self, error: CanonicalError, step_key: Optional[str] = None) -> None:
-        super().__init__(f"{error.category}[{error.sqlstate}]: {error.message}")
+    def __init__(self, error: CanonicalError, call: Optional[str] = None) -> None:
+        code = f"[{error.sqlstate}]" if error.sqlstate is not None else ""
+        super().__init__(f"{error.category}{code}: {error.message}")
         self.error = error
-        self.step_key = step_key
+        self.call = call  # "<position>:<name>"
 
     def __reduce__(self) -> tuple[Any, ...]:
-        return (StepError, (self.error, self.step_key))
+        return (type(self), (self.error, self.call))
+
+
+class DataCallError(_CallError):
+    """Raised to the workflow function when a Data call ended with an error."""
 
     @property
     def sqlstate(self) -> Optional[str]:
         return self.error.sqlstate
 
 
-class ComputeStepError(Exception):
-    """Raised to the workflow function when a compute step ended with an
-    error after its retries (§7.3).
-
-    Like StepError it is built only from the canonical fields, the class name
-    and the first line of the step's exception, never from the exception
-    itself (§3.4). It is not a business error (§8.4).
-    """
-
-    def __init__(self, error: CanonicalError, step_key: Optional[str] = None) -> None:
-        super().__init__(f"{error.category}: {error.message}")
-        self.error = error
-        self.step_key = step_key
-
-    def __reduce__(self) -> tuple[Any, ...]:
-        return (ComputeStepError, (self.error, self.step_key))
+class ReasonCallError(_CallError):
+    """Raised to the workflow function when a Reason call ended with an error."""
 
 
 class RetryableDbError(Exception):
-    """Conflict and timing errors (40001, 40P01, 55P03, 57014, class 53).
-    They are not step results (§4.6)."""
+    """Conflict and timing errors (40001, 40P01, 55P03, 57014, class 53, a
+    lost connection). They are not results of a call."""
 
     def __init__(self, sqlstate: str, message: str = "") -> None:
         super().__init__(f"{sqlstate}: {message}")
         self.sqlstate = sqlstate
 
 
-# Control signals derive from BaseException so that workflow code that
-# catches Exception cannot swallow them.
+# Signals derive from BaseException so that workflow code that catches
+# Exception cannot swallow them.
 
 
 class DorySignal(BaseException):
-    """Ends what the attempt is doing; LifecycleController decides what
-    comes next."""
+    """Ends the running run of the workflow function."""
 
 
-class ValidationConflict(DorySignal):
-    """Serialization failure, deadlock or timing error while V is open,
-    raised into the workflow function. V is rolled back; validate runs again
-    on the same memo (§4.7)."""
+class VAborted(DorySignal):
+    """The DBMS aborted V: a serialization failure, a deadlock, a timing error
+    or a lost connection. Validate runs again on the same trace."""
 
     def __init__(self, sqlstate: str) -> None:
         super().__init__(sqlstate)
@@ -139,37 +113,21 @@ class ValidationConflict(DorySignal):
 
 
 class CommitOutcomeUnknown(DorySignal):
-    """The connection was lost while V committed, so V may or may not have
-    committed. The attempt resolves it before it does anything else (§8.5)."""
+    """The connection was lost while V committed (_protocol.py)."""
 
 
-class EarlyEnd(DorySignal):
-    """A db step outside V failed twice with a conflict or timing error.
-    The memo stays incomplete (§4.5)."""
+class Deviated(DorySignal):
+    """A Reason call in V had another request than the one recorded at its
+    position. V is rolled back. trace is what Algorithm 1 returns with the
+    position, for Repair: the calls before it with the results V gave them."""
+
+    trace: Trace
+
+    def __init__(self, position: int) -> None:
+        super().__init__(f"deviation at call {position}")
+        self.position = position
 
 
-class EarlyDeviation(DorySignal):
-    """Early validation (early_validation = "repair"): a transaction outside
-    V re-executed an earlier db step of the run and got another result than
-    the memo's, others having committed since it read. The run ends where it
-    stands and repair starts from that step at once, without V (§4.5)."""
-
-    def __init__(self, step_id: int) -> None:
-        super().__init__(f"step {step_id} deviated")
-        self.step_id = step_id
-
-
-class RequestChanged(DorySignal):
-    """Validate ends at a deviation (§4.3): the function, running in V, made
-    a call for which the memo has no result, a compute step whose request
-    changed or that was not made before; or it came to something that must
-    not happen while V is open (_runtime.leave_v). V is rolled back, and
-    repair starts at step_id."""
-
-    def __init__(self, step_id: int, *, changed: bool, where: str = "") -> None:
-        super().__init__(f"deviation at step {step_id}")
-        self.step_id = step_id
-        self.where = where or f"step {step_id}"  # the call V's run made there
-        # The run the memo is of made another call here, or ended: the two
-        # runs differ, which is not always so (that run may have ended early).
-        self.changed = changed
+class DeviatedEarly(Deviated):
+    """Early validation: outside V, the Data call at position returned another
+    result than the trace's when it was replayed."""

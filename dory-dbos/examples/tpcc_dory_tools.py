@@ -2,8 +2,8 @@
 
 The TPC-C schema and rows are owned by the benchmark/loader.  This module
 does not create or seed application tables.  Each database operation uses the
-single Dory SQLAlchemy datasource, so prepare can roll it back and validate can
-replay every operation in one SERIALIZABLE transaction.
+single Dory SQLAlchemy datasource, so outside V Dory can roll it back, and in V
+every operation runs in one SERIALIZABLE transaction.
 """
 
 from __future__ import annotations

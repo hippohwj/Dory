@@ -55,15 +55,14 @@ class LangGraphMethod:
         import dory
         import dory_langgraph
 
-        self.runtime = dory.DoryRuntime({"database_url": run.database_url, "tenant_id": run.tenant,
-                                         **run.dory_settings()})
-        self.runtime.migrate()
+        self.dory = dory.Dory(run.database_url, **run.dory_settings())
         self.conversation = dory_langgraph.graph(
-            _conversation(run).compile(), self.runtime, name="task7")
-        self.update = dory_langgraph.graph(_background(run).compile(), self.runtime, name="background")
+            _conversation(run).compile(), self.dory, tenant_id=run.tenant, name="task7")
+        self.update = dory_langgraph.graph(
+            _background(run).compile(), self.dory, tenant_id=run.tenant, name="background")
 
     def stop(self) -> None:
-        self.runtime.destroy()
+        self.dory.close()
 
     def is_compute(self, name: str) -> bool:
         return name in COMPUTE

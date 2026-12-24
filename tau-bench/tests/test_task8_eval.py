@@ -236,23 +236,18 @@ def test_e1_wide_and_dory_points(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         assert matrix["workers"] == [103] and resolved.measure == 120.703125
 
 
-def test_e8_dory_on_2pl_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Dory (2PL): dory-c2 in the 2pl set, in a directory of its own. E8's relaxed durability leaves Change
-    # Tracking off on SQL Server's disk-based tables, so Dory counts, with hybrid-ol's limits (not SQLite's 5 and 3).
+def test_e8_dory_on_2pl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Dory (2PL): dory-c2 in the 2pl set, in a directory of its own.
     arguments = command(tmp_path, "2pl", "e8-A2", METHODS="dory-c2")
     _, matrix, resolved = chosen(arguments)
     assert matrix["methods"] == ["dory-c2"] and resolved.durability == "relaxed" and not resolved.oltp_procedures
-    from premise_bench import task8_hybrid_ol as hybrid_ol
     from premise_bench import task8_openai_agents as agents
 
     monkeypatch.setattr(common, "MSSQL", True)
     monkeypatch.setattr(common, "MSSQL_MEMORY", False)
-    assert "max_validations" not in agents.dory_settings(100.0)
-    with hybrid_ol.installed(4 / 60, durability="relaxed"):
-        settings = agents.dory_settings(100.0)
-        assert settings["max_validations"] == settings["max_step_deviations"] == 1_000_000
-        assert settings["outside_v_lock_timeout_ms"] == agents.MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS
-    assert "max_validations" not in agents.dory_settings(100.0)
+    settings = agents.dory_settings(100.0)
+    assert settings["outside_v_lock_timeout_ms"] == agents.MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS
+    assert settings["K"] == agents.K
 
 
 def test_e5_is_the_closed_loop_with_fixed_d(tmp_path: Path) -> None:
@@ -314,11 +309,20 @@ def test_several_clients_make_one_run(tmp_path: Path) -> None:
     assert result["batch_seconds"] == 3.0 and [t[0] for t in result["transactions"]] == pytest.approx([0.3, 0.4, 0.5])
     assert [p["client"] for p in result["pools"]] == [0, 1, 2]
     assert result["workflows"] == {f"r{i}": "SUCCESS" for i in range(7)}
-    names = {f"task8-dory-c2-RUN-r{i}" for i in range(7)}
-    assert em.system_database(result, "RUN", "dory-c2", names) == {
+    rows = {f"task8-dory-c2-RUN-r{i}": "SUCCESS" for i in range(7)}
+    assert em.system_database(result, "RUN", "dory-c2", rows) == {
         "expected": 7, "found": 7, "missing": [], "unexpected": []}
+    records = {r["request_id"]: r for r in result["records"]}
+    # A request that timed out needs no row, and one that committed all the same is not unexpected.
+    records["r3"]["outcome"] = "timed_out"
+    without = {wid: status for wid, status in rows.items() if not wid.endswith("r3")}
+    for statuses in (rows, without, {**without, "task8-dory-c2-RUN-r3": "CANCELLED"}):
+        found = em.system_database(result, "RUN", "dory-c2", statuses)
+        assert found == {"expected": 6, "found": 6, "missing": [], "unexpected": []}
     result["workflows"]["r3"] = "NOT_STARTED"
-    assert em.system_database(result, "RUN", "dory-c2", names)["unexpected"] == ["task8-dory-c2-RUN-r3"]
+    assert em.system_database(result, "RUN", "dory-c2", rows)["unexpected"] == ["task8-dory-c2-RUN-r3"]
+    records["r3"]["outcome"], result["workflows"]["r3"] = "booked", "ERROR"
+    assert em.system_database(result, "RUN", "dory-c2", without)["missing"] == ["task8-dory-c2-RUN-r3"]
     with pytest.raises(SystemExit, match="did not get ready"):
         em.run_clients(2, [], 10, lambda part, argv, out: [sys.executable, "-c", "raise SystemExit(3)"])
 

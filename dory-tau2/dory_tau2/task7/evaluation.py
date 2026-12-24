@@ -23,7 +23,7 @@ def receipts(run: Run, method: Any, conn: Any) -> set[str]:
     of the run's tenant."""
     logical = {method.dory_id(w): w for w in workload.workflow_ids(run.params)}
     rows = conn.execute(
-        sa.text("SELECT workflow_id FROM dory_meta.workflow_status"
+        sa.text("SELECT workflow_id FROM dory_meta.completion"
                 " WHERE tenant_id = :t AND status = 'SUCCESS'"), {"t": run.tenant})
     return {logical.get(row[0], row[0]) for row in rows}
 

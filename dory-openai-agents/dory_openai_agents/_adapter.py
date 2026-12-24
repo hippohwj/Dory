@@ -1,10 +1,10 @@
-"""The OpenAI Agents SDK's adapter to the Dory Runtime (Dory design §6): the
-one place where the SDK's data structures meet Dory. The SDK hosts Dory
-beside DBOS and LangGraph, not through them: the SDK is not changed, and
-nothing of DBOS or LangGraph is used.
+"""The OpenAI Agents SDK's adapter to Dory: the one place where the SDK's
+data structures meet the core. The SDK hosts Dory beside DBOS and LangGraph,
+not through them: the SDK is not changed, and nothing of DBOS or LangGraph
+is used.
 
 The adapter is built the way DBOS's own dbos-openai-agents is: a runner in
-place of the SDK's Runner, a mark on the tools that are steps, and the
+place of the SDK's Runner, a mark on the tools that use the database, and the
 models and tools wrapped on a copy of the agent, which only that run uses.
 Nothing is changed for the process: the SDK's default runner stays, and a
 run through the SDK's own Runner is the SDK's.
@@ -22,32 +22,35 @@ RunConfig and RunResult, and SQLAlchemy's own sessions in the tools. One run
 is one Dory workflow, from its start to its final output: it commits once,
 like one database transaction, or not at all.
 
-    runner.run(agent, input, ...)               → DoryRuntime.run_async
+    runner.run(agent, input, ...)               → Once.run_async
         the SDK's run loop: Runner.run on the   → the workflow function; Dory
-        copy of the agent, from the session's     runs it to prepare, again in
-        items with the input                      every repair, and in V
-        workflow_id=, or session + start +      → workflow_id
+        copy of the agent, from the session's     runs it to speculate, in V,
+        items with the input                      and in every repair
+        workflow_id=, or session + start +      → the workflow ID
         input
-        a new UUID for every run                → execution_id
-        the final output, the new items and     → the outcome
+        the final output, the new items and     → what the function returns
         the last agent's name
-    a model call (Model.get_response)           → run_compute_step; its input is
+    a model call (Model.get_response)           → a Reason call; its request is
                                                   the whole request
-    a function tool marked @db_step             → run_db_step; the SQL of its
+    a function tool marked @db_step             → a Data call; the SQL of its
                                                   SQLAlchemy sessions runs in
-                                                  the step
-    any other function tool (the                → run_compute_step around the
-        application's, an MCP server's, an        SDK's own invoker: the tool
-        agent run as a tool)                      runs as in the SDK, and is not
-                                                  run again for the same call
+                                                  Dory's transaction
+    any other function tool (the                → a Reason call around the SDK's
+        application's, an MCP server's, an        own invoker: the tool runs as
+        agent run as a tool)                      in the SDK, and is not run
+                                                  again for the same call
     a tool the model's side runs (web search,   → part of the model call
         file search, code interpreter, ...)
-    a guardrail (of an agent, the RunConfig     → run_compute_step around the
-        or a tool)                                whole guardrail: its input is
-                                                  what it checks
-    the tools an MCP server lists               → fetched once per run
-    ModelSettings.retry                         → the model call's RetryPolicy;
-                                                  the SDK does not retry it
+    a guardrail (of an agent, the RunConfig     → a Reason call around the whole
+        or a tool)                                guardrail: its request is what
+                                                  it checks
+    the tools an MCP server lists               → a Reason call, fetched once
+    ModelSettings.retry                         → the model call is tried again
+                                                  (dory.retrying); the SDK does
+                                                  not retry it
+    {{...}} in the final output                 → in V, one more Data call that
+                                                  reads V's handles
+                                                  (_observed.py)
     a tool that needs approval, a tool the SDK  → refused when the run starts
         runs here that is not a function (a
         computer, a shell)
@@ -59,24 +62,24 @@ like one database transaction, or not at all.
                                                   of the loop that committed;
                                                   the session's new items,
                                                   written once
+    an exception the run loop raises in V       → raised to the caller, as from
+        (MaxTurnsExceeded, a guardrail's          Runner.run; nothing committed
+        tripwire)
     a DoryError UNKNOWN_OUTCOME                 → raised to the caller, who runs
                                                   again later with the same
                                                   workflow ID, or session and
                                                   input
 
-So a model call is a compute step, a tool marked @db_step a db step, and any
-other function tool, and a guardrail, a compute step that the SDK runs. The
-turn loop, handoffs, hooks and dynamic instructions are workflow code.
+The turn loop, handoffs, hooks and dynamic instructions are workflow code.
 
-Dory runs the run loop as it runs a DBOS workflow function: from the top, to
-prepare, and again in V, the transaction that commits. In V the db tools run
-in V itself, and every model call, tool call and guardrail gets the answer
-recorded for it as long as its request is the same, byte for byte; at the
-first model call whose request changed V is rolled back, and repair runs the
-loop outside V, asking the model again from there on where its request
-changed. The result the caller gets is that of the run in V. The tool calls
+Dory runs the run loop from the top, to speculate, and again in V, the
+transaction that commits. In V the db tools run in V itself, and every model
+call, tool call and guardrail gets the answer recorded for it as long as its
+request is the same, byte for byte; at the first one whose request changed V
+is rolled back, and repair runs the loop outside V, asking the model from
+there on. The result the caller gets is that of the run in V. The tool calls
 of one turn run one at a time, in the order the model gave them, so every
-run numbers the steps alike.
+run numbers the calls alike.
 
 While V is open nothing waits for a service: no model, guardrail, tool
 outside the database or MCP server is called, tracing is off, and the models'
@@ -86,17 +89,17 @@ application's workflow code: hooks and dynamic instructions run in V too
 they must not call a model or another service, and may not use the database.
 
 A tool that is not a db tool is not part of the transaction: it has acted
-before the commit, and acts again when, after a conflict, the model asks it
-for something else. A run that the run loop starts itself is not a workflow
-of its own and its calls are not steps: an agent run as a tool
-(agent.as_tool) and an agent that a guardrail runs are part of one compute
-step as a whole. Neither may use a db tool.
+before the commit, and acts again when the model asks it again after a
+deviation. A run that the run loop starts itself is not a workflow of its own
+and its calls are not Dory's: an agent run as a tool (agent.as_tool) and an
+agent that a guardrail runs are part of one Reason call as a whole. Neither
+may use a db tool.
 
-A db step is one synchronous call. A step call must come from the thread
-that runs the run loop, the caller's event loop in prepare and repair and
-the attempt's thread in V, so the adapter calls the function itself instead
-of leaving it to the SDK, which would move a sync tool to another thread. An
-async db tool is run the same way, and may not wait for anything.
+A Data call is one synchronous call, from the thread that runs the run loop:
+the caller's event loop in speculate and repair, a thread of Dory's in V. So
+the adapter calls a db tool's function itself instead of leaving it to the
+SDK, which would move a sync tool to another thread. An async db tool is run
+the same way, and may not wait for anything.
 """
 
 from __future__ import annotations
@@ -114,9 +117,9 @@ import threading
 import uuid
 import warnings
 import weakref
-from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Callable, Optional, TypeVar, Union
 
+import dory
 import pydantic
 import sqlalchemy as sa
 import sqlalchemy.orm
@@ -159,32 +162,20 @@ from agents.retry import ModelRetryAdvice, ModelRetryNormalizedError
 from agents.run_config import ToolExecutionConfig
 from agents.tool import default_tool_error_function
 from agents.tool_context import ToolContext
-from dory import _runtime as dory
+from dory import DataCallError, Dory, DoryError, Once, Reason, ReasonCallError, RetryPolicy
 from dory._binding import ControlledSession, is_retryable_sqlstate, sqlstate_of
-from dory._errors import ComputeStepError, DoryError, Reason, StepError
-from dory._types import DoryWorkflowOptions, RetryPolicy
 from pydantic_core import to_jsonable_python
 
 if TYPE_CHECKING:
-    from dory import DoryRuntime
     from sqlalchemy.orm import Session
 
 
-DB = "db"
-COMPUTE = "compute"
+DB = "db"  # inside a Data call: a db tool
+REASON = "reason"  # inside a Reason call: a model, a guardrail, any other tool
 # The tools the model's side runs: they are part of a model call.
 _HOSTED = (WebSearchTool, FileSearchTool, CodeInterpreterTool, ImageGenerationTool, HostedMCPTool)
 
-# What a model call's contract version says (Dory §7.1): the shape of the
-# request the adapter records. The model's name, the instructions, the
-# conversation and the tool definitions are all in the step's input.
-MODEL_CALL_VERSION = "dory-openai-agents/model-call/1"
-# And of a tool the SDK runs: the tool's name and the arguments it was sent.
-TOOL_CALL_VERSION = "dory-openai-agents/tool-call/1"
-# And of a guardrail: its name, the agent's or the tool's, and what it checks.
-GUARDRAIL_VERSION = "dory-openai-agents/guardrail/1"
-
-# The kind of the step whose function is running in this context, if any.
+# The kind of the call whose function is running in this context, if any.
 _inside: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
     "dory_openai_agents_inside", default=None
 )
@@ -207,14 +198,14 @@ _inside: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
 # Three things keep the step's transaction Dory's while the tool runs, all
 # through SQLAlchemy's events: a conflict or timing error of the database
 # goes past the application's handlers to Dory (_Conflict), which tries the
-# step or the validation again as for any db step, so a retry loop of the
+# call or the validation again as for any Data call, so a retry loop of the
 # application has nothing to do there; a commit or rollback of the whole
 # transaction is refused; and so is a connection the tool opens itself, whose
 # SQL would be outside the transaction and done again each time Dory runs
 # the tool. The isolation level is Dory's: one the tool asks for on its
 # session's connection is left out.
 #
-# The engine must be on the database the runtime runs (its database_url). A
+# The engine must be on the runner's database. A
 # database without savepoints (SQL Server's memory-optimized tables) leaves
 # a commit of the application nothing to do and cannot take its rollback:
 # that is refused, so a business error inside a transaction of a tool fails
@@ -301,7 +292,7 @@ def _same_database(bind: Any, database_url: str) -> bool:
 class _Conflict(BaseException):
     """A conflict or timing error of the database in a db tool, on its way
     to Dory. Not an Exception, so that the application's code, which would
-    try its own transaction again, does not catch it; the db step's function
+    try its own transaction again, does not catch it; the Data call's function
     raises the database's error again."""
 
 
@@ -359,21 +350,12 @@ def _on_connect(connection: Any) -> None:
         dory.refuse("a database connection of the tool's own in a db tool (its SQL goes through a Session)")
 
 
-_guarded: weakref.WeakSet[sa.engine.Engine] = weakref.WeakSet()
-_guard_lock = threading.Lock()
-
-
 def _guard(engine: sa.engine.Engine) -> None:
     """Listen on Dory's engine for what a db tool does on the step's connection."""
-    if engine in _guarded:
-        return
-    with _guard_lock:
-        if engine not in _guarded:
-            sa.event.listen(engine, "handle_error", _on_error)
-            sa.event.listen(engine, "commit", _on_commit)
-            sa.event.listen(engine, "rollback", _on_rollback)
-            sa.event.listen(engine, "set_connection_execution_options", _on_options)
-            _guarded.add(engine)
+    sa.event.listen(engine, "handle_error", _on_error)
+    sa.event.listen(engine, "commit", _on_commit)
+    sa.event.listen(engine, "rollback", _on_rollback)
+    sa.event.listen(engine, "set_connection_execution_options", _on_options)
 
 
 # --- the tools' marks ---------------------------------------------------------------
@@ -390,7 +372,7 @@ def db_step(function: _F) -> _F:
         @db_step
         def read_order(order_id: str) -> dict: ...
 
-    In a run of a DoryRunner each call of such a tool is a db step, and the
+    In a run of a DoryRunner each call of such a tool is a Data call, and the
     SQLAlchemy sessions its function opens run in Dory's transaction. The
     mark changes nothing in the function: run by the SDK's own Runner, the
     tool is what it is without the mark."""
@@ -420,7 +402,7 @@ _schemas: weakref.WeakKeyDictionary[Any, dict[bool, FuncSchema]] = weakref.WeakK
 
 
 def _mark(tool: FunctionTool) -> Optional[_Mark]:
-    """The db step a tool of @function_tool is, when its function is marked
+    """The db tool a tool of @function_tool is, when its function is marked
     @db_step; None for any other tool. The tool itself stays as it is."""
     function = _wrapped(tool)
     if function is None or getattr(function, _MARK, None) != DB:
@@ -503,11 +485,6 @@ def _outcome(result: RunResult, added: list[Any], start: int) -> dict[str, Any]:
     }
 
 
-def _but_output(outcome: dict[str, Any]) -> dict[str, Any]:
-    """An outcome without its final output, which the export may have changed."""
-    return {key: value for key, value in outcome.items() if key != "final_output"}
-
-
 def _item_data(item: Any) -> dict[str, Any]:
     """A run item of the outcome: its kind, its agent's name and its raw item."""
     raw = item.raw_item
@@ -585,7 +562,6 @@ def _final_output(agent: Agent[Any], value: Any) -> Any:
 
 # --- the runner: one run, one Dory workflow -----------------------------------------
 
-TENANT_ID = "default"
 # The SDK's own name for a run, when the application gave none.
 _WORKFLOW_NAME = str(RunConfig.__dataclass_fields__["workflow_name"].default)
 
@@ -601,31 +577,35 @@ class DoryRunner:
 
         engine          the application's engine, or the URL, of the database
                         the db tools use: Dory runs its transaction there, on
-                        connections of its own, and keeps its tables
-                        (dory_meta) there, made at the first run
-        business_errors the exceptions a run may end with as its committed
-                        outcome (Dory design §8.2)
-        **settings      Dory's other settings (tenant_id, max_attempts,
-                        compute_retry, deadline_seconds, ...)
+                        connections of its own, and keeps the workflows that
+                        have completed there (dory_meta.completion, made at
+                        the first run)
+        tenant_id       which workflow IDs these are; "default" without it
+        compute_retry   how a model call without ModelSettings.retry is
+                        tried again: max_attempts, interval_seconds,
+                        backoff_rate (dory.RetryPolicy); not at all without it
+        **settings      Dory's settings (K, deadline_seconds, repair_mode,
+                        engine_kwargs, ...)
 
     The tools that use that database are marked @db_step, and everything
     else stays the SDK's. A run through the SDK's own Runner.run is not
     Dory's: there the marks do nothing, and each tool commits by itself."""
 
     def __init__(
-        self, engine: Any, *, business_errors: Sequence[type[BaseException]] = (), **settings: Any
+        self,
+        engine: Any,
+        *,
+        tenant_id: str = "default",
+        compute_retry: Optional[dict[str, Any]] = None,
+        **settings: Any,
     ) -> None:
         self.database_url = _database_url(engine)
         if "database_url" in settings:
             raise ValueError("DoryRunner(database_url=...): the database is the engine's")
-        self._settings = {"tenant_id": TENANT_ID, **settings, "database_url": self.database_url}
-        from ._observed import export  # the {{...}} of a final output, filled in from V's handles
-
-        self._options: DoryWorkflowOptions = {"export": export}
-        if business_errors:
-            self._options["business_errors"] = tuple(business_errors)
-        self._runtime: Optional[DoryRuntime] = None
-        self._lock = threading.Lock()
+        self.dory = Dory(self.database_url, **settings)
+        self._once = Once(self.dory, tenant_id)
+        self._retry = RetryPolicy.of(compute_retry)
+        _guard(self.dory.engine)
         _install()
         _runners.add(self)
 
@@ -646,9 +626,10 @@ class DoryRunner:
         again and returns what was committed. Without one the ID comes from
         the session, its length and the input, or is new for every run.
 
-        Raises DoryError when the workflow fails; with UNKNOWN_OUTCOME, run
-        again later with the same workflow ID, or the same session and
-        input, to learn the outcome."""
+        Raises what the SDK's run loop raises, and DoryError when Dory ends
+        the run; either way nothing committed. With UNKNOWN_OUTCOME, run again
+        later with the same workflow ID, or the same session and input, to
+        learn the outcome."""
         if not isinstance(starting_agent, Agent):
             raise TypeError("a Dory run starts from an Agent")
         if not isinstance(input, (str, list)):
@@ -657,31 +638,28 @@ class DoryRunner:
             _refuse("a run of a DoryRunner inside a Dory run")
         runs = _root_arguments(kwargs)
         session = runs.pop("session", None)
-        call = _Call(self.database_url, runs.pop("run_config", None))
+        call = _Call(self.database_url, runs.pop("run_config", None), self._retry)
         call.prepare(starting_agent)  # what such a run refuses, before anything runs
         base: list[Any] = []
         if session is not None:
             base = list(await session.get_items())
-        runtime = self._dory()
         if workflow_id:
             wid = str(workflow_id)
         elif session is not None:
             # The same for a run tried again (after a crash, a lost reply or
             # UNKNOWN_OUTCOME) as long as the session has not moved on:
             # until the committed outcome is written to it.
-            wid = f"{session.session_id}/{len(base)}/{runtime.input_digest((input,), {})[:16]}"
+            wid = f"{session.session_id}/{len(base)}/{self._once.digest((input,), {})[:16]}"
         else:
             wid = uuid.uuid4().hex
 
         async def one_run(run_input: Any) -> dict[str, Any]:
             # The workflow function: the SDK's run loop from its start to
-            # the final output. Dory calls it to prepare, in V, and in every
-            # repair.
+            # the final output.
             return await call.run(run_input, session, base, runs)
 
-        outcome = await runtime.run_async(
-            wid, uuid.uuid4().hex, call.name or starting_agent.name, one_run, (input,), {}, self._options
-        )
+        name = call.name or starting_agent.name
+        outcome = await self._once.run_async(wid, one_run, (input,), name=name)
         if session is not None:
             # From where the workflow's run started in the session: a run
             # made again after its items were written does not write them again.
@@ -717,31 +695,15 @@ class DoryRunner:
             policy.set_event_loop(loop)
         return loop.run_until_complete(self.run(starting_agent, input, workflow_id=workflow_id, **kwargs))
 
-    def cancel(self, workflow_id: str) -> Any:
-        """Mark the workflow cancelled, so that no run of it can commit any
-        more; a finished workflow stays as it is."""
-        return self._dory().cancel(workflow_id)
+    def cancel(self, workflow_id: str) -> str:
+        """Cancel the workflow, so that no run of it can commit any more.
+        Returns "CANCELLED", or "SUCCESS" when it had committed: that stays."""
+        return self._once.cancel(workflow_id)
 
     def close(self) -> None:
         """Close the connections Dory keeps to the database. A later run
         opens them again; the process's end closes them too."""
-        with self._lock:
-            runtime, self._runtime = self._runtime, None
-        if runtime is not None:
-            runtime.destroy()
-
-    def _dory(self) -> DoryRuntime:
-        """The runner's Dory runtime, made with its tables at the first run."""
-        with self._lock:
-            if self._runtime is None:
-                runtime = dory.DoryRuntime(self._settings)  # type: ignore[arg-type]
-                try:
-                    runtime.migrate()
-                except BaseException:
-                    runtime.destroy()
-                    raise
-                self._runtime = runtime
-            return self._runtime
+        self.dory.close()
 
 
 # The runners made, closed at the process's end.
@@ -771,13 +733,17 @@ class _Call:
     """One run of a DoryRunner: the agents as the SDK runs them, copies with
     their models and tools wrapped, made once for all runs of the run loop."""
 
-    def __init__(self, database_url: str, config: Any) -> None:
+    def __init__(self, database_url: str, config: Any, retry: Optional[RetryPolicy]) -> None:
         self.database_url = database_url
+        self.retry = retry
         given = _sdk_config(config)
         named = given.workflow_name != _WORKFLOW_NAME
         self.name: Optional[str] = given.workflow_name if named else None
         existing = given.tool_execution or ToolExecutionConfig()
-        self._checked: list[Any] = []  # what each guardrail step's guardrail returned, or the error it raised
+        # What the Reason calls answered whose answers are not JSON values (a
+        # guardrail's, an MCP server's tools), or the errors they raised: the
+        # trace has an answer's index here.
+        self._kept: list[Any] = []
         # The SDK's own RunConfig, with what a Dory run needs set.
         self.config = dataclasses.replace(
             given,
@@ -786,7 +752,7 @@ class _Call:
             model=DoryModel(given.model) if isinstance(given.model, Model) else given.model,
             model_provider=_Provider(given.model_provider),
             # One tool call at a time, in the model's order: every run
-            # numbers the steps alike.
+            # numbers the calls alike.
             tool_execution=dataclasses.replace(existing, max_function_tool_concurrency=1),
         )
         self.config.input_guardrails = self._guardrails(given.input_guardrails)
@@ -804,12 +770,12 @@ class _Call:
         context that nothing else sees. Returns the workflow's outcome. In V
         it is traced nowhere: the runs before it were."""
         assert self.clone is not None
-        in_v = dory.validating()
+        in_v = _in_v()
         private = _SessionCopy(session, base) if session is not None else None
         context = _fresh(runs.get("context"))
         config = dataclasses.replace(self.config, tracing_disabled=True) if in_v else self.config
         kwargs = {**runs, "context": context, "run_config": config, "session": private}
-        token = _run.set(_Run(self.database_url))
+        token = _run.set(_Run(self.database_url, self.retry))
         try:
             if self.clone.mcp_servers:
                 # Before the first turn, whose guardrails may run beside its
@@ -817,6 +783,10 @@ class _Call:
                 await self.clone.get_mcp_tools(RunContextWrapper(context=context))
             with trace(config.workflow_name, disabled=True) if in_v else contextlib.nullcontext():
                 result = await Runner.run(self.clone, run_input, **kwargs)
+            if in_v and isinstance(result.final_output, str):
+                from ._observed import rendered
+
+                result.final_output = rendered(result.final_output)
         finally:
             _run.reset(token)
         self._last = result
@@ -830,13 +800,8 @@ class _Call:
         context is that run's copy of the caller's. When the workflow had
         committed before (the same workflow ID again): a result made from
         the outcome Dory recorded."""
-        last = self._last_outcome
-        if self._last is not None and last is not None and _but_output(last) == _but_output(outcome):
-            restored = _restored(self._last, self._originals)
-            if last["final_output"] != outcome["final_output"]:
-                # Exported in V: the reply with its {{...}} filled in.
-                restored.final_output = _final_output(restored.last_agent, outcome["final_output"])
-            return restored
+        if self._last is not None and self._last_outcome == outcome:
+            return _restored(self._last, self._originals)
         return _rebuilt(self, starting_agent, input, outcome, context)
 
     def named(self, name: Any) -> Optional[Agent[Any]]:
@@ -868,7 +833,7 @@ class _Call:
         clone.input_guardrails = self._guardrails(agent.input_guardrails) or []
         clone.output_guardrails = self._guardrails(agent.output_guardrails) or []
         if agent.mcp_servers:
-            clone.get_mcp_tools = _listed_once(agent.name, clone.get_mcp_tools)  # type: ignore[method-assign]
+            clone.get_mcp_tools = self._listed_once(agent, clone.get_mcp_tools)  # type: ignore[method-assign]
         tools = {id(tool) for tool in clone.tools}
         all_tools = clone.get_all_tools
 
@@ -896,7 +861,7 @@ class _Call:
 
     def _tool(self, agent: Agent[Any], tool: Any) -> Any:
         """The tool the SDK runs in place of this one: a tool marked
-        @db_step is a db step, and any other function tool a compute step
+        @db_step is a Data call, and any other function tool a Reason call
         around the SDK's own invoker."""
         name = f"{agent.name}: {_tool_name(tool)}"
         if isinstance(tool, _HOSTED):
@@ -919,9 +884,8 @@ class _Call:
 
     def _guardrail(self, guardrail: Any) -> Any:
         """The guardrail the SDK runs in place of this one, of an agent, the
-        RunConfig or a tool: the application's, run as one compute step. So
-        it is not run in V, nor again for what it has checked, and an agent
-        it runs asks its model once."""
+        RunConfig or a tool: the application's, run as one Reason call. So
+        it is not run in V, and an agent it runs asks its model once."""
         clone = copy.copy(guardrail)
         clone._dory_original = guardrail  # for the result (_restored)
         function, name = guardrail.guardrail_function, guardrail.get_name()
@@ -929,38 +893,71 @@ class _Call:
         async def guardrail_function(*args: Any) -> Any:
             if _run.get() is None or _inside.get() is not None:
                 return await _awaited(function(*args))
-
-            async def step(_: dict[str, Any]) -> dict[str, Any]:
-                token = _inside.set(COMPUTE)
-                try:
-                    answer = await _awaited(function(*args))
-                except DoryError:
-                    raise
-                except Exception as exc:  # the SDK's to handle, as the guardrail raised it
-                    answer = exc
-                finally:
-                    _inside.reset(token)
-                self._checked.append(answer)
-                # The object itself is kept here: output_info may be anything.
-                return {"answer": len(self._checked) - 1, "is": _jsonable(answer)}
-
-            found = await dory.run_compute_step(
-                f"guardrail:{name}", {"version": GUARDRAIL_VERSION}, step,
-                ({"guardrail": name, **_checks(args)},), {}, _ONCE,
+            return await self._kept_answer(
+                f"guardrail:{name}", {"guardrail": name, **_checks(args)}, lambda: function(*args)
             )
-            answer = self._checked[found["answer"]]
-            if isinstance(answer, Exception):
-                raise answer
-            return answer
 
         clone.guardrail_function = guardrail_function
         clone.name = name
         return clone
 
+    def _listed_once(self, agent: Agent[Any], fetch: Callable[..., Any]) -> Callable[..., Any]:
+        """An agent's get_mcp_tools for one run of the DoryRunner: what its
+        servers list is a Reason call, made once in each run of the run loop.
+        The servers are asked once: a repair gets the same tools, or the same
+        error."""
+        request = {"agent": agent.name, "servers": [server.name for server in agent.mcp_servers]}
+        name = f"tools:{agent.name}"
+        first: list[Any] = []  # what the servers answered
+
+        async def get_mcp_tools(run_context: Any) -> list[Any]:
+            run = _run.get()
+            if run is None:
+                return await fetch(run_context)  # type: ignore[no-any-return]
+
+            async def ask() -> Any:
+                if not first:
+                    try:
+                        first.append(await fetch(run_context))
+                    except Exception as exc:
+                        first.append(exc)
+                if isinstance(first[0], Exception):
+                    raise first[0]
+                return first[0]
+
+            if name not in run.listed:
+                run.listed[name] = await self._kept_answer(name, request, ask)
+            return list(run.listed[name])
+
+        return get_mcp_tools
+
+    async def _kept_answer(self, name: str, request: Any, ask: Callable[[], Any]) -> Any:
+        """A Reason call whose answer is not JSON values: the answer itself, or
+        the exception ask raised, which the SDK is to handle, is kept here,
+        and the call's response says which one it is."""
+
+        async def llm(_: Any) -> dict[str, Any]:
+            token = _inside.set(REASON)
+            try:
+                answer = await _awaited(ask())
+            except DoryError:
+                raise
+            except Exception as exc:
+                answer = exc
+            finally:
+                _inside.reset(token)
+            self._kept.append(answer)
+            return {"answer": len(self._kept) - 1}
+
+        response = await dory.reason_call(name, llm, request)
+        answer = self._kept[response["answer"]]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
     def _db_tool(self, tool: FunctionTool, mark: _Mark) -> Callable[..., Any]:
-        """The invoker of a tool marked @db_step: each call is one db step.
-        Dory calls the tool's function (invoke) outside V in prepare and
-        repair, and in V in the run that commits."""
+        """The invoker of a tool marked @db_step: each call is one Data call,
+        whose SQL function (invoke) runs the tool's."""
         name, original = tool.name, tool.on_invoke_tool
         database_url = self.database_url
 
@@ -976,14 +973,13 @@ class _Call:
                 invalid = ModelBehaviorError(f"Invalid JSON input for tool {name}: {exc}")
                 return await _failed(mark, context, invalid)
 
-            def invoke(session: Session, a: tuple[Any, ...], kw: dict[str, Any]) -> Any:
-                # The step's own connection, which the application's sessions join.
+            def invoke(session: Session, arguments: dict[str, Any]) -> Any:
+                # The call's own connection, which the application's sessions join.
                 connection = sa.orm.Session.connection(session)
-                _guard(connection.engine)
                 step = _DbStep(connection, database_url)
                 tokens = _step.set(step), _inside.set(DB)
                 try:
-                    value = _call_function(mark, context, a[0])
+                    value = _call_function(mark, context, arguments)
                     if inspect.iscoroutine(value):
                         value = _finish(name, value)
                 except (Exception, _Conflict):
@@ -996,13 +992,13 @@ class _Call:
                     _leave(step)
                 if step.conflict is not None:
                     # Whatever the application's code made of it, Dory gets
-                    # the database's error as from any db step.
+                    # the database's error as from any Data call.
                     raise step.conflict from None
                 return value
 
             try:
-                return dory.run_db_step(name, invoke, (arguments,), {}, database_url)
-            except StepError as exc:
+                return dory.data_call(name, invoke, arguments)
+            except DataCallError as exc:
                 return await _failed(mark, context, exc)
 
         return on_invoke_tool
@@ -1013,7 +1009,7 @@ async def _awaited(value: Any) -> Any:
 
 
 def _checks(args: tuple[Any, ...]) -> dict[str, Any]:
-    """What a guardrail checks, as its step's input: an agent's input or
+    """What a guardrail checks, as its call's request: an agent's input or
     output (context, agent, what), or a tool's call (one object that says
     which, with the tool's output when it checks that)."""
     if len(args) == 1:
@@ -1026,51 +1022,26 @@ def _checks(args: tuple[Any, ...]) -> dict[str, Any]:
     return _jsonable({"agent": agent.name, "checks": what})
 
 
-def _listed_once(name: str, fetch: Callable[..., Any]) -> Callable[..., Any]:
-    """An agent's get_mcp_tools for one run of the DoryRunner: the servers
-    are asked for their tools once, and every run of the run loop gets the
-    same ones, or the same error. Never in V."""
-    listed: list[Any] = []
-    failed: list[Exception] = []
-
-    async def get_mcp_tools(run_context: Any) -> list[Any]:
-        if failed:
-            raise failed[0]
-        if not listed:
-            dory.leave_v(f"{name}: the tools of its MCP servers")
-            try:
-                listed.append(await fetch(run_context))
-            except Exception as exc:
-                failed.append(exc)
-                raise
-        return list(listed[0])
-
-    return get_mcp_tools
-
-
 def _other_tool(tool: FunctionTool) -> Callable[..., Any]:
     """The invoker of a function tool that is not marked @db_step (a tool of
     the application, of an MCP server, an agent run as a tool): the SDK's
-    own, which runs the tool as it always does, as a compute step. So the
-    tool is not called again for a call it has answered, however often the
-    run loop is run again; it is called again when the model asks for
-    something else."""
+    own, which runs the tool as it always does, as a Reason call. So the tool
+    is not called in V, nor again for a call it has answered before the
+    deviation."""
     name, original = tool.name, tool.on_invoke_tool
 
     async def on_invoke_tool(context: ToolContext[Any], arguments_json: str) -> Any:
         if _run.get() is None or _inside.get() is not None:
             return await original(context, arguments_json)
 
-        async def step(_: str) -> Any:
-            token = _inside.set(COMPUTE)
+        async def llm(_: str) -> Any:
+            token = _inside.set(REASON)
             try:
                 return await original(context, arguments_json)
             finally:
                 _inside.reset(token)
 
-        return await dory.run_compute_step(
-            name, {"version": TOOL_CALL_VERSION}, step, (arguments_json,), {}, _ONCE
-        )
+        return await dory.reason_call(name, llm, arguments_json)
 
     return on_invoke_tool
 
@@ -1082,7 +1053,7 @@ def _call_arguments(schema: FuncSchema, arguments: dict[str, Any]) -> tuple[list
 
 
 def _finish(name: str, coroutine: Any) -> Any:
-    """An async db tool's result. A db step is one synchronous call on the
+    """An async db tool's result. A Data call is one synchronous call on the
     thread that runs it, so the coroutine must end without waiting for
     anything: a tool written async whose SQL is synchronous does. One that
     waits (a real await) is refused."""
@@ -1106,8 +1077,8 @@ def _call_function(mark: _Mark, context: ToolContext[Any], arguments: dict[str, 
 async def _failed(mark: _Mark, context: ToolContext[Any], exc: Exception) -> Any:
     """A tool call that ended with an error: the model gets what the tool's
     failure_error_function makes of it, as in the SDK; without one the run
-    fails. Under Dory the function gets the step's error, built from
-    canonical fields only (StepError, ComputeStepError)."""
+    fails. Under Dory the function gets the call's error, built from
+    canonical fields only (DataCallError, ReasonCallError)."""
     if mark.failure is None:
         raise exc
     message = mark.failure(context, exc)
@@ -1123,13 +1094,14 @@ def _tool_name(tool: Any) -> str:
 def _refuse(what: str) -> None:
     """Refuse what a Dory run cannot do. Once the run has started, through
     Dory: the run then fails with it whatever the SDK makes of the error."""
-    if dory.in_attempt():
+    if dory.current() is not None:
         dory.refuse(what)
     raise DoryError(Reason.UNSUPPORTED, f"{what} in a Dory run")
 
 
-# No retries by Dory: a tool the SDK runs fails as it fails in the SDK.
-_ONCE = RetryPolicy(retries_allowed=True, max_attempts=1)
+def _in_v() -> bool:
+    now = dory.current()
+    return now is not None and now.in_v
 
 
 def _fresh(context: Any) -> Any:
@@ -1174,19 +1146,17 @@ def _jsonable(value: Any) -> Any:
 # --- models ------------------------------------------------------------------------
 
 
-def _retry(settings: Any) -> RetryPolicy:
-    """ModelSettings.retry as Dory's RetryPolicy (Dory §7.3): Dory retries
-    the step, and every try counts against the step budget. Its policy
-    callback, max_delay and jitter have no counterpart: every error is
-    tried again."""
+def _retry(settings: Any) -> Optional[RetryPolicy]:
+    """ModelSettings.retry as Dory's RetryPolicy; None when it asks for no
+    retries. Its policy callback, max_delay and jitter have no counterpart:
+    every error is tried again."""
     retries = getattr(settings, "max_retries", None)
     if not retries or retries <= 0:
-        return RetryPolicy()
+        return None
     backoff = getattr(settings, "backoff", None)
     interval = getattr(backoff, "initial_delay", None)
     rate = getattr(backoff, "multiplier", None)
     return RetryPolicy(
-        retries_allowed=True,
         max_attempts=retries + 1,
         interval_seconds=1.0 if interval is None else interval,
         backoff_rate=2.0 if rate is None else rate,
@@ -1205,12 +1175,12 @@ class _Provider(ModelProvider):
         model = self._found.get(model_name)
         if model is None:
             model = DoryModel(self.inner.get_model(model_name))
-            if not dory.validating():  # a client may belong to the event loop it was made on
+            if not _in_v():  # a client may belong to the event loop it was made on
                 self._found[model_name] = model
         return model
 
     async def aclose(self) -> None:
-        if dory.validating():
+        if _in_v():
             return
         close = getattr(self.inner, "aclose", None)
         if close is not None:
@@ -1218,15 +1188,15 @@ class _Provider(ModelProvider):
 
 
 class DoryModel(Model):
-    """A model in a run of a DoryRunner: each response is a compute step,
-    named after the model, whose input is the whole request. Anywhere else
+    """A model in a run of a DoryRunner: each response is a Reason call,
+    named after the model, whose request is the whole request. Anywhere else
     (in a tool's own call, outside a run) it is the model it wraps."""
 
     def __init__(self, inner: Model) -> None:
         self.inner = inner.inner if isinstance(inner, DoryModel) else inner
         self.model = getattr(self.inner, "model", None)  # the name, where the SDK looks for it
         name = self.model if isinstance(self.model, str) else type(self.inner).__name__
-        self.step_name = f"model:{name}"
+        self.call_name = f"model:{name}"
 
     async def get_response(
         self,
@@ -1239,25 +1209,24 @@ class DoryModel(Model):
         tracing: Any,
         **kwargs: Any,
     ) -> ModelResponse:
-        if _run.get() is None or _inside.get() is not None:
+        run = _run.get()
+        if run is None or _inside.get() is not None:
             return await self.inner.get_response(
                 system_instructions, input, model_settings, tools, output_schema, handoffs, tracing, **kwargs
             )
         if kwargs.get("previous_response_id") is not None or kwargs.get("conversation_id") is not None:
-            # The model would read what the server kept: not in the step's input.
+            # The model would read what the server kept: not in the request.
             _refuse("a conversation kept on the server (previous_response_id, conversation_id)")
 
         async def ask(items: Any) -> dict[str, Any]:
-            """One model call on these input items, as a compute step."""
+            """One model call on these input items, as a Reason call."""
             request = _request(
                 self.inner, system_instructions, items, model_settings, tools, output_schema, handoffs,
                 kwargs.get("prompt"),
             )
 
-            async def call(_: dict[str, Any]) -> dict[str, Any]:
-                # The compute step's function: Dory calls it when the step
-                # executes, not when it takes the step's old result.
-                token = _inside.set(COMPUTE)
+            async def llm(_: dict[str, Any]) -> dict[str, Any]:
+                token = _inside.set(REASON)
                 try:
                     response = await self.inner.get_response(
                         system_instructions, items, model_settings, tools, output_schema, handoffs, tracing,
@@ -1267,10 +1236,8 @@ class DoryModel(Model):
                     _inside.reset(token)
                 return _response_data(response)
 
-            return await dory.run_compute_step(
-                self.step_name, {"version": MODEL_CALL_VERSION}, call, (request,), {},
-                _retry(model_settings.retry),
-            )
+            policy = _retry(model_settings.retry) or run.retry
+            return await dory.reason_call(self.call_name, dory.retrying(llm, policy), request)  # type: ignore[no-any-return]
 
         data = await ask(input)
         if output_schema is None or output_schema.is_plain_text():
@@ -1294,13 +1261,13 @@ class DoryModel(Model):
         return self.inner.stream_response(*args, **kwargs)
 
     def get_retry_advice(self, request: Any) -> Any:
-        """Dory has retried the step already: the SDK must not call again
+        """Dory has tried the call again already: the SDK must not call again
         for a response Dory gave up on. Other errors are the model's."""
-        if isinstance(getattr(request, "error", None), (ComputeStepError, DoryError)):
+        if isinstance(getattr(request, "error", None), (ReasonCallError, DoryError)):
             return ModelRetryAdvice(
                 suggested=False,
                 normalized=ModelRetryNormalizedError(is_abort=True),
-                reason="Dory retries a model call as a compute step",
+                reason="Dory retries a model call itself",
             )
         hook = getattr(self.inner, "get_retry_advice", None)
         return hook(request) if hook is not None else None
@@ -1314,14 +1281,14 @@ class DoryModel(Model):
         return hook(settings, **kwargs) if hook is not None else settings
 
     async def _cleanup_on_run_end(self, owner: object) -> None:
-        if dory.validating():
+        if _in_v():
             return  # no model was called in V
         hook = getattr(self.inner, "_cleanup_on_run_end", None)
         if hook is not None:
             await hook(owner)
 
     async def close(self) -> None:
-        if dory.validating():
+        if _in_v():
             return
         hook = getattr(self.inner, "close", None)
         if hook is not None:
@@ -1338,7 +1305,7 @@ def _request(
     handoffs: list[Any],
     prompt: Any,
 ) -> dict[str, Any]:
-    """A model call's input (Dory §7.2): everything the model's response
+    """A model call's request: everything the model's response
     depends on, and nothing that differs between two runs of the same call."""
     name = getattr(model, "model", None)
     output = None
@@ -1394,7 +1361,7 @@ def _settings(settings: ModelSettings) -> dict[str, Any]:
 
 
 def _response_data(response: ModelResponse) -> dict[str, Any]:
-    """A model's response as the compute step's result."""
+    """A model's response as the Reason call's."""
     return {
         "output": [item.model_dump(exclude_unset=True, mode="json") for item in response.output],
         "usage": _jsonable(response.usage),
@@ -1415,7 +1382,7 @@ def _output_items() -> pydantic.TypeAdapter[Any]:
 
 
 def _response(data: dict[str, Any]) -> ModelResponse:
-    """The model's response again, from a compute step's result."""
+    """The model's response again, from the Reason call's."""
     global _usage
     if _usage is None:
         _usage = pydantic.TypeAdapter(Usage)
@@ -1435,6 +1402,8 @@ class _Run:
     """One run of the run loop under Dory."""
 
     database_url: str
+    retry: Optional[RetryPolicy]  # the runner's compute_retry
+    listed: dict[str, Any] = dataclasses.field(default_factory=dict)  # the MCP servers' tools, by call
 
 
 # The run of the run loop in progress, set by _Call.run.

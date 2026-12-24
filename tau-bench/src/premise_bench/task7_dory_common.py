@@ -73,12 +73,15 @@ DORY_DATABASE_URL = os.environ.get(
     "TASK7_DORY_DATABASE_URL"
 ) or server_url(POSTGRES_ODBC_CONFIG["database"])
 
-# Dory's settings besides the database: room for repairs, as one run
-# of the workflow is 9 steps. TASK7_DORY_POOL_SIZE sizes Dory's pool of
-# business connections (20 by default) for more concurrent workflows.
+TENANT_ID = "tau2-task7"
+
+# Dory's settings: its deadline ends a workflow that others keep from
+# committing, not K; a repair takes a pause whose facts did not change from
+# the trace. TASK7_DORY_POOL_SIZE sizes Dory's pool of business connections
+# (20 by default) for more concurrent workflows.
 DORY_SETTINGS: dict[str, Any] = {
-    "tenant_id": "tau2-task7",
-    "max_step_executions": 200,
+    "K": 1000,
+    "repair_mode": "selective_reuse",
 }
 if os.environ.get("TASK7_DORY_POOL_SIZE"):
     DORY_SETTINGS["engine_kwargs"] = {
@@ -554,19 +557,21 @@ ORDER BY
 class DoryEvents(logging.Handler):
     """
     Counts Dory's DEBUG events per workflow: validates, commits,
-    conflicts, deviations, repairs, and the compute steps run or
+    conflicts, deviations, repairs, and the Reason calls executed or
     reused.
     """
 
     PATTERNS = {
         "validates": r" VALIDATE begin V$",
-        "commits": r" committed (SUCCESS|ERROR) ",
+        "commits": r" committed in attempt \d+$",
         "conflicts": r" VALIDATE (40001|40P01): validate again",
-        "deviations": r" VALIDATE deviation at step \d+: roll back V$",
+        "deviations": r" VALIDATE deviation at call \d+: roll back V$",
         "repairs": r" REPAIR run the function",
-        "attempts": r" a\d+ PREPARE run the function$",
-        "reasoning_runs": r" (PREPARE|REPAIR) execute \d+:\S*reason\S*$",
+        "attempts": r" SPECULATE run the function$",
+        "reasoning_runs": r" (SPECULATE|REPAIR) execute \d+:\S*reason\S*$",
         "reasoning_reused": r" REPAIR reuse \d+:\S*reason\S*:",
+        # Task 8: a booking the tool refused, which ends its workflow in V.
+        "rejections": r" fails: BookingRejected: ",
     }
 
     def __init__(self) -> None:
@@ -592,6 +597,24 @@ class DoryEvents(logging.Handler):
         with self.lock:
             counts = self.counts.get(workflow_id, Counter())
             return {name: counts[name] for name in self.PATTERNS}
+
+
+def workflow_statuses(database_url: str, tenant_id: str) -> dict[str, str]:
+    """
+    Each workflow's status in dory_meta.completion: SUCCESS, or CANCELLED.
+    A workflow that failed, or timed out, has no row.
+    """
+
+    engine = sa.create_engine(database_url)
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT workflow_id, status FROM dory_meta.completion WHERE tenant_id = :tenant"),
+                {"tenant": tenant_id},
+            )
+            return {workflow_id: status for workflow_id, status in rows}
+    finally:
+        engine.dispose()
 
 
 def count_dory_events() -> DoryEvents:

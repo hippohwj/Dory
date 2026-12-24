@@ -1,215 +1,118 @@
-"""Dory's own value types (design §2.4, §3). The Dory runtime uses only these,
-plain Python values and SQLAlchemy; no type of a host framework (DBOS, LangGraph)
-reaches it. The host converts its own data at its call sites (§6).
+"""Dory's own value types. The core uses only these, plain Python values and
+SQLAlchemy; no type of an agent framework reaches it.
 
-    workflow      one Dory workflow: a function whose step calls commit once,
-                  together, or not at all; identified by its workflow ID
-    execution     one run of a workflow by the host: the first call, a retry,
-                  a recovery after a crash; identified by its execution ID
-    attempt       within one execution: prepare, then validate and repair
-                  in turn
-    step          one call the workflow function makes to a step function:
-                  a db step (SQL on the business database) or a compute step
-                  (no database access, usually one model call)
+    workflow       a function f. Its external calls take effect once, together,
+                   or not at all
+    call           one external call f makes: a Data call (SQL on the business
+                   database) or a Reason call (one LLM call)
+    position       a call's index in one run of f, from 0
+    trace          the calls of one run of f with their results (_trace.py)
 """
 
 from __future__ import annotations
 
 import enum
+import hashlib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Literal, Optional, TypedDict, Union
+from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Optional, Union
 
 from ._errors import CanonicalError
 
 if TYPE_CHECKING:
-    import asyncio
-
     from sqlalchemy.orm import Session
 
-    from ._records import StepRecords
+
+class CallKind(str, enum.Enum):
+    """The two kinds of external call a workflow makes."""
+
+    DATA = "data"
+    REASON = "reason"
 
 
-class WorkflowStatus(str, enum.Enum):
-    """Status of a Dory workflow in dory_meta.workflow_status (§8.1)."""
+# A Data call's SQL: (session, input) -> its result. One statement, or several
+# with code between them, as a stored procedure has.
+Sql = Callable[["Session", Any], Any]
 
-    PENDING = "PENDING"
-    SUCCESS = "SUCCESS"
-    ERROR = "ERROR"
-    CANCELLED = "CANCELLED"
-
-
-# The export hook: (the function's output, V's environment) -> the output the
-# workflow commits and its caller gets.
-ExportHook = Callable[[Any, Mapping[str, Any]], Any]
+# A Reason call's LLM: request -> response. It may be async.
+Llm = Callable[[Any], Any]
 
 
-class DoryWorkflowOptions(TypedDict, total=False):
-    """Options of a Dory workflow.
+@dataclass(frozen=True)
+class Call:
+    """One external call of the workflow function. Two calls are the same
+    when position, kind, name and canonical input are; for a Reason call the
+    input is the complete request to the LLM."""
 
-    business_errors: exception types that, raised by the workflow function
-    and not handled, are committed as the workflow's ERROR outcome in V,
-    with its writes undone (§8.4).
+    position: int
+    name: str
+    kind: CallKind
+    input_bytes: bytes = field(repr=False)  # canonical encoding of the input
+    function: Callable[..., Any] = field(compare=False, repr=False)  # its Sql or Llm
+    input: Any = field(compare=False, repr=False)
+    # A Data call's number in its run: 1 for the first, Reason calls not
+    # counted. The same in every run that made the same calls, so handle IDs
+    # can be built from it (_handles.py). None for Reason calls.
+    number: Optional[int] = field(default=None, compare=False, repr=False)
 
-    export: called inside V, after the workflow function has run there and
-    before the commit, with the output it returned and V's
-    environment, the handles V's db steps bound (_handles.py); what it
-    returns is the output that commits, that the caller gets and that a
-    later execution of the workflow returns. The host turns references to
-    handles into the values V holds with it. Only an output is exported, not
-    a business error or a workflow error. When it raises, V is rolled back
-    and the workflow fails with WORKFLOW_ERROR: nothing commits."""
-
-    business_errors: tuple[type[BaseException], ...]
-    export: ExportHook
-
-
-class DoryStepOptions(TypedDict, total=False):
-    """Options of a compute step, all optional. version is the step's
-    contract version, which marks the prompt, model or logic behind it
-    (§7.1). Without it Dory uses a digest of the function's code
-    (_contract.code_version); declare one when the step depends on things
-    outside its code, such as a prompt file or a configured model."""
-
-    version: str
-
-
-class StepKind(str, enum.Enum):
-    """The two kinds of step a Dory workflow calls."""
-
-    DB = "db"  # SQL on the business database; validate runs it in V
-    COMPUTE = "compute"  # no database access, usually one model call
-
-
-@dataclass(frozen=True, order=True)
-class StepKey:
-    """Step identity that is stable across runs of the workflow function:
-    the step ID (the call's position in one run, from 0) and the function
-    name (§3.3)."""
-
-    step_id: int
-    function_name: str
+    @property
+    def digest(self) -> str:
+        """A digest of the canonical input, for a framework that records the
+        call and has to know it again."""
+        return hashlib.sha256(self.input_bytes).hexdigest()
 
     def __str__(self) -> str:
-        return f"{self.step_id}:{self.function_name}"
+        return f"{self.position}:{self.name}"
 
 
 @dataclass(frozen=True)
-class RetryPolicy:
-    """Retries of a compute step."""
+class Result:
+    """What a call returned, in canonical bytes, or the error it ended with.
+    Results are equal when these are, byte for byte.
 
-    retries_allowed: bool = False
-    interval_seconds: float = 1.0
-    max_attempts: int = 3
-    backoff_rate: float = 2.0
-    # May be async for an async step.
-    should_retry: Optional[Callable[[BaseException], Union[bool, Awaitable[bool]]]] = None
-
-
-# Runs a db step's function with these arguments, its database access going
-# through `session`. The host provides it: it knows how its step functions
-# get their session (DBOS: ds.sql_session()).
-DbStepInvoker = Callable[["Session", tuple[Any, ...], dict[str, Any]], Any]
-
-
-@dataclass(frozen=True, eq=False)
-class Invocation:
-    """The callable and arguments of one step call, kept in process memory.
-    The transactions outside V re-execute earlier db steps from it (§4.5). For a db step fn is its DbStepInvoker; `retry` is the
-    retry policy of a compute step."""
-
-    fn: Callable[..., Any]
-    args: tuple[Any, ...]
-    kwargs: dict[str, Any]
-    retry: Optional[RetryPolicy] = None
-
-
-@dataclass(frozen=True)
-class StepCall:
-    """One call the workflow function made to a step function. Equality
-    ignores the invocation and the db step's number: two calls are the same
-    when key, kind, name, version and canonical input match."""
-
-    key: StepKey
-    kind: StepKind
-    function_name: str
-    version: Optional[str]  # a compute step's contract version; None for db steps
-    input_bytes: bytes  # canonical encoding of the projected input (§3.4, §7.2)
-    invocation: Invocation = field(compare=False, repr=False)
-    # A db step's number in its run: 1 for the run's first db step, compute
-    # steps not counted. The same in every run up to there, it makes the
-    # host's handle IDs stable (_handles.py). None for compute steps.
-    db_number: Optional[int] = field(default=None, compare=False, repr=False)
-
-
-@dataclass(frozen=True)
-class StepResult:
-    """Canonical result of one execution. Equality of results is byte
-    equality of output and error (§3.4).
-
-    left  a db step's: whether its execution left something in its
-          transaction that a later db step can see, rows it changed or
-          handles it bound. Measured outside V with the setting
-          replay_writers_only; None where it was not, or could not be, which
-          counts as yes. Not part of the result."""
+    overtaken  an async Reason call's: how many calls started while it ran. A
+               run that takes the result lets as many start first, so that
+               the calls after it are numbered alike.
+    left       a Data call's: whether it left something in its transaction that
+               a later Data call can see, rows it changed or handles it bound.
+               Measured with the setting skip_read_only; None where it was not
+               or could not be, which counts as yes."""
 
     output: Optional[bytes] = None
     error: Optional[CanonicalError] = None
+    overtaken: int = field(default=0, compare=False)
     left: Optional[bool] = field(default=None, compare=False)
 
-    @property
-    def is_error(self) -> bool:
-        return self.error is not None
+    def to_dict(self) -> dict[str, Any]:
+        """The result as JSON values, for a framework to record."""
+        return {
+            "output": None if self.output is None else self.output.decode("utf-8"),
+            "error": None if self.error is None else asdict(self.error),
+            "overtaken": self.overtaken,
+        }
 
-    def same_as(self, other: StepResult) -> bool:
-        return self.output == other.output and self.error == other.error
-
-
-@dataclass(frozen=True)
-class Outcome:
-    """How the workflow function ended (§8.4):
-
-    output          it returned; committed in V as SUCCESS
-    business_error  it raised a business error; committed in V as ERROR,
-                    with the workflow's writes undone
-    error           it raised any other exception; when it does so in V,
-                    the workflow is recorded as ERROR"""
-
-    kind: Literal["output", "business_error", "error"]
-    payload: bytes  # canonical bytes
+    @staticmethod
+    def from_dict(data: Mapping[str, Any]) -> Result:
+        output, error = data["output"], data["error"]
+        return Result(
+            None if output is None else output.encode("utf-8"),
+            None if error is None else CanonicalError(**error),
+            data.get("overtaken", 0),
+        )
 
 
-@dataclass(frozen=True)
-class WorkflowSpec:
-    """The workflow an execution runs, built by DoryRuntime.run from its
-    arguments (§2.4):
-
-    name             the workflow's name, recorded with its ID; another
-                     name under the same ID is refused (INPUT_MISMATCH)
-    function         the workflow function, called once per run; it may
-                     be async
-    business_errors  from DoryWorkflowOptions (§8.4)
-    loop             the event loop an async function runs on outside V
-                     (§3.3); None for a sync function
-    export           from DoryWorkflowOptions; None: the output commits
-                     as the function returned it
-    records          the host's records of the workflow's completed steps
-                     (_records.py); None when it keeps none"""
-
-    name: str
-    function: Callable[..., Any]
-    business_errors: tuple[type[BaseException], ...] = ()
-    loop: Optional[asyncio.AbstractEventLoop] = None
-    export: Optional[ExportHook] = None
-    records: Optional[StepRecords] = None
+# A durable framework's step (Dory.run): (call, execute) -> the call's result as
+# JSON values (Result.to_dict). It returns what it recorded for the call in an
+# earlier execution of the workflow, or calls execute and records what that
+# returns; what execute raises is no result, and passes through it. For an async
+# Reason call execute is a coroutine function, and what the step returns is
+# awaited.
+Execute = Callable[[], Union[dict[str, Any], Awaitable[dict[str, Any]]]]
+Step = Callable[[Call, Execute], Any]
 
 
 @dataclass(frozen=True)
-class WorkflowExecution:
-    """The execution that owns a workflow (§8.2). Each execution of a
-    workflow has a new execution ID, given by the host; the newest one owns
-    the workflow, and an older one can no longer take budget or commit."""
+class Current:
+    """The Dory run in the calling context (dory.current())."""
 
-    tenant_id: str
-    workflow_id: str
-    execution_id: str
+    in_v: bool  # the function is running in V, the transaction that commits

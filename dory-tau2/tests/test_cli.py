@@ -19,7 +19,7 @@ def test_the_oracle_check_compares_both_runs(tmp_path: Path, capsys: pytest.Capt
     mine, theirs = summary(ours), summary(plain)
     assert mine["avg_reward"] == theirs["avg_reward"] == 1.0
     assert mine["model_calls"] == theirs["model_calls"]
-    assert (mine["attempts"], mine["validates"], mine["tables_match_tau2"]) == (2, 2, "2/2")
+    assert (mine["validates"], mine["tables_match_tau2"]) == (2, "2/2")
     main(["report", f"{prefix}-dory/results.json", "--baseline", f"{prefix}-tau2/results.json"])
     assert "tables_match_tau2   2/2" in capsys.readouterr().out
 

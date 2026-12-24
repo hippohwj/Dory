@@ -1,18 +1,18 @@
 """Procedure pushdown through Dory (dory-dbos, PostgreSQL).
 
 An order needs the next order ID, which every order takes from one
-counter row. Another allocation commits between prepare and V.
+counter row. Another allocation commits between speculate and V.
 
 - Uncombined: a db step returns the ID, a model call reads it, and a db
-  step inserts the order with it. V's replay of the allocation returns
+  step inserts the order with it. The allocation in V returns
   the next ID: a deviation, and repair calls the model again.
 - Combined: one procedure tool allocates the ID and inserts the order, and
   returns the item and a status but no ID. V runs it again on current
   data, allocates the next ID, and gets the same result: no deviation,
   and the model is called once. The committed order has the ID allocated
-  in V, not prepare's: the procedure computed its local values again.
+  in V, not speculate's: the procedure computed its local values again.
 
-The hooks see it too: the allocation's raw result changed between prepare
+The hooks see it too: the allocation's raw result changed between speculate
 and V, the procedure's returned result did not.
 """
 
@@ -195,7 +195,7 @@ def test_combined_the_procedure_keeps_the_id_and_v_matches(
     assert not any("VALIDATE changed" in e for e in story), story
     # V allocated the order's ID again: 101, after the other order's 100.
     assert committed_orders(business) == {100: "coffee", 101: "tea"}
-    # prepare's run and V's replay: the allocation changed, the procedure's result did not.
+    # Speculate's run and V's: the allocation changed, the procedure's result did not.
     allocations = [c for c in seen if c.name == "allocate_order_id"]
     placed = [c for c in seen if c.name == "place_order"]
     assert len(allocations) == len(placed) == 2

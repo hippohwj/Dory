@@ -175,7 +175,7 @@ def summary(results: Any) -> dict[str, Any]:
     }
     if dory_runs:
         out["model_calls"] = sum(sum(d["model_calls"].values()) for d in dory_runs)
-        for key in ("attempts", "validates", "repairs", "deviations", "claimed_steps",
+        for key in ("validates", "repairs", "deviations", "claimed_steps",
                     "reused_model_calls", "function_runs", "tool_runs"):
             out[key] = sum(d.get(key, 0) for d in dory_runs)
         checked = [d["tables_match_tau2"] for d in dory_runs if "tables_match_tau2" in d]

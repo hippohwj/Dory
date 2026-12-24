@@ -1,9 +1,12 @@
-"""Semantic projection of LangChain objects (design §7.2).
+"""Projection rules for LangChain's objects, for an adapter or an application
+that has them in calls' inputs and results. The core does not use this module:
+
+    from dory import langchain
+    langchain.register()
 
 LangChain's objects carry fields that change on every run (message IDs,
 response metadata, token usage, run IDs) and fields that are not data at
-all (clients, callbacks). The rules below keep what affects a step's
-result:
+all (clients, callbacks). The rules keep what a call's result depends on:
 
     message      type, role, content, name, tool calls (name, arguments,
                  ID), invalid tool calls, tool_call_id and status;
@@ -19,27 +22,21 @@ result:
     binding      model.bind_tools(...) and model.bind(...): the bound
                  model, the bound arguments (tools, tool_choice, ...) and
                  config["configurable"]; dropped: callbacks, tags, metadata
-    sequence     each step, in order
+    sequence     each of its steps, in order
 
 A message comes back to the workflow function as a message again, built
-from the kept fields only, so the function cannot branch on what validate
-does not compare (§3.4). Tool call IDs are the model's output: repair
-claims them from the memo, so they stay the same between runs (§7.2).
-
-Dory imports LangChain only when it first meets one of its objects.
+from the kept fields only, so the function cannot branch on what is not
+compared. Tool call IDs are the model's output: they are part of the
+recorded result, so they stay the same from run to run.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import re
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from ._codec import Tagged
-
-if TYPE_CHECKING:
-    from ._codec import Projector
+from ._codec import Projector, Tagged, projector as _projector
 
 MESSAGE = "langchain.message"
 
@@ -66,11 +63,7 @@ _SENSITIVE_HEADERS = frozenset(
 )
 
 
-def available() -> bool:
-    return importlib.util.find_spec("langchain_core") is not None
-
-
-def register(projector: Projector) -> None:
+def register(projector: Projector = _projector) -> None:
     from langchain_core.language_models import BaseLanguageModel
     from langchain_core.messages import BaseMessage
     from langchain_core.runnables import RunnableBinding, RunnableSequence

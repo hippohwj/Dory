@@ -419,7 +419,8 @@ def write_summary(
                 f"| {r['method']} | {r['history']} | {r['calls_per_task']} | {r['dory_validates_per_request']} "
                 f"| {r['dory_conflicts_per_request']} | {r['dory_conflicts_unchanged_per_request']} "
                 f"| {r['dory_deviations_per_request']} | {r['dory_repairs_per_request']} "
-                f"| {r['dory_reasoning_reused_per_request']} | {r['dory_max_step_executions']} |"
+                f"| {r['dory_reasoning_reused_per_request']} "
+                f"| {'' if r['dory_max_step_executions'] is None else r['dory_max_step_executions']} |"
                 for r in dory_rows
             ),
             "",

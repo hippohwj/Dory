@@ -64,8 +64,8 @@ each run's summary, records and logs into `openai_agents/results/`.
 `TPCC_EARLY_VALIDATION=off|observe|repair` sets their `early_validation` in
 place of the loop's own (off in the closed loop, repair in the open loop, as
 in his two scripts): with repair, a transaction outside V that finds an
-earlier db step's result changed ends the run and repair starts from that
-step at once, before any later model call and without a validate.
+earlier Data call's result changed ends the run and repair starts from that
+call at once, before any later model call and without a validate.
 
 ## Open loop and the cross
 

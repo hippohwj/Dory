@@ -7,7 +7,7 @@ consistency    the TPC-C consistency conditions that NewOrder can break
 agent_order    the customer's orders since the load: exactly the one the
                workflow reported, with the lines it reported, or none when
                it placed none
-dory_status    Dory's row for the workflow in dory_meta.workflow_status
+dory_status    Dory's row for the workflow in dory_meta.completion
 
 Each returns the problems it found, as sentences; none means it passed.
 """
@@ -124,15 +124,10 @@ def agent_order(conn: psycopg.Connection, w: int, d: int, c: int,
 
 def dory_status(conn: psycopg.Connection, workflow_id: str) -> dict[str, Any] | None:
     row = conn.execute(
-        "SELECT status, error_reason, attempts_used, step_executions_used"
-        " FROM dory_meta.workflow_status WHERE workflow_id = %s",
+        "SELECT status FROM dory_meta.completion WHERE workflow_id = %s",
         (workflow_id,),
     ).fetchone()
-    if row is None:
-        return None
-    status, reason, attempts, executions = row
-    return {"status": status, "error_reason": reason, "attempts_used": attempts,
-            "step_executions_used": executions}
+    return None if row is None else {"status": row[0]}
 
 
 def check_run(url: str, w: int, d: int, c: int, workflow_id: str,
@@ -142,7 +137,7 @@ def check_run(url: str, w: int, d: int, c: int, workflow_id: str,
         problems = consistency(conn) + agent_order(conn, w, d, c, result)
         status = dory_status(conn, workflow_id)
     committed = result is not None
-    if status is None or (status["status"] == "SUCCESS") != committed:
-        problems.append(f"dory_meta.workflow_status is {status}, the workflow "
+    if (status is not None and status["status"] == "SUCCESS") != committed:
+        problems.append(f"dory_meta.completion has {status}, the workflow "
                         f"{'returned' if committed else 'failed'}")
     return {"problems": problems, "dory_status": status}

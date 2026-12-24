@@ -230,10 +230,12 @@ def _stages(reviews: int = 6, confirm: int = 1, final: int = 1) -> dict[str, int
 # The main tab's mechanism tests at a = 8: one task alone, one write
 # injected; per line, its reasoning executions per stage and its validates.
 MECHANISM: list[dict[str, Any]] = [
-    # Selective repair: the fare changes after the search. Prefix rollback
-    # calls all 8 after it again; lineage reuses the six reviews.
+    # Selective repair: the fare changes after the search. The reviews do not
+    # read it, so the first request that changed is confirm_booking's and both
+    # lines call only the two from there on again. Until 2026-12-24 prefix
+    # rollback began at the search itself and called all 8 after it again.
     {"case": "selective repair", "agent": "workflow", "injection": ("after_search", "price_change"),
-     "lines": {"C0": (_stages(12, 2, 2), 2), "C1": (_stages(6, 2, 2), 2)}},
+     "lines": {"C0": (_stages(6, 2, 2), 2), "C1": (_stages(6, 2, 2), 2)}},
     # Observation reduction on react: a hold of 2 seats after the search.
     # With seat counts every call after the search runs again; with flags
     # nothing changed.
@@ -251,12 +253,20 @@ MECHANISM: list[dict[str, Any]] = [
 ]
 
 
-def expected_mechanism(agent: str, line: str, injection: tuple[str, str] | None) -> tuple[str, dict[str, int], int] | None:
-    """A mechanism run's case, expected reasoning executions per stage and validates (None: not a mechanism run)."""
+def expected_mechanism(
+    agent: str, line: str, injection: tuple[str, str] | None, limits: dict[str, Any] | None = None
+) -> tuple[str, dict[str, int], int] | None:
+    """
+    A mechanism run's case, expected reasoning executions per stage and
+    validates (None: not a mechanism run). limits: the run's recorded Dory
+    settings; a run from before 2026-12-24 has no K among them.
+    """
 
     for case in MECHANISM:
         if case["agent"] == agent and case["injection"] == injection and line in case["lines"]:
             executions, validates = case["lines"][line]
+            if limits is not None and "K" not in limits and (case["case"], line) == ("selective repair", "C0"):
+                executions = _stages(12, 2, 2)
             return case["case"], executions, validates
     return None
 
@@ -985,7 +995,10 @@ def mechanism_lines(runs: list[dict[str, Any]], requests: list[dict[str, Any]]) 
 
     rows = []
     for run in sorted(runs, key=lambda r: (injection_slug(r), r["agent"], LINES.index(r["line"]), r["seed"])):
-        expected = expected_mechanism(run["agent"], run["line"], tuple(run["injection"].values()) if run.get("injection") else None)
+        expected = expected_mechanism(
+            run["agent"], run["line"], tuple(run["injection"].values()) if run.get("injection") else None,
+            (run.get("launch") or {}).get("dory_limits"),
+        )
         if expected is None:
             continue
         case, stages, validates = expected

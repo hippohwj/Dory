@@ -37,8 +37,6 @@ from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
 from croniter import croniter
-from dory._runtime import DoryRuntime
-from dory._types import DoryStepOptions, DoryWorkflowOptions
 
 from dbos._serialization import (
     DefaultSerializer,
@@ -191,19 +189,6 @@ def _get_dbos_instance() -> DBOS:
     if _dbos_global_instance is not None:
         return _dbos_global_instance
     raise DBOSException("No DBOS was created yet")
-
-
-def _cancel_dory_workflows(workflow_ids: List[str]) -> None:
-    """Cancelling a Dory workflow also marks it CANCELLED in Dory's own status
-    row: that row, not the DBOS status, is what V checks before it commits
-    (Dory design §8.2). It runs after DBOS has marked its own status, so an
-    execution whose Dory row did not exist yet sees DBOS's mark when it asks
-    (dory_adapter.run_workflow). Workflows that are not Dory workflows are
-    left alone."""
-    runtime = _get_dbos_instance()._dory_runtime
-    if runtime is not None:
-        for workflow_id in workflow_ids:
-            runtime.cancel(workflow_id)
 
 
 def _get_or_create_dbos_registry() -> DBOSRegistry:
@@ -528,9 +513,9 @@ class DBOS:
         self._conductor_metadata_only_mode = (
             config.get("conductor_metadata_only_mode") == True
         )
-        # Dory (DBOSConfig["dory"]): the runtime is created at launch.
+        # Dory (DBOSConfig["dory"]) is made at launch.
         self._dory_settings = config.get("dory")
-        self._dory_runtime: Optional[DoryRuntime] = None
+        self._dory_field: Optional[dory_adapter.DoryOnDBOS] = None
 
         # Reset global configuration. If reconfigured, it is set at launch.
         GlobalParams.app_version = os.environ.get("DBOS__APPVERSION", "")
@@ -579,12 +564,12 @@ class DBOS:
         return rv
 
     @property
-    def _dory(self) -> DoryRuntime:
-        if self._dory_runtime is None:
+    def _dory(self) -> dory_adapter.DoryOnDBOS:
+        if self._dory_field is None:
             raise DBOSException(
                 "A Dory workflow ran, but DBOSConfig has no dory entry or DBOS was not launched"
             )
-        return self._dory_runtime
+        return self._dory_field
 
     @property
     def _sys_db(self) -> SystemDatabase:
@@ -720,12 +705,11 @@ class DBOS:
 
             # Before recovery, which may rerun Dory workflows.
             if self._dory_settings is not None:
-                dbos_logger.debug("Starting the Dory runtime")
                 dory_adapter.share_logger(dbos_logger)
-                self._dory_runtime = DoryRuntime(self._dory_settings)
+                self._dory_field = dory_adapter.DoryOnDBOS(self._dory_settings, self._sys_db)
                 if self._config.get("run_migrations", True):
-                    # Like the system database: create the dory_meta tables at launch.
-                    self._dory_runtime.migrate()
+                    # Like the system database: create Dory's table at launch.
+                    self._dory_field.once.migrate()
 
             # Register the current application version
             self._sys_db.create_application_version(GlobalParams.app_version)
@@ -981,9 +965,9 @@ class DBOS:
         if self._sys_db_field is not None:
             self._sys_db_field.destroy()
             self._sys_db_field = None
-        if self._dory_runtime is not None:
-            self._dory_runtime.destroy()
-            self._dory_runtime = None
+        if self._dory_field is not None:
+            self._dory_field.close()
+            self._dory_field = None
             dory_adapter.unshare_logger()
 
     @classmethod
@@ -1197,26 +1181,23 @@ class DBOS:
         max_recovery_attempts: Optional[int] = DEFAULT_MAX_RECOVERY_ATTEMPTS,
         serialization_type: Optional[WorkflowSerializationFormat] = None,
         validate_args: Optional["ValidateArgsCallable"] = None,
-        dory: Union[bool, DoryWorkflowOptions] = False,
+        dory: bool = False,
     ) -> Callable[[Callable[P, R]], Callable[P, R]]:
         """Decorate a function for use as a DBOS workflow.
 
-        dory=True (or DoryWorkflowOptions) makes it a Dory workflow: everything
-        its @ds.transaction() functions write commits once, in one
-        SERIALIZABLE transaction, after Dory has validated it. Inside it only
-        @ds.transaction() functions on the Dory database and steps declared
-        with dory=True may run. Needs DBOSConfig["dory"].
+        dory=True makes it a Dory workflow: everything its @ds.transaction()
+        functions write commits once, in one SERIALIZABLE transaction, or not
+        at all. Inside it only @ds.transaction() functions on the Dory
+        database and steps marked with dory=True may run. Needs
+        DBOSConfig["dory"].
         """
-        dory_options: Optional[DoryWorkflowOptions] = (
-            {} if dory is True else None if dory is False else dory
-        )
         return decorate_workflow(
             _get_or_create_dbos_registry(),
             name,
             max_recovery_attempts,
             serialization_type=serialization_type,
             validate_args=validate_args,
-            dory=dory_options,
+            dory=dory,
         )
 
     @classmethod
@@ -1233,7 +1214,7 @@ class DBOS:
         ] = None,
         preemptible: bool = False,
         timeout_seconds: Optional[float] = None,
-        dory: Union[bool, DoryStepOptions, None] = None,
+        dory: Union[bool, dory_adapter.DoryStepOptions, None] = None,
     ) -> Callable[[Callable[P, R]], Callable[P, R]]:
         """
         Decorate and configure a function for use as a DBOS step.
@@ -1256,9 +1237,9 @@ class DBOS:
                 timeout is inert outside a workflow, where the step runs as a normal
                 function call.
             dory(Union[bool, DoryStepOptions, None]): True (or {"version": v}) lets
-                Dory workflows call this step, usually one model call. In a Dory
-                workflow Dory may execute it more than once (in prepare and repair)
-                and validate takes its recorded result, so it must have no side
+                Dory workflows call this step, usually one model call. A Dory
+                workflow may execute it more than once, and the transaction that
+                commits takes its recorded result, so it must have no side
                 effects and take everything it depends on as arguments. version
                 marks the prompt, model or logic behind it; by default it is a
                 digest of the function's code. Elsewhere it is an ordinary step.
@@ -1539,9 +1520,9 @@ class DBOS:
         else:
             pass
 
-        if dory_adapter.in_attempt():
-            # In a Dory attempt the Dory runtime runs the step, not DBOS
-            # (Dory design §6.1); snapshot_step_context would take a function id.
+        if dory_adapter.in_workflow():
+            # In a Dory workflow Dory runs the step, not DBOS;
+            # snapshot_step_context would take a function id.
             return await run_dory_step_async(func, dbos_step_options or {}, args, kwargs)
         step_ctx = snapshot_step_context(reserve_sleep_id=False)
         await cls._configure_asyncio_thread_pool()
@@ -2190,7 +2171,7 @@ class DBOS:
             _get_dbos_instance()._sys_db.cancel_workflows(
                 workflow_ids, cancel_children=cancel_children
             )
-            _cancel_dory_workflows(workflow_ids)
+            dory_adapter.cancel_workflows(_get_dbos_instance(), workflow_ids)
 
         return _get_dbos_instance()._sys_db.call_function_as_step(
             fn, "DBOS.cancelWorkflow", snapshot_step_context(reserve_sleep_id=False)
@@ -2212,7 +2193,7 @@ class DBOS:
             _get_dbos_instance()._sys_db.cancel_workflows(
                 workflow_ids, cancel_children=cancel_children
             )
-            _cancel_dory_workflows(workflow_ids)
+            dory_adapter.cancel_workflows(_get_dbos_instance(), workflow_ids)
 
         return await asyncio.to_thread(
             _get_dbos_instance()._sys_db.call_function_as_step,

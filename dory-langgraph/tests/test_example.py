@@ -1,5 +1,5 @@
 """The refund agent in examples/: run as examples/README.md runs it, and with
-a concurrent refund that makes validate miss and repair run.
+a concurrent refund that makes repair run.
 
 The script runs in new Python processes at DORY_LOG_LEVEL=DEBUG, on a SQLite
 file in the test's directory or on a new PostgreSQL database (with
@@ -26,7 +26,7 @@ import sqlalchemy as sa
 
 import dory
 from conftest import DATABASE_URL, Business, Events, in_order
-from dory import DoryRuntime
+from dory import Dory
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = Path(dory.__file__).resolve().parents[1]  # where the dory package was imported from
@@ -100,8 +100,8 @@ def example(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Example]
 
 
 def taken(log: str) -> list[str]:
-    """The workflow IDs an execution took, in order."""
-    return [line.split(" ")[1] for line in log.splitlines() if " taken by execution " in line]
+    """The IDs of the workflows that ran, in order."""
+    return [line.split(" ")[1] for line in log.splitlines() if line.endswith(" SPECULATE run the function")]
 
 
 def test_refund_agent(example: Example) -> None:
@@ -109,20 +109,16 @@ def test_refund_agent(example: Example) -> None:
     assert printed == "{'amount_cents': 40000}"
     [wid] = taken(log)
     assert wid.startswith("refund-thread-1/start/")
-    assert f'Dory {wid} a1 PREPARE result 1:propose_refund: {{"proposal":{{"amount_cents":40000}}}}' in log
-    assert f"Dory {wid} committed SUCCESS in attempt 1" in log
+    assert f'Dory {wid} SPECULATE result 1:propose_refund: {{"proposal":{{"amount_cents":40000}}}}' in log
+    assert f"Dory {wid} committed in attempt 1" in log
     assert example.query("SELECT workflow_id, amount_cents FROM refunds") == [(wid, 40000)]
     if example.backend == "postgresql":
-        [status] = example.query(
-            "SELECT status, attempts_used, step_executions_used FROM dory_meta.workflow_status"
-        )
-        assert tuple(status) == ("SUCCESS", 1, 3)
+        assert example.query("SELECT workflow_id, status FROM dory_meta.completion") == [(wid, "SUCCESS")]
         # Run again, in a new process with an empty checkpointer: the same thread,
-        # start and input give the same workflow ID, and Dory returns its outcome.
+        # start and input give the same workflow ID, and Dory returns its output.
         printed, log = example.run()
         assert printed == "{'amount_cents': 40000}"
         assert taken(log) == []
-        assert f"Dory {wid} is SUCCESS already: return the recorded outcome" in log
         assert example.query("SELECT workflow_id, amount_cents FROM refunds") == [(wid, 40000)]
 
 
@@ -141,9 +137,10 @@ def refund_agent() -> Iterator[Any]:
 
 def test_a_concurrent_refund_makes_repair_run(business: Business, events: Events, refund_agent: Any) -> None:
     """While the first review is asked, another workflow commits a refund of
-    30000 for the same customer. validate misses at read_refund_total, repair
-    claims steps 0-2 and runs from step 3 on: the review lowers the refund to
-    20000, apply_cap keeps it, and adjust_refund writes it."""
+    30000 for the same customer. V reads it in read_refund_total, so the
+    review's request changed; repair claims calls 0-3 and runs from call 4 on:
+    the review lowers the refund to 20000, apply_cap keeps it, and
+    adjust_refund writes it."""
     from dory_langgraph import graph
     from langchain_openai import ChatOpenAI
     from langgraph.checkpoint.memory import InMemorySaver
@@ -163,15 +160,15 @@ def test_a_concurrent_refund_makes_repair_run(business: Business, events: Events
         return model.answer(request)
 
     server = dory.FakeLLMServer(answer, latency_seconds=(0.01, 0.02)).start()
-    runtime = DoryRuntime({"database_url": business.scoped_url, "tenant_id": f"shop-{uuid.uuid4().hex[:8]}"})
-    runtime.migrate()
+    core = Dory(business.scoped_url)
     try:
         llm = ChatOpenAI(model="m1", base_url=server.base_url, api_key="fake", max_retries=0)
-        agent = graph(agent_module.build(llm).compile(checkpointer=InMemorySaver()), runtime, name="refund_agent")
+        agent = graph(agent_module.build(llm).compile(checkpointer=InMemorySaver()), core,
+                      tenant_id=f"shop-{uuid.uuid4().hex[:8]}", name="refund_agent")
         result = agent.invoke({"customer_id": "c-17", "order_id": "o-42"}, THREAD)
     finally:
         server.stop()
-        runtime.destroy()
+        core.close()
     assert result["amount_cents"] == 20000
     assert reviews == [40000, 70000]  # the proposal was asked once, the review twice
     [wid] = events.workflows()
@@ -183,17 +180,17 @@ def test_a_concurrent_refund_makes_repair_run(business: Business, events: Events
     assert in_order(
         story,
         [
-            "a1 VALIDATE miss 3:read_refund_total",
-            "a1 VALIDATE deviation at step 3: roll back V",
-            "a1 REPAIR claim 0:read_order",
-            "a1 REPAIR claim 1:propose_refund",
-            "a1 REPAIR claim 2:create_refund",
-            "a1 REPAIR run outside V 3:read_refund_total",
-            "a1 REPAIR execute 4:review_refund",
-            "a1 REPAIR execute 5:apply_cap",
-            "a1 REPAIR run outside V 6:adjust_refund",
-            "a1 VALIDATE replay 6:adjust_refund",
-            "a1 VALIDATE commit",
-            "committed SUCCESS in attempt 1",
+            "VALIDATE changed 3:read_refund_total",
+            "VALIDATE deviation at call 4: roll back V",
+            "REPAIR claim 0:read_order",
+            "REPAIR claim 1:propose_refund",
+            "REPAIR claim 2:create_refund",
+            "REPAIR claim 3:read_refund_total",
+            "REPAIR execute 4:review_refund",
+            "REPAIR execute 5:apply_cap",
+            "REPAIR run outside V 6:adjust_refund",
+            "VALIDATE run in V 6:adjust_refund",
+            "VALIDATE commit",
+            "committed in attempt 2",
         ],
     ), story

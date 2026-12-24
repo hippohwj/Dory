@@ -1,7 +1,6 @@
 """SQL Server as the business database (a mssql+pyodbc URL): what differs
-from PostgreSQL, in one place. The binding, the runtime and the workflow
-status manager use it when the engine's dialect is "mssql"; nothing here
-runs on PostgreSQL or SQLite.
+from PostgreSQL, in one place. The binding uses it when the engine's dialect
+is "mssql"; nothing here runs on PostgreSQL or SQLite.
 
 Errors. ODBC's SQLSTATE does not tell SQL Server's errors apart: a lock
 timeout and a syntax error are both 42000. The native error number does,
@@ -17,20 +16,20 @@ Dory acts on under the SQLSTATEs the rest of Dory knows:
     HYT00  the driver's query timeout         57014   timing
     08...  connection lost                    as it is
 
-Every other error keeps the driver's SQLSTATE and is a db step's result.
+Every other error keeps the driver's SQLSTATE and is a Data call's result.
 
 Lost transactions. Some errors end the whole transaction, not only the
 statement: a deadlock victim, a write conflict, a failed conversion ('abc'
-to int: 245, 241, 8114). A ROLLBACK or COMMIT in the step's own SQL ends it
+to int: 245, 241, 8114). A ROLLBACK or COMMIT in the call's own SQL ends it
 too. The ODBC driver then begins a new transaction for the next statement
 without a word, so what follows would run, and commit, without what came
 before. The binding therefore remembers CURRENT_TRANSACTION_ID() when a
-business transaction begins and compares it at the end of every db step and
-before COMMIT (same_transaction). A step that lost the transaction to an
+business transaction begins and compares it at the end of every Data call and
+before COMMIT (same_transaction). A call that lost the transaction to an
 error Dory does not retry fails the workflow with UNSUPPORTED; on PostgreSQL
-such an error is the step's result, because the savepoint contains it.
+such an error is the call's result, because the savepoint contains it.
 There is no commit guard, since SQL Server has no deferred constraints: a
-COMMIT in a step's SQL is noticed afterwards, not prevented. A V whose
+COMMIT in a call's SQL is noticed afterwards, not prevented. A V whose
 connection was lost is not ended from another session either; when its
 rollback cannot be confirmed the workflow ends with UNKNOWN_OUTCOME.
 
@@ -42,21 +41,6 @@ begins and none relies on the default. The statement timeout is the
 driver's query timeout, in whole seconds. SQLAlchemy would take its error
 for a lost connection and discard the connection; the statement was only
 cancelled and the transaction is intact, so the engine says so (listen).
-
-Progress (_progress.py). SQL Server has no function that tells whether a
-finished transaction committed. Change Tracking does the job: the database
-keeps a version that moves when a transaction that changed a tracked table
-commits, and not when it rolls back. A business transaction reads the
-version when it begins; a later read that is larger means someone committed
-since. Commits flushed to the log together share a version, so the version
-does not count commits, but a commit that starts after a read always leaves
-it larger. That is enough here because the transactions read under locks: a
-commit already in flight when the version was read holds its locks, and a
-read of its rows waits for it. With a snapshot-based isolation level this
-would need another look. dory_meta's table is not tracked, so Dory's own
-status updates are not progress; a business table that is not tracked is
-not seen either. With Change Tracking off in the database Dory counts, as
-on SQLite.
 
 Memory-optimized tables. A database's memory-optimized tables (In-Memory
 OLTP) run under the engine's optimistic protocol: no locks, a transaction
@@ -71,11 +55,9 @@ and, if so, treats the whole database so:
                           carry, since Dory parses no SQL. A table read
                           without the hint is not read SERIALIZABLE, and
                           neither is a disk-based table of such a database.
-    savepoints            none: they are refused too (12326). A db step's
+    savepoints            none: they are refused too (12326). A Data call's
                           error that is not a conflict cannot be undone
-                          alone, so it fails the workflow with UNSUPPORTED,
-                          and so does a workflow that ends with a business
-                          error, whose writes a savepoint would undo (§8.4).
+                          alone, so it fails the workflow with UNSUPPORTED.
     conflicts             41302 at the statement, at once: a row it writes
                           was written since the transaction began, or
                           another transaction is writing it, committed or
@@ -83,33 +65,20 @@ and, if so, treats the whole database so:
                           41325, a row has appeared in a range it read;
                           41301, a transaction it depended on failed. All
                           are filed under 40001.
-    progress              Change Tracking does not see these tables, so Dory
-                          counts, as on SQLite.
-
-Keys. dory_meta.workflow_status keeps tenant_id and workflow_id in bounded
-columns (128 and 255 characters), which an index needs, compared exactly as
-on PostgreSQL (a binary collation), except that SQL Server's = ignores
-trailing spaces.
 """
 
 from __future__ import annotations
 
-import logging
 import math
 import re
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from ._errors import CanonicalError, DoryError, Reason
-from ._status import InitResult, PostgresWorkflowStatusManager
+from ._errors import CanonicalError
 
 NAME = "mssql"  # SQLAlchemy's dialect name
-
-_log = logging.getLogger("dory")
 
 # --- errors -------------------------------------------------------------------
 
@@ -129,16 +98,12 @@ _DRIVER_PREFIX = re.compile(r"^(?:\[[^\]]*\]\s*)+")
 _DRIVER_SUFFIX = re.compile(r"\s*\(SQL\w+\)\s*$")
 
 LOST = (
-    "Dory's database transaction ended inside a db step: on SQL Server an error such as a"
-    " failed conversion, or ROLLBACK or COMMIT in the step's SQL, ends the whole transaction"
+    "Dory's database transaction ended inside a Data call: on SQL Server an error such as a"
+    " failed conversion, or ROLLBACK or COMMIT in the call's SQL, ends the whole transaction"
 )
 NO_SAVEPOINT = (
-    "a db step failed on memory-optimized tables: SQL Server has no savepoints there, so"
-    " Dory cannot undo the step alone"
-)
-NO_UNDO = (
-    "the workflow ended with a business error on memory-optimized tables: SQL Server has no"
-    " savepoints there, so Dory cannot undo the workflow's writes and commit the error"
+    "a Data call failed on memory-optimized tables: SQL Server has no savepoints there, so"
+    " Dory cannot undo the call alone"
 )
 
 
@@ -165,7 +130,7 @@ def sqlstate(orig: BaseException) -> Optional[str]:
 
 def canonical_error(orig: BaseException, state: Optional[str]) -> CanonicalError:
     """The server's message with its error number, without the driver's
-    prefixes and the name of the ODBC call (§3.4)."""
+    prefixes and the name of the ODBC call."""
     args = getattr(orig, "args", ())
     text = str(args[1]) if len(args) > 1 else str(orig)
     message = _DRIVER_SUFFIX.sub("", _DRIVER_PREFIX.sub("", text.strip())).strip()
@@ -220,9 +185,9 @@ def rows_written(conn: Connection) -> int:
     set (WRITES), less one log record for each savepoint statement issued on
     the connection. SQL Server logs one record for SAVE TRANSACTION, once the
     transaction has logged anything, and one for a ROLLBACK TRANSACTION to a
-    savepoint with nothing written since; a db step's function sets one
-    whenever an application session joins the step (begin_nested), and the
-    step's own savepoint, set first, has begun the log. A rollback to a
+    savepoint with nothing written since; a Data call's function sets one
+    whenever an application session joins the call (begin_nested), and the
+    call's own savepoint, set first, has begun the log. A rollback to a
     savepoint after a write logs more than one record, and counts as a
     write. Only the difference between two counts means anything."""
     return int(conn.exec_driver_sql(WRITES).scalar() or 0) - conn.info.get(_SAVEPOINT_STATEMENTS, 0)
@@ -235,13 +200,12 @@ def set_statement_timeout(conn: Connection, milliseconds: Optional[int]) -> None
     conn.connection.dbapi_connection.timeout = seconds  # type: ignore[union-attr]
 
 
-def _lock_wait(milliseconds: Optional[int]) -> int:
+def lock_wait(milliseconds: Optional[int]) -> int:
     """LOCK_TIMEOUT's value: -1 waits without limit. None or 0, which
     PostgreSQL reads as no timeout, would mean not waiting at all here."""
     return int(milliseconds) if milliseconds else -1
 
 
-_VERSION = "SELECT CHANGE_TRACKING_CURRENT_VERSION()"
 _MEMORY_OPTIMIZED = "SELECT COUNT(*) FROM sys.tables WHERE is_memory_optimized = 1"
 _TRANSACTION_ID = "SELECT CURRENT_TRANSACTION_ID()"
 # The rows the current transaction changed so far (rows_written): its log
@@ -260,16 +224,15 @@ WRITES = (
 
 def begin(
     conn: Connection, *, lock_timeout_ms: Optional[int], statement_timeout_ms: Optional[int]
-) -> tuple[Optional[str], int]:
+) -> int:
     """The first statement of a business transaction: set the session's
-    timeouts for it, and read the Change Tracking version (None when
-    tracking is off) and the transaction's ID."""
+    timeouts for it, and read the transaction's ID."""
     set_statement_timeout(conn, statement_timeout_ms)
-    version, txid = conn.exec_driver_sql(
-        f"SET LOCK_TIMEOUT {_lock_wait(lock_timeout_ms)};"
-        " SELECT CHANGE_TRACKING_CURRENT_VERSION(), CURRENT_TRANSACTION_ID()"
-    ).one()
-    return (None if version is None else str(version)), int(txid)
+    txid = conn.exec_driver_sql(
+        f"SET LOCK_TIMEOUT {lock_wait(lock_timeout_ms)}; {_TRANSACTION_ID}"
+    ).scalar()
+    assert txid is not None
+    return int(txid)
 
 
 def same_transaction(conn: Connection, txid: Optional[int]) -> bool:
@@ -284,164 +247,3 @@ def memory_optimized(engine: Engine) -> bool:
         found = conn.exec_driver_sql(_MEMORY_OPTIMIZED).scalar()
         conn.rollback()
     return bool(found)
-
-
-def tracking_enabled(engine: Engine) -> bool:
-    """Whether Change Tracking is on in the database."""
-    with engine.connect() as conn:
-        version = conn.exec_driver_sql(_VERSION).scalar()
-        conn.rollback()
-    if version is None:
-        _log.info(
-            "Dory: Change Tracking is off on the business database, so Dory cannot tell"
-            " whether others committed; it counts validations and deviations instead"
-        )
-    return version is not None
-
-
-def committed_since(engine: Engine, snapshot: str) -> Optional[bool]:
-    """Whether a transaction that changed a tracked table committed since a
-    business transaction read the version `snapshot`. None when tracking
-    has been turned off since."""
-    with engine.connect() as conn:
-        conn.execution_options(isolation_level="READ COMMITTED")
-        version = conn.exec_driver_sql(_VERSION).scalar()
-        conn.rollback()
-    return None if version is None else int(version) > int(snapshot)
-
-
-# --- dory_meta ----------------------------------------------------------------
-
-MAX_TENANT_ID = 128
-MAX_WORKFLOW_ID = 255
-
-_EXACT = "COLLATE Latin1_General_100_BIN2"
-_MIGRATION_LOCK = """
-DECLARE @taken int;
-EXEC @taken = sp_getapplock @Resource = N'dory_meta', @LockMode = N'Exclusive',
-    @LockOwner = N'Transaction', @LockTimeout = 60000;
-IF @taken < 0 THROW 50000, N'dory_meta: another migration holds the lock', 1;
-"""
-_CREATE_SCHEMA = "IF SCHEMA_ID(N'dory_meta') IS NULL EXEC(N'CREATE SCHEMA dory_meta')"
-_CREATE_TABLE = f"""
-IF OBJECT_ID(N'dory_meta.workflow_status', N'U') IS NULL
-CREATE TABLE dory_meta.workflow_status (
-  tenant_id NVARCHAR({MAX_TENANT_ID}) {_EXACT} NOT NULL,
-  workflow_id NVARCHAR({MAX_WORKFLOW_ID}) {_EXACT} NOT NULL,
-  name NVARCHAR(MAX) NOT NULL,
-  input_digest VARBINARY(MAX) NOT NULL,
-  input_bytes VARBINARY(MAX) NOT NULL,
-  code_version NVARCHAR(MAX) NOT NULL,
-  policy_version NVARCHAR(MAX) NOT NULL,
-  execution_id NVARCHAR(MAX) {_EXACT} NOT NULL,
-  status NVARCHAR(16) NOT NULL CHECK
-    (status IN (N'PENDING', N'SUCCESS', N'ERROR', N'CANCELLED')),
-  error_reason NVARCHAR(64) NULL,
-  attempts_used INT NOT NULL DEFAULT 0,
-  max_attempts INT NOT NULL,
-  step_executions_used INT NOT NULL DEFAULT 0,
-  max_step_executions INT NOT NULL,
-  deadline_at DATETIMEOFFSET NOT NULL,
-  output_codec NVARCHAR(64) NULL,
-  output_bytes VARBINARY(MAX) NULL,
-  completed_at DATETIMEOFFSET NULL,
-  PRIMARY KEY (tenant_id, workflow_id),
-  CHECK (attempts_used >= 0 AND attempts_used <= max_attempts),
-  CHECK (step_executions_used >= 0
-     AND step_executions_used <= max_step_executions),
-  CHECK (status <> N'SUCCESS'
-     OR (output_codec IS NOT NULL AND output_bytes IS NOT NULL
-         AND completed_at IS NOT NULL)),
-  CHECK (error_reason IS NULL OR error_reason <> N'BUSINESS_ERROR'
-     OR (status = N'ERROR' AND output_codec IS NOT NULL
-         AND output_bytes IS NOT NULL AND completed_at IS NOT NULL))
-)
-"""
-
-
-def migrate(engine: Engine) -> None:
-    """Create dory_meta.workflow_status, the table of _schema.py in T-SQL.
-    The application lock keeps two processes from creating it at once."""
-    with engine.begin() as conn:
-        conn.exec_driver_sql(_MIGRATION_LOCK)
-        conn.exec_driver_sql(_CREATE_SCHEMA)
-        conn.exec_driver_sql(_CREATE_TABLE)
-
-
-_LOCK_WAIT = "dory_lock_wait"  # in Connection.info: the wait of the metadata transaction on it
-
-_LOCK_ROW = (
-    "SELECT name, input_digest, execution_id, status, error_reason,"
-    " attempts_used, max_attempts, step_executions_used, max_step_executions,"
-    " CAST(CASE WHEN deadline_at < SYSDATETIMEOFFSET() THEN 1 ELSE 0 END AS bit) AS expired,"
-    " output_bytes"
-    " FROM dory_meta.workflow_status WITH (UPDLOCK, ROWLOCK)"
-    " WHERE tenant_id = :tenant AND workflow_id = :workflow"
-)
-
-
-class SqlServerWorkflowStatusManager(PostgresWorkflowStatusManager):
-    """dory_meta.workflow_status on SQL Server: the PostgreSQL manager with
-    T-SQL where the two differ. Ownership, budgets and outcomes are its code.
-
-        ON CONFLICT DO NOTHING        INSERT ... WHERE NOT EXISTS, the key
-                                      range locked (UPDLOCK, HOLDLOCK)
-        FOR UPDATE                    WITH (UPDLOCK, ROWLOCK)
-        SET LOCAL lock_timeout        SET LOCK_TIMEOUT, which stays on the
-                                      session: every lock of the row sets it
-        the transaction's xid         nothing: the table is not tracked, so
-                                      these updates are not progress anyway
-    """
-
-    _NOW = "SYSDATETIMEOFFSET()"
-    _CREATE = (
-        "INSERT INTO dory_meta.workflow_status (tenant_id, workflow_id, name,"
-        " input_digest, input_bytes, code_version, policy_version,"
-        " execution_id, status, max_attempts, max_step_executions, deadline_at)"
-        " SELECT :tenant, :workflow, :name, :digest, :input, :code_version,"
-        " :policy_version, :execution, N'PENDING', :max_attempts, :max_step_executions,"
-        " DATEADD(millisecond, CAST((:deadline - FLOOR(:deadline)) * 1000 AS int),"
-        " DATEADD(second, CAST(FLOOR(:deadline) AS int), SYSDATETIMEOFFSET()))"
-        " WHERE NOT EXISTS (SELECT 1 FROM dory_meta.workflow_status WITH (UPDLOCK, HOLDLOCK)"
-        " WHERE tenant_id = :tenant AND workflow_id = :workflow)"
-    )
-
-    @contextmanager
-    def metadata_tx(self) -> Iterator[Connection]:
-        with self._engine.connect() as conn:
-            conn.execution_options(isolation_level="READ COMMITTED")
-            set_statement_timeout(conn, None)
-            conn.info[_LOCK_WAIT] = -1
-            try:
-                with conn.begin():
-                    yield conn
-            finally:
-                conn.info[_LOCK_WAIT] = -1
-
-    def init_workflow(
-        self, workflow_id: str, name: str, input_bytes: bytes, execution_id: str
-    ) -> InitResult:
-        for what, value, limit in (
-            ("workflow ID", workflow_id, MAX_WORKFLOW_ID),
-            ("tenant ID", self._config.tenant_id, MAX_TENANT_ID),
-        ):
-            if len(value) > limit:
-                raise DoryError(
-                    Reason.UNSUPPORTED,
-                    f"a {what} of {len(value)} characters; on SQL Server at most {limit}",
-                    workflow_id=workflow_id,
-                )
-        return super().init_workflow(workflow_id, name, input_bytes, execution_id)
-
-    def _set_lock_timeout(self, conn: Connection, milliseconds: int) -> None:
-        conn.info[_LOCK_WAIT] = _lock_wait(milliseconds)
-        conn.exec_driver_sql(f"SET LOCK_TIMEOUT {conn.info[_LOCK_WAIT]}")
-
-    def _lock_row(self, conn: Connection, key: dict[str, str]) -> Any:
-        wait = int(conn.info.get(_LOCK_WAIT, -1))
-        return conn.execute(sa.text(f"SET LOCK_TIMEOUT {wait}; {_LOCK_ROW}"), key).one_or_none()
-
-    def _not_taken(self, exc: sa.exc.DBAPIError) -> bool:
-        # A lock timeout is a ProgrammingError here (SQLSTATE 42000).
-        state = sqlstate(exc.orig) if exc.orig is not None else None
-        return super()._not_taken(exc) or state in ("55P03", "57014")

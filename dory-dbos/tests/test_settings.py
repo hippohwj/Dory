@@ -1,9 +1,9 @@
-"""Dory settings (design §2.2): unknown keys, the values of repair_mode and
-early_validation, and the engine Dory opens on the business database.
+"""DBOSConfig["dory"]: the adapter's own settings and unknown ones, and the
+engine Dory opens on the business database.
 
 On PostgreSQL the engine's pool and connection settings default to those of
 DBOS's system database engine, with the application name "dory".
-DorySettings["engine_kwargs"] overrides them, as a connection parameter in
+The setting engine_kwargs overrides them, as a connection parameter in
 the URL does; a poolclass of its own leaves the pool defaults out. SQLite
 gets engine_kwargs only.
 """
@@ -20,13 +20,11 @@ import sqlalchemy as sa
 from conftest import Business, start_dbos
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 from dbos._dbos import _get_dbos_instance
-from dory._config import DoryConfig
+from dbos._dory_adapter import DoryOnDBOS
 
 
 def dory_engine() -> sa.Engine:
-    runtime = _get_dbos_instance()._dory_runtime
-    assert runtime is not None
-    return runtime._binding.engine
+    return _get_dbos_instance()._dory.dory.engine
 
 
 def parameters(engine: sa.Engine) -> dict[str, str]:
@@ -58,30 +56,28 @@ def define_note_workflow(business: Business) -> Any:
     return wf, rows
 
 
-def test_unknown_settings_are_refused() -> None:
+def host(tmp_path: Path, **settings: Any) -> DoryOnDBOS:
+    url = f"sqlite:///{tmp_path / 'business.sqlite'}"
+    return DoryOnDBOS({"database_url": url, **settings}, sys_db=None)  # type: ignore[arg-type]
+
+
+def test_the_adapters_settings_and_dorys(tmp_path: Path) -> None:
+    plain = host(tmp_path)
+    assert (plain.once.tenant_id, plain.retry, plain.recovery_delay_seconds) == ("default", None, 30.0)
+    assert plain.dory.config.K == 100
+    set_ = host(
+        tmp_path, tenant_id="shop", compute_retry={"max_attempts": 5}, recovery_delay_seconds=1, K=7
+    )
+    assert (set_.once.tenant_id, set_.recovery_delay_seconds) == ("shop", 1.0)
+    assert set_.retry is not None and set_.retry.max_attempts == 5
+    assert set_.dory.config.K == 7
+
+
+def test_unknown_settings_are_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unknown dory settings: pool_size"):
-        DoryConfig.from_settings({"database_url": "sqlite://", "tenant_id": "t", "pool_size": 3})  # type: ignore[typeddict-unknown-key]
+        host(tmp_path, pool_size=3)
     with pytest.raises(ValueError, match="unknown dory compute_retry settings: retries"):
-        DoryConfig.from_settings(
-            {"database_url": "sqlite://", "tenant_id": "t", "compute_retry": {"retries": 3}}  # type: ignore[typeddict-unknown-key]
-        )
-
-
-def test_repair_mode_is_lineage_or_prefix() -> None:
-    base = {"database_url": "postgresql://", "tenant_id": "t"}
-    assert DoryConfig.from_settings(base).repair_mode == "lineage"  # type: ignore[arg-type]
-    assert DoryConfig.from_settings({**base, "repair_mode": "prefix"}).repair_mode == "prefix"  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="repair_mode must be one of lineage, prefix, not 'partial'"):
-        DoryConfig.from_settings({**base, "repair_mode": "partial"})  # type: ignore[arg-type]
-
-
-def test_early_validation_is_off_observe_or_repair() -> None:
-    base = {"database_url": "postgresql://", "tenant_id": "t"}
-    assert DoryConfig.from_settings(base).early_validation == "off"  # type: ignore[arg-type]
-    for mode in ("observe", "repair"):
-        assert DoryConfig.from_settings({**base, "early_validation": mode}).early_validation == mode  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="early_validation must be one of off, observe, repair, not 'on'"):
-        DoryConfig.from_settings({**base, "early_validation": "on"})  # type: ignore[arg-type]
+        host(tmp_path, compute_retry={"retries": 3})
 
 
 def test_postgresql_defaults(pg_dbos: None) -> None:

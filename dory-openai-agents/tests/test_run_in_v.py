@@ -28,9 +28,8 @@ from agents.tracing import TracingProcessor, set_trace_processors
 from sqlalchemy import text
 
 import dory
-from conftest import Business, Events, FakeModel, Runners, counter_script, counters, tool_results
+from conftest import Business, Events, FakeModel, Runners, counter_script, counters, in_v, tool_results
 from dory import DoryError, Reason
-from dory import _runtime as core
 
 
 class Words(MCPServer):
@@ -53,12 +52,12 @@ class Words(MCPServer):
         pass
 
     async def list_tools(self, run_context: Any = None, agent: Any = None) -> list[Any]:
-        self.listed.append(core.validating())
+        self.listed.append(in_v())
         schema = {"type": "object", "properties": {"word": {"type": "string"}}, "required": ["word"]}
         return [mcp.types.Tool(name="lookup", description="Look a word up.", inputSchema=schema)]
 
     async def call_tool(self, tool_name: str, arguments: Any, meta: Any = None) -> Any:
-        self.asked.append(core.validating())
+        self.asked.append(in_v())
         return mcp.types.CallToolResult(content=[mcp.types.TextContent(type="text", text="found")])
 
     async def list_prompts(self) -> Any:
@@ -81,7 +80,7 @@ def test_nothing_outside_the_database_is_called_while_v_is_open(
     raced: list[int] = []
 
     def fine(name: str) -> GuardrailFunctionOutput:
-        checks.append((name, core.validating()))
+        checks.append((name, in_v()))
         return GuardrailFunctionOutput(output_info={"by": name}, tripwire_triggered=False)
 
     @input_guardrail
@@ -103,12 +102,12 @@ def test_nothing_outside_the_database_is_called_while_v_is_open(
 
     @tool_input_guardrail
     def tool_input(data: Any) -> ToolGuardrailFunctionOutput:
-        checks.append(("tool_input", core.validating()))
+        checks.append(("tool_input", in_v()))
         return ToolGuardrailFunctionOutput.allow()
 
     @tool_output_guardrail
     async def tool_output(data: Any) -> ToolGuardrailFunctionOutput:
-        checks.append(("tool_output", core.validating()))
+        checks.append(("tool_output", in_v()))
         return ToolGuardrailFunctionOutput.allow(output_info=data.output)
 
     noted: list[bool] = []
@@ -116,7 +115,7 @@ def test_nothing_outside_the_database_is_called_while_v_is_open(
     @function_tool(tool_input_guardrails=[tool_input], tool_output_guardrails=[tool_output])
     def note(what: str) -> str:
         """Note something."""
-        noted.append(core.validating())
+        noted.append(in_v())
         return "noted"
 
     def script(request: dory.ChatRequest) -> Any:
@@ -187,15 +186,13 @@ def test_a_tripwire_or_a_broken_guardrail_ends_the_run(
 
     agent = app.agent(fake.model)
     agent.input_guardrails = [refuse]
-    declared = dory_runner(business_errors=(InputGuardrailTripwireTriggered, LookupError))
-    for runner, reason in ((dory_runner(), Reason.WORKFLOW_ERROR), (declared, Reason.BUSINESS_ERROR)):
-        for name in ("InputGuardrailTripwireTriggered", "LookupError"):
-            broken[:] = [1] if name == "LookupError" else []
-            checked.clear()
-            with pytest.raises(DoryError) as failed:
-                runner.run_sync(agent, "a")
-            assert failed.value.reason is reason and name in f"{failed.value} {failed.value.detail}"
-            assert checked == [1]  # once: V took its answer from the memo
+    # The caller gets the SDK's exceptions, as from Runner.run.
+    for error in (InputGuardrailTripwireTriggered, LookupError):
+        broken[:] = [1] if error is LookupError else []
+        checked.clear()
+        with pytest.raises(error):
+            dory_runner().run_sync(agent, "a")
+        assert checked == [1]  # once: V took its answer from the trace
     assert fake.server.requests == [] and app.value("a") == 1
 
 
@@ -206,16 +203,16 @@ def test_the_run_in_v_is_not_traced(
 
     class Notes(TracingProcessor):
         def on_trace_start(self, trace: Any) -> None:
-            started.append(core.validating())
+            started.append(in_v())
 
         def on_trace_end(self, trace: Any) -> None:
-            started.append(core.validating())
+            started.append(in_v())
 
         def on_span_start(self, span: Any) -> None:
-            started.append(core.validating())
+            started.append(in_v())
 
         def on_span_end(self, span: Any) -> None:
-            started.append(core.validating())
+            started.append(in_v())
 
         def shutdown(self) -> None:
             pass
@@ -240,8 +237,9 @@ def test_a_context_that_a_compute_tool_writes_is_found_out(
 ) -> None:
     """What a tool leaves in the context is not part of its recorded result:
     in V the tool is not run, so instructions made from the context differ.
-    The run fails at once and commits nothing; the DEBUG events show where
-    the two requests differ."""
+    The DEBUG events show where the two requests differ. The repair takes the
+    tool's result too, so the model is asked without what the tool left, and
+    V asks the same."""
     app = counters(business)
 
     @function_tool
@@ -264,12 +262,13 @@ def test_a_context_that_a_compute_tool_writes_is_found_out(
 
     fake = fake_model(script)
     agent = Agent(name="a", instructions=instructions, model=fake.model, tools=[remember, app.write])
-    with pytest.raises(DoryError) as failed:
-        dory_runner().run_sync(agent, "go", context=[])
-    assert failed.value.reason is Reason.NONDETERMINISTIC_WORKFLOW
+    assert dory_runner().run_sync(agent, "go", context=[]).final_output == "done"
     [wid] = events.workflows()
     assert any("VALIDATE request changed 3:model:m1" in x and "Remembered" in x for x in events.of(wid)), events.of(wid)
-    assert app.value("a") == 1 and len(fake.server.requests) == 2
+    assert app.value("a") == 9
+    assert [r.last("system") for r in fake.server.requests] == [
+        "Remembered: []", "Remembered: ['x']", "Remembered: []"
+    ]
 
 
 def test_sql_in_a_hook_is_refused(
@@ -338,9 +337,8 @@ def test_a_guardrail_s_answers_to_one_question_are_kept_apart(
     assert result.final_output == "1 / asked already" and len(asked) == 2
 
 
-@pytest.mark.parametrize("declared", [False, True], ids=["an error", "a business error"])
 def test_a_tripwire_that_cancels_the_model_call_beside_it(
-    business: Business, dory_runner: Runners, events: Events, fake_model: Callable[..., FakeModel], declared: bool
+    business: Business, dory_runner: Runners, events: Events, fake_model: Callable[..., FakeModel]
 ) -> None:
     """A guardrail that runs beside the first model call trips while the
     model is still answering: the SDK cancels the call. The run in V ends the
@@ -361,10 +359,8 @@ def test_a_tripwire_that_cancels_the_model_call_beside_it(
     fake = fake_model(slow)
     agent = app.agent(fake.model)
     agent.input_guardrails = [refuse]
-    runner = dory_runner(business_errors=(InputGuardrailTripwireTriggered,) if declared else ())
-    with pytest.raises(DoryError) as failed:
-        runner.run_sync(agent, "a")
-    assert failed.value.reason is (Reason.BUSINESS_ERROR if declared else Reason.WORKFLOW_ERROR)
+    with pytest.raises(InputGuardrailTripwireTriggered):
+        dory_runner().run_sync(agent, "a")
     assert len(fake.server.requests) == 1 and app.value("a") == 1
     [wid] = events.workflows()
     assert sum("VALIDATE begin V" in x for x in events.of(wid)) == 1, events.of(wid)

@@ -440,9 +440,9 @@ class AsyncSQLAlchemyDatasource(ABC):
             raise DBOSException(
                 f"Function {name} must be a coroutine function for AsyncDatasource"
             )
-        if dory_adapter.in_attempt():
-            # Dory runs db steps on a sync session only; this transaction
-            # would commit outside V (Dory design Appendix A.4).
+        if dory_adapter.in_workflow():
+            # Dory's Data calls run on a sync session only; this transaction
+            # would commit outside V.
             dory_adapter.refuse_async_transaction(name)
 
         ctx = get_local_dbos_context()
@@ -881,11 +881,11 @@ class SQLAlchemyDatasource(ABC):
             )
 
         ctx = get_local_dbos_context()
-        if ctx is not None and dory_adapter.in_attempt():
-            # In a Dory attempt Dory runs the transaction as a db step, in a
-            # savepoint of V or of a rolled-back transaction outside V, with
-            # ds.sql_session() bound to it: no database transaction of its own,
-            # no checkpoint (Dory design §6.1).
+        if ctx is not None and dory_adapter.in_workflow():
+            # In a Dory workflow the transaction is a Data call: it runs in a
+            # savepoint of V, or of a private transaction that is rolled back,
+            # with ds.sql_session() bound to it. It has no database transaction
+            # of its own and no checkpoint in the business database.
             return cast(
                 R, dory_adapter.run_tx_step(ctx, self.engine, name, func, args, kwargs)
             )

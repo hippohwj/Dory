@@ -4,16 +4,16 @@
 
 | τ² | Dory |
 | --- | --- |
-| one simulation, `Orchestrator.run` | `DoryRuntime.run`. Every run of the workflow function (prepare, each repair) is a new orchestrator on the same agent, user and task, starting the conversation from the beginning |
-| `tau2/<domain>/<task>/<simulation ID>` | workflow ID; a new UUID per run is the execution ID |
-| `generate()` of the agent and of the user simulator | compute steps, named by `call_name` (`agent_response`, `user_simulator_response`) |
-| `Environment.get_response`, one tool call | a db step, named by the tool: τ²'s own tool on SQL tables |
+| one simulation, `Orchestrator.run` | `dory.Once.run`. Every run of the workflow function (to speculate, in V, each repair) is a new orchestrator on the same agent, user and task, starting the conversation from the beginning |
+| `tau2/<domain>/<task>/<simulation ID>` | workflow ID |
+| `generate()` of the agent and of the user simulator | Reason calls, named by `call_name` (`agent_response`, `user_simulator_response`) |
+| `Environment.get_response`, one tool call | a Data call, named by the tool: τ²'s own tool on SQL tables |
 | the orchestrator's loop, the agent's and the user's state, the messages | workflow code |
 | the airline database | a copy of its own per simulation (below) |
 
-Dory's memo compares messages by what the model sees (role, content, tool calls), not by timestamps, costs or token counts.
+Dory compares messages by what the model sees (role, content, tool calls), not by timestamps, costs or token counts.
 
-τ²'s agent sends the whole conversation with every model call. So after a deviation, every later agent call sees the change and runs again. Repair claims the steps before the first deviation, plus the user simulator's calls whose input did not change.
+τ²'s agent sends the whole conversation with every model call. So after a deviation, every later agent call sees the change and runs again. Repair keeps the calls before the first changed request, plus the user simulator's calls whose request did not change (the adapter runs Dory with `repair_mode="selective_reuse"`).
 
 ## The airline domain on SQL tables
 
@@ -58,7 +58,7 @@ python -m dory_tau2 oracle                                  # all 50 tasks with 
 
 `oracle` needs no real model. A `dory.FakeLLMServer` answers as `dory_tau2.oracle.Oracle`: as the user it asks for the task, then hangs up; as the agent it makes the task's gold tool calls, then tells the user the task's `communicate_info`. It runs all 50 airline tasks without Dory and on Dory (on a SQLite file unless `--database-url` is given), with τ²'s substring communicate scorer, and prints both reports. Every task should get reward 1.0 both ways, with the same model calls and `tables_match_tau2 50/50`.
 
-Each simulation's `info["dory"]` records its workflow ID, `attempts`, `validates`, `repairs`, `deviations`, `claimed_steps`, `reused_model_calls`, `function_runs` (prepares and repairs), `model_calls` by step name (the calls actually made, in every run), `tool_runs` (executions of tool calls' db steps, replays in V included), `tokens`, and with `--verify` also `tables_match_tau2`. The simulation's `agent_cost` and `user_cost` are what its model calls cost when they were made.
+Each simulation's `info["dory"]` records its workflow ID, `validates`, `repairs`, `deviations`, `claimed_steps`, `reused_model_calls`, `function_runs` (outside V), `model_calls` by name (the calls actually made, in every run), `tool_runs` (executions of the tool calls' SQL, those in V included), `tokens`, and with `--verify` also `tables_match_tau2`. The simulation's `agent_cost` and `user_cost` are what its model calls cost when they were made.
 
 ## The task-7 contention experiment
 
@@ -66,7 +66,7 @@ Each simulation's `info["dory"]` records its workflow ID, `attempts`, `validates
 
 | Method | How it runs the workload |
 | --- | --- |
-| `dory-tau2` | The foreground is τ²'s orchestrator on this package's adapter. The background calls the Dory Runtime interface directly. |
+| `dory-tau2` | The foreground is τ²'s orchestrator on this package's adapter. The background calls Dory's interface directly. |
 | `dory-dbos` | An ordinary DBOS application with Dory on (`../dory-dbos`): `@DBOS.workflow(dory=True)`, model calls in `@DBOS.step(dory=True)` through the OpenAI client, SQL in `@ds.transaction()`. |
 | `dory-langgraph` | Ordinary LangGraph graphs wrapped by `dory_langgraph` (`../dory-langgraph`): model nodes `{"dory": "compute"}` with `ChatOpenAI`, SQL nodes `{"dory": "db"}`. |
 
@@ -75,11 +75,11 @@ The workload has 17 workflows, released together after a seeded 0–50 ms jitter
 - **The foreground** is τ² airline task 7, played by the reference's scripted model: 8 agent and 3 user calls of 10 s each. It looks up the user and both reservations, upgrades XEHM4B to business, and cancels XEHM4B and 59XX6W.
 - **Sixteen background workflows** each read the flight and the reservation, reason about each (two 10 s calls whose inputs do not change), then read a hot counter and write it plus one. Even workers raise the business price of HAT005 / 2024-05-20, odd workers 59XX6W's baggage count.
 
-Three choices make the conflicts: all workflows start together, all background workflows reach validate together (each prepare is the same two 10 s calls, about 20.7 s), and each type's workers read and write one row. A workflow that loses either meets a serialization failure in V or, when another committed first, a replayed `read_counter` that deviates; repair then reruns the two counter steps and reuses the reasoning. The k-th to commit validates about 2k times. The foreground reads these rows only after about 40 s, when the background has finished. The skew is fixed at its extreme: no option sets the number of hot rows or how workers spread over them. `--workers` sets the writers per row (half of them each), `--reasoning-delay` when they reach validate; the 50 ms jitter is `Params.arrival_jitter`.
+Three choices make the conflicts: all workflows start together, all background workflows reach validate together (each first runs the same two 10 s calls, about 20.7 s), and each type's workers read and write one row. A workflow that loses meets a serialization failure in V and validates again. The counter reaches no model request, so another's commit costs a background workflow no repair and no reasoning call. The foreground reads these rows only after about 40 s, when the background has finished. The skew is fixed at its extreme: no option sets the number of hot rows or how workers spread over them. `--workers` sets the writers per row (half of them each), `--reasoning-delay` when they reach validate; the 50 ms jitter is `Params.arrival_jitter`.
 
-Dory validates again as long as others commit on the database, and fails a step whose result changed though nothing was committed (`dory-core/dory/_progress.py`). `--dory-max-validations` and `--max-step-deviations` cap it the old way. Every method has a 1800 s deadline and runs on a fresh copy of the airline tables.
+Dory makes at most `--K` attempts to commit a workflow (1000 by default). Every method has a 1800 s deadline and runs on a fresh copy of the airline tables.
 
-Model calls are counted and timed where they are made: the scripted `dory.FakeLLMServer` for the foreground, the reasoning function for the background. Dory's attempts, conflicts, deviation rollbacks, repairs, memo reuses and the times of its phases (prepare, each V, repair, backoff) come from Dory's DEBUG events (`task7/trace.py`). The checks are the reference's: receipts against commits, no lost counter updates, each committed foreground tool call replayed on τ²'s in-memory tools, and the foreground's database goals.
+Model calls are counted and timed where they are made: the scripted `dory.FakeLLMServer` for the foreground, the reasoning function for the background. Dory's attempts, conflicts, deviation rollbacks, repairs, reuses and the times of its phases (speculate, each V, repair, backoff) come from Dory's DEBUG events (`task7/trace.py`). The checks are the reference's: receipts against commits, no lost counter updates, each committed foreground tool call repeated on τ²'s in-memory tools, and the foreground's database goals.
 
 ```bash
 PYTHONPATH=$PWD/../dory-dbos:$PWD:$PWD/../dory-langgraph \
@@ -87,13 +87,13 @@ PYTHONPATH=$PWD/../dory-dbos:$PWD:$PWD/../dory-langgraph \
 python -m dory_tau2.task7 report results/task7-...           # rebuild comparison.md from the JSON
 ```
 
-Three runs of 2026-10-26 with the reference's settings are in `results/`:
+Three runs of 2026-10-26 with the reference's settings are in `results/`. They are of Dory's protocol at that time: V replayed the recorded steps and compared their results, and other rules than `K` ended a workflow:
 
-- `task7-postgres-10s-progress-20261026T054533Z` uses Dory's progress rule. All 17 workflows commit with each method, in about 114 s. Its `figures/with_reference.csv` adds the reference's Long and AoD rows (from its `figures/task_type_metrics.csv`) to the plotted values; the diagrams doc's task-7 charts are drawn from it.
-- `task7-postgres-10s-20261026T043414Z` caps Dory the old way: 8 validates, and 8 deviations of a step. Of the 16 background workflows, 8 or 9 commit; the others use up their validates on the hot counter.
-- `task7-postgres-10s-dory-default-deviations-20261026T042149Z` keeps the old fixed defaults: 8 validates, and 3 deviations. Ten background workflows of each method fail as NONDETERMINISTIC_STEP, though their read changed only because others committed. This is why Dory now asks whether anyone committed.
+- `task7-postgres-10s-progress-20261026T054533Z` validated again as long as others committed on the database. All 17 workflows commit with each method, in about 114 s. Its `figures/with_reference.csv` adds the reference's Long and AoD rows (from its `figures/task_type_metrics.csv`) to the plotted values; the diagrams doc's task-7 charts are drawn from it.
+- `task7-postgres-10s-20261026T043414Z` caps Dory at 8 validates, and 8 deviations of a step. Of the 16 background workflows, 8 or 9 commit; the others use up their validates on the hot counter.
+- `task7-postgres-10s-dory-default-deviations-20261026T042149Z` keeps the old fixed defaults: 8 validates, and 3 deviations. Ten background workflows of each method fail as NONDETERMINISTIC_STEP, though their read changed only because others committed.
 
-`run` writes `manifest.json`, `<method>.json` per method and `comparison.md` with `figures/` into a new directory (default `results/task7-<time>`). `figures/` holds the reference's four figures, drawn the same way (PNG and PDF), and the raw data as CSV: `task_type_metrics.csv` (the plotted values, the reference's columns), `task_metrics.csv` (one row per workflow) and `transactions.csv` (one row per validation transaction). It needs PostgreSQL, a role that may create databases (DBOS's system database for the run), `dory-dbos` ahead of any other `dbos` on the path, `langgraph`, `langchain-openai`, `openai` and `matplotlib`. `--methods`, `--workers`, `--scripted-delay`, `--reasoning-delay`, `--seed`, `--dory-max-validations`, `--max-step-deviations` and `--deadline` change the settings.
+`run` writes `manifest.json`, `<method>.json` per method and `comparison.md` with `figures/` into a new directory (default `results/task7-<time>`). `figures/` holds the reference's four figures, drawn the same way (PNG and PDF), and the raw data as CSV: `task_type_metrics.csv` (the plotted values, the reference's columns), `task_metrics.csv` (one row per workflow) and `transactions.csv` (one row per validation transaction). It needs PostgreSQL, a role that may create databases (DBOS's system database for the run), `dory-dbos` ahead of any other `dbos` on the path, `langgraph`, `langchain-openai`, `openai` and `matplotlib`. `--methods`, `--workers`, `--scripted-delay`, `--reasoning-delay`, `--seed`, `--K` and `--deadline` change the settings.
 
 ## Tests
 
@@ -103,7 +103,7 @@ DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB PYTHONPAT
 ```
 
 - `test_airline.py`: the tables hold τ²'s database exactly, order included. Every task's gold actions, and 2,000 random tool calls, get τ²'s replies and leave τ²'s database. Tools write only the rows that change.
-- `test_simulation.py`: tasks 7, 8 and 11 under the oracle get τ²'s reward and messages in one attempt. Nothing is visible before the commit. In task 8, another transaction takes a seat of the searched flight while the agent reads the search: validate finds the deviation and repair claims the six steps before it. The agent is asked again twice, the user's goodbye is claimed, and the booking lands on the new seat count. Other domains are refused, and after `uninstall()` τ² runs as before. What Dory did is counted also when the application raised the dory logger's level after an earlier simulation.
+- `test_simulation.py`: tasks 7, 8 and 11 under the oracle get τ²'s reward and messages in one attempt. Nothing is visible before the commit. In task 8, another transaction takes a seat of the searched flight while the agent reads the search: validate finds the changed request and repair keeps the calls before it. The agent is asked again twice, the user's goodbye is reused, and the booking lands on the new seat count. Other domains are refused, and after `uninstall()` τ² runs as before. What Dory did is counted also when the application raised the dory logger's level after an earlier simulation.
 - `test_cli.py`: the oracle check of two tasks, its report, and `run`'s refusal of `--workers`.
 - `test_task7.py`: the scripted model plays the reference's conversation. Dory's events become the reference's metrics: attempts, conflicts, deviation rollbacks, repairs, reuses and phase times. On PostgreSQL, the three methods run a small version of the workload: every workflow commits, every check passes and the report is written. That test needs `dory-dbos` and `dory-langgraph` on the path, as `run` does.
 

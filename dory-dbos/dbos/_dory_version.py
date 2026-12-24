@@ -1,9 +1,7 @@
-"""A compute step's contract version (design §7.1).
-
-The version marks what the step's name and canonical input cannot show: the
-prompt, the model or the logic behind the function. A step may declare one
-(DoryStepOptions["version"]); without it Dory uses a digest of the
-function's code.
+"""The version of an @DBOS.step(dory=True) function that declares none: a
+digest of its code (_dory_adapter.py). It marks what the step's arguments do
+not show, the prompt, the model or the logic behind the function, so that a
+recovery does not take a result that another version of the code recorded.
 """
 
 from __future__ import annotations
@@ -14,15 +12,7 @@ import inspect
 import types
 from typing import Any, Callable, Optional
 
-from ._types import DoryStepOptions
-
 _PLAIN = (str, bytes, int, float, complex, bool, type(None))
-
-
-def step_version(options: DoryStepOptions, fn: Callable[..., Any]) -> str:
-    """The declared version, or else the digest of fn's code."""
-    declared = options.get("version")
-    return declared if declared is not None else code_version(fn)
 
 
 def code_version(fn: Callable[..., Any]) -> str:

@@ -1,18 +1,16 @@
-"""τ²-bench's adapter to the Dory Runtime (Dory design §6): the one place
-where τ²'s data structures meet Dory. τ² is not changed: install() replaces
-two of its functions, Orchestrator.run and generate(), while the process
+"""τ²-bench's adapter to Dory: the one place where τ²'s data structures
+meet the dory package. τ² is not changed: install() replaces two of its functions, Orchestrator.run and generate(), while the process
 runs, and uninstall() puts them back; inside the workflow each orchestrator
 gets an environment of the adapter's (DoryEnvironment).
 
-    one simulation: Orchestrator.run         → DoryRuntime.run
-        a new orchestrator on the same agent,  → the workflow function; prepare
-        user and task, run from its start        and repair run it again
-        tau2/<domain>/<task>/<simulation ID>  → workflow_id
-        a new UUID for every run              → execution_id
-    generate() of the agent and of the        → run_compute_step, named by its
+    one simulation: Orchestrator.run         → dory.Once.run
+        a new orchestrator on the same agent,  → the workflow function
+        user and task, run from its start
+        tau2/<domain>/<task>/<simulation ID>  → the workflow ID
+    generate() of the agent and of the        → dory.reason_call, named by its
         user simulator                           call_name ("agent_response",
                                                  "user_simulator_response")
-    Environment.get_response: a tool call     → run_db_step, named by the tool;
+    Environment.get_response: a tool call     → dory.data_call, named by the tool;
                                                  τ²'s tool on SQL tables
                                                  (airline.SQLAirlineTools)
     the business data of the simulation       → a slot of the Store: a copy of
@@ -25,11 +23,12 @@ Dory workflow: its tool calls commit together, once, or not at all. The
 orchestrator's loop, the agent's and the user simulator's state and the
 messages they build are workflow code, which Dory also runs in V, where the
 tools work in V itself and every model call takes its recorded reply. Dory
-compares messages by what the model sees: role, content and tool calls (the projection rules below),
-not by timestamps, costs or token counts. τ²'s agent sends the whole
-conversation with every model call, so after a deviation every later agent
-call sees the change and runs again; repair takes what came before it from
-V's run, and reuses the user simulator's calls whose input did not change.
+compares messages by what the model sees: role, content and tool calls (the
+projection rules below), not by timestamps, costs or token counts. τ²'s agent
+sends the whole conversation with every model call, so after a deviation every
+later agent call sees the change and runs again; repair takes what came before
+it from V's run, and reuses the user simulator's calls whose request did not
+change.
 
 The simulation's cost is what its model calls cost when they were made, in
 every run of the workflow function; info["dory"] says what Dory did.
@@ -53,10 +52,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from dory import _runtime as dory
-from dory._codec import Tagged
-from dory._errors import DoryError, Reason
-from dory._types import RetryPolicy
+import dory
+from dory import DoryError, Reason, Tagged
 from tau2.data_model.message import (
     AssistantMessage,
     MultiToolMessage,
@@ -79,7 +76,7 @@ from ._store import Slot, Store
 if sys.version_info < (3, 12):  # pragma: no cover
     raise ImportError("dory-tau2 needs Python 3.12 or later, as τ² does")
 
-# The session of the db step running in this context.
+# The session of the tool call running in this context.
 _session: contextvars.ContextVar[Optional[Any]] = contextvars.ContextVar(
     "dory_tau2_session", default=None
 )
@@ -87,11 +84,11 @@ _session: contextvars.ContextVar[Optional[Any]] = contextvars.ContextVar(
 
 def sql_session() -> Any:
     """The SQLAlchemy session of the running tool call, which Dory controls:
-    V, or a transaction outside V that is rolled back (Dory Appendix A.3)."""
+    V's, or one of a private transaction that is rolled back."""
     session = _session.get()
     if session is None:
         operation = "sql_session() outside a tool call of a Dory simulation"
-        if dory.in_attempt():
+        if dory.current() is not None:
             dory.refuse(operation)
         raise DoryError(Reason.UNSUPPORTED, operation)
     return session
@@ -146,12 +143,12 @@ def _patch_generate(replacement: Any) -> None:
 
 def _run(self: Orchestrator) -> SimulationRun:
     adapter = _installed
-    if adapter is None or dory.in_attempt():
+    if adapter is None or dory.current() is not None:
         return _ORIGINAL_RUN(self)
     return adapter.simulate(self)
 
 
-# --- compute steps: model calls -----------------------------------------------------
+# --- Reason calls: model calls ------------------------------------------------------
 
 _ledger: contextvars.ContextVar[Optional[Ledger]] = contextvars.ContextVar(
     "dory_tau2_ledger", default=None
@@ -159,44 +156,40 @@ _ledger: contextvars.ContextVar[Optional[Ledger]] = contextvars.ContextVar(
 
 
 def _generate(*args: Any, **kwargs: Any) -> Any:
-    """τ²'s generate(): a compute step inside a Dory simulation."""
-    if not dory.in_attempt():
+    """τ²'s generate(): a Reason call inside a Dory simulation."""
+    if dory.current() is None:
         return _ORIGINAL_GENERATE(*args, **kwargs)
     name = kwargs.get("call_name") or "generate"
-    return dory.run_compute_step(name, {}, _model_call, args, kwargs, RetryPolicy())
+    retry = _installed.store.compute_retry if _installed is not None else None
+    request = {"args": list(args), "kwargs": kwargs}
+    return dory.reason_call(name, dory.retrying(_model_call, retry), request)
 
 
-def _model_call(*args: Any, **kwargs: Any) -> Any:
-    """The compute step's function: one model call, made now."""
-    message = _ORIGINAL_GENERATE(*args, **kwargs)
+def _model_call(request: dict[str, Any]) -> Any:
+    """One model call, made now."""
+    message = _ORIGINAL_GENERATE(*request["args"], **request["kwargs"])
     ledger = _ledger.get()
     if ledger is not None:
-        ledger.model_call(kwargs.get("call_name") or "generate", message)
+        ledger.model_call(request["kwargs"].get("call_name") or "generate", message)
     return message
 
 
-_model_call.__wrapped__ = _ORIGINAL_GENERATE  # type: ignore[attr-defined]  # its contract version digests τ²'s generate
-
-
-# --- db steps: tool calls -----------------------------------------------------------
+# --- Data calls: tool calls ---------------------------------------------------------
 
 
 class DoryEnvironment(Environment):
     """The environment of a simulation's orchestrator inside the workflow:
-    each tool call is a db step that runs τ²'s tool on the slot's tables."""
+    each tool call is a Data call that runs τ²'s tool on the slot's tables."""
 
     def __init__(self, template: Environment, slot: Slot, ledger: Ledger) -> None:
         tools = airline.SQLAirlineTools(slot.tables, sql_session)
         super().__init__(template.get_domain_name(), template.get_policy(), tools=tools)
-        self._database_url = slot.database_url
         self._ledger = ledger
 
     def get_response(self, message: ToolCall) -> ToolMessage:
-        if not dory.in_attempt():
-            dory.refuse(f"{message.name}: a tool call outside the simulation's workflow")
-        return dory.run_db_step(message.name, self._invoke, (message,), {}, self._database_url)
+        return dory.data_call(message.name, self._invoke, message)
 
-    def _invoke(self, session: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> ToolMessage:
+    def _invoke(self, session: Any, message: ToolCall) -> ToolMessage:
         """τ²'s own get_response on the controlled session. τ² turns any
         exception of a tool into an error reply; one of the database or of
         Dory is not the tool's answer, so it is raised again for Dory."""
@@ -204,7 +197,7 @@ class DoryEnvironment(Environment):
         token = _session.set(session)
         tools.failure = None
         try:
-            reply = Environment.get_response(self, args[0])
+            reply = Environment.get_response(self, message)
         finally:
             _session.reset(token)
         self._ledger.tool_runs += 1
@@ -220,8 +213,8 @@ class DoryEnvironment(Environment):
 class Ledger:
     """What one simulation's model calls and tool calls did, in all runs."""
 
-    runs: int = 0  # runs of the workflow function: prepares, repairs and runs in V
-    tool_runs: int = 0  # executions of a tool call's db step, in V included
+    runs: int = 0  # runs of the workflow function, in V included
+    tool_runs: int = 0  # executions of a tool call's SQL, in V included
     calls: Counter[str] = field(default_factory=Counter)
     cost: dict[str, float] = field(default_factory=dict)
     tokens: Counter[str] = field(default_factory=Counter)
@@ -262,9 +255,8 @@ class DoryTau2:
             token = _ledger.set(ledger)
             try:
                 with _events(workflow_id) as events:
-                    run = slot.runtime.run(
-                        workflow_id, uuid.uuid4().hex, "tau2.simulation", simulation,
-                        (task.id, template.seed), {},
+                    run = slot.once.run(
+                        workflow_id, simulation, (task.id, template.seed), name="tau2.simulation"
                     )
             finally:
                 _ledger.reset(token)
@@ -320,7 +312,7 @@ def _matches_tau2(slot: Slot, run: SimulationRun) -> bool:
 
 # --- what Dory did -------------------------------------------------------------------
 
-_EVENT = re.compile(r"^Dory (\S+) a(\d+) (PREPARE|VALIDATE|REPAIR) (.*)$")
+_EVENT = re.compile(r"^Dory (\S+) (VALIDATE|REPAIR) (.*)$")
 
 
 class _Events(logging.Handler):
@@ -335,12 +327,11 @@ class _Events(logging.Handler):
         m = _EVENT.match(record.getMessage())
         if m is None:
             return
-        workflow_id, attempt, phase, action = m.groups()
+        workflow_id, phase, action = m.groups()
         with self.lock_:
             counts = self.counts.get(workflow_id)
             if counts is None:
                 return
-            counts["attempts"] = max(counts["attempts"], int(attempt))
             if phase == "VALIDATE" and action == "begin V":
                 counts["validates"] += 1
             elif phase == "VALIDATE" and action.startswith("deviation "):
@@ -378,7 +369,6 @@ def _report(
 ) -> dict[str, Any]:
     report: dict[str, Any] = {
         "workflow_id": workflow_id,
-        "attempts": events["attempts"],
         "validates": events["validates"],
         "repairs": events["repairs"],
         "deviations": events["deviations"],
@@ -395,7 +385,7 @@ def _report(
 
 
 # --- projection rules ----------------------------------------------------------------
-# What Dory compares and records of τ²'s objects (Dory §7.2): what the model
+# What Dory compares and records of τ²'s objects: what the model
 # sees of a message, not when it was made or what it cost. Rebuilt from
 # these fields, a message is τ²'s again.
 
@@ -428,15 +418,13 @@ def _register_projections() -> None:
     if _projections:
         return
     _projections = True
-    from dory import register_projection
-
     for typ in (SystemMessage, AssistantMessage, UserMessage, ToolMessage, MultiToolMessage):
-        register_projection(typ, _message)
-    register_projection(ToolCall, lambda c: Tagged(
+        dory.register_projection(typ, _message)
+    dory.register_projection(ToolCall, lambda c: Tagged(
         "tau2.tool_call",
         {"id": c.id, "name": c.name, "arguments": c.arguments, "requestor": c.requestor}))
-    register_projection(Tool, lambda t: t.openai_schema)
-    register_projection(SimulationRun, lambda r: Tagged("tau2.simulation_run", r.model_dump(mode="json")))
+    dory.register_projection(Tool, lambda t: t.openai_schema)
+    dory.register_projection(SimulationRun, lambda r: Tagged("tau2.simulation_run", r.model_dump(mode="json")))
     projector = dory.projector
     projector.register_reviver("tau2.message", lambda v: _MESSAGES[v["role"]](**v))
     projector.register_reviver("tau2.multi_tool_message", lambda v: MultiToolMessage(**v))

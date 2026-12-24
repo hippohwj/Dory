@@ -1,16 +1,15 @@
 """A LangGraph graph as a Dory workflow: each invoke of dory_langgraph.graph(...)
-commits once. db nodes and compute nodes are its steps, the other nodes
+commits once. db nodes and compute nodes are its calls, the other nodes
 workflow code; the thread gets one checkpoint, after the commit.
 
-The cases: a commit and its steps; a concurrent write that makes validate
-miss and repair run, with a chat model over HTTP; an invoke tried again
+The cases: a commit and its calls; a concurrent write that changes a request
+and makes repair run, with a chat model over HTTP; an invoke tried again
 after the commit but before the checkpoint was written; the next turn of a
 thread; parallel nodes and Send; what a Dory graph refuses; a compute node's
-retry_policy, and compute_retry for one without; a node's parents, the
-writers of the state keys it reads, through workflow code too, with which
-repair claims a node a deviation does not affect; a Dory graph
-called from a node of another graph that is resumed; a ToolNode as a db
-node; an explicit workflow ID; cancellation.
+retry_policy, and compute_retry for one without; a node that gets a part of
+the state, which only a change there makes run again; a Dory graph called
+from a node of another graph that is resumed; a ToolNode as a db node; an
+explicit workflow ID; cancellation.
 """
 
 from __future__ import annotations
@@ -18,7 +17,6 @@ from __future__ import annotations
 import json
 import operator
 import threading
-import uuid
 from typing import Annotated, Any, TypedDict
 
 import pytest
@@ -27,7 +25,7 @@ from sqlalchemy import text
 import dory
 import dory_langgraph
 from conftest import Business, Events, in_order
-from dory import DoryError, DoryRuntime, Reason
+from dory import Dory, DoryError, Reason, ReasonCallError
 from dory_langgraph import DoryGraph, sql_session
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
@@ -81,10 +79,10 @@ def value(business: Business, key: str) -> int:
         )
 
 
-def test_an_invoke_commits_once(business: Business, runtime: DoryRuntime, events: Events) -> None:
+def test_an_invoke_commits_once(business: Business, core: Dory, events: Events, tenant: str) -> None:
     doubles: list[int] = []
     saver = InMemorySaver()
-    agent = dory_langgraph.graph(counter_graph(business, doubles).compile(checkpointer=saver), runtime)
+    agent = dory_langgraph.graph(counter_graph(business, doubles).compile(checkpointer=saver), core, tenant_id=tenant)
     result = agent.invoke({"key": "a"}, THREAD)
     assert result == {"key": "a", "value": 1, "doubled": 2}
     assert value(business, "a") == 2
@@ -95,14 +93,14 @@ def test_an_invoke_commits_once(business: Business, runtime: DoryRuntime, events
     assert in_order(
         events.of(wid),
         [
-            "a1 PREPARE run outside V 0:read",
-            "a1 PREPARE execute 1:double",
-            "a1 PREPARE run outside V 2:write",
-            "a1 VALIDATE replay 0:read",
-            "a1 VALIDATE take recorded output 1:double",
-            "a1 VALIDATE replay 2:write",
-            "a1 VALIDATE commit",
-            "committed SUCCESS",
+            "SPECULATE run outside V 0:read",
+            "SPECULATE execute 1:double",
+            "SPECULATE run outside V 2:write",
+            "VALIDATE run in V 0:read",
+            "VALIDATE take recorded output 1:double",
+            "VALIDATE run in V 2:write",
+            "VALIDATE commit",
+            "committed in attempt",
         ],
     ), events.of(wid)
     # The thread got one checkpoint: the committed state.
@@ -123,7 +121,7 @@ class Review(TypedDict, total=False):
     second: int
 
 
-def test_a_chat_model_through_a_repair(business: Business, runtime: DoryRuntime, events: Events) -> None:
+def test_a_chat_model_through_a_repair(business: Business, core: Dory, events: Events, tenant: str) -> None:
     langchain_openai = pytest.importorskip("langchain_openai")
     from langchain_core.messages import HumanMessage
 
@@ -159,28 +157,29 @@ def test_a_chat_model_through_a_repair(business: Business, runtime: DoryRuntime,
     builder.add_edge("first", "others")
     builder.add_edge("others", "second")
     builder.add_edge("second", END)
-    agent = dory_langgraph.graph(builder.compile(), runtime, name="review")
+    agent = dory_langgraph.graph(builder.compile(), core, tenant_id=tenant, name="review")
     try:
         result = agent.invoke({"amount_cents": 20000})
     finally:
         server.stop()
     assert (result["first"], result["second"]) == (20000, 10000)
-    # prepare asked twice (others 10000); validate asked nothing and missed at
-    # others; repair claimed the first answer and asked the second again (40000).
+    # Outside V the model was asked twice (others 10000). In V nothing was asked,
+    # and the second request had changed: the repair claimed the first answer and
+    # asked again (40000).
     asked = [json.loads(r.last())["others_cents"] for r in server.requests]
     assert asked == [0, 10000, 40000]
     [wid] = events.workflows()
     assert in_order(
-        events.of(wid), ["a1 VALIDATE miss 1:others", "a1 REPAIR claim 0:first", "committed SUCCESS"]
+        events.of(wid), ["VALIDATE changed 1:others", "REPAIR claim 0:first", "committed in attempt"]
     ), events.of(wid)
 
 
-def test_an_invoke_tried_again_gets_the_committed_outcome(
-    business: Business, runtime: DoryRuntime, events: Events, monkeypatch: pytest.MonkeyPatch
+def test_an_invoke_tried_again_gets_the_committed_output(
+    business: Business, core: Dory, events: Events, monkeypatch: pytest.MonkeyPatch, tenant: str
 ) -> None:
     doubles: list[int] = []
     saver = InMemorySaver()
-    agent = dory_langgraph.graph(counter_graph(business, doubles).compile(checkpointer=saver), runtime)
+    agent = dory_langgraph.graph(counter_graph(business, doubles).compile(checkpointer=saver), core, tenant_id=tenant)
     write = DoryGraph._write
 
     def stopped(*args: Any) -> None:
@@ -192,16 +191,15 @@ def test_an_invoke_tried_again_gets_the_committed_outcome(
     assert saver.get_tuple(THREAD) is None
     monkeypatch.setattr(DoryGraph, "_write", write)
     # Tried again: the thread has not moved on, so the workflow ID is the same,
-    # and Dory returns the committed outcome without running anything.
+    # and Dory returns the committed output without running anything.
     assert agent.invoke({"key": "a"}, THREAD) == {"key": "a", "value": 1, "doubled": 2}
     assert len(doubles) == 1 and value(business, "a") == 2
-    [wid] = events.workflows()
-    assert any(e.endswith("already: return the recorded outcome") for e in events.of(wid))
+    assert len(events.workflows()) == 1
     assert agent.compiled.get_state(THREAD).values == {"key": "a", "value": 1, "doubled": 2}
 
 
 def test_the_next_turn_starts_from_the_committed_state(
-    business: Business, runtime: DoryRuntime, events: Events
+    business: Business, core: Dory, events: Events, tenant: str
 ) -> None:
     langchain_openai = pytest.importorskip("langchain_openai")
     from langchain_core.messages import HumanMessage
@@ -217,7 +215,7 @@ def test_the_next_turn_starts_from_the_committed_state(
     builder.add_node("chat", chat, metadata={"dory": "compute"})
     builder.add_edge(START, "chat")
     builder.add_edge("chat", END)
-    agent = dory_langgraph.graph(builder.compile(checkpointer=InMemorySaver()), runtime)
+    agent = dory_langgraph.graph(builder.compile(checkpointer=InMemorySaver()), core, tenant_id=tenant)
     try:
         agent.invoke({"messages": [HumanMessage("hi")]}, THREAD)
         result = agent.invoke({"messages": [HumanMessage("refund o-42")]}, THREAD)
@@ -237,7 +235,7 @@ class Fan(TypedDict, total=False):
 
 
 def test_the_nodes_of_a_super_step_run_one_at_a_time(
-    business: Business, runtime: DoryRuntime, events: Events
+    business: Business, core: Dory, events: Events, tenant: str
 ) -> None:
     threads: list[int] = []
 
@@ -258,15 +256,15 @@ def test_the_nodes_of_a_super_step_run_one_at_a_time(
     builder.add_edge(["a", "b"], "join")
     builder.add_conditional_edges("join", lambda state: [Send("work", {"i": i}) for i in range(3)])
     builder.add_edge("work", END)
-    agent = dory_langgraph.graph(builder.compile(), runtime, name="fan")
+    agent = dory_langgraph.graph(builder.compile(), core, tenant_id=tenant, name="fan")
     assert agent.invoke({"results": []})["results"] == ["a", "b", "w0", "w1", "w2"]
     assert set(threads) == {threading.get_ident()}
     [wid] = events.workflows()
-    executed = [e.split(" ")[3] for e in events.of(wid) if e.startswith("a1 PREPARE execute ")]
+    executed = [e.split(" ")[2] for e in events.of(wid) if e.startswith("SPECULATE execute ")]
     assert executed == ["0:a", "1:b", "2:work", "3:work", "4:work"]
 
 
-def test_what_a_dory_graph_refuses(business: Business, runtime: DoryRuntime) -> None:
+def test_what_a_dory_graph_refuses(business: Business, core: Dory, tenant: str) -> None:
     def graph_with(name: str, function: Any, **options: Any) -> StateGraph:
         builder = StateGraph(Counter)
         builder.add_node(name, function, **options)
@@ -284,7 +282,7 @@ def test_what_a_dory_graph_refuses(business: Business, runtime: DoryRuntime) -> 
     # While the graph runs: interrupt() waits for the outside world, and only
     # a db node has a session.
     for function in (asks, reads):
-        agent = dory_langgraph.graph(graph_with("node", function).compile(), runtime)
+        agent = dory_langgraph.graph(graph_with("node", function).compile(), core, tenant_id=tenant)
         with pytest.raises(DoryError) as failed:
             agent.invoke({"key": "a"})
         assert failed.value.reason is Reason.UNSUPPORTED
@@ -309,12 +307,12 @@ def test_what_a_dory_graph_refuses(business: Business, runtime: DoryRuntime) -> 
     ]
     for compiled in refused:
         with pytest.raises(DoryError) as failed:
-            dory_langgraph.graph(compiled, runtime)
+            dory_langgraph.graph(compiled, core, tenant_id=tenant)
         assert failed.value.reason is Reason.UNSUPPORTED
 
 
 def test_a_compute_node_is_tried_again_as_its_retry_policy_says(
-    business: Business, runtime: DoryRuntime, events: Events
+    business: Business, core: Dory, events: Events, tenant: str
 ) -> None:
     langchain_openai = pytest.importorskip("langchain_openai")
     from langchain_core.messages import HumanMessage
@@ -336,35 +334,33 @@ def test_a_compute_node_is_tried_again_as_its_retry_policy_says(
     )
     builder.add_edge(START, "ask")
     builder.add_edge("ask", END)
-    agent = dory_langgraph.graph(builder.compile(), runtime)
+    agent = dory_langgraph.graph(builder.compile(), core, tenant_id=tenant)
     try:
         assert agent.invoke({"question": "Refund o-42?"})["answer"] == "m1: Refund o-42?"
-        assert len(server.requests) == 2  # the 429, then the answer; validate asked nothing
-        # Five failures: prepare tries three times, validate never takes the
-        # error, repair tries twice more and gets the answer.
-        server.fail_next(5, 429)
-        assert agent.invoke({"question": "Refund o-43?"})["answer"] == "m1: Refund o-43?"
-        assert len(server.requests) == 2 + 6
+        assert len(server.requests) == 2  # the 429, then the answer; V asked nothing
+        # Three failures: the node's error, which in V too ends the invoke.
+        server.fail_next(3, 429)
+        with pytest.raises(ReasonCallError, match="RateLimitError"):
+            agent.invoke({"question": "Refund o-43?"})
+        assert len(server.requests) == 2 + 3
     finally:
         server.stop()
-    # Every failure is a try of the one step 0:ask: LangGraph never ran the node again.
-    failed = [e for e in events.of(events.workflows()[1]) if " try " in e and " failed " in e]
-    assert len(failed) == 5 and all(" 0:ask: " in e for e in failed), failed
-    wid = events.workflows()[0]
-    story = events.of(wid)
-    assert in_order(story, ["a1 PREPARE try 1 failed 0:ask: ", "a1 PREPARE result 0:ask", "committed SUCCESS"]), story
-    assert any("RateLimitError" in line for line in story), story
+    # Every failure but the last is a try of the one call 0:ask: LangGraph never
+    # ran the node again.
+    failed = [line for line in events.lines if line.startswith("Dory LLM call: try ")]
+    assert len(failed) == 3 and all("RateLimitError" in line for line in failed), failed
+    story = events.of(events.workflows()[0])
+    assert in_order(story, ["SPECULATE execute 0:ask", "SPECULATE result 0:ask", "committed in attempt"]), story
 
 
-def test_a_node_s_parents_are_the_writers_of_the_state_it_reads(
-    business: Business, runtime: DoryRuntime, events: Events
+def test_a_node_is_asked_again_only_when_its_part_of_the_state_changed(
+    business: Business, events: Events, tenant: str
 ) -> None:
-    """read_refunds deviates. draft reads only "orders" (input_schema), which
-    read_order wrote: it is not affected, and repair claims it. review gets
-    the whole state, so read_refunds is its parent: it runs again. flag is
-    workflow code: the key it writes gets the writers of the state it got,
-    so note, which reads only that key, is affected too, and reuses its
-    output since its input did not change."""
+    """read_refunds returns something else in V. draft reads only "orders"
+    (input_schema): its request is the same, and V takes its output. review
+    gets the whole state: its request changed, and the repair starts there.
+    note reads only what flag made of it, which is the same: with
+    repair_mode "selective_reuse" it keeps its output."""
     orders, refunds = f"{business.prefix}orders", f"{business.prefix}refunds"
     with business.engine.begin() as conn:
         conn.exec_driver_sql(f"CREATE TABLE {orders} (v text)")
@@ -398,7 +394,7 @@ def test_a_node_s_parents_are_the_writers_of_the_state_it_reads(
     def draft(state: DraftInput) -> Notes:
         calls.append("draft")
         if calls.count("draft") == 1:
-            with business.engine.begin() as conn:  # another workflow refunds: validate misses
+            with business.engine.begin() as conn:  # another workflow refunds
                 conn.exec_driver_sql(f"INSERT INTO {refunds} VALUES ('other')")
         return {"draft": f"draft {state['orders']}"}
 
@@ -427,8 +423,13 @@ def test_a_node_s_parents_are_the_writers_of_the_state_it_reads(
     builder.add_edge("review", "flag")
     builder.add_edge("flag", "note")
     builder.add_edge("note", END)
-    agent = dory_langgraph.graph(builder.compile(), runtime)
-    assert agent.invoke({}) == {
+    core = Dory(business.url, repair_mode="selective_reuse")
+    agent = dory_langgraph.graph(builder.compile(), core, tenant_id=tenant)
+    try:
+        result = agent.invoke({})
+    finally:
+        core.close()
+    assert result == {
         "orders": 1,
         "refunds": 1,
         "draft": "draft 1",
@@ -442,28 +443,20 @@ def test_a_node_s_parents_are_the_writers_of_the_state_it_reads(
     assert in_order(
         story,
         [
-            "a1 VALIDATE miss 1:read_refunds",
-            "a1 VALIDATE take recorded output 2:draft",
-            "a1 VALIDATE skip 3:review: a parent is affected",
-            "a1 VALIDATE skip 4:note: a parent is affected",
-            "a1 REPAIR claim 2:draft: not affected",
-            "a1 REPAIR affected 3:review: a parent is affected",
-            "a1 REPAIR affected 4:note: a parent is affected",
-            "a1 REPAIR reuse 4:note: input unchanged",
-            "a1 VALIDATE commit",
+            "VALIDATE changed 1:read_refunds",
+            "VALIDATE take recorded output 2:draft",
+            "VALIDATE request changed 3:review",
+            "REPAIR claim 2:draft",
+            "REPAIR execute 3:review",
+            "REPAIR reuse 4:note: request unchanged",
+            "VALIDATE commit",
         ],
     ), story
 
 
-def test_compute_retry_retries_the_compute_nodes_without_a_retry_policy(business: Business) -> None:
-    runtime = DoryRuntime(
-        {
-            "database_url": business.url,
-            "tenant_id": f"tenant-{uuid.uuid4().hex[:8]}",
-            "compute_retry": {"max_attempts": 3, "interval_seconds": 0.01},
-        }
-    )
-    runtime.migrate()
+def test_compute_retry_retries_the_compute_nodes_without_a_retry_policy(
+    business: Business, core: Dory, tenant: str
+) -> None:
     tries: list[int] = []
 
     class Ask(TypedDict, total=False):
@@ -480,17 +473,15 @@ def test_compute_retry_retries_the_compute_nodes_without_a_retry_policy(business
     builder.add_node("ask", ask, metadata={"dory": "compute"})
     builder.add_edge(START, "ask")
     builder.add_edge("ask", END)
-    try:
-        agent = dory_langgraph.graph(builder.compile(), runtime)
-        assert agent.invoke({"question": "refund o-42?"})["answer"] == "REFUND O-42?"
-    finally:
-        runtime.destroy()
+    retry = {"max_attempts": 3, "interval_seconds": 0.01}
+    agent = dory_langgraph.graph(builder.compile(), core, tenant_id=tenant, compute_retry=retry)
+    assert agent.invoke({"question": "refund o-42?"})["answer"] == "REFUND O-42?"
     assert tries == [1, 1, 1]  # tried three times, as compute_retry says
 
 
-def test_called_from_a_node_of_another_graph(business: Business, runtime: DoryRuntime, events: Events) -> None:
+def test_called_from_a_node_of_another_graph(business: Business, core: Dory, events: Events, tenant: str) -> None:
     doubles: list[int] = []
-    agent = dory_langgraph.graph(counter_graph(business, doubles).compile(), runtime, name="counter")
+    agent = dory_langgraph.graph(counter_graph(business, doubles).compile(), core, tenant_id=tenant, name="counter")
     results: list[Counter] = []
 
     def refund(state: Counter) -> Counter:
@@ -508,15 +499,14 @@ def test_called_from_a_node_of_another_graph(business: Business, runtime: DoryRu
     with pytest.raises(RuntimeError):
         graph.invoke({"key": "b"}, config)
     # Resumed, the node runs again under the same task ID, so the Dory graph
-    # gets the same workflow ID and returns the committed outcome.
+    # gets the same workflow ID and returns the committed output.
     assert graph.invoke(None, config)["doubled"] == 10
     assert results[0] == results[1] and len(doubles) == 1 and value(business, "b") == 10
     [wid] = events.workflows()
     assert wid.startswith("outer-1/refund:")
-    assert any(e.endswith("already: return the recorded outcome") for e in events.of(wid))
 
 
-def test_a_tool_node_as_a_db_node(business: Business, runtime: DoryRuntime, events: Events) -> None:
+def test_a_tool_node_as_a_db_node(business: Business, core: Dory, events: Events, tenant: str) -> None:
     from langchain_core.messages import AIMessage, HumanMessage
     from langchain_core.tools import tool
     from langgraph.graph import MessagesState
@@ -536,7 +526,7 @@ def test_a_tool_node_as_a_db_node(business: Business, runtime: DoryRuntime, even
     builder.add_node("tools", ToolNode([save_note]), metadata={"dory": "db"})
     builder.add_edge(START, "tools")
     builder.add_edge("tools", END)
-    agent = dory_langgraph.graph(builder.compile(), runtime)
+    agent = dory_langgraph.graph(builder.compile(), core, tenant_id=tenant)
     calls = AIMessage(
         "",
         tool_calls=[
@@ -550,13 +540,13 @@ def test_a_tool_node_as_a_db_node(business: Business, runtime: DoryRuntime, even
         assert conn.exec_driver_sql(f"SELECT id FROM {notes} ORDER BY id").scalars().all() == ["n1", "n2"]
     [wid] = events.workflows()
     assert in_order(
-        events.of(wid), ["a1 PREPARE run outside V 0:tools", "a1 VALIDATE replay 0:tools", "committed SUCCESS"]
+        events.of(wid), ["SPECULATE run outside V 0:tools", "VALIDATE run in V 0:tools", "committed in attempt"]
     )
 
 
-def test_an_explicit_workflow_id(business: Business, runtime: DoryRuntime, events: Events) -> None:
+def test_an_explicit_workflow_id(business: Business, core: Dory, events: Events, tenant: str) -> None:
     doubles: list[int] = []
-    agent = dory_langgraph.graph(counter_graph(business, doubles).compile(), runtime)
+    agent = dory_langgraph.graph(counter_graph(business, doubles).compile(), core, tenant_id=tenant)
     config = {"configurable": {"dory_workflow_id": "refund-0001"}}
     first = agent.invoke({"key": "a"}, config)
     assert agent.invoke({"key": "a"}, config) == first
@@ -567,7 +557,7 @@ def test_an_explicit_workflow_id(business: Business, runtime: DoryRuntime, event
     assert events.workflows() == ["refund-0001"]
 
 
-def test_a_cancelled_workflow_does_not_commit(business: Business, runtime: DoryRuntime) -> None:
+def test_a_cancelled_workflow_does_not_commit(business: Business, core: Dory, tenant: str) -> None:
     doubles: list[int] = []
     builder = counter_graph(business, doubles)
     agents: list[DoryGraph] = []
@@ -578,8 +568,9 @@ def test_a_cancelled_workflow_does_not_commit(business: Business, runtime: DoryR
 
     builder.add_node("cancel", cancel, metadata={"dory": "compute"})
     builder.add_edge(START, "cancel")
-    agents.append(dory_langgraph.graph(builder.compile(), runtime))
+    agents.append(dory_langgraph.graph(builder.compile(), core, tenant_id=tenant))
     with pytest.raises(DoryError) as failed:
         agents[0].invoke({"key": "a"})
     assert failed.value.reason is Reason.CANCELLED
+    assert agents[0].cancel("another") == "CANCELLED"  # one that never began
     assert value(business, "a") == 1

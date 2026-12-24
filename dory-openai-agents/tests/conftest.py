@@ -11,9 +11,8 @@ set DORY_TEST_DATABASE_URL to the SQLAlchemy URL of a disposable PostgreSQL
 16 database (postgresql+psycopg://user:password@host:port/database), for SQL
 Server DORY_TEST_MSSQL_URL to that of a disposable SQL Server database
 (mssql+pyodbc://..., see dory-core/tests/conftest.py); without a URL those
-cases are skipped. SQLite needs no setup; there the workflow status is in
-memory. Each test works in a schema and tenant of its own. On SQL Server the
-tests turn Change Tracking on in the database and leave it on.
+cases are skipped. SQLite needs no setup. Each test works in a schema and
+tenant of its own.
 """
 
 from __future__ import annotations
@@ -46,20 +45,17 @@ class Business:
     def create(self, name: str, columns: str) -> str:
         """Create a business table and return its name with the schema.
         {key} in columns is the type of a text key: on SQL Server NVARCHAR,
-        as pyodbc sends a str, and the table is tracked, so that Dory sees
-        what others commit to it (it needs a primary key for that)."""
+        as pyodbc sends a str."""
         table = f"{self.prefix}{name}"
         key = "NVARCHAR(64) NOT NULL" if self.backend == "mssql" else "text"
         with self.engine.begin() as conn:
             conn.exec_driver_sql(f"CREATE TABLE {table} ({columns.format(key=key)})")
-            if self.backend == "mssql":
-                conn.exec_driver_sql(f"ALTER TABLE {table} ENABLE CHANGE_TRACKING")
         return table
 
 
 @pytest.fixture(params=["postgresql", "mssql", "sqlite"])
 def business(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Business]:
-    """PostgreSQL, SQL Server, and SQLite, where the workflow status is in memory."""
+    """PostgreSQL, SQL Server, and SQLite."""
     if request.param == "mssql":
         yield from _mssql()
         return
@@ -92,15 +88,6 @@ def _mssql() -> Iterator[Business]:
     if not MSSQL_URL:
         pytest.skip("DORY_TEST_MSSQL_URL is not set")
     engine = sa.create_engine(MSSQL_URL)
-    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-        tracked = conn.exec_driver_sql(
-            "SELECT COUNT(*) FROM sys.change_tracking_databases WHERE database_id = DB_ID()"
-        ).scalar()
-        if not tracked:
-            conn.exec_driver_sql(
-                "ALTER DATABASE CURRENT SET CHANGE_TRACKING = ON"
-                " (CHANGE_RETENTION = 2 DAYS, AUTO_CLEANUP = ON)"
-            )
     schema = f"dory_test_{uuid.uuid4().hex[:12]}"
     with engine.begin() as conn:
         conn.exec_driver_sql(f"CREATE SCHEMA {schema}")
@@ -124,8 +111,7 @@ Runners = Callable[..., "DoryRunner"]
 @pytest.fixture
 def dory_runner(business: Business) -> Iterator[Runners]:
     """Makes the runner of the runs that Dory runs: a DoryRunner for the
-    test's database with what the test adds (business errors, Dory's
-    settings), under a tenant of the test's own. The same settings give the
+    test's database with the settings the test adds, under a tenant of the test's own. The same settings give the
     same runner."""
     tenant = f"tenant-{uuid.uuid4().hex[:8]}"
     made: dict[str, DoryRunner] = {}
@@ -162,8 +148,8 @@ class Events(logging.Handler):
         return [x[len(prefix) :] for x in self.lines if x.startswith(prefix)]
 
     def workflows(self) -> list[str]:
-        """The workflow IDs that were taken by an execution, in order."""
-        return [x.split(" ")[1] for x in self.lines if " taken by execution " in x]
+        """The workflow IDs that ran, in order."""
+        return [x.split(" ")[1] for x in self.lines if x.endswith(" SPECULATE run the function")]
 
 
 def in_order(events: list[str], expected: list[str]) -> bool:
@@ -327,3 +313,9 @@ def doubling_script(request: dory.ChatRequest) -> Any:
         )
         return dory.ChatReply(tool_calls=calls)
     return f"{key} is now {twice}"
+
+
+def in_v() -> bool:
+    """Whether the code that asks runs in V."""
+    now = dory.current()
+    return now is not None and now.in_v

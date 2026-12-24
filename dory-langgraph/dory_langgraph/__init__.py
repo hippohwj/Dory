@@ -1,7 +1,7 @@
 """Dory for LangGraph: a compiled StateGraph whose every invoke commits once,
 as one Dory workflow, or not at all.
 
-    agent = dory_langgraph.graph(builder.compile(checkpointer=...), runtime)
+    agent = dory_langgraph.graph(builder.compile(checkpointer=...), dory.Dory(url))
     agent.invoke(input, {"configurable": {"thread_id": "t1"}})
 
 Nodes are marked with node metadata: {"dory": "db"} for a node whose SQL goes

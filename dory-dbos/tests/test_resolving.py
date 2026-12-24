@@ -1,21 +1,16 @@
-"""When Dory cannot tell whether V committed (design §8.5). PostgreSQL only:
-the in-memory store of SQLite cannot tell what happened.
+"""When Dory cannot tell whether V committed. PostgreSQL only.
 
-RESOLVING after the acknowledgement of V's COMMIT is lost: Dory ends V's
-session on the server if it is still open, which commits it if it ran
-COMMIT and rolls it back otherwise, then reads the workflow's row. A V whose
-rollback after a deviation is not confirmed is ended the same way. When the
-outcome stays unknown, DBOS leaves the workflow PENDING and runs it again
-under the same workflow ID, which returns the committed outcome or commits
-once."""
+When the acknowledgement of V's COMMIT is lost, Dory ends V's session on the
+server if it is still open, which commits it if it ran COMMIT and rolls it
+back otherwise, and learns which it was. A V whose rollback after a deviation
+is not confirmed is ended the same way. When the outcome stays unknown, DBOS
+leaves the workflow PENDING and runs it again under the same workflow ID,
+which returns the committed output or commits once."""
 
 from __future__ import annotations
 
-import dataclasses
-import threading
 import time
 import uuid
-from datetime import timedelta
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -23,101 +18,13 @@ import pytest
 import sqlalchemy as sa
 
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
-from dory._binding import _LIFT_GUARD, BusinessTx, DatabaseBinding
-from dory._errors import DoryError, Reason
-from dory._status import PostgresWorkflowStatusManager
-from dory._types import Outcome, WorkflowStatus
+from dory import Once
+from dory._binding import BusinessTx, DatabaseBinding
 
 from conftest import system_database
-from test_workflow_status import init, make
 
 
-def test_resolve_waits_for_the_lost_v_and_reads_its_outcome(
-    engine: sa.Engine, database_url: str
-) -> None:
-    s = make(engine, database_url)
-    for commits in (True, False):
-        wid = f"wf-{commits}"
-        e = init(s, wid, "x1")
-        v = s.binding.begin()
-        s.status.update_outcome_in(v, e, WorkflowStatus.SUCCESS, Outcome("output", b"7"), None)
-        result: list[Any] = []
-        t = threading.Thread(target=lambda: result.append(s.status.resolve_commit(e)))
-        t.start()
-        time.sleep(0.3)
-        assert result == []  # V still holds the row, so resolve waits
-        if commits:
-            v.connection.exec_driver_sql(_LIFT_GUARD)  # as DatabaseBinding.commit does
-            v.transaction.commit()
-        else:
-            v.transaction.rollback()
-        v.connection.close()
-        t.join(5)
-        assert result == ([Outcome("output", b"7")] if commits else [None])
-
-
-def test_resolve_gives_up_when_the_row_stays_locked(engine: sa.Engine, database_url: str) -> None:
-    s = make(engine, database_url, resolve_timeout_seconds=0.3)
-    e = init(s, "wf", "x1")
-    v = s.binding.begin()
-    s.status.update_outcome_in(v, e, WorkflowStatus.SUCCESS, Outcome("output", b"7"), None)
-    try:
-        with pytest.raises(DoryError) as info:
-            s.status.resolve_commit(e)
-        assert info.value.reason is Reason.UNKNOWN_OUTCOME
-    finally:
-        s.binding.rollback(v)
-
-
-def test_resolve_after_a_takeover(engine: sa.Engine, database_url: str) -> None:
-    s = make(engine, database_url)
-    old = init(s, "wf", "x1")
-    init(s, "wf", "x2")
-    with pytest.raises(DoryError) as info:
-        s.status.resolve_commit(old)
-    assert info.value.reason is Reason.LOST_OWNERSHIP
-
-
-def test_end_session_ends_that_session_only(engine: sa.Engine, database_url: str) -> None:
-    s = make(engine, database_url)
-    e = init(s, "wf", "x1")
-    v = s.binding.begin()
-    s.status.update_outcome_in(v, e, WorkflowStatus.SUCCESS, Outcome("output", b"7"), None)
-    assert v.backend is not None
-    pid, started = v.backend
-    try:
-        # A session under the same pid but started at another time, as after
-        # the pid was reused: V's own session is gone, the other is left alone.
-        reused = dataclasses.replace(v, backend=(pid, started - timedelta(seconds=1)))
-        assert s.binding.end_session(reused) is True
-        v.connection.exec_driver_sql("SELECT 1")  # V is untouched
-        assert s.binding.end_session(v) is True
-        assert s.status.resolve_commit(e) is None  # V ended without committing
-        with pytest.raises(sa.exc.DBAPIError):
-            v.connection.exec_driver_sql("SELECT 1")
-    finally:
-        s.binding.rollback(v)
-
-
-def test_taking_over_a_held_row_gives_unknown_outcome(engine: sa.Engine, database_url: str) -> None:
-    s = make(engine, database_url, resolve_timeout_seconds=0.3)
-    init(s, "wf", "x1")
-    with engine.connect() as holder:  # stands in for an earlier execution's lost V
-        holder.execute(
-            sa.text(
-                "SELECT 1 FROM dory_meta.workflow_status"
-                " WHERE tenant_id = :t AND workflow_id = 'wf' FOR UPDATE"
-            ),
-            {"t": s.config.tenant_id},
-        )
-        with pytest.raises(DoryError) as info:
-            s.status.init_workflow("wf", "refund_agent", b"in", "x2")
-        holder.rollback()
-    assert info.value.reason is Reason.UNKNOWN_OUTCOME
-    assert init(s, "wf", "x2").execution_id == "x2"  # once the row is free
-
-
-# --- end to end, with V's first COMMIT or ROLLBACK lost ------------------------
+# --- V's first COMMIT or ROLLBACK is lost ---------------------------------------
 
 
 class LostAcknowledgement:
@@ -219,9 +126,9 @@ def lose_first_v(monkeypatch: pytest.MonkeyPatch, wrap: Any) -> list[BusinessTx]
     vs: list[BusinessTx] = []
     real_begin = DatabaseBinding.begin
 
-    def begin(self: DatabaseBinding, *, outside_v: bool = False) -> Any:
-        tx = real_begin(self, outside_v=outside_v)
-        if not outside_v:
+    def begin(self: DatabaseBinding, *, private: bool = False) -> Any:
+        tx = real_begin(self, private=private)
+        if not private:
             vs.append(tx)
             if len(vs) == 1:
                 tx.transaction = wrap(tx)
@@ -271,7 +178,7 @@ def check_committed_once(engine: sa.Engine, refunds: str, tenant: str, wid: str)
         ]
         status = conn.execute(
             sa.text(
-                "SELECT status FROM dory_meta.workflow_status"
+                "SELECT status FROM dory_meta.completion"
                 " WHERE tenant_id = :t AND workflow_id = :w"
             ),
             {"t": tenant, "w": wid},
@@ -305,8 +212,8 @@ def test_a_lost_commit_acknowledgement_is_resolved(
     wid = f"refund-{uuid.uuid4().hex[:8]}"
     with SetWorkflowID(wid):
         assert refund(40000) == 20000
-    # Committed: RESOLVING returns the recorded outcome. Not committed: validate
-    # runs again on the same memo. The model step runs once either way.
+    # Committed: the workflow is done. Not committed: V runs again on the same
+    # trace. The model step runs once either way.
     assert len(vs) == (1 if server_commits else 2)
     assert decisions == [40000]
     check_committed_once(engine, refunds, dbos_on_postgres, wid)
@@ -321,9 +228,8 @@ def test_a_lost_v_still_open_on_the_server_is_ended(
     monkeypatch: pytest.MonkeyPatch,
     at: str,
 ) -> None:
-    """The server keeps the lost V's session, and with it the workflow's
-    row: RESOLVING ends that session instead of waiting resolve_timeout
-    (30 s) for it and giving up."""
+    """The server keeps the lost V's session, and what V locked with it: Dory
+    ends that session."""
     refunds = refunds_table(engine, schema)
     lost_sessions: list[Any] = []
     vs = lose_first_v(monkeypatch, lambda tx: LostNetwork(tx, at, lost_sessions))
@@ -351,7 +257,7 @@ def test_an_unconfirmed_rollback_of_v_is_ended_on_the_server(
     schema: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """validate misses, and the network goes while V rolls back. Ending V's
+    """A request changed, and the network goes while V rolls back. Ending V's
     session confirms the rollback (V never ran COMMIT), so repair runs."""
     refunds = refunds_table(engine, schema)
     with engine.begin() as conn:
@@ -394,7 +300,7 @@ def test_an_unconfirmed_rollback_of_v_is_ended_on_the_server(
     finally:
         for conn in lost_sessions:
             conn.invalidate()
-    assert totals == [10000, 20000]  # prepare, then repair after the miss
+    assert totals == [10000, 20000]  # before V, then in the repair
     assert len(vs) == 2
 
 
@@ -410,26 +316,35 @@ def test_an_unknown_outcome_leaves_the_workflow_pending_and_runs_it_again(
     """The acknowledgement of V's COMMIT is lost and the database stays out
     of reach while Dory resolves: UNKNOWN_OUTCOME. DBOS records nothing and
     runs the workflow again under the same ID, which returns the committed
-    outcome, or takes the workflow over and commits it once. The caller of
-    the first execution gets that outcome."""
+    output, or commits it once. The caller of the first execution gets that
+    output."""
     tenant = start_on_postgres(database_url, tmp_path, recovery_delay_seconds=0.2)
     try:
         refunds = refunds_table(engine, schema)
         lose_first_v(monkeypatch, lambda tx: LostAcknowledgement(tx.transaction, server_commits))
-        resolutions: list[str] = []
+        resolutions: list[int] = []
 
-        def unreachable(self: Any, execution: Any) -> Any:
-            resolutions.append(execution.execution_id)
-            raise DoryError(Reason.UNKNOWN_OUTCOME, "not resolved in time")
+        def unreachable(self: DatabaseBinding, v: BusinessTx) -> None:
+            resolutions.append(1)
 
-        monkeypatch.setattr(DatabaseBinding, "end_session", lambda self, tx: False)
-        monkeypatch.setattr(PostgresWorkflowStatusManager, "resolve_commit", unreachable)
+        monkeypatch.setattr(DatabaseBinding, "has_committed", unreachable)
+        # What asks the database whether the workflow has completed fails too,
+        # until the workflow runs again.
+        find = Once.find
+
+        def find_unless_unreachable(self: Once, workflow_id: str) -> Any:
+            if len(resolutions) == 1:
+                resolutions.append(2)
+                raise lost("SELECT")
+            return find(self, workflow_id)
+
+        monkeypatch.setattr(Once, "find", find_unless_unreachable)
         refund, decisions = define_refund(database_url, refunds)
         DBOS.launch()
         wid = f"refund-{uuid.uuid4().hex[:8]}"
         with SetWorkflowID(wid):
             assert refund(40000) == 20000
-        assert len(resolutions) == 1
+        assert resolutions == [1, 2]
         assert decisions == [40000]  # the second execution takes the recorded decision
         check_committed_once(engine, refunds, tenant, wid)
         status = DBOS.get_workflow_status(wid)

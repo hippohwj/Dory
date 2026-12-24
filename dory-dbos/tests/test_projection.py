@@ -34,13 +34,15 @@ from pydantic import BaseModel, SecretStr  # noqa: E402
 from conftest import Business  # noqa: E402
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource  # noqa: E402
 from dory._codec import Canonicalizer, Projector, TaggedJsonCodec  # noqa: E402
-from dory import _runtime  # noqa: E402
+from dory import langchain  # noqa: E402
 
 
 @pytest.fixture
 def canon() -> Canonicalizer:
+    projector = Projector()
+    langchain.register(projector)
     return Canonicalizer(
-        TaggedJsonCodec(), Projector(), max_input_bytes=1 << 20, max_result_bytes=1 << 20
+        TaggedJsonCodec(), projector, max_input_bytes=1 << 20, max_result_bytes=1 << 20
     )
 
 
@@ -74,7 +76,7 @@ class Noisy(BaseCallbackHandler):
 
 
 def same(canon: Canonicalizer, a: Any, b: Any) -> bool:
-    return canon.input_bytes((a,), {}) == canon.input_bytes((b,), {})
+    return canon.input_bytes([a]) == canon.input_bytes([b])
 
 
 # --- messages -----------------------------------------------------------------
@@ -131,8 +133,8 @@ def test_chat_model_configuration_without_transport_and_credentials(canon: Canon
     )
     b = EchoChat(model="m1", api_key=SecretStr("sk-2"), default_headers={"X-Region": "eu"})
     assert same(canon, a, b)
-    assert b"sk-" not in canon.input_bytes((a,), {})
-    assert b"Bearer" not in canon.input_bytes((a,), {})
+    assert b"sk-" not in canon.input_bytes([a])
+    assert b"Bearer" not in canon.input_bytes([a])
     assert not same(canon, a, EchoChat(model="m2", default_headers={"X-Region": "eu"}))
     assert not same(canon, a, EchoChat(model="m1", temperature=0.5, default_headers={"X-Region": "eu"}))
     assert not same(canon, a, EchoChat(model="m1", default_headers={"X-Region": "us"}))
@@ -184,10 +186,11 @@ def test_an_application_rule_wins(canon: Canonicalizer) -> None:
     assert canon.decode(canon.result_bytes(HumanMessage("hi", name="ann"))) == {"just": "hi"}
 
 
-# --- end to end: a chat model in compute steps, through a repair --------------------
+# --- end to end: a chat model in steps, through a repair --------------------
 
 
 def test_chat_steps_through_a_repair(dbos: None, business: Business) -> None:
+    langchain.register()
     refunds = f"{business.prefix}refunds"
     with business.engine.begin() as conn:
         conn.exec_driver_sql(f"CREATE TABLE {refunds} (workflow_id text PRIMARY KEY, amount_cents int)")
@@ -195,7 +198,6 @@ def test_chat_steps_through_a_repair(dbos: None, business: Business) -> None:
     ds = SQLAlchemyDatasource.create(business.url)
     llm = EchoChat(model="m1", api_key=SecretStr("sk-test"), callbacks=[Noisy()])
     calls: list[str] = []
-    lineage: list[Any] = []
 
     @DBOS.step(dory={"version": "chat-v1"})
     def chat(model: EchoChat, messages: list[BaseMessage]) -> AIMessage:
@@ -216,17 +218,12 @@ def test_chat_steps_through_a_repair(dbos: None, business: Business) -> None:
         assert isinstance(first, AIMessage)  # a message, not a dict
         messages += [first, HumanMessage(f"Total so far: {total()}")]
         second = chat(llm, messages)
-        # A message's fields count as coming from its step; a new message,
-        # which shares constants with both, comes from none.
-        steps = [{k.step_id for k in _runtime.sources_of(v)} for v in (first.content, AIMessage(content="x"))]
-        lineage.append(steps)
         return str(second.content)
 
     DBOS.launch()
     with SetWorkflowID(f"wf-{uuid.uuid4().hex[:8]}"):
         assert agent() == "m1: Total so far: 40000"
-    # prepare asked twice and read 10000; validate missed at total(); repair
-    # claimed the first answer (same model, same messages after projection)
-    # and asked the second question again with 40000.
+    # Outside V the model was asked twice, with 10000 in the second question. In
+    # V that question had 40000: the repair claimed the first answer (the same
+    # model, the same messages after projection) and asked again.
     assert calls == ["Refund o-42?", "Total so far: 10000", "Total so far: 40000"]
-    assert lineage[-1] == [{0}, set()]

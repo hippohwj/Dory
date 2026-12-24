@@ -12,7 +12,7 @@ from dbos._serialization import Serializer
 from ._error import DBOSInitializationError
 
 if TYPE_CHECKING:
-    from dory import DorySettings
+    from ._dory_adapter import DoryOnDBOSSettings
 
 DBOS_CONFIG_PATH = "dbos-config.yaml"
 
@@ -56,9 +56,10 @@ class DBOSConfig(TypedDict, total=False):
             compatibility with existing dashboards and the TypeScript Transact SDK. "semconv" emits the
             OpenTelemetry-style equivalents under the dbos.* namespace (e.g. dbos.operation.workflow_id,
             dbos.application.id), per https://opentelemetry.io/docs/specs/semconv/general/attribute-naming/.
-        dory (DorySettings): Enables Dory workflows (@DBOS.workflow(dory=True)): the business database
-            ("database_url"), the tenant ("tenant_id"), and optional budgets, timeouts and SQLAlchemy engine
-            kwargs for the business database ("engine_kwargs").
+        dory (DoryOnDBOSSettings): Enables Dory workflows (@DBOS.workflow(dory=True)): the business database
+            ("database_url") and optionally the tenant ("tenant_id"), the attempt budget ("K"), the retry of steps
+            without their own ("compute_retry") and Dory's other settings, SQLAlchemy engine kwargs for the
+            business database ("engine_kwargs") among them.
     """
 
     name: str
@@ -93,7 +94,7 @@ class DBOSConfig(TypedDict, total=False):
     scheduler_polling_interval_sec: Optional[float]
     kafka_queue_polling_interval_sec: Optional[float]
     otel_attribute_format: Optional[Literal["legacy", "semconv"]]
-    dory: Optional["DorySettings"]
+    dory: Optional["DoryOnDBOSSettings"]
 
 
 class RuntimeConfig(TypedDict, total=False):

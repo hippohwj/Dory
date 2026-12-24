@@ -97,7 +97,7 @@ set +a
 PYTHONPATH=../dory-dbos:../dory-core \
   .venv/bin/python mini_dory_agent.py
 
-To display Dory PREPARE, VALIDATE, and REPAIR logs:
+To display Dory SPECULATE, VALIDATE, and REPAIR logs:
 
 set -a
 source .env
@@ -154,21 +154,20 @@ The agent and go-tpc now access the same tpcc database concurrently.
 
 A successful Dory execution includes messages similar to:
 
-Dory tpcc-... a1 PREPARE run the function
-Dory tpcc-... a1 PREPARE memo complete
-Dory tpcc-... a1 VALIDATE begin V
-Dory tpcc-... a1 VALIDATE commit
-Dory tpcc-... committed SUCCESS in attempt 1
+Dory tpcc-... SPECULATE run the function
+Dory tpcc-... SPECULATE trace complete
+Dory tpcc-... VALIDATE begin V
+Dory tpcc-... VALIDATE commit
+Dory tpcc-... committed in attempt 1
 
-If the database changes between PREPARE and VALIDATE, Dory may run a REPAIR phase:
+If the database changed between SPECULATE and VALIDATE, and a request of the model with it, Dory runs a REPAIR phase:
 
-Dory tpcc-... a1 VALIDATE others committed since it read 12:new_order_step
-Dory tpcc-... a1 VALIDATE deviation at step 12: roll back V
-Dory tpcc-... a1 REPAIR run the function, deviations at steps 12
-Dory tpcc-... a1 REPAIR run outside V 12:new_order_step: ...
-Dory tpcc-... a1 REPAIR reuse 13:_tool_message: input unchanged
-Dory tpcc-... a1 REPAIR reuse 14:_model_turn: input unchanged
-Dory tpcc-... committed SUCCESS in attempt 1
+Dory tpcc-... VALIDATE request changed 13:_tool_message: recorded ..., now ...
+Dory tpcc-... VALIDATE deviation at call 13: roll back V
+Dory tpcc-... REPAIR run the function from call 13
+Dory tpcc-... REPAIR execute 13:_tool_message
+Dory tpcc-... REPAIR reuse 14:_model_turn: request unchanged
+Dory tpcc-... committed in attempt 2
 
 (Step numbers depend on the tools the model calls.)
 
@@ -176,11 +175,11 @@ The workflow result carries the order ID (`order_id`) and the whole NewOrder res
 
 ## Concurrent NewOrder traffic and Dory
 
-Every NewOrder on (W1, D1), go-tpc's included, increments the district's `d_next_o_id`, the counter the agent's NewOrder allocates its order ID from. Dory validates by re-executing the workflow's db steps in one SERIALIZABLE transaction, so a NewOrder that commits after the agent's is a deviation, and repair runs again what depends on it. The Dory agent is written so that this costs a database round trip and no model call:
+Every NewOrder on (W1, D1), go-tpc's included, increments the district's `d_next_o_id`, the counter the agent's NewOrder allocates its order ID from. Dory validates by running the workflow again in one SERIALIZABLE transaction, with the recorded answers of the model as long as its requests are the same. The Dory agent is written so that a NewOrder that commits after the agent's costs a database round trip and no model call:
 
-- The NewOrder is one db step (`new_order_step` in `mini_dory_tools.py`), as TPC-C defines it. Each Dory db step runs in a transaction of its own that is rolled back until the workflow commits, so an order ID allocated by one step would not be reserved for the next.
-- The model never sees values that move with every concurrent NewOrder: `place_new_order` returns the order without its ID and without the stock left after it, and `find_alternative_warehouses` returns a stock level (high, medium, low), not the quantity, which changes on far fewer of the NewOrders that order the item there. A model call whose input changed must run again before Dory can commit, and under go-tpc another NewOrder commits while it runs; with an unchanged input repair reuses the call's output.
-- `max_validations` is not set: while others commit on the database Dory validates again, until `WORKFLOW_DEADLINE` (the whole workflow). `AGENT_TIMEOUT` bounds one run of the agent loop.
+- The NewOrder is one Data call (`new_order_step` in `mini_dory_tools.py`), as TPC-C defines it. Each Data call runs in a transaction of its own that is rolled back until the workflow commits, so an order ID allocated by one call would not be reserved for the next.
+- The model never sees values that move with every concurrent NewOrder: `place_new_order` returns the order without its ID and without the stock left after it, and `find_alternative_warehouses` returns a stock level (high, medium, low), not the quantity, which changes on far fewer of the NewOrders that order the item there. A model call whose request changed must run again before Dory can commit, and under go-tpc another NewOrder commits while it runs; with an unchanged request V takes the call's recorded output.
+- `K`, the attempts to commit, is 1000: while others commit on the database Dory validates again, until `WORKFLOW_DEADLINE` (the whole workflow). `AGENT_TIMEOUT` bounds one run of the agent loop.
 
 ## Test the Dory agent under concurrent NewOrder traffic, without go-tpc
 
@@ -207,7 +206,7 @@ The results go to `repro/results/<UTC time>/` (or `--out`):
 
 ## The contention experiment of the AoD report
 
-`repro/contention.py` runs the Dory agent in the structure and with the settings of the earlier AoD report's contention experiment (branch hack-result, `tau-bench/aod-results/postgres-onepair-10s-20261002T135345Z`), and reports its metrics per task type. The agent is the foreground workflow; 16 background Dory workflows are released with it, each with two reasoning stages and then a NewOrder: the even ones on (W1, D1), the agent's district, taking order IDs from the same `d_next_o_id`; the odd ones on (W2, D1) or (W3, D1), ordering an item whose stock the agent checks there. 10 s per model call and per reasoning stage, seed 0, arrival jitter 0-0.05 s, at most 8 attempts, deadline 1800 s:
+`repro/contention.py` runs the Dory agent in the structure and with the settings of the earlier AoD report's contention experiment (branch hack-result, `tau-bench/aod-results/postgres-onepair-10s-20261002T135345Z`), and reports its metrics per task type. The agent is the foreground workflow; 16 background Dory workflows are released with it, each with two reasoning stages and then a NewOrder: the even ones on (W1, D1), the agent's district, taking order IDs from the same `d_next_o_id`; the odd ones on (W2, D1) or (W3, D1), ordering an item whose stock the agent checks there. 10 s per model call and per reasoning stage, seed 0, arrival jitter 0-0.05 s, deadline 1800 s:
 
 cd repro
 

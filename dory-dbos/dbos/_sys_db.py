@@ -322,7 +322,7 @@ class OperationResultInternal(TypedDict):
     output: Optional[str]  # Serialized
     error: Optional[str]  # Serialized
     serialization: Optional[str]
-    started_at_epoch_ms: Optional[int]  # None: not known
+    started_at_epoch_ms: int
     # The child workflow this step started or attached to, if any.
     child_workflow_id: Optional[str]
 
@@ -2853,10 +2853,7 @@ class SystemDatabase(ABC):
         *,
         completed_at_epoch_ms: Optional[int] = None,
         owner_xid: Optional[str] = None,
-        in_transaction: Optional[Callable[[sa.Connection], None]] = None,
     ) -> None:
-        """in_transaction is called with the connection once the row is written,
-        before the commit: Dory notes the transaction's ID there."""
         # Outside the retry: the conflict check compares the stored completion to ours.
         completed_at = (
             completed_at_epoch_ms
@@ -2870,8 +2867,6 @@ class SystemDatabase(ABC):
                 self._record_operation_result_txn(
                     result, completed_at, c, owner_xid=owner_xid
                 )
-                if in_transaction is not None:
-                    in_transaction(c)
             DebugTriggers.debug_trigger_point(DebugTriggers.DEBUG_TRIGGER_STEP_COMMIT)
 
         record_operation_result_retry()

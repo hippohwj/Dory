@@ -96,8 +96,8 @@ def example(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Example]
 
 
 def taken(log: str) -> list[str]:
-    """The workflow IDs an execution took, in order."""
-    return [line.split(" ")[1] for line in log.splitlines() if " taken by execution " in line]
+    """The workflow IDs that ran, in order."""
+    return [line.split(" ")[1] for line in log.splitlines() if line.endswith(" SPECULATE run the function")]
 
 
 def test_refund_agent(example: Example) -> None:
@@ -105,20 +105,16 @@ def test_refund_agent(example: Example) -> None:
     assert printed == "{'amount_cents': 40000}"
     [wid] = taken(log)
     assert wid == "refund-0001"  # the request's ID is the workflow's
-    assert f'Dory {wid} a1 PREPARE run outside V 4:create_refund: {{"amount_cents":40000}}' in log
-    assert f"Dory {wid} committed SUCCESS in attempt 1" in log
+    assert f'Dory {wid} SPECULATE run outside V 4:create_refund: {{"amount_cents":40000}}' in log
+    assert f"Dory {wid} committed in attempt 1" in log
     assert example.query("SELECT request_id, amount_cents FROM refunds") == [(wid, 40000)]
     if example.backend == "postgresql":
-        [status] = example.query(
-            "SELECT status, attempts_used, step_executions_used FROM dory_meta.workflow_status"
-        )
-        assert tuple(status) == ("SUCCESS", 1, 3)
+        assert example.query("SELECT workflow_id, status FROM dory_meta.completion") == [(wid, "SUCCESS")]
         # Run again, in a new process: the same request has the same workflow
-        # ID, and Dory returns its outcome.
+        # ID, and Dory returns its recorded output.
         printed, log = example.run()
         assert printed == "{'amount_cents': 40000}"
         assert taken(log) == []
-        assert f"Dory {wid} is SUCCESS already: return the recorded outcome" in log
         assert example.query("SELECT request_id, amount_cents FROM refunds") == [(wid, 40000)]
 
 
@@ -139,8 +135,8 @@ def test_a_concurrent_refund_makes_repair_run(
 ) -> None:
     """While the model decides the amount, another workflow commits a refund
     of 30000 for the same customer. V reads it in read_refund_total, so the
-    model's next request changed; repair claims steps 0 to 2 and runs from
-    step 3 on: the model lowers the refund to 20000, and create_refund writes
+    model's next request changed; repair claims calls 0 to 2 and runs from
+    call 3 on: the model lowers the refund to 20000, and create_refund writes
     it."""
     if business.backend == "mssql":
         pytest.skip("the example makes its tables as PostgreSQL does; test_runner.py has this case on SQL Server")
@@ -183,17 +179,17 @@ def test_a_concurrent_refund_makes_repair_run(
     assert in_order(
         story,
         [
-            "a1 VALIDATE changed 2:read_refund_total: recorded 0, now 30000",
-            "a1 VALIDATE request changed 3:model:m1",
-            "a1 VALIDATE deviation at step 3: roll back V",
-            "a1 REPAIR claim 0:model:m1",
-            "a1 REPAIR claim 1:read_order",
-            "a1 REPAIR claim 2:read_refund_total",
-            "a1 REPAIR execute 3:model:m1",
-            "a1 REPAIR run outside V 4:create_refund",
-            "a1 REPAIR execute 5:model:m1",
-            "a1 VALIDATE run in V 4:create_refund",
-            "a1 VALIDATE commit",
-            "committed SUCCESS in attempt 1",
+            "VALIDATE changed 2:read_refund_total: recorded 0, now 30000",
+            "VALIDATE request changed 3:model:m1",
+            "VALIDATE deviation at call 3: roll back V",
+            "REPAIR claim 0:model:m1",
+            "REPAIR claim 1:read_order",
+            "REPAIR claim 2:read_refund_total",
+            "REPAIR execute 3:model:m1",
+            "REPAIR run outside V 4:create_refund",
+            "REPAIR execute 5:model:m1",
+            "VALIDATE run in V 4:create_refund",
+            "VALIDATE commit",
+            "committed in attempt 2",
         ],
     ), story

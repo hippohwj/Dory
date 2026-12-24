@@ -95,7 +95,7 @@ class Line:
 
     variant: str
     early_validation: str
-    repair_mode: str = "reuse"  # "lineage" in the result sets up to 2026-12
+    repair_mode: str = "selective_reuse"  # "lineage" in the result sets up to 2026-12
 
     def dory_settings(self) -> dict[str, str]:
         return {"repair_mode": self.repair_mode, "early_validation": self.early_validation}
@@ -446,14 +446,14 @@ def wrong_replies(booked: list[dict[str, Any]], charged: dict[str, Any]) -> list
 # Dory's events counted besides AgentDoryEvents' own, as task8_ablation counts the DBOS version's.
 EVENT_PATTERNS = {
     "reasoning_claimed": r" REPAIR claim \d+:model:\S*(:|$)",
-    "early_checks": r" (PREPARE|REPAIR) early check \d+:",
-    "early_misses": r" (PREPARE|REPAIR) early miss \d+:",
-    "early_repairs": r" early repair: deviation at step \d+$",
-    # The model calls split: the first attempt's prepare, and every later run.
-    "reasoning_first_runs": r" a1 PREPARE execute \d+:model:\S*$",
-    "reasoning_reruns": r" (a\d+ REPAIR|a([2-9]|\d{2,}) PREPARE) execute \d+:model:\S*$",
-    "db_outside_v": r" (PREPARE|REPAIR) run outside V \d+:",
-    "retries_outside_v": r" (PREPARE|REPAIR) \S+ outside V, try again \d+:",
+    "early_checks": r" (SPECULATE|REPAIR) early check \d+:",
+    "early_misses": r" (SPECULATE|REPAIR) early miss \d+:",
+    "early_repairs": r" early repair: deviation at call \d+$",
+    # The model calls split: the first run, and the repairs.
+    "reasoning_first_runs": r" SPECULATE execute \d+:model:\S*$",
+    "reasoning_reruns": r" REPAIR execute \d+:model:\S*$",
+    "db_outside_v": r" (SPECULATE|REPAIR) run outside V \d+:",
+    "retries_outside_v": r" (SPECULATE|REPAIR) \S+ outside V, wait \d+ ms \d+:",
 }
 
 _installed: dict[str, Any] = {"config": None, "saved": {}}

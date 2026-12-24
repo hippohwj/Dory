@@ -862,7 +862,8 @@ def metrics(
     if dory:
         for name in ("validates", "conflicts", "conflicts_unchanged", "deviations", "repairs", "reasoning_reused"):
             row[f"dory_{name}_per_request"] = rounded(mean([x.get(name, 0) for x in dory]))
-        row["dory_max_step_executions"] = max((x.get("step_executions") or 0) for x in dory)
+        steps = [x["step_executions"] or 0 for x in dory if "step_executions" in x]
+        row["dory_max_step_executions"] = max(steps) if steps else None  # until 2026-12-24
     if "b_oltp" in first:
         summaries = [r["b_oltp_summary"] for r in runs if r.get("b_oltp_summary")]
         row["b_oltp_ratio"] = first["b_oltp"]["ratio"]
@@ -1027,7 +1028,7 @@ def write_summary(
                 + f"| {r['dory_validates_per_request']} | {r['dory_conflicts_per_request']} "
                 f"| {r['dory_conflicts_unchanged_per_request']} | {r['dory_deviations_per_request']} "
                 f"| {r['dory_repairs_per_request']} | {r['dory_reasoning_reused_per_request']} "
-                f"| {r['dory_max_step_executions']} |"
+                f"| {'' if r['dory_max_step_executions'] is None else r['dory_max_step_executions']} |"
                 for r in dory_rows
             ),
             "",

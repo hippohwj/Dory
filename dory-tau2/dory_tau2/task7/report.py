@@ -18,8 +18,8 @@ from .workload import FOREGROUND, TYPES
 LABELS = {"dory-tau2": "dory-tau2", "dory-dbos": "dory-dbos", "dory-langgraph": "dory-langgraph"}
 COLORS = {"dory-tau2": "#DD8452", "dory-dbos": "#55A868", "dory-langgraph": "#8172B3"}
 HOW = {
-    "dory-tau2": "Foreground: τ²'s orchestrator on the dory_tau2 adapter (generate() a compute step, each "
-                 "tool call a db step). Background: the Dory Runtime interface called directly.",
+    "dory-tau2": "Foreground: τ²'s orchestrator on the dory_tau2 adapter (generate() a Reason call, each "
+                 "tool call a Data call). Background: the dory package called directly.",
     "dory-dbos": "An ordinary DBOS application with Dory on: @DBOS.workflow(dory=True), model calls in "
                  "@DBOS.step(dory=True) through the OpenAI client, SQL in @ds.transaction().",
     "dory-langgraph": "Ordinary LangGraph graphs wrapped by dory_langgraph: model nodes {\"dory\": "
@@ -169,13 +169,13 @@ def figures(runs: list[dict[str, Any]], p: dict[str, Any], out: Path) -> list[di
          "Mean cumulative duration of validation transactions that rolled back, per submitted task. "
          "Lower is better.",
          "Mean accumulated duration (s)",
-         "Starts at zero; zero means no aborted validation. Prepare, repair and backoff are not included.",
+         "Starts at zero; zero means no aborted validation. Speculation, repair and backoff are not included.",
          lambda v: "0" if v == 0 else f"{v:.3f}"),
         ("04_model_calls", "new_model_calls_mean", "New model calls per task",
          "Mean newly executed calls, including calls from failed validations and repairs. Lower is better.",
          "Mean new calls per submitted task",
-         "Foreground = agent + simulated-user calls; background = reasoning calls. Outputs reused from "
-         "Dory's memo are excluded.",
+         "Foreground = agent + simulated-user calls; background = reasoning calls. Outputs taken from "
+         "Dory's trace are excluded.",
          lambda v: f"{v:g}"),
     ]
     for name, key, title, subtitle, ylabel, footer, fmt in specs:
@@ -329,9 +329,10 @@ def write(directory: Path) -> Path:
                 "Type-batch window (s)", "Type-batch goodput (tasks/s)"], rows)
 
     add("**Abort rates count validation transactions, while failure rates count logical tasks.** An attempt is "
-        "one validation transaction V; prepare and repair run outside V and are not attempts. A V ends without "
-        "committing on a database conflict, after which Dory validates the same memo again, or on a deviation "
-        "(a replayed step's result changed), after which Dory repairs and validates again. The deviation "
+        "one validation transaction V; speculation and repair run outside V and are not attempts. A V ends without "
+        "committing on a database conflict, after which Dory validates the same trace again, or on a deviation "
+        "(a model's request changed; in runs before 2026-12-24 a replayed step's result), after which Dory "
+        "repairs and validates again. The deviation "
         "rollback is Dory's counterpart of the reference's cache-miss rollback.")
     add("")
     rows = []
@@ -347,7 +348,7 @@ def write(directory: Path) -> Path:
                 "Deviation rollback rate", "Overall attempt-abort rate"], rows)
 
     add("**Model-call accounting includes calls from failed validations and repairs.** New calls are the calls "
-        "actually made, counted where they are made; outputs Dory takes from its memo are not calls. Actual "
+        "actually made, counted where they are made; outputs Dory takes from its trace are not calls. Actual "
         "call time is the measured duration of those calls; nominal time is the call counts times the "
         "configured delays.")
     add("")
@@ -365,7 +366,7 @@ def write(directory: Path) -> Path:
 
     add("**The aborted-transaction duration comparison reports the cost of rolled-back transactions.** It "
         "includes every validation transaction that did not commit, whether the task eventually commits or "
-        "gives up, and averages over all submitted tasks. It excludes the committed transaction, prepare and "
+        "gives up, and averages over all submitted tasks. It excludes the committed transaction, speculation and "
         "repair outside transactions, and backoff.")
     add("")
     L += table(["Task type"] + [f"{LABELS[r['method']]} mean accumulated aborted transactions (s/task)" for r in runs],
@@ -438,9 +439,12 @@ def write(directory: Path) -> Path:
 
 
 def _dory_limits(p: dict[str, Any]) -> str:
-    """How Dory decided to stop validating in this run. Earlier runs capped
-    validates at max_attempts and counted deviations: with Dory's old default
-    of 3 (no max_step_deviations in the params) or as many as attempts."""
+    """How Dory decided to stop validating in this run: K, since 2026-12-24.
+    Runs before that went on while others committed, and the earliest ones
+    capped validates at max_attempts and counted deviations: with Dory's old
+    default of 3 (no max_step_deviations in the params) or as many as attempts."""
+    if "K" in p:
+        return f"Dory: at most {p['K']} attempts to commit a workflow (`K={p['K']}`), within the deadline"
     if "dory_max_validations" not in p:
         deviations = 3 if "max_step_deviations" not in p else p["max_step_deviations"] or p["max_attempts"]
         note = ", Dory's default then" if "max_step_deviations" not in p else ""
@@ -472,12 +476,12 @@ def definitions(p: dict[str, Any]) -> list[str]:
          "the baggage count. Each method runs all workflows of its run."],
         ["Submitted tasks", "N_k: logical workflows of the type. Validations and repairs do not create new tasks."],
         ["Committed tasks / Committed outcome", "C_k: tasks whose workflow committed atomically with its "
-         "receipt, its dory_meta.workflow_status row in state SUCCESS."],
+         "receipt, its dory_meta.completion row in state SUCCESS (dory_meta.workflow_status in runs before 2026-12-24)."],
         ["Failed tasks / Giveup outcome", "F_k: tasks that ended without committing, with the Dory error "
          "listed under the method's tables."],
         ["Task failure rate", "F_k / N_k."],
         ["Individual-task E2E", "L_i: from the call of the method's workflow (after the arrival jitter) until "
-         "it returns or raises. Includes prepare, all validations, repairs, model waits and backoff; excludes "
+         "it returns or raises. Includes speculation, all validations, repairs, model waits and backoff; excludes "
          "table setup and evaluation."],
         ["All-task / successful-task E2E, mean time to giveup", "Mean, minimum and maximum of L_i over all "
          "N_k tasks; the same over the C_k committed tasks; the mean over the F_k failed tasks. N/A when the "
@@ -486,36 +490,36 @@ def definitions(p: dict[str, Any]) -> list[str]:
          "goodput C_k / T. The three types' goodputs add up to the run's."],
         ["Type-batch window / goodput", "T_k = max(f_i − t0) over the type's tasks, giveups included; goodput "
          "C_k / T_k. Not additive across types."],
-        ["Transaction attempts", "Validation transactions V, within the limits of the run settings; prepare "
+        ["Transaction attempts", "Validation transactions V, within the limits of the run settings; speculation "
          "and repair are not attempts. A_k is their sum."],
         ["Database-conflict aborts / rate", "V ended by a serialization failure or deadlock, logged as "
          "\"validate again\". Rate = conflicts / A_k."],
-        ["Deviation rollback rate", "V rolled back because a replayed db step returned another result than "
-         "recorded, logged as \"deviation(s) … roll back V\"; Dory then repairs. / A_k. The reference's AoD "
-         "counted cache-miss rollbacks here instead."],
+        ["Deviation rollback rate", "V rolled back because a model's request is not the recorded one, logged "
+         "as \"deviation at call N: roll back V\"; Dory then repairs. / A_k. In runs before 2026-12-24 a replayed "
+         "step's changed result counted; the reference's AoD counted cache-miss rollbacks."],
         ["Overall attempt-abort rate", "Attempts that did not commit, for any cause, / A_k."],
-        ["STALLED", "A workflow whose validates kept failing while nothing at all was committed on the "
+        ["STALLED (runs before 2026-12-24)", "A workflow whose validates kept failing while nothing at all was committed on the "
          "database for 30 s; it does not occur while others keep committing."],
         ["New agent / user / background calls", "Model calls actually made, counted where they are made: the "
          "scripted model server for the foreground, the reasoning function for the background. They include "
-         "calls of failed validations and repairs and exclude outputs taken from Dory's memo."],
+         "calls of failed validations and repairs and exclude outputs taken from Dory's trace."],
         ["Actual / nominal call time", "The measured duration of those calls (each waits its configured "
          f"delay); nominal = (agent + user calls) × {p['scripted_delay']:g} s + background calls × "
          f"{p['reasoning_delay']:g} s."],
-        ["Preparation", "From the first \"PREPARE run the function\" event to the end of that run: the "
-         "function outside V, its db steps in transactions that are rolled back, its model calls."],
+        ["Preparation", "Dory's speculation: from the first \"SPECULATE run the function\" event to the end of "
+         "that run, the function outside V, its SQL in transactions that are rolled back, its model calls."],
         ["Accumulated validation transactions", "Sum of every V: from \"begin V\" to the committed outcome, "
          "the rollback after deviations, or the conflict."],
         ["Accumulated repair", "Sum of the runs of the function in repair, outside V."],
         ["Retry backoff", "Dory's waits before validating again after a conflict."],
         ["Other overhead", "E2E minus preparation, validation transactions, repair and backoff: taking the "
-         "workflow, the host's own bookkeeping, checking progress, and time between phases."],
+         "workflow, the host's own bookkeeping, and time between phases."],
         ["Repairs", "Runs of the function in repair after deviations."],
-        ["Memo reuses", "Compute steps that returned a recorded output instead of calling the model: taken in "
+        ["Memo reuses", "Model calls that returned a recorded output instead of calling the model: taken in "
          "V, or claimed or reused in repair. More validations mean more reuses; they are events, not "
          "distinct calls."],
         ["Accumulated aborted-transaction time", "Sum of the durations of a task's validation transactions "
-         "that did not commit, averaged over N_k. Excludes the committed transaction, prepare, repair and "
+         "that did not commit, averaged over N_k. Excludes the committed transaction, speculation, repair and "
          "backoff."],
         ["Receipts match commits", "The SUCCESS rows of the run's tenant equal the set of workflows reported "
          "committed."],

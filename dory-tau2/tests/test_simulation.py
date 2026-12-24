@@ -1,8 +1,8 @@
 """τ² simulations as Dory workflows, played by the oracle model on a fake
 model server: the same conversation and reward as without Dory, nothing
 visible before the commit, and a change committed by someone else while
-the simulation runs is repaired: Dory runs again only the steps it
-affects, asks the model again only where its input changed, and the
+the simulation runs is repaired: Dory runs again from the first request it
+changed, asks the model again only where its request changed, and the
 booking lands on the new state. On SQLite, and on PostgreSQL when
 DORY_TEST_DATABASE_URL is set."""
 
@@ -98,7 +98,7 @@ def test_a_simulation_commits_with_tau2s_reward(task_id: str, model: Model, data
         m.content for m in plain.messages if m.role == "tool"]
     report = run.info["dory"]
     assert report["tables_match_tau2"] is True
-    assert (report["attempts"], report["validates"], report["repairs"]) == (1, 1, 0)
+    assert (report["validates"], report["repairs"]) == (1, 0)
     asked = len(model.server.requests) - before
     assert sum(report["model_calls"].values()) == asked == len(plain.messages) - len(
         [m for m in plain.messages if m.role == "tool"]) - 1  # the agent's greeting is no model call
@@ -153,13 +153,13 @@ def test_a_change_during_the_simulation_is_repaired(model: Model, database: dict
     run = run_single_task(model.config(), TASKS["8"], seed=3)
     assert run.reward_info.reward == 1.0
     report = run.info["dory"]
-    assert (report["attempts"], report["validates"], report["repairs"]) == (1, 2, 1)
-    assert report["deviations"] == 1  # the search; the booking after it is skipped as its child
-    # Repair claimed the six steps before the search. The agent sends the
-    # whole conversation each time, so its two calls after the search ran
-    # again; the booking ran again on the new seats. The user's goodbye saw
-    # the same agent reply as before and was claimed.
-    assert (report["claimed_steps"], report["reused_model_calls"]) == (7, 0), report
+    assert (report["validates"], report["repairs"]) == (2, 1)
+    assert report["deviations"] == 1  # the agent's request after the search
+    # Repair claimed the seven calls before that request, the search among
+    # them. The agent sends the whole conversation each time, so its two calls
+    # after the search ran again; the booking ran again on the new seats. The
+    # user's goodbye saw the same agent reply as before and was reused.
+    assert (report["claimed_steps"], report["reused_model_calls"]) == (7, 1), report
     prepare_calls = 2 + 5  # the user twice, the agent before and after four tool calls
     assert sum(report["model_calls"].values()) == len(asked) == prepare_calls + 2
     assert report["model_calls"]["agent_response"] == 5 + 2
@@ -182,7 +182,7 @@ def test_what_dory_did_is_counted_whatever_the_logger_level(model: Model, tmp_pa
     run_single_task(model.config(), TASKS["7"], seed=3)
     logging.getLogger("dory").setLevel(logging.WARNING)
     report = run_single_task(model.config(), TASKS["7"], seed=3).info["dory"]
-    assert (report["attempts"], report["validates"]) == (1, 1)
+    assert report["validates"] == 1
 
 
 def test_other_domains_are_refused(model: Model, tmp_path: Path) -> None:

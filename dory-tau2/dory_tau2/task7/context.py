@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+import dory
 from dory import DorySettings
-from dory._attempt import current_attempt
 
 from .. import airline
 from .workload import Params
@@ -14,18 +14,17 @@ from .workload import Params
 
 class Audits:
     """The foreground's tool calls in its committed transaction, as
-    SQLAirlineTools saw them (airline.observe): those replayed in the last V."""
+    SQLAirlineTools saw them (airline.observe): those of the last V."""
 
     def __init__(self) -> None:
         self._entries: list[dict[str, Any]] = []
-        self._v: Any = None
 
     def __call__(self, entry: dict[str, Any]) -> None:
-        attempt = current_attempt()
-        if attempt is None or attempt.v is None:
-            return  # prepare and repair run outside V, in transactions rolled back
-        if attempt.v is not self._v:
-            self._v, self._entries = attempt.v, []
+        run = dory.current()
+        if run is None or not run.in_v:
+            return  # outside V, in transactions that are rolled back
+        if dory.data_call_number() == 1:  # another V began
+            self._entries = []
         self._entries.append(entry)
 
     def committed(self) -> list[dict[str, Any]]:
@@ -47,23 +46,14 @@ class Run:
     audits: Audits = field(default_factory=Audits)
 
     def dory_settings(self) -> DorySettings:
-        """Dory with the reference's deadline, one attempt, and room for a
-        conversation's steps and messages. Validation goes on while others
-        commit, unless the params cap it."""
-        p = self.params
-        caps: DorySettings = {}
-        if p.dory_max_validations is not None:
-            caps["max_validations"] = p.dory_max_validations
-        if p.max_step_deviations is not None:
-            caps["max_step_deviations"] = p.max_step_deviations
+        """Dory with the reference's deadline and room for a conversation's
+        messages."""
         return {
-            **caps,
-            "max_attempts": 1,
-            "deadline_seconds": p.deadline,
-            "max_step_executions": 1000,
+            "K": self.params.K,
+            "repair_mode": "selective_reuse",
+            "deadline_seconds": self.params.deadline,
             "max_input_bytes": 16 << 20,
             "max_result_bytes": 16 << 20,
-            # every workflow may hold V or a transaction outside V and update
-            # its status at once
+            # every workflow may hold V or a transaction outside V at once
             "engine_kwargs": {"pool_size": 2 * (self.params.workers + 1) + 4},
         }

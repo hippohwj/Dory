@@ -1,16 +1,17 @@
 """What Dory did for each workflow, from its DEBUG events and their times.
 
-Dory logs one event per thing an attempt does ("Dory <workflow ID> a1
-VALIDATE begin V", "... REPAIR claim 3:agent_response", "... committed
-SUCCESS in attempt 1"). For the three Dory methods every metric below comes
+Dory logs one event per thing a workflow does ("Dory <workflow ID>
+VALIDATE begin V", "... REPAIR claim 3:agent_response", "... committed in
+attempt 1"). For the three Dory methods every metric below comes
 from these events, so they are measured the same way whatever the host:
 
     attempts             validation transactions (V), as the reference counts
     db_conflicts         V ended by a serialization failure or deadlock
-    deviation_rollbacks  V rolled back because a step's result changed: Dory's
-                         counterpart of the reference's cache-miss rollback
+    deviation_rollbacks  V rolled back because a model's request changed:
+                         Dory's counterpart of the reference's cache-miss
+                         rollback
     repairs              runs of the workflow function in repair
-    reuses               compute steps that returned a recorded output instead
+    reuses               Reason calls that returned a recorded output instead
                          of calling the model: taken in V, claimed or reused in
                          repair (the reference's cache reuses)
     transactions         each V: its duration and how it ended
@@ -29,8 +30,9 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
-_ATTEMPT = re.compile(r"^a(\d+) (PREPARE|VALIDATE|REPAIR) (.*)$")
-_CONFLICT = re.compile(r"^a\d+ VALIDATE (\w+): validate again in ([0-9.eE+-]+)s$")
+_PHASE = re.compile(r"^(SPECULATE|VALIDATE|REPAIR) (.*)$")
+_CONFLICT = re.compile(r"^VALIDATE (\w+): validate again in (\d+) ms$")
+_RUN_ENDS = ("trace complete", "early repair", "the function raised")
 
 
 class DoryEvents(logging.Handler):
@@ -70,7 +72,7 @@ def capturing() -> Iterator[DoryEvents]:
 
 
 def _step_name(key: str) -> str:
-    """The step's name from its key, "3:agent_response" (a host may qualify it)."""
+    """The call's name from its key, "3:agent_response" (a host may qualify it)."""
     return key.split(":", 1)[-1].rstrip(":").rsplit(".", 1)[-1]
 
 
@@ -78,11 +80,11 @@ def dory_metrics(
     events: list[tuple[float, str]], is_compute: Callable[[str], bool]
 ) -> dict[str, Any]:
     """The metrics of one Dory workflow from its events. is_compute tells a
-    compute step's name from a db step's."""
+    Reason call's name from a Data call's."""
     m: dict[str, Any] = {
         "attempts": 0, "db_conflicts": 0, "deviation_rollbacks": 0, "other_aborts": 0,
         "repairs": 0, "reuses": 0, "transactions": [], "preparation_seconds": 0.0,
-        "repair_seconds": 0.0, "backoff_seconds": 0.0, "dory_attempts": 0,
+        "repair_seconds": 0.0, "backoff_seconds": 0.0,
     }
     v_start: Any = None
     run_start: Any = None
@@ -99,9 +101,9 @@ def dory_metrics(
         if conflict:
             end_v(t, "conflict")
             m["db_conflicts"] += 1
-            m["backoff_seconds"] += float(conflict.group(2))
+            m["backoff_seconds"] += int(conflict.group(2)) / 1000
             continue
-        if text.startswith("committed "):
+        if text.startswith("committed in attempt"):
             end_v(t, "commit")
             continue
         if text.startswith("fails:"):
@@ -109,17 +111,16 @@ def dory_metrics(
                 end_v(t, "error")
                 m["other_aborts"] += 1
             continue
-        match = _ATTEMPT.match(text)
+        match = _PHASE.match(text)
         if match is None:
             continue
-        number, phase, action = match.groups()
-        m["dory_attempts"] = max(m["dory_attempts"], int(number))
+        phase, action = match.groups()
         if action.startswith("run the function"):
             run_start, run_phase = t, phase
             if phase == "REPAIR":
                 m["repairs"] += 1
-        elif action.startswith(("memo complete", "memo incomplete")) and run_start is not None:
-            key = "preparation_seconds" if run_phase == "PREPARE" else "repair_seconds"
+        elif action.startswith(_RUN_ENDS) and run_start is not None:
+            key = "preparation_seconds" if run_phase == "SPECULATE" else "repair_seconds"
             m[key] += t - run_start
             run_start = None
         elif phase == "VALIDATE" and action == "begin V":

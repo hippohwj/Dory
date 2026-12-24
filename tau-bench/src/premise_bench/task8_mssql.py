@@ -11,8 +11,6 @@ imported. task8_common.py calls into this module where the two differ:
   database is backed up once and that backup restored before each run. A
   copy of it is also kept as the template database, which the checks read
   as they do on PostgreSQL;
-- Change Tracking, which Dory's progress rule reads on SQL Server, turned
-  on in the runs of the Dory methods only;
 - the request deadline: the driver's query timeout, in whole seconds;
 - errors: SQL Server's error number, filed under the SQLSTATEs the
   benchmark already counts (a deadlock victim, 1205, as 40P01);
@@ -47,10 +45,7 @@ checked when it commits. What changes with it:
   statement (a row written since the transaction began, or being written
   by another, committed or not), 41305 and 41325 at COMMIT (a row read has
   changed, a row has appeared in a range read), 41301 (a transaction it
-  depended on failed). Nothing waits;
-- Change Tracking does not see these tables and is left off, so Dory counts
-  validations and deviations, with limits the benchmark sets out of the way
-  (task8_dory.py).
+  depended on failed). Nothing waits.
 
 TASK8_MSSQL_UPDATE_LOCKS=1, with the disk-based tables, has the seat rows
 read under update locks, in a database of its own again (tau2_task8_ulock
@@ -711,40 +706,6 @@ def reset_business_database(database: str, template: str, version: int) -> None:
             restore(conn, database, template_backup(template))
     finally:
         admin.dispose()
-
-
-def enable_change_tracking(database: str) -> list[str]:
-    """
-    Turn Change Tracking on in the database and on each of its tables that
-    has a primary key (the business tables; task8_fixture has none). Dory's
-    progress rule reads it; the tables Dory and DBOS create later stay
-    untracked, so their bookkeeping is not progress. Returns the tables:
-    none with memory-optimized tables, which Change Tracking does not see.
-    """
-
-    if MEMORY:
-        return []
-    admin = admin_engine()
-    try:
-        with admin.connect() as conn:
-            conn.exec_driver_sql(
-                f"ALTER DATABASE {quote(database)} SET CHANGE_TRACKING = ON"
-                " (CHANGE_RETENTION = 2 DAYS, AUTO_CLEANUP = ON)"
-            )
-    finally:
-        admin.dispose()
-    engine = sa.create_engine(database_url(database), isolation_level="AUTOCOMMIT")
-    try:
-        with engine.connect() as conn:
-            tables = list(conn.exec_driver_sql(
-                "SELECT t.name FROM sys.tables t JOIN sys.indexes i ON i.object_id = t.object_id"
-                " WHERE i.is_primary_key = 1 AND t.schema_id = SCHEMA_ID('dbo') ORDER BY t.name"
-            ).scalars())
-            for table in tables:
-                conn.exec_driver_sql(f"ALTER TABLE {quote(table)} ENABLE CHANGE_TRACKING")
-            return tables
-    finally:
-        engine.dispose()
 
 
 def table_hashes(database: str) -> dict[str, str]:

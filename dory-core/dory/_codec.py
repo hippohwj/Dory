@@ -1,4 +1,5 @@
-"""Canonical encoding (design §3.4) and semantic projection (§7.2)."""
+"""Canonical encoding of what calls get and return, and what of an object counts
+(projection)."""
 
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ class Tagged:
     """A projected value that keeps its kind, such as "langchain.message".
     The codec encodes the kind with the value, so that decode can hand the
     workflow function an object of that kind again, built from the
-    projected fields only (§3.4)."""
+    projected fields only."""
 
     kind: str
     value: Any
@@ -144,19 +145,17 @@ class TaggedJsonCodec:
 
 
 class Projector:
-    """Keeps only the fields that affect a step's result (§7.2).
+    """Keeps only the fields that a call's result depends on.
 
     Generic rules: SQLAlchemy rows, dataclasses, pydantic models (an
     instance by its fields, a class by its JSON schema), mappings and
-    sequences. LangChain's messages, chat models, tools and bound runnables
-    have their own rules (_langchain.py), loaded the first time such an
-    object is projected. Applications add rules with `register`.
+    sequences. Applications and adapters add rules with `register`; those
+    for LangChain's objects are in langchain.py, for whoever uses them.
     """
 
     def __init__(self) -> None:
         self._rules: list[tuple[type, Callable[[Any], Any]]] = []
         self._revivers: dict[str, Callable[[Any], Any]] = {}
-        self._langchain = False  # its rules are loaded
 
     def register(self, typ: type, rule: Callable[[Any], Any]) -> None:
         """Rules run before the generic ones; later registrations win.
@@ -168,16 +167,12 @@ class Projector:
         self._revivers[kind] = revive
 
     def revive(self, kind: str, value: Any) -> Any:
-        if kind not in self._revivers and kind.startswith("langchain."):
-            self._load_langchain()
         reviver = self._revivers.get(kind)
         return reviver(value) if reviver is not None else value
 
     def project(self, v: Any) -> Any:
         if v is None or isinstance(v, (bool, int, float, str, bytes)):
             return v
-        if not self._langchain and _from_langchain(type(v)):
-            self._load_langchain()
         for typ, rule in self._rules:
             if isinstance(v, typ):
                 out = rule(v)
@@ -187,8 +182,8 @@ class Projector:
         if isinstance(v, Tagged):
             return Tagged(v.kind, self.project(v.value))
         if hasattr(v, "_sa_instance_state"):
-            # ORM entities must not leave a transaction (Appendix A.3).
-            raise DoryError(Reason.UNSUPPORTED, "ORM entity crossed a step boundary")
+            # ORM entities must not leave a transaction.
+            raise DoryError(Reason.UNSUPPORTED, "an ORM entity in a call's input or result")
         if hasattr(v, "_asdict") and hasattr(v, "_mapping"):  # sqlalchemy Row
             return {k: self.project(x) for k, x in v._asdict().items()}
         if dataclasses.is_dataclass(v) and not isinstance(v, type):
@@ -210,29 +205,14 @@ class Projector:
             raise DoryError(Reason.UNSUPPORTED, "unordered collections are not canonical")
         return v  # leaf types the codec knows (Decimal, datetime, UUID, ...)
 
-    def _load_langchain(self) -> None:
-        """Register the LangChain rules ahead of the generic ones, but after
-        the application's: rules registered later win."""
-        if self._langchain:
-            return
-        self._langchain = True
-        from . import _langchain
 
-        if not _langchain.available():
-            return
-        own = self._rules
-        self._rules = []
-        _langchain.register(self)
-        self._rules = own + self._rules
-
-
-def _from_langchain(typ: type) -> bool:
-    return any(c.__module__.startswith("langchain_core.") for c in typ.__mro__)
+# The rules of this process, for every Dory in it (dory.register_projection).
+projector = Projector()
 
 
 class Canonicalizer:
-    """Projection + codec + size limits: what every step input and result
-    passes through before it is logged, compared or recorded."""
+    """Projection + codec + size limits: what every call's input and result
+    passes through before it is compared or recorded."""
 
     def __init__(
         self,
@@ -247,10 +227,8 @@ class Canonicalizer:
         self._max_input = max_input_bytes
         self._max_result = max_result_bytes
 
-    def input_bytes(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> bytes:
-        data = self.codec.encode(
-            self.projector.project({"args": list(args), "kwargs": kwargs})
-        )
+    def input_bytes(self, value: Any) -> bytes:
+        data = self.codec.encode(self.projector.project(value))
         if len(data) > self._max_input:
             raise DoryError(Reason.SIZE_LIMIT, f"input of {len(data)} bytes")
         return data

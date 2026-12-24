@@ -35,28 +35,28 @@ def test_the_scripted_model_plays_the_reference_conversation() -> None:
 
 def test_dory_events_become_the_reference_metrics() -> None:
     events = [
-        (0.0, "taken by execution e1"),
-        (0.0, "a1 PREPARE run the function"),
-        (0.0, "a1 PREPARE execute 0:reason_flight"),
-        (20.0, "a1 PREPARE memo complete"),
-        (20.0, "a1 VALIDATE begin V"),
-        (20.1, "a1 VALIDATE take recorded output 1:reason_flight"),
-        (20.2, "a1 VALIDATE deviation 4:read_counter: result changed"),
-        (20.2, "a1 VALIDATE deviation at step 4: roll back V"),
-        (20.2, "a1 REPAIR run the function, deviations at steps 4"),
-        (20.2, "a1 REPAIR claim 1:reason_flight: not affected"),
-        (20.2, "a1 REPAIR claim 2:read_reservation: not affected"),
-        (20.5, "a1 REPAIR memo complete"),
-        (20.5, "a1 VALIDATE begin V"),
-        (20.6, "a1 VALIDATE 40001: validate again in 0.05s"),
-        (20.7, "a1 VALIDATE begin V"),
-        (20.7, "a1 VALIDATE take recorded output 1:reason_flight"),
-        (20.8, "a1 VALIDATE commit"),
-        (20.9, "committed SUCCESS in attempt 1"),
+        (0.0, "SPECULATE run the function"),
+        (0.0, "SPECULATE execute 1:reason_flight"),
+        (20.0, "SPECULATE trace complete"),
+        (20.0, "VALIDATE begin V"),
+        (20.1, "VALIDATE take recorded output 1:reason_flight"),
+        (20.2, "VALIDATE changed 2:read_reservation: recorded 1, now 2"),
+        (20.2, "VALIDATE request changed 3:reason_reservation"),
+        (20.2, "VALIDATE deviation at call 3: roll back V"),
+        (20.2, "REPAIR run the function from call 3"),
+        (20.2, "REPAIR claim 1:reason_flight"),
+        (20.2, "REPAIR claim 2:read_reservation"),
+        (20.5, "REPAIR trace complete"),
+        (20.5, "VALIDATE begin V"),
+        (20.6, "VALIDATE 40001: validate again in 50 ms"),
+        (20.7, "VALIDATE begin V"),
+        (20.7, "VALIDATE take recorded output 1:reason_flight"),
+        (20.8, "VALIDATE commit"),
+        (20.9, "committed in attempt 3"),
     ]
     m = trace.dory_metrics(events, lambda name: name.startswith("reason"))
     assert (m["attempts"], m["db_conflicts"], m["deviation_rollbacks"], m["repairs"]) == (3, 1, 1, 1)
-    assert m["reuses"] == 3  # taken twice in V, claimed once in repair; read_reservation is a db step
+    assert m["reuses"] == 3  # taken twice in V, claimed once in repair; read_reservation is a Data call
     assert [t["outcome"] for t in m["transactions"]] == ["deviation", "conflict", "commit"]
     assert m["preparation_seconds"] == pytest.approx(20.0)
     assert m["repair_seconds"] == pytest.approx(0.3)

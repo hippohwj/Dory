@@ -116,16 +116,7 @@ Relaxed durability (relax_durability): the run's business database with
 commits that do not wait for the log's flush, so the disk's flush rate is
 not what a run measures. The OLTP transactions alone set it after the
 reset; a method's run sets it there too (install() then also points
-task8_common.prepare_business_database at this module's). On SQL Server's
-disk-based tables a transaction that writes a table with Change Tracking
-on is fully durable whatever the database's setting, and task 8 turns
-Change Tracking on for the Dory methods (Dory's progress rule reads it):
-every OLTP commit would wait for the flush after all. So a relaxed run
-there leaves Change Tracking off (install() makes
-task8_mssql.enable_change_tracking do nothing) and Dory counts its
-validates instead, with the limits task8_dory gives it on memory-optimized
-tables, where it counts too (COUNTED, through task8_common.DORY_EXTRA); the
-outcome's hybrid_ol then says "change_tracking": false.
+task8_common.prepare_business_database at this module's).
 
 Natively compiled procedures (procedures; TASK8_HYBRID_OL_PROCEDURES=1 in a
 method's process): on SQL Server's memory-optimized tables the open loop's
@@ -1649,8 +1640,6 @@ def run_workers(
     )
     if _installed["durability"] == "relaxed":
         outcome["hybrid_ol"]["durability"] = _installed["reported"]
-        if _installed["tracking"] is not None:
-            outcome["hybrid_ol"]["change_tracking"] = False
     return outcome
 
 
@@ -1671,20 +1660,8 @@ def prepare_business_database(manifest: dict[str, Any]) -> None:
 
 _installed: dict[str, Any] = {
     "rate": None, "oltp": "open", "start": 0.0, "ramp": None, "durability": "full", "reported": None, "saved": {},
-    "oltp_seconds": None, "tracking": None, "procedures": False,
+    "oltp_seconds": None, "procedures": False,
 }
-
-# Dory without Change Tracking counts validations and a step's deviations; left at their defaults the counts would
-# end an attempt after five validates and fail a step that deviated three times, though here both only mean
-# contention (task8_dory's MSSQL_MEMORY_LIMIT, for the same reason).
-COUNTED = {"max_validations": 1_000_000, "max_step_deviations": 1_000_000}
-
-
-def untracked() -> bool:
-    """Whether a relaxed run leaves Change Tracking off: SQL Server's disk-based tables (the module's docstring)."""
-
-    return bool(common.MSSQL and not common.MSSQL_MEMORY)
-
 
 def install(
     rate: float | None = None,
@@ -1706,9 +1683,7 @@ def install(
     default, else none): the requests arrive on it, and `rate` is the run's
     average. `durability` relaxed (TASK8_HYBRID_OL_DURABILITY by default,
     else full): task8_common.prepare_business_database is pointed at the
-    family's too, which sets it on the database after the reset; on SQL
-    Server's disk-based tables Change Tracking then stays off and Dory
-    counts (untracked, COUNTED).
+    family's too, which sets it on the database after the reset.
     `oltp_seconds` (TASK8_HYBRID_OL_OLTP_SECONDS by default, else none):
     the open loop's OLTP transactions arrive for that long only.
     `procedures` (TASK8_HYBRID_OL_PROCEDURES by default, else off): the open
@@ -1729,13 +1704,6 @@ def install(
     if durability == "relaxed":
         _installed["saved"]["prepare_business_database"] = common.prepare_business_database
         common.prepare_business_database = prepare_business_database
-        if untracked():
-            from premise_bench import task8_mssql
-
-            _installed["tracking"] = task8_mssql.enable_change_tracking
-            task8_mssql.enable_change_tracking = lambda database: []
-            _installed["saved"]["DORY_EXTRA"] = common.DORY_EXTRA
-            common.DORY_EXTRA = {**COUNTED, **common.DORY_EXTRA}
     _installed["rate"] = rate
     _installed["oltp"] = oltp
     _installed["start"] = start
@@ -1750,11 +1718,6 @@ def uninstall() -> None:
     for name, value in _installed["saved"].items():
         setattr(common, name, value)
     _installed["saved"] = {}
-    if _installed["tracking"] is not None:
-        from premise_bench import task8_mssql
-
-        task8_mssql.enable_change_tracking = _installed["tracking"]
-        _installed["tracking"] = None
     _installed["rate"] = None
     _installed["oltp"] = "open"
     _installed["start"] = 0.0

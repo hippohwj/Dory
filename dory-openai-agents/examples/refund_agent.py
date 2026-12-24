@@ -13,8 +13,8 @@ ID as the workflow's. Nothing else in the program knows Dory, and it makes
 no Dory runtime: in such a run the tools' sessions are in Dory's
 transaction, their own transactions savepoints in it. Run with the SDK's
 own Runner.run, the same program runs on the SDK alone, each tool committing
-by itself. In Dory's terms each model call is a compute step and each tool
-call a db step. Dory runs the agent again in the transaction that commits,
+by itself. In Dory's terms each model call is a Reason call and each tool
+call a Data call. Dory runs the agent again in the transaction that commits,
 where a model call with the same request takes its recorded answer.
 
 The agent calls a chat model over any OpenAI-compatible API. With neither
@@ -153,9 +153,8 @@ def dory_runner(engine: Engine, tenant_id: str = "shop") -> DoryRunner:
     return DoryRunner(
         engine,
         tenant_id=tenant_id,
-        max_attempts=3,
         # Every model call is retried this way unless the agent's model
-        # settings say otherwise; each try counts against Dory's step budget.
+        # settings say otherwise.
         compute_retry={"max_attempts": 3, "interval_seconds": 1.0},
     )
 

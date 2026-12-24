@@ -1,11 +1,11 @@
-"""The refund agent of design §5: an ordinary DBOS application with Dory on.
+"""The refund agent: an ordinary DBOS application with Dory on.
 
 Compared with a plain DBOS application, three things differ:
 DBOSConfig["dory"], @DBOS.workflow(dory=True) on the agent, and dory=True on
 its steps (the two model steps and apply_cap). Database access is DBOS's own
 @ds.transaction() with ds.sql_session(). In Dory's terms each
-@ds.transaction() call is a db step and each @DBOS.step(dory=True) call a
-compute step. apply_cap computes only and could be plain code of the
+@ds.transaction() call is a Data call and each @DBOS.step(dory=True) call a
+Reason call. apply_cap computes only and could be plain code of the
 workflow; as a step it runs once for the same arguments.
 
 The two model steps call a chat model through the OpenAI Python client, over
@@ -57,9 +57,7 @@ DBOS(
         "dory": {
             "database_url": DSN,
             "tenant_id": "shop",
-            "max_attempts": 3,
-            # Every compute step is retried this way unless it says otherwise;
-            # each try counts against Dory's step budget.
+            # Every such step is retried this way unless it says otherwise.
             "compute_retry": {"max_attempts": 3, "interval_seconds": 1.0},
         },
     }
@@ -99,11 +97,12 @@ def read_order(order_id: str) -> dict[str, Any]:
     return row._asdict()
 
 
-# dory=True makes a step a compute step: its answer depends only on its
-# arguments, so validate takes the recorded answer instead of asking again.
-# A Dory workflow refuses a step without it. The step takes everything its
-# answer depends on as arguments, the model's name included; its prompt is
-# in its code, so the version Dory gives it changes when the prompt changes.
+# dory=True makes a step a Reason call: its answer depends only on its
+# arguments, so in V, the transaction that commits, Dory takes the recorded
+# answer instead of asking again. A Dory workflow refuses a step without it.
+# The step takes everything its answer depends on as arguments, the model's
+# name included; its prompt is in its code, so the version Dory gives it
+# changes when the prompt changes.
 @DBOS.step(dory=True)
 def propose_refund(model: str, order: dict[str, Any]) -> dict[str, Any]:
     reply = LLM.chat.completions.create(
@@ -180,8 +179,7 @@ def adjust_refund(workflow_id: str, amount_cents: int) -> None:
 
 
 # The cap is a business rule: the code enforces it, whatever the model said.
-# As a step, its result comes from it, and the steps its arguments came from
-# are its parents, so adjust_refund follows them through it.
+# As a step it runs once for the same arguments, like the model steps.
 @DBOS.step(dory=True)
 def apply_cap(
     proposal: dict[str, Any], total_cents: int, decision: dict[str, Any], cap_cents: int
@@ -191,26 +189,27 @@ def apply_cap(
 
 
 # The agent: a plain DBOS workflow with dory=True. Its writes commit
-# together, in one transaction, or not at all. When validate finds that
-# what it read has changed a model step's arguments, Dory repairs it and
-# validates again.
+# together, in one transaction, or not at all. When what it read has changed
+# and a model step's arguments with it, Dory asks that model step again
+# before it commits.
 @DBOS.workflow(dory=True)
 def refund_agent(customer_id: str, order_id: str) -> dict[str, Any]:
     wid = DBOS.workflow_id
     assert wid is not None
-    # Dory runs this function again in the transaction that commits. When a
-    # compute step gets other arguments there than before, repair runs from
-    # that step on again, and a step with the same arguments keeps its result.
-    order = read_order(order_id)  # step 0, db step
-    proposal = propose_refund(LLM_MODEL, order)  # step 1, compute step
-    create_refund(wid, customer_id, proposal["amount_cents"])  # step 2, db step, write
-    total = read_refund_total(customer_id)  # step 3, db step
-    decision = review_refund(LLM_MODEL, proposal, total, CAP_CENTS)  # step 4, compute step
-    amount = apply_cap(proposal, total, decision, CAP_CENTS)  # step 5, compute step
-    # Code outside steps runs again whenever Dory runs the function, which it
-    # does from the top: to prepare, in V and in every repair.
+    # Dory runs this function again in V, the transaction that commits. When a
+    # model step gets other arguments there than before, V is rolled back and
+    # the function runs again from that step on; the steps before it keep
+    # their results.
+    order = read_order(order_id)  # 0, Data call
+    proposal = propose_refund(LLM_MODEL, order)  # 1, Reason call
+    create_refund(wid, customer_id, proposal["amount_cents"])  # 2, Data call, write
+    total = read_refund_total(customer_id)  # 3, Data call
+    decision = review_refund(LLM_MODEL, proposal, total, CAP_CENTS)  # 4, Reason call
+    amount = apply_cap(proposal, total, decision, CAP_CENTS)  # 5, Reason call
+    # Code outside the calls runs again whenever Dory runs the function, which
+    # it does from the top: to speculate, in V and in every repair.
     if amount != proposal["amount_cents"]:
-        adjust_refund(wid, amount)  # step 6, db step, write
+        adjust_refund(wid, amount)  # 6, Data call, write
     return {"amount_cents": amount}
 
 

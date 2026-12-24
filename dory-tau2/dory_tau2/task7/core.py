@@ -1,16 +1,14 @@
 """dory-tau2: the foreground is τ²'s own orchestrator on the dory_tau2
-adapter (one simulation, one Dory workflow; generate() a compute step, each
-tool call a db step); the background calls the Dory Runtime interface
-directly, as the adapter does: each read and the write a db step, each
-reasoning stage a compute step."""
+adapter (one simulation, one Dory workflow; generate() a Reason call, each
+tool call a Data call); the background calls the dory package directly, as
+the adapter does: each read and the write a Data call, each reasoning stage a
+Reason call."""
 
 from __future__ import annotations
 
-import uuid
 from typing import Any, Callable
 
-from dory import _runtime as dory
-from dory._types import RetryPolicy
+import dory
 
 from .. import _adapter
 from .._store import SHARED, Store
@@ -28,9 +26,8 @@ class CoreMethod:
             run.database_url, template=run.namespace, isolation=SHARED,
             tenant_id=run.tenant, settings=run.dory_settings(),
         )
-        self.runtime = self.store.runtime()
-        self.runtime.migrate()
-        self.url = self.runtime.config.database_url
+        self.once = self.store.once()
+        self.once.migrate()
         self.tables, self.delay = run.tables, run.params.reasoning_delay
         _adapter.install(self.store)
 
@@ -52,9 +49,7 @@ class CoreMethod:
                 "termination": str(simulation.termination_reason)}
 
     def background(self, run: Run, worker: int) -> dict[str, Any]:
-        return self.runtime.run(
-            f"background-{worker}", uuid.uuid4().hex, "background", self._background, (worker,), {}
-        )
+        return self.once.run(f"background-{worker}", self._background, (worker,), name="background")
 
     def _background(self, worker: int) -> dict[str, Any]:
         status = self._db("read_flight", workload.read_flight_status)
@@ -68,7 +63,7 @@ class CoreMethod:
 
     def _db(self, name: str, fn: Callable[..., Any], *args: Any) -> Any:
         t = self.tables
-        return dory.run_db_step(name, lambda session, a, kw: fn(session, t, *a), args, {}, self.url)
+        return dory.data_call(name, lambda session, a: fn(session, t, *a), list(args))
 
     def _compute(self, name: str, fn: Callable[..., Any], *args: Any) -> Any:
-        return dory.run_compute_step(name, {}, fn, args, {}, RetryPolicy())
+        return dory.reason_call(name, lambda a: fn(*a), list(args))

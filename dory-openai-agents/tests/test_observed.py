@@ -3,10 +3,10 @@
 A tool that declares its result (@observed, under @db_step) takes observe
 and bind beside its own parameters, and handles ({"$ref": ...},
 {"$expr": ...}) in place of values; the model reads only what it asks for.
-Dory's memo holds what the model read, so a change that leaves it as it
+Dory's trace holds what the model read, so a change that leaves it as it
 was costs no model call, and V passes the handles' own values on.
 
-Each Dory case makes one change that commits between prepare and V (from
+Each Dory case makes one change that commits between speculate and V (from
 the fake model, as test_runner.py's do), on PostgreSQL and on SQL Server.
 The first tests need no database: the tool's schema, and the SDK's own
 Runner with a request environment of toolspec's.
@@ -27,7 +27,7 @@ from sqlalchemy.orm import sessionmaker
 
 import dory
 from conftest import Business, Events, FakeModel, Runners, tool_results
-from dory import DoryError, Reason
+from dory import DataCallError
 from dory_openai_agents import db_step, inspect, observed
 
 FLIGHTS = {
@@ -259,9 +259,9 @@ def committed_once(events: Events) -> bool:
     [wid] = events.workflows()
     lines = events.of(wid)
     return (
-        not any(" VALIDATE request changed " in x or " REPAIR " in x for x in lines)
+        not any(x.startswith(("VALIDATE request changed ", "REPAIR ")) for x in lines)
         and sum(1 for x in lines if x.endswith("VALIDATE commit")) == 1
-        and any(x.startswith("committed SUCCESS") for x in lines)
+        and any(x.startswith("committed in attempt") for x in lines)
     )
 
 
@@ -307,7 +307,7 @@ def test_observe_keeps_a_premise(
     assert result.final_output == "fare 180"
     assert len(fake.server.requests) == 3  # the model asked again after the search
     [wid] = events.workflows()
-    assert any(" VALIDATE changed " in x and ":search" in x for x in events.of(wid)), events.of(wid)
+    assert any("VALIDATE changed " in x and ":search" in x for x in events.of(wid)), events.of(wid)
 
 
 def order_script(app: Shop, changed: list[bool], *, observe: list[dict[str, str]] | None = None) -> Callable[..., Any]:
@@ -336,7 +336,7 @@ def test_a_handle_passes_v_s_value_on(
     fake = fake_model(order_script(app, []))
     agent = app.agent(fake.model, "next_order", "create_order")
     result = dory_runner().run_sync(agent, "An order.", workflow_id="order-1")
-    # prepare read ID 1; another order took 1 before V, so V's ID is 2.
+    # Speculate read ID 1; another order took 1 before V, so V's ID is 2.
     assert result.final_output == "Order 2 created."
     assert app.rows("SELECT order_id FROM {orders}") == [(2,)]
     assert len(fake.server.requests) == 3
@@ -387,9 +387,9 @@ def test_a_bound_value_that_is_also_observed(
     fake = fake_model(order_script(app, [], observe=[{"name": "big", "expr": "order_id >= 2"}]))
     result = dory_runner().run_sync(app.agent(fake.model, "next_order", "create_order"), "An order.")
     assert result.final_output == "Order 2 created."
-    assert len(fake.server.requests) == 5  # three in prepare, the two after next_order again
+    assert len(fake.server.requests) == 5  # three in speculate, the two after next_order again
     [wid] = events.workflows()
-    assert any(" VALIDATE changed " in x and ":next_order" in x for x in events.of(wid)), events.of(wid)
+    assert any("VALIDATE changed " in x and ":next_order" in x for x in events.of(wid)), events.of(wid)
 
 
 def test_inspect_is_a_read_like_any_other(
@@ -414,7 +414,7 @@ def test_inspect_is_a_read_like_any_other(
     assert result.final_output == "big: True"
     assert len(fake.server.requests) == 4
     [wid] = events.workflows()
-    assert any(" VALIDATE changed " in x and ":inspect" in x for x in events.of(wid)), events.of(wid)
+    assert any("VALIDATE changed " in x and ":inspect" in x for x in events.of(wid)), events.of(wid)
 
 
 def test_a_failed_step_leaves_no_handle(
@@ -510,13 +510,12 @@ def test_a_reply_that_stays_wrong_does_not_commit(
     business: Business, dory_runner: Runners, fake_model: Callable[..., FakeModel]
 ) -> None:
     """A model that names an unknown handle again each time is asked twice
-    more; then its reply stands, the export fails, V is rolled back and the
-    run ends with WORKFLOW_ERROR: nothing commits."""
+    more; then its reply stands, rendering it in V fails, and so does the
+    run: nothing commits."""
     app = shop(business)
     fake = fake_model(reply_script(app, lambda request: "Charged ${{fare_9_HAT271}}."))
-    with pytest.raises(DoryError) as failed:
+    with pytest.raises(DataCallError, match="fare_9_HAT271"):
         dory_runner().run_sync(app.agent(fake.model, "search", "book"), "One seat.", context={"booking_id": "B1"})
-    assert failed.value.reason is Reason.WORKFLOW_ERROR
     assert app.rows("SELECT booking_id FROM {bookings}") == []
     assert len(fake.server.requests) == 2 + 3
 
@@ -524,7 +523,7 @@ def test_a_reply_that_stays_wrong_does_not_commit(
 def test_every_expression_gives_the_same_value_each_time(
     business: Business, dory_runner: Runners, fake_model: Callable[..., FakeModel], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The steps run several times (prepare, each later step's transaction,
+    """The steps run several times (speculate, each later step's transaction,
     V): each expression of the run is evaluated more than once, always to
     the same value on the same row."""
 

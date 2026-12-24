@@ -18,12 +18,12 @@ the report's metrics per task type.
                 stock the agent checks there.
                 The reasoning stages read facts no NewOrder changes (an item's
                 name and price, a customer's credit), so their inputs stay the
-                same; each is a compute step that takes reasoning_delay.
+                same; each is a Reason call that takes reasoning_delay.
 
 The reference's settings: 10 s per model call and per reasoning stage, seed
-0, arrival jitter 0-0.05 s, every workflow waiting at one barrier, at most 8
-attempts and a deadline of 1800 s (these replace mini_dory_agent's own
-before launch).
+0, arrival jitter 0-0.05 s, every workflow waiting at one barrier, and a
+deadline of 1800 s, which ends a workflow before K, its attempts to commit,
+does (these replace mini_dory_agent's own before launch).
 
 Per task type, as the reference reports: submitted, committed and given-up
 workflows; end-to-end time (start to commit or giveup); goodput, committed
@@ -77,8 +77,8 @@ from run_repro import commit_label  # noqa: E402
 
 AGENT = "agent"  # workflow IDs end in "-<run ID>"
 TYPES = ("Agent", "NewOrder on (W1, D1)", "Stock in W2/W3")
-_EVENT = re.compile(r"^a(\d+) (PREPARE|VALIDATE|REPAIR) (.*)$")
-_CONFLICT = re.compile(r"^a\d+ VALIDATE (\w+): validate again in ")
+_EVENT = re.compile(r"^(SPECULATE|VALIDATE|REPAIR) (.*)$")
+_CONFLICT = re.compile(r"^VALIDATE (\w+): validate again in ")
 
 
 def task_type(workflow_id: str) -> str:
@@ -118,7 +118,7 @@ def dory_metrics(events: list[tuple[float, str]]) -> dict[str, Any]:
             m["transactions"].append({"seconds": t - began, "outcome": "commit"})
             began = None
         elif (e := _EVENT.match(text)) is not None:
-            phase, action = e.group(2), e.group(3)
+            phase, action = e.group(1), e.group(2)
             if phase == "VALIDATE" and action == "begin V":
                 m["validations"] += 1
                 began = t
@@ -293,7 +293,7 @@ def write_summary(path: Path, config: dict[str, Any], rows: list[dict[str, Any]]
         f"scripted model, {config['scripted_delay']:g} s per call; {config['workers']} background "
         f"workflows plus the agent; reasoning {config['reasoning_delay']:g} s per stage; seed "
         f"{config['seed']}; arrival jitter 0-{config['arrival_jitter']:g} s; at most "
-        f"{config['max_attempts']} attempts; deadline {config['deadline']:g} s. Settings and "
+        f"{config['K']} attempts to commit; deadline {config['deadline']:g} s. Settings and "
         "metrics follow branch hack-result, tau-bench/aod-results/postgres-onepair-10s-20261002T135345Z.",
         "",
         "| Task type | Submitted | Committed | Giveups | E2E mean / min / max (s) | "
@@ -337,7 +337,7 @@ def main() -> None:
     parser.add_argument("--reasoning-delay", type=float, default=10.0, help="seconds per reasoning stage")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--arrival-jitter", type=float, default=0.05)
-    parser.add_argument("--max-attempts", type=int, default=8)
+    parser.add_argument("--K", type=int, default=1000)
     parser.add_argument("--deadline", type=float, default=1800.0)
     parser.add_argument("--pool-size", type=int,
                         help="Dory's business connection pool (default: one per workflow, at least 20)")
@@ -376,11 +376,11 @@ def main() -> None:
             from dbos import _dbos
 
             background = define_background(reasoning_calls)
-            # The reference's limits replace the agent's own (3 attempts, 900 s),
+            # The reference's limits replace the agent's own (900 s),
             # and the business pool has a connection for every workflow: a
             # validation waiting for a row lock holds its connection.
             _dbos._dbos_global_instance._dory_settings.update(
-                max_attempts=args.max_attempts, deadline_seconds=args.deadline,
+                K=args.K, deadline_seconds=args.deadline,
                 engine_kwargs={"pool_size": args.pool_size})
             DBOS.launch()
         for handler in list(dory_logger.handlers):

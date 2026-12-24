@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from dory import DoryRuntime
+from dory import Dory
 
 DATABASE_URL = os.environ.get("DORY_TEST_DATABASE_URL")
 
@@ -36,7 +36,7 @@ class Business:
 
 @pytest.fixture(params=["sqlite", "postgresql"])
 def business(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Business]:
-    """SQLite, where the workflow status is in memory, and PostgreSQL."""
+    """SQLite and PostgreSQL."""
     if request.param == "sqlite":
         url = f"sqlite:///{tmp_path / 'business.sqlite'}"
         engine = sa.create_engine(url)
@@ -63,13 +63,17 @@ def business(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Busines
 
 
 @pytest.fixture
-def runtime(business: Business) -> Iterator[DoryRuntime]:
-    rt = DoryRuntime({"database_url": business.url, "tenant_id": f"tenant-{uuid.uuid4().hex[:8]}"})
-    rt.migrate()
+def core(business: Business) -> Iterator[Dory]:
+    d = Dory(business.url)
     try:
-        yield rt
+        yield d
     finally:
-        rt.destroy()
+        d.close()
+
+
+@pytest.fixture
+def tenant() -> str:
+    return f"tenant-{uuid.uuid4().hex[:8]}"
 
 
 # --- Dory's DEBUG events --------------------------------------------------------
@@ -91,8 +95,8 @@ class Events(logging.Handler):
         return [x[len(prefix) :] for x in self.lines if x.startswith(prefix)]
 
     def workflows(self) -> list[str]:
-        """The workflow IDs that were taken by an execution, in order."""
-        return [x.split(" ")[1] for x in self.lines if " taken by execution " in x]
+        """The IDs of the workflows that ran, in order."""
+        return [x.split(" ")[1] for x in self.lines if x.endswith(" SPECULATE run the function")]
 
 
 def in_order(events: list[str], expected: list[str]) -> bool:

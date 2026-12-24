@@ -49,13 +49,13 @@ def test_a_run_of_the_runner_is_a_dory_workflow(
     assert in_order(
         events.of(wid),
         [
-            "a1 PREPARE execute 0:model:m1",
-            "a1 PREPARE run outside V 1:read",
-            "a1 PREPARE run outside V 3:write",
-            "a1 VALIDATE run in V 1:read",
-            "a1 VALIDATE run in V 3:write",
-            "a1 VALIDATE commit",
-            "committed SUCCESS",
+            "SPECULATE execute 0:model:m1",
+            "SPECULATE run outside V 1:read",
+            "SPECULATE run outside V 3:write",
+            "VALIDATE run in V 1:read",
+            "VALIDATE run in V 3:write",
+            "VALIDATE commit",
+            "committed in attempt",
         ],
     ), events.of(wid)
 
@@ -139,7 +139,7 @@ def test_db_step_marks_the_tool_s_function(
     agent = Agent(name="counter", instructions="Double.", model=fake_model(counter_script).model, tools=[read, app.write])
     assert dory_runner().run_sync(agent, "a").final_output == "a is now 2" and app.value("a") == 2
     [wid] = events.workflows()
-    assert in_order(events.of(wid), ["a1 PREPARE run outside V 1:read", "a1 VALIDATE run in V 1:read"]), events.of(wid)
+    assert in_order(events.of(wid), ["SPECULATE run outside V 1:read", "VALIDATE run in V 1:read"]), events.of(wid)
 
     with pytest.raises(TypeError, match="under @function_tool"):
         db_step("read")  # type: ignore[type-var]
@@ -170,7 +170,7 @@ def test_a_run_that_calls_no_db_tool_is_a_workflow_too(
     assert events.workflows() == ["no-db-1"]
     assert in_order(
         events.of("no-db-1"),
-        ["a1 PREPARE execute 0:model:m1", "a1 PREPARE execute 1:double", "a1 VALIDATE commit", "committed SUCCESS"],
+        ["SPECULATE execute 0:model:m1", "SPECULATE execute 1:double", "VALIDATE commit", "committed in attempt"],
     ), events.of("no-db-1")
     assert len(asyncio.get_event_loop().run_until_complete(session.get_items())) == 4
     again = runner.run_sync(agent, "go", session=session, workflow_id="no-db-1")
@@ -283,7 +283,7 @@ def test_a_tool_that_is_not_a_db_tool_runs_as_the_sdk_runs_it(
     tools = [others, refund, note, half]
     agent = Agent(name="a", instructions="Go.", model=fake.model, tools=tools, mcp_servers=[server])
     result = dory_runner().run_sync(agent, "go")
-    # others was 10000 in prepare and 40001 in V: repair asked the
+    # others was 10000 at first and 40001 in V: repair asked the
     # model again, which asked half for another value, and that one failed
     # as it fails in the SDK: the model got the SDK's message for it.
     assert halved == [10000, 40001]
@@ -297,15 +297,17 @@ def test_a_tool_that_is_not_a_db_tool_runs_as_the_sdk_runs_it(
     assert in_order(
         story,
         [
-            "a1 PREPARE execute 1:note",
-            "a1 PREPARE execute 2:lookup",
-            "a1 PREPARE run outside V 3:others",
-            "a1 PREPARE execute 5:half",
-            "a1 VALIDATE changed 3:others",
-            "a1 REPAIR claim 1:note",
-            "a1 REPAIR claim 2:lookup",
-            "a1 REPAIR execute 5:half",
-            "committed SUCCESS",
+            "SPECULATE execute 0:tools:a",  # what the MCP server lists
+            "SPECULATE execute 2:note",
+            "SPECULATE execute 3:lookup",
+            "SPECULATE run outside V 4:others",
+            "SPECULATE execute 6:half",
+            "VALIDATE take recorded output 0:tools:a",
+            "VALIDATE changed 4:others",
+            "REPAIR claim 2:note",
+            "REPAIR claim 3:lookup",
+            "REPAIR execute 6:half",
+            "committed in attempt",
         ],
     ), story
 
@@ -327,7 +329,7 @@ def test_a_tool_after_the_database_work_runs_before_the_commit(
     def tell(value: int) -> str:
         """Tell someone the counter's new value, and whether the workflow
         has committed."""
-        told.append((value, any("committed SUCCESS" in line for line in events.lines)))
+        told.append((value, any("committed in attempt" in line for line in events.lines)))
         return "told"
 
     def script(request: dory.ChatRequest) -> Any:
@@ -349,22 +351,22 @@ def test_a_tool_after_the_database_work_runs_before_the_commit(
     agent = Agent(name="counter", instructions="Double.", model=fake.model, tools=[app.read, app.write, tell])
     result = dory_runner().run_sync(agent, "go")
     assert result.final_output == "a is now 10" and app.value("a") == 10
-    # Prepare told 2, which never committed; repair told 10. Neither after the commit.
+    # Speculate told 2, which never committed; repair told 10. Neither after the commit.
     assert told == [(2, False), (10, False)]
     [wid] = events.workflows()
     story = events.of(wid)
     assert in_order(
         story,
         [
-            "a1 PREPARE execute 5:tell",
-            "a1 VALIDATE changed 1:read",
-            "a1 REPAIR claim 0:model:m1",
-            "a1 REPAIR execute 5:tell",
-            "a1 VALIDATE commit",
-            "committed SUCCESS",
+            "SPECULATE execute 5:tell",
+            "VALIDATE changed 1:read",
+            "REPAIR claim 0:model:m1",
+            "REPAIR execute 5:tell",
+            "VALIDATE commit",
+            "committed in attempt",
         ],
     ), story
-    assert len(fake.server.requests) == 7  # 4 in prepare, and repair asked the last 3 again
+    assert len(fake.server.requests) == 7  # 4 in speculate, and repair asked the last 3 again
 
 
 def test_the_application_names_a_run_s_workflow(
@@ -442,14 +444,14 @@ def test_a_concurrent_write_is_repaired_under_the_application_s_own_sessions(
 
     agent = Agent(name="reviewer", instructions="Review.", model=fake_model(reviewer).model, tools=[others, refund])
     assert dory_runner().run_sync(agent, "Refund 20000?").final_output == "done"
-    # Prepare decided on 10000 of others; V read 40000, and repair asked
+    # Speculate decided on 10000 of others; V read 40000, and repair asked
     # again with that: the refund that committed is the one for what is there.
     assert asked == [10000, 40000]
     with business.engine.connect() as conn:
         rows = conn.exec_driver_sql(f"SELECT workflow_id, amount_cents FROM {refunds} ORDER BY 1").all()
     assert [tuple(row) for row in rows] == [("earlier", 10000), ("mine", 10000), ("other", 30000)]
     [wid] = events.workflows()
-    assert in_order(events.of(wid), ["a1 VALIDATE changed 1:others", "a1 REPAIR", "committed SUCCESS"]), events.of(wid)
+    assert in_order(events.of(wid), ["VALIDATE changed 1:others", "REPAIR", "committed in attempt"]), events.of(wid)
 
 
 def test_the_application_s_transaction_is_a_savepoint_of_the_step(
@@ -492,7 +494,7 @@ def test_the_application_s_transaction_is_a_savepoint_of_the_step(
     assert Runner.run_sync(agent, "go").final_output == "rejected: no"
     opened.pop().close()
     assert app.value("a") == 11
-    # With Dory the same, once: prepare ran the tool and V replayed it.
+    # With Dory the same, once: the tool ran outside V, and again in V.
     assert dory_runner().run_sync(agent, "go").final_output == "rejected: no"
     assert app.value("a") == 21
 
@@ -503,7 +505,7 @@ def test_sessions_of_every_shape_run_in_the_step(
     """The tools' database code is SQLAlchemy's own, in whatever shape: a
     session made on the engine, a session's connection with an isolation
     level of its own, and mapped objects. With Dory each adds once: on
-    connections of their own, prepare and validate would both have added."""
+    connections of their own, speculate and validate would both have added."""
     app = counters(business)
     table, engine = app.table, business.engine
 
@@ -632,7 +634,7 @@ def test_a_context_that_cannot_be_copied_whole(
     agent = Agent(name="a", instructions="Sum.", model=fake_model(script).model, tools=[others])
     result = dory_runner().run_sync(agent, "go", context=context)
     assert result.final_output == "40000"
-    # Every run of the run loop (prepare, V, and V after the repair) got the
+    # Every run of the run loop (speculate, V, and V after the repair) got the
     # same engine and notes of its own.
     assert context.notes == [] and {engine for engine, _ in seen} == {id(business.engine)}
     assert [notes for _, notes in seen].count([]) == 3, seen

@@ -1,6 +1,5 @@
-"""What only SQL Server shows, with the OpenAI Agents SDK as the host: a
-tool whose result changes while nobody commits, which Change Tracking tells
-from contention, and several runs that update one row at once, where SQL
+"""What only SQL Server shows, with the OpenAI Agents SDK as the host:
+several runs that update one row at once, where SQL
 Server's lock-based SERIALIZABLE answers with deadlocks instead of
 PostgreSQL's serialization failures; and the same on memory-optimized
 tables, which have no savepoints, so that a tool's own transaction is the
@@ -27,7 +26,6 @@ from sqlalchemy.orm import sessionmaker
 
 import dory
 from conftest import Business, Events, Runners, tool_results
-from dory import DoryError, Reason
 from dory_openai_agents import DoryRunner, db_step
 
 pytestmark = pytest.mark.parametrize("business", ["mssql"], indirect=True)
@@ -37,32 +35,6 @@ def model_on(server: dory.FakeLLMServer) -> OpenAIChatCompletionsModel:
     """A model of the calling thread's own: its client lives on one event loop."""
     client = AsyncOpenAI(base_url=server.base_url, api_key="fake", max_retries=0)
     return OpenAIChatCompletionsModel(model="m1", openai_client=client)
-
-
-def test_a_result_that_changes_with_nothing_committed_is_not_deterministic(
-    business: Business, dory_runner: Runners
-) -> None:
-    """NEWID() differs between prepare and validate while nobody commits:
-    the progress rule tells that from contention, as on PostgreSQL."""
-
-    sessions = sessionmaker(business.engine)
-
-    @function_tool
-    @db_step
-    def draw() -> str:
-        """A token."""
-        with sessions.begin() as session:
-            return str(session.execute(text("SELECT CAST(NEWID() AS NVARCHAR(36))")).scalar_one())
-
-    def script(request: dory.ChatRequest) -> Any:
-        results = tool_results(request)
-        return results[0] if results else dory.ChatReply(tool_calls=(dory.ToolCallReply("draw", {}),))
-
-    with dory.FakeLLMServer(script, latency_seconds=(0.0, 0.01)) as server:
-        agent = Agent(name="a", instructions="Draw.", model=model_on(server), tools=[draw])
-        with pytest.raises(DoryError) as failed:
-            dory_runner().run_sync(agent, "go")
-    assert failed.value.reason is Reason.NONDETERMINISTIC_STEP
 
 
 def test_runs_that_update_one_row_at_once_all_commit(
@@ -128,7 +100,7 @@ def test_runs_that_update_one_row_at_once_all_commit(
     assert sorted(int(result) for result in results) == [2, 3, 4, 5]
     with business.engine.connect() as conn:
         assert conn.exec_driver_sql(f"SELECT n FROM {table} WHERE name = 'a'").scalar_one() == 1 + workers
-    assert len([line for line in events.lines if " committed SUCCESS" in line]) == workers
+    assert len([line for line in events.lines if " committed in attempt" in line]) == workers
 
 
 # --- memory-optimized tables --------------------------------------------------
@@ -207,15 +179,7 @@ def test_a_conflict_in_a_tool_s_own_transaction_goes_to_dory_without_savepoints(
     workers = 4
     barrier = threading.Barrier(workers)
     results: list[Any] = []
-    # Dory counts on such tables (Change Tracking does not see them): its
-    # limits are set out of the test's way.
-    runner = DoryRunner(
-        occ,
-        tenant_id=f"tenant-{uuid.uuid4().hex[:8]}",
-        max_validations=1000,
-        max_step_deviations=1000,
-        max_step_executions=1000,
-    )
+    runner = DoryRunner(occ, tenant_id=f"tenant-{uuid.uuid4().hex[:8]}", K=1000)
 
     def run(who: int) -> None:
         agent = Agent(name="add", instructions="Add one.", model=model_on(server), tools=[read, write])
@@ -238,6 +202,6 @@ def test_a_conflict_in_a_tool_s_own_transaction_goes_to_dory_without_savepoints(
     assert sorted(int(result) for result in results) == [2, 3, 4, 5]
     with occ.connect() as conn:
         assert conn.exec_driver_sql("SELECT n FROM dbo.counters WHERE name = 'a'").scalar_one() == 1 + workers
-    assert len([line for line in events.lines if " committed SUCCESS" in line]) == workers
+    assert len([line for line in events.lines if " committed in attempt" in line]) == workers
     assert any("40001" in line for line in events.lines), "no run met a conflict"
 

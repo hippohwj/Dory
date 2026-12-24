@@ -325,7 +325,10 @@ def test_the_deadline_ends_requests_cleanly(agents, monkeypatch, variant):
     outcome = agents.run(manifest, run_id(), deadline=0.3, variant=variant)
 
     assert [r["outcome"] for r in outcome["records"]] == ["timed_out"] * 2, outcome["records"]
-    assert set(outcome["workflows"].values()) == {"ERROR"}
+    # Dory's workflow is cancelled at the request's deadline, or ends at its own.
+    ended = {"CANCELLED", "ERROR"} if variant == "dory" else {"ERROR"}
+    assert set(outcome["workflows"].values()) <= ended
+    assert outcome["system_database"]["missing"] == outcome["system_database"]["unexpected"] == []
     assert t8.business_check(t8.TASK8_DATABASE, manifest, outcome["records"]) == []
     if MSSQL:
         return

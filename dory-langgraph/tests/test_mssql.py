@@ -1,13 +1,11 @@
 """Dory workflows on SQL Server, end to end, with LangGraph as the host
-(which needs no DBOS): an invoke that commits; a concurrent commit that
-validate notices through Change Tracking and repair answers; a step that is
-not deterministic; several workflows that update one row at once, where SQL
-Server's lock-based SERIALIZABLE answers with deadlocks instead of
+(which needs no DBOS): an invoke that commits; a concurrent commit that V
+notices and repair answers; several workflows that update one row at once,
+where SQL Server's lock-based SERIALIZABLE answers with deadlocks instead of
 PostgreSQL's serialization failures.
 
 Set DORY_TEST_MSSQL_URL to the SQLAlchemy URL of a disposable SQL Server
 database (see dory-core/tests/conftest.py); without it these are skipped.
-The tests turn Change Tracking on in that database and leave it on.
 """
 
 from __future__ import annotations
@@ -25,7 +23,7 @@ from sqlalchemy import text
 
 import dory_langgraph
 from conftest import Events, in_order
-from dory import DoryError, DoryRuntime, Reason
+from dory import Dory
 from dory_langgraph import sql_session
 from langgraph.graph import END, START, StateGraph
 
@@ -37,15 +35,6 @@ pytestmark = pytest.mark.skipif(not MSSQL_URL, reason="DORY_TEST_MSSQL_URL is no
 def engine() -> Iterator[sa.Engine]:
     assert MSSQL_URL
     e = sa.create_engine(MSSQL_URL)
-    with e.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-        on = conn.exec_driver_sql(
-            "SELECT COUNT(*) FROM sys.change_tracking_databases WHERE database_id = DB_ID()"
-        ).scalar()
-        if not on:
-            conn.exec_driver_sql(
-                "ALTER DATABASE CURRENT SET CHANGE_TRACKING = ON"
-                " (CHANGE_RETENTION = 2 DAYS, AUTO_CLEANUP = ON)"
-            )
     try:
         yield e
     finally:
@@ -54,13 +43,12 @@ def engine() -> Iterator[sa.Engine]:
 
 @pytest.fixture
 def counters(engine: sa.Engine) -> Iterator[str]:
-    """A tracked table in a schema of the test's own, with a = 1 and b = 5."""
+    """A table in a schema of the test's own, with a = 1 and b = 5."""
     schema = f"dory_test_{uuid.uuid4().hex[:12]}"
     table = f"{schema}.counters"
     with engine.begin() as conn:
         conn.exec_driver_sql(f"CREATE SCHEMA {schema}")
         conn.exec_driver_sql(f"CREATE TABLE {table} (name NVARCHAR(32) NOT NULL PRIMARY KEY, n INT NOT NULL)")
-        conn.exec_driver_sql(f"ALTER TABLE {table} ENABLE CHANGE_TRACKING")
         conn.exec_driver_sql(f"INSERT INTO {table} VALUES ('a', 1), ('b', 5)")
     try:
         yield table
@@ -71,14 +59,13 @@ def counters(engine: sa.Engine) -> Iterator[str]:
 
 
 @pytest.fixture
-def runtime(engine: sa.Engine) -> Iterator[DoryRuntime]:
+def core(engine: sa.Engine) -> Iterator[Dory]:
     assert MSSQL_URL
-    rt = DoryRuntime({"database_url": MSSQL_URL, "tenant_id": f"tenant-{uuid.uuid4().hex[:8]}"})
-    rt.migrate()
+    d = Dory(MSSQL_URL)
     try:
-        yield rt
+        yield d
     finally:
-        rt.destroy()
+        d.close()
 
 
 class Counter(TypedDict, total=False):
@@ -122,38 +109,37 @@ def counter_graph(table: str, between: Any = None) -> StateGraph:
     return builder
 
 
-def test_an_invoke_commits_once(engine: sa.Engine, counters: str, runtime: DoryRuntime, events: Events) -> None:
-    agent = dory_langgraph.graph(counter_graph(counters).compile(), runtime)
+def test_an_invoke_commits_once(engine: sa.Engine, counters: str, core: Dory, events: Events) -> None:
+    agent = dory_langgraph.graph(counter_graph(counters).compile(), core)
     assert agent.invoke({"name": "a"}) == {"name": "a", "n": 1, "doubled": 2}
     assert (n_of(engine, counters, "a"), n_of(engine, counters, "b")) == (2, 5)
     [wid] = events.workflows()
     assert in_order(
         events.of(wid),
         [
-            "a1 PREPARE run outside V 0:read",
-            "a1 PREPARE execute 1:double",
-            "a1 PREPARE run outside V 2:write",
-            "a1 VALIDATE replay 0:read",
-            "a1 VALIDATE take recorded output 1:double",
-            "a1 VALIDATE replay 2:write",
-            "a1 VALIDATE commit",
-            "committed SUCCESS",
+            "SPECULATE run outside V 0:read",
+            "SPECULATE execute 1:double",
+            "SPECULATE run outside V 2:write",
+            "VALIDATE run in V 0:read",
+            "VALIDATE take recorded output 1:double",
+            "VALIDATE run in V 2:write",
+            "VALIDATE commit",
+            "committed in attempt",
         ],
     ), events.of(wid)
     with engine.connect() as conn:
         status = conn.execute(
-            text("SELECT status FROM dory_meta.workflow_status WHERE workflow_id = :wid"), {"wid": wid}
+            text("SELECT status FROM dory_meta.completion WHERE workflow_id = :wid"), {"wid": wid}
         ).scalar_one()
     assert status == "SUCCESS"
 
 
-def test_a_concurrent_commit_is_contention_and_repaired(
-    engine: sa.Engine, counters: str, runtime: DoryRuntime, events: Events
+def test_a_concurrent_commit_is_repaired(
+    engine: sa.Engine, counters: str, core: Dory, events: Events
 ) -> None:
     """While the workflow computes, another session commits a change to the
-    row it read. Validate misses at the read, Change Tracking shows that
-    someone committed since, so it is contention: repair runs the read and
-    what depends on it again, and the workflow commits on the new value."""
+    row it read. V reads the new value, so the computation's request changed:
+    repair runs it again, and the workflow commits on the new value."""
     calls: list[int] = []
 
     def another_commits() -> None:
@@ -162,47 +148,25 @@ def test_a_concurrent_commit_is_contention_and_repaired(
             with engine.begin() as conn:
                 conn.exec_driver_sql(f"UPDATE {counters} SET n = 10 WHERE name = 'a'")
 
-    agent = dory_langgraph.graph(counter_graph(counters, another_commits).compile(), runtime)
+    agent = dory_langgraph.graph(counter_graph(counters, another_commits).compile(), core)
     assert agent.invoke({"name": "a"}) == {"name": "a", "n": 10, "doubled": 20}
     assert n_of(engine, counters, "a") == 20
-    assert len(calls) == 2  # prepare, and repair after the read changed
+    assert len(calls) == 2  # outside V, and in the repair
     [wid] = events.workflows()
     assert in_order(
         events.of(wid),
         [
-            "a1 VALIDATE miss 0:read",
-            "a1 VALIDATE others committed since it read 0:read",
-            "a1 REPAIR",
-            "a1 VALIDATE commit",
-            "committed SUCCESS",
+            "VALIDATE changed 0:read",
+            "VALIDATE deviation at call 1",
+            "REPAIR",
+            "VALIDATE commit",
+            "committed in attempt",
         ],
     ), events.of(wid)
 
 
-def test_a_result_that_changes_with_nothing_committed_is_not_deterministic(
-    counters: str, runtime: DoryRuntime
-) -> None:
-    """NEWID() differs between prepare and validate while nobody commits:
-    the progress rule tells that from contention, as on PostgreSQL."""
-
-    class State(TypedDict, total=False):
-        token: str
-
-    def draw(state: State) -> State:
-        return {"token": sql_session().execute(text("SELECT CAST(NEWID() AS NVARCHAR(36))")).scalar_one()}
-
-    builder = StateGraph(State)
-    builder.add_node("draw", draw, metadata={"dory": "db"})
-    builder.add_edge(START, "draw")
-    builder.add_edge("draw", END)
-    agent = dory_langgraph.graph(builder.compile(), runtime)
-    with pytest.raises(DoryError) as failed:
-        agent.invoke({})
-    assert failed.value.reason is Reason.NONDETERMINISTIC_STEP
-
-
 def test_workflows_that_update_one_row_at_once_all_commit(
-    engine: sa.Engine, counters: str, runtime: DoryRuntime, events: Events
+    engine: sa.Engine, counters: str, core: Dory, events: Events
 ) -> None:
     """Four workflows each add one to the same row. Their Vs read the row
     and then write it, so under SQL Server's locks two of them can deadlock;
@@ -233,7 +197,7 @@ def test_workflows_that_update_one_row_at_once_all_commit(
     builder.add_edge("read", "add")
     builder.add_edge("add", "write")
     builder.add_edge("write", END)
-    agent = dory_langgraph.graph(builder.compile(), runtime, name="add")
+    agent = dory_langgraph.graph(builder.compile(), core, name="add")
 
     workers = 4
     barrier = threading.Barrier(workers)
@@ -254,4 +218,4 @@ def test_workflows_that_update_one_row_at_once_all_commit(
     assert all(isinstance(result, dict) for result in results), results
     assert sorted(result["n"] for result in results) == [2, 3, 4, 5]
     assert n_of(engine, counters, "a") == 1 + workers
-    assert len([line for line in events.lines if " committed SUCCESS" in line]) == workers
+    assert len([line for line in events.lines if " committed in attempt" in line]) == workers

@@ -102,10 +102,6 @@ def become_client(part: str) -> None:
         method_cli(*args, **kwargs)
 
     common.method_cli = unchecked
-    if common.MSSQL:
-        from premise_bench import task8_mssql
-
-        task8_mssql.enable_change_tracking = lambda database: []  # the parent's too
 
 
 # ============================================================
@@ -156,24 +152,23 @@ def together(outputs: list[dict[str, Any]], manifest: dict[str, Any], cores: lis
     }
 
 
-def system_database(result: dict[str, Any], run_id: str, variant: str, workflows: set[str] | None) -> dict[str, Any]:
-    """The run's workflow records against the ones expected of it (task8_openai_agents.run's block); workflows None:
-    a method without Dory, whose requests are their own records."""
+def system_database(
+    result: dict[str, Any], run_id: str, variant: str, statuses: dict[str, str] | None
+) -> dict[str, Any]:
+    """The run's workflow rows against the ones expected of it (task8_openai_agents.workflow_rows); statuses None: a
+    method without Dory, whose requests are their own records."""
 
-    if workflows is None:
-        expected = found = {r["request_id"] for r in result["records"]}
-    else:
-        expected = {
-            f"task8-{variant}-{run_id}-{request_id}"
-            for request_id, status in result["workflows"].items() if status != "NOT_STARTED"
-        }
-        found = workflows
-    return {
-        "expected": len(expected),
-        "found": len(found),
-        "missing": sorted(expected - found)[:10],
-        "unexpected": sorted(found - expected)[:10],
+    if statuses is None:
+        n = len({r["request_id"] for r in result["records"]})
+        return {"expected": n, "found": n, "missing": [], "unexpected": []}
+    prefix = f"task8-{variant}-{run_id}-"
+    started = {prefix + request_id for request_id, status in result["workflows"].items() if status != "NOT_STARTED"}
+    committed = {
+        prefix + r["request_id"] for r in result["records"] if r["outcome"] not in ("failed", "timed_out")
     }
+    from premise_bench import task8_openai_agents as agents
+
+    return agents.workflow_rows(statuses, started, committed)
 
 
 def client_command(part: str, argv: list[str], out: Path) -> list[str]:
@@ -264,12 +259,8 @@ def parent(clients: int, argv: list[str]) -> None:
     manifest = json.loads(args.manifest.read_text())
     common.prepare_business_database(manifest)
     dory = agents.METHODS[args.variant] == "dory"
-    if dory and common.MSSQL:
-        from premise_bench import task8_mssql
-
-        task8_mssql.enable_change_tracking(common.TASK8_DATABASE)
     if dory:
-        # Dory's own tables, once: clients that make them in the same moment fail each other (CREATE SCHEMA IF NOT
+        # Dory's own table, once: clients that make it in the same moment fail each other (CREATE SCHEMA IF NOT
         # EXISTS is not safe against a concurrent one).
         from dory import migrate
 
@@ -277,7 +268,7 @@ def parent(clients: int, argv: list[str]) -> None:
     outputs, cores = run_clients(clients, argv, common.MAX_WORKERS)
     result = together(outputs, manifest, cores)
     result["system_database"] = system_database(
-        result, args.run_id, args.variant, set(agents.workflow_budgets()) if dory else None
+        result, args.run_id, args.variant, agents.dory_statuses() if dory else None
     )
     result["business_check"] = common.business_check(common.TASK8_DATABASE, manifest, result["records"], held=None)
     result["consistency_check"] = agents.consistency_check(common.TASK8_DATABASE, result["records"])

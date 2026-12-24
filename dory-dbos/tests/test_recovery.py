@@ -1,7 +1,7 @@
 """A Dory workflow after a crash: DBOS recovers it as it recovers any
 workflow, and Dory takes the results of the steps that had completed from
-operation_outputs, where DBOS recorded them (dbos/_dory_adapter.py,
-WorkflowSteps; dory._records; the paper's Section 3.5).
+operation_outputs, where DBOS recorded them (dbos/_dory_adapter.py, _Steps;
+the paper's Section 3.5).
 
 Most tests crash in the process: a BaseException leaves the workflow function,
 which DBOS and Dory record nothing of, so the workflow stays PENDING and V, if
@@ -27,10 +27,10 @@ import pytest
 import sqlalchemy as sa
 
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
-from dbos._dbos import _get_dbos_instance
 from dbos._utils import GlobalParams
+from dory._binding import DatabaseBinding
 
-from conftest import DATABASE_URL, Business, Events, in_order, start_dbos
+from conftest import DATABASE_URL, Business, Events, in_order
 from test_parallel import run as on_a_loop
 
 
@@ -128,7 +128,7 @@ def recover(workflow_id: str) -> Any:
 def recorded(workflow_id: str) -> list[str]:
     """The steps DBOS lists, "<function_id> <position>:<name>"."""
     return [
-        f"{s['function_id']} {s['output']['step_id']}:{s['function_name'].rsplit('.', 1)[-1]}"
+        f"{s['function_id']} {s['output']['position']}:{s['function_name'].rsplit('.', 1)[-1]}"
         for s in DBOS.list_workflow_steps(workflow_id)
     ]
 
@@ -151,12 +151,12 @@ def test_a_recovery_goes_on_from_the_recorded_steps(
     assert in_order(
         story,
         [
-            "taken by execution",
-            "taken by execution",
-            "a1 PREPARE take recorded result 0:read",
-            "a1 PREPARE take recorded result 1:first",
-            "a1 PREPARE execute 2:second",
-            "committed SUCCESS",
+            "SPECULATE run the function",
+            "SPECULATE run the function",
+            "SPECULATE take recorded result 0:read",
+            "SPECULATE take recorded result 1:first",
+            "SPECULATE execute 2:second",
+            "committed in attempt 1",
         ],
     ), story
     assert run(app.place, wid) == 41 and app.calls["second"] == 2  # finished
@@ -165,9 +165,10 @@ def test_a_recovery_goes_on_from_the_recorded_steps(
 def test_a_stale_record_and_a_crash_in_repair(dbos: None, business: Business) -> None:
     """V finds the counter moved; the process ends in the repair, once the
     first model call has been made for the new number. Then the counter moves
-    again while the workflow is down. The recovery takes the records of the
-    repair, V finds the counter changed, and the model is asked for what it
-    holds now. One order, under that number."""
+    again while the workflow is down. The recovery takes the read's record,
+    41, for which there is no answer any more, asks for both, and V finds the
+    counter changed: the model is asked for what it holds now. One order,
+    under that number."""
     app = App(business)
     DBOS.launch()
 
@@ -180,11 +181,12 @@ def test_a_stale_record_and_a_crash_in_repair(dbos: None, business: Business) ->
     app.at["second"] = second
     wid = new_id()
     crash(app.place, wid)
-    assert recorded(wid) == ["1 0:read", "2 1:first", "3 2:second", "4 3:insert", "5 0:read", "6 1:first"]
+    assert recorded(wid) == ["1 0:read", "2 1:first", "3 2:second", "4 3:insert", "5 1:first"]
     app.others()
     assert recover(wid) == 51 and app.placed() == [51]
-    # 41 and 46, then second for 46 (its record is for 41), both for 51.
-    assert app.calls["first"] == 3 and app.calls["second"] == 4
+    # first for 41, 46, 41 again (the latest record is for 46) and 51; second for
+    # 41 (recorded, taken in the recovery), 46 (the crash) and 51.
+    assert (app.calls["first"], app.calls["second"]) == (4, 3)
 
 
 def test_a_crash_after_the_commit(dbos: None, business: Business, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -192,17 +194,16 @@ def test_a_crash_after_the_commit(dbos: None, business: Business, monkeypatch: p
     returns it from the business database and runs nothing."""
     app = App(business)
     DBOS.launch()
-    runtime = _get_dbos_instance()._dory_runtime
-    assert runtime is not None
-    deliver = runtime._controller._deliver
+    commit = DatabaseBinding.commit
 
-    def crashes(*args: Any) -> Any:
+    def crashes(self: DatabaseBinding, v: Any) -> None:
+        commit(self, v)
         raise Crash
 
-    monkeypatch.setattr(runtime._controller, "_deliver", crashes)
+    monkeypatch.setattr(DatabaseBinding, "commit", crashes)
     wid = new_id()
     crash(app.place, wid)
-    monkeypatch.setattr(runtime._controller, "_deliver", deliver)
+    monkeypatch.setattr(DatabaseBinding, "commit", commit)
     calls = dict(app.calls)
     assert app.placed() == [41]
     assert recover(wid) == 41 and app.placed() == [41] and app.calls == calls
@@ -239,7 +240,7 @@ def test_an_async_workflow_with_parallel_calls(
         on_a_loop(start())
     assert recorded(wid) == ["1 1:ask", "2 2:ask"]
     assert recover(wid) == [0, 10, 20] and calls == {0: 2, 1: 1, 2: 1}
-    assert "committed SUCCESS in attempt 1" in events.of(wid)
+    assert "committed in attempt 1" in events.of(wid)
 
 
 def test_a_started_async_workflow_runs_in_dory(dbos: None, business: Business, events: Events) -> None:
@@ -262,14 +263,14 @@ def test_a_started_async_workflow_runs_in_dory(dbos: None, business: Business, e
         return await handle.get_result()
 
     assert on_a_loop(start()) == 41 and app.placed() == [41]
-    assert "committed SUCCESS in attempt 1" in events.of(wid)
+    assert "committed in attempt 1" in events.of(wid)
 
 
 def test_an_execution_that_was_replaced_stops(dbos: None, business: Business, events: Events) -> None:
     """While the first execution calls the model, a recovery starts a second
-    one, which owns the workflow from then on and here waits for the first to
-    end. The first cannot record its step any more and ends there; its caller
-    gets what the second commits, which takes the steps recorded before."""
+    one, which owns the workflow from then on. The first cannot record its
+    step any more and ends there; its caller gets what the second commits,
+    which takes the steps recorded before."""
     app = App(business)
     DBOS.launch()
     wid = new_id()
@@ -285,7 +286,7 @@ def test_an_execution_that_was_replaced_stops(dbos: None, business: Business, ev
     assert app.placed() == [41]
     assert app.calls["first"] == 1 and app.calls["second"] == 2
     assert recorded(wid) == ["1 0:read", "2 1:first", "3 2:second", "4 3:insert"]
-    assert sum("LOST_OWNERSHIP" in e for e in events.of(wid)) == 1
+    assert sum(e.startswith("fails: DBOSWorkflowConflictIDError") for e in events.of(wid)) == 1
 
 
 def test_a_cancelled_workflow_stops(dbos: None, business: Business) -> None:
@@ -321,51 +322,6 @@ def test_a_fork_takes_the_steps_before_it(dbos: None, business: Business) -> Non
         conn.execute(sa.text(f"UPDATE {app.counter} SET n = 41"))
     assert DBOS.fork_workflow(wid, 3).get_result() == 41
     assert app.calls["first"] == 1 and app.calls["second"] == 2 and app.placed() == [41]
-
-
-def test_the_system_database_on_the_same_server(
-    pg_business: Business, tenant: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """DBOS's commits then move the transaction IDs Dory reads progress from.
-    The records' own are left out: what committed since a step read is not
-    the record of that step."""
-    import conftest
-
-    monkeypatch.setattr(conftest, "SYSTEM_DATABASE_URL", pg_business.url)
-    start_dbos(pg_business, tenant, tmp_path)
-    try:
-        app = App(pg_business)
-        DBOS.launch()
-        dbos_instance = _get_dbos_instance()
-        schema = dbos_instance._sys_db.schema
-        runtime = dbos_instance._dory_runtime
-        assert runtime is not None
-        noted: list[int] = []
-        own = runtime._status.own  # type: ignore[attr-defined]
-        add = own.add
-        inside: list[bool] = []
-        not_progress = runtime.not_progress
-
-        def spy(conn: sa.Connection) -> None:
-            inside.append(True)
-            before = len(noted)
-            not_progress(conn)
-            assert len(noted) == before + 1
-            inside.pop()
-
-        def note(xid: int) -> None:
-            if inside:
-                noted.append(xid)
-            add(xid)
-
-        monkeypatch.setattr(own, "add", note)
-        monkeypatch.setattr(runtime, "not_progress", spy)
-        assert run(app.place, new_id()) == 41
-        assert len(noted) == 4 == len(set(noted))  # one for each step recorded
-    finally:
-        DBOS.destroy(destroy_registry=True)
-        with pg_business.engine.begin() as conn:
-            conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
 
 
 PROGRAM = """

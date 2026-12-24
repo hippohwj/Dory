@@ -135,8 +135,9 @@ hits (cache_hits, by stage).
 
 A run (run()) resets the business database, runs the manifest in
 task8_common.run_workers and returns what run_on_dbos returns; in place of
-DBOS's workflow statuses it gives Dory's (dory_meta.workflow_status), or
-for the baselines how each request ended in this process. With dory-c2a
+DBOS's workflow statuses it gives Dory's (dory_meta.completion; ERROR for a
+workflow that did not commit), or for the baselines how each request ended
+in this process. With dory-c2a
 and dory-c2 its records carry search_facts, the flight's row of what the
 search read, in place of search_seats, and the method's process checks
 consistency on those facts (consistency_check). From tau-bench/:
@@ -184,13 +185,12 @@ from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from sqlalchemy.orm import Session, sessionmaker
 
 import dory
-from dory._config import DoryConfig
 from dory_openai_agents import DoryRunner, db_step, observed
 from dory_openai_agents import inspect as inspect_tool
 from premise_bench import replay_model, sampled_model
 from premise_bench import task8_common as common
 from premise_bench import task8_tools
-from premise_bench.task7_dory_common import DoryEvents
+from premise_bench.task7_dory_common import DoryEvents, workflow_statuses
 from toolspec import OBSERVATION_RULES, render, request_environment
 
 # Each method: how a request runs (plain, long-ssi or dory).
@@ -239,7 +239,7 @@ ISOLATION = "READ COMMITTED" if common.MSSQL_MEMORY else "SERIALIZABLE"
 
 # As task8_dory: see there why SQL Server needs them.
 MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS = 200
-MSSQL_MEMORY_LIMIT = 1_000_000
+K = 1_000_000  # as task8_dory's
 
 INSTRUCTIONS = """\
 You are an airline agent. The customer gives their user ID and asks for a \
@@ -1170,18 +1170,11 @@ def dory_settings(deadline: float) -> dict[str, Any]:
         "tenant_id": "task8",
         "engine_kwargs": {"pool_size": common.POOL_SIZE, "max_overflow": 0},
         "deadline_seconds": deadline,
-        "max_attempts": 1000,
-        "max_step_executions": 100_000,
-        "progress_stall_seconds": deadline,
+        "K": K,
+        "repair_mode": "selective_reuse",
         **({"early_validation": EARLY_VALIDATION} if EARLY_VALIDATION else {}),
         **({"outside_v_lock_timeout_ms": MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS} if common.MSSQL else {}),
-        **(
-            {"max_validations": MSSQL_MEMORY_LIMIT, "max_step_deviations": MSSQL_MEMORY_LIMIT}
-            if common.MSSQL_MEMORY else {}
-        ),
-        # An installed experiment's settings, none otherwise: hybrid-ol's relaxed runs on SQL Server's
-        # disk-based tables leave Change Tracking off and give Dory its counting limits here (COUNTED).
-        **common.DORY_EXTRA,
+        **common.DORY_EXTRA,  # an installed experiment's settings; none otherwise
     }
 
 
@@ -1323,7 +1316,7 @@ class Long:
 
 
 # ============================================================
-# dory: its events and its status table, for the records
+# dory: its events and what committed, for the records
 # ============================================================
 
 class AgentDoryEvents(DoryEvents):
@@ -1335,7 +1328,7 @@ class AgentDoryEvents(DoryEvents):
 
     PATTERNS = {
         **DoryEvents.PATTERNS,
-        "reasoning_runs": r" (PREPARE|REPAIR) execute \d+:model:\S*$",
+        "reasoning_runs": r" (SPECULATE|REPAIR) execute \d+:model:\S*$",
         "reasoning_reused": r" REPAIR reuse \d+:model:\S*:",
     }
 
@@ -1373,20 +1366,26 @@ class AgentDoryEvents(DoryEvents):
         return counts
 
 
-def workflow_budgets() -> dict[str, dict[str, Any]]:
-    """Each task 8 workflow's status, attempts and step executions, from Dory's status table."""
+def dory_statuses() -> dict[str, str]:
+    """Each task 8 workflow's status, from Dory's table."""
 
-    engine = sa.create_engine(common.database_url(common.TASK8_DATABASE))
-    try:
-        with engine.connect() as conn:
-            rows = conn.execute(sa.text(
-                "SELECT workflow_id, status, error_reason, attempts_used, "
-                "step_executions_used, max_step_executions "
-                "FROM dory_meta.workflow_status WHERE tenant_id = 'task8'"
-            )).mappings().all()
-    finally:
-        engine.dispose()
-    return {row["workflow_id"]: dict(row) for row in rows}
+    return workflow_statuses(common.database_url(common.TASK8_DATABASE), "task8")
+
+
+def workflow_rows(statuses: dict[str, str], started: set[str], committed: set[str]) -> dict[str, Any]:
+    """
+    Dory's rows against the workflows whose runs returned (committed): each of
+    them has one that says SUCCESS, and no other does, but for a started
+    workflow whose request had timed out when it committed.
+    """
+
+    found = {wid for wid, status in statuses.items() if status == "SUCCESS"} - (started - committed)
+    return {
+        "expected": len(committed),
+        "found": len(found),
+        "missing": sorted(committed - found)[:10],
+        "unexpected": sorted(found - committed)[:10],
+    }
 
 
 def dory_events() -> AgentDoryEvents:
@@ -1479,21 +1478,13 @@ def run(
             method = Program(build(model, with_deadline(engine), observing=observing), observing=observing)
             retry_units = "tools"
         else:
-            if common.MSSQL:
-                from premise_bench import task8_mssql
-
-                # Dory's progress rule reads Change Tracking on SQL Server.
-                task8_mssql.enable_change_tracking(common.TASK8_DATABASE)
             events = dory_events()
             # plain's program, with a DoryRunner for the tools' database in
             # place of the SDK's Runner and the request's ID as the workflow's.
             runner = dory_runner(engine, deadline)
             agent = build(model, with_deadline(engine), observing=observing)
             method = Program(agent, runner, workflow_id, observing)
-            resolved = DoryConfig.from_settings(  # type: ignore[typeddict-item]
-                {**dory_settings(deadline), "database_url": url}
-            )
-            limits = dataclasses.asdict(resolved)
+            limits = dataclasses.asdict(runner.dory.config)
             limits.pop("database_url", None)
             limits.pop("engine_kwargs", None)
             launch = {"dory_limits": limits}
@@ -1508,33 +1499,25 @@ def run(
                 record["observing"] = observing
         if method_name == "dory":
             # Every run of the runner is a Dory workflow, whatever its model
-            # asked for: one is expected of each request that was run. Dory
-            # makes its tables at the first run, so without one there are none.
+            # asked for. Dory makes its table at the first run, so without
+            # one there is none.
             ran = {r["request_id"] for r in records}
-            expected = {
-                workflow_id(req) for request_id, req in requests.items()
-                if request_id in ran and workflow_id(req) in method.started
-            }
-            budgets = workflow_budgets() if ran else {}
+            statuses = dory_statuses() if method.started else {}
             for record in records:
                 wid = workflow_id(requests[record["request_id"]])
-                budget = budgets.get(wid, {})
-                record["dory"] = {
-                    **events.of(wid),
-                    "status": budget.get("status"),
-                    "error_reason": budget.get("error_reason"),
-                    "attempts_used": budget.get("attempts_used"),
-                    "step_executions": budget.get("step_executions_used"),
-                    "max_step_executions": budget.get("max_step_executions"),
-                }
+                record["dory"] = {**events.of(wid), "status": statuses.get(wid)}
             outcome["workflows"] = {
-                # Dory's status of the request's workflow; NOT_STARTED for a
-                # request whose deadline passed before its run (dory_run).
-                request_id: budgets.get(workflow_id(req), {}).get("status")
-                if workflow_id(req) in method.started or request_id not in ran else "NOT_STARTED"
+                # The status of the request's workflow, ERROR for one that did
+                # not commit; NOT_STARTED for a request whose deadline passed
+                # before its run (dory_run), None for one that was not run.
+                request_id: None if request_id not in ran
+                else statuses.get(workflow_id(req), "ERROR") if workflow_id(req) in method.started
+                else "NOT_STARTED"
                 for request_id, req in requests.items()
             }
-            found = set(budgets)
+            outcome["system_database"] = workflow_rows(statuses, method.started, {
+                workflow_id(requests[r["request_id"]]) for r in records if r["outcome"] not in ("failed", "timed_out")
+            })
         else:
             # No workflow records without Dory: how each request ended here.
             ended = {r["request_id"]: r["outcome"] for r in records}
@@ -1543,13 +1526,9 @@ def run(
                 else "ERROR" if ended[request_id] in ("failed", "timed_out") else "SUCCESS"
                 for request_id in requests
             }
-            expected = found = set(ended)
-        outcome["system_database"] = {
-            "expected": len(expected),
-            "found": len(found),
-            "missing": sorted(expected - found)[:10],
-            "unexpected": sorted(found - expected)[:10],
-        }
+            outcome["system_database"] = {
+                "expected": len(ended), "found": len(ended), "missing": [], "unexpected": [],
+            }
         for record in records:
             # All five model calls: task8_common counts its own four stages.
             made = Counter(e["stage"] for e in record["trace"] if e["kind"] == "reason")

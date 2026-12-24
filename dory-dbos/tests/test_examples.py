@@ -4,11 +4,11 @@ The test runs the script in new Python processes at DORY_LOG_LEVEL=DEBUG,
 on SQLite files in the test's directory or on two new PostgreSQL databases
 (with DORY_TEST_DATABASE_URL; the role must be allowed to create databases,
 as DBOS creates its system database at launch). The model steps call the
-fake model server the script starts (they need openai), with a
-short latency. The test checks what the script prints, the Dory events it
+fake model server the script starts (they need openai), with a short
+latency. The test checks what the script prints, the Dory events it
 logs and the refunds it commits. On PostgreSQL it also checks dory_meta,
 that DBOS has one row for each step, and that Dory returns the recorded
-outcome once DBOS's record is gone.
+output once DBOS's record is gone.
 """
 
 from __future__ import annotations
@@ -127,15 +127,15 @@ def example(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Example]
 def test_refund_agent(example: Example) -> None:
     printed, log = example.run("refund_agent.py")
     assert printed == "{'amount_cents': 40000}"
-    assert "Dory refund-0001 committed SUCCESS in attempt 1" in log
+    assert "Dory refund-0001 committed in attempt 1" in log
     assert example.refunds() == {"refund-0001": 40000}
     if example.backend == "postgresql":
         [status] = example.query(
             example.business_url,
-            "SELECT status, attempts_used, step_executions_used, convert_from(output_bytes, 'UTF8')"
-            " FROM dory_meta.workflow_status WHERE workflow_id = 'refund-0001'",
+            "SELECT status, convert_from(output, 'UTF8')"
+            " FROM dory_meta.completion WHERE workflow_id = 'refund-0001'",
         )
-        assert tuple(status) == ("SUCCESS", 1, 3, '{"amount_cents":40000}')
+        assert tuple(status) == ("SUCCESS", '{"amount_cents":40000}')
         [(steps,)] = example.query(example.system_url, "SELECT count(*) FROM dbos.operation_outputs")
         assert steps == 6
 
@@ -146,10 +146,10 @@ def test_refund_agent(example: Example) -> None:
     assert example.refunds() == {"refund-0001": 40000}
 
     if example.backend == "postgresql":
-        # Without DBOS's record, Dory's row in dory_meta returns the outcome.
+        # Without DBOS's record, Dory's row in dory_meta returns the output, and nothing runs.
         example.drop_system_database()
         printed, log = example.run("refund_agent.py")
         assert printed == "{'amount_cents': 40000}"
-        assert "Dory refund-0001 is SUCCESS already: return the recorded outcome" in log
+        assert "Dory refund-0001" not in log
         assert example.refunds() == {"refund-0001": 40000}
 

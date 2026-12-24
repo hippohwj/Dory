@@ -7,9 +7,9 @@ business database and runs its agents with it in place of the SDK's Runner,
 and marks the tools that use that database @db_step, under @function_tool.
 The rest stays the SDK's: Agent, @function_tool, RunConfig, RunResult, and
 SQLAlchemy's own sessions in the tools. One run is one Dory workflow: every
-model call is a compute step, a call of a marked tool a db step whose
-sessions run in Dory's transaction, and any other tool call a compute step
-the SDK runs. _adapter.py has the mapping.
+model call is a Reason call, a call of a marked tool a Data call whose
+sessions run in Dory's transaction, and any other tool call a Reason call
+around the SDK's own invoker. _adapter.py has the mapping.
 
 A tool may also declare its result with @observed (under @db_step), so that
 the model reads only what it asks for (observe) and passes values on

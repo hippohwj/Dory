@@ -2853,7 +2853,7 @@ def deadline_detail(error: BaseException) -> str | None:
     """
     Why an error is the request's deadline, or None. However a method
     surfaces it: DeadlineExceeded itself; a statement cancelled with 57014;
-    Dory's DoryError(DEADLINE_EXCEEDED); or Dory's ComputeStepError for a
+    Dory's DoryError(DEADLINE_EXCEEDED); or Dory's ReasonCallError for a
     reasoning call that raised DeadlineExceeded (its canonical category),
     also when it reaches the caller inside a workflow error.
     """
@@ -3070,12 +3070,6 @@ def run_on_dbos(
     from dbos import DBOS
 
     prepare_business_database(manifest)
-    if MSSQL and "dory" in (dbos_config or {}):
-        from premise_bench import task8_mssql
-
-        # Dory's progress rule reads Change Tracking on SQL Server; the
-        # other methods run without it and its cost.
-        task8_mssql.enable_change_tracking(TASK8_DATABASE)
     datasource.engine.dispose()
     datasource.run_migrations()
     system_url = create_system_database(method, run_id)

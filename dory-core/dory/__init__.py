@@ -1,70 +1,93 @@
-"""Dory: speculative agent transactions on PostgreSQL.
+"""Dory: agent workflows that take effect once, in one SERIALIZABLE database
+transaction, or not at all. An implementation of the paper "Observational
+Equivalence for Agent Workflows": the workflow runs speculatively, then again
+inside a short transaction, which commits when the LLM would have been asked
+the same.
 
-A Dory workflow is a function whose step calls, db steps (SQL on the
-business database) and compute steps (usually model calls), commit once, in
-one SERIALIZABLE transaction, or not at all. A host framework runs it
-through the Dory Runtime interface (_runtime.py), which takes only plain
-values and Dory's own types. This package imports no host framework; each
-host has an adapter of its own, outside it (DBOS: dbos/_dory_adapter.py in
-dory-dbos; LangGraph: dory_langgraph in dory-langgraph; the OpenAI Agents
-SDK: dory_openai_agents in dory-openai-agents).
+The core is the paper's Section 3 and nothing else:
 
-From this module: DoryRuntime (for a host, or an application that sets up
-its host itself), stable_id, migrate, register_projection, the option and
-settings types, the errors a Dory workflow raises (HandleError among them:
-a db step read a handle its transaction does not hold, or bound one twice),
-and FakeLLMServer, an OpenAI-compatible fake model server for examples and
-tests (ChatReply and ToolCallReply script a reply that calls tools).
+    Dory, data_call, reason_call, current, refuse    the interface (_runtime.py)
+    run, RunWorkflow, Validate                       Algorithm 1 (_protocol.py)
+
+It imports no agent framework. Each framework has an adapter of its own,
+which turns the framework's steps, nodes or tool calls into the two calls
+(DBOS: dbos/_dory_adapter.py in dory-dbos; LangGraph: dory_langgraph; the
+OpenAI Agents SDK: dory_openai_agents).
+
+Beside the core, for those who need it:
+
+    Once, stable_id          a workflow ID that commits at most once, and
+                             cancelling (once.py)
+    retrying, RetryPolicy    an LLM call that is tried again (_retry.py)
+    bind, bound, handle_ids, data_call_number
+                             values kept inside a transaction (_handles.py)
+    register_projection      what of an object counts when calls are compared
+    dory.langchain           those rules for LangChain's objects
+    FakeLLMServer            a fake OpenAI-compatible server, for tests
 """
 
 from __future__ import annotations
 
-from typing import Any, Callable, Optional
+from typing import Any, Callable
 
-from ._binding import business_engine, migrate_engine
-from ._config import ComputeRetry, DorySettings
-from ._errors import CanonicalError, ComputeStepError, DoryError, Reason, StepError
+from ._codec import Tagged, projector
+from ._config import DorySettings
+from ._errors import CanonicalError, DataCallError, DoryError, Reason, ReasonCallError
 from ._fake_llm import ChatReply, ChatRequest, FakeLLMServer, ToolCallReply
 from ._handles import HandleError
-from ._ids import stable_id
-from ._runtime import DoryRuntime, projector
-from ._types import DoryStepOptions, DoryWorkflowOptions
-
-
-def migrate(database_url: str, engine_kwargs: Optional[dict[str, Any]] = None) -> None:
-    """Create or upgrade the dory_meta tables on the business database
-    (Appendix B). Run at deployment, with the engine_kwargs of the
-    DorySettings."""
-    engine = business_engine(database_url, engine_kwargs or {})
-    try:
-        migrate_engine(engine)
-    finally:
-        engine.dispose()
+from ._retry import RetryPolicy, retrying
+from ._runtime import (
+    Dory,
+    bind,
+    bound,
+    current,
+    data_call,
+    data_call_number,
+    handle_ids,
+    reason_call,
+    refuse,
+)
+from ._types import Call, CallKind, Current
+from .once import Once, current_workflow_id, migrate, stable_id
 
 
 def register_projection(typ: type, rule: Callable[[Any], Any]) -> None:
-    """Keep only the fields of `typ` that affect a step's result (§7.2).
-    Rules run before the generic ones; later registrations win."""
+    """What of an object of this type counts when calls are compared, and
+    comes back from a recorded result: rule(object). Rules run before the
+    generic ones; later registrations win."""
     projector.register(typ, rule)
 
 
 __all__ = [
-    "ComputeRetry",
-    "DoryError",
-    "DoryRuntime",
-    "DorySettings",
-    "DoryStepOptions",
-    "DoryWorkflowOptions",
+    "Call",
+    "CallKind",
     "CanonicalError",
     "ChatReply",
     "ChatRequest",
-    "ComputeStepError",
+    "Current",
+    "DataCallError",
+    "Dory",
+    "DoryError",
+    "DorySettings",
     "FakeLLMServer",
     "HandleError",
+    "Once",
     "Reason",
-    "StepError",
+    "ReasonCallError",
+    "RetryPolicy",
+    "Tagged",
     "ToolCallReply",
+    "bind",
+    "bound",
+    "current",
+    "current_workflow_id",
+    "data_call",
+    "data_call_number",
+    "handle_ids",
     "migrate",
+    "reason_call",
+    "refuse",
     "register_projection",
+    "retrying",
     "stable_id",
 ]

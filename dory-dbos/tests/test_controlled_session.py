@@ -1,10 +1,10 @@
-"""P3: the controlled session of a db step (design Appendix A.3, §4.6).
+"""The controlled session of a Data call.
 
-A db step's function gets ds.sql_session(), a session on its savepoint.
+An @ds.transaction() function in a Dory workflow gets ds.sql_session(), a session on its savepoint.
 Ending or reconfiguring Dory's transaction is refused, even when the
-function catches the refusal; savepoints inside the step's own, close(),
+function catches the refusal; savepoints inside the call's own, close(),
 and ORM writes work as usual. On PostgreSQL the commit guard keeps a COMMIT
-in the step's SQL from committing anything. The tests run on SQLite and
+in its SQL from committing anything. The tests run on SQLite and
 PostgreSQL unless they say otherwise.
 """
 
@@ -19,7 +19,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from conftest import Business
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
-from dory._errors import DoryError, Reason, StepError
+from dory import DataCallError, DoryError, Reason
 
 
 def make_table(business: Business, name: str, ddl: str) -> str:
@@ -101,7 +101,7 @@ def test_ending_or_reconfiguring_the_transaction_fails_the_workflow(
         notes()
     assert info.value.reason is Reason.UNSUPPORTED
     if violation == "COMMIT in SQL" and business.backend == "sqlite":
-        # The COMMIT ran in prepare, after the step outside V had re-executed
+        # The COMMIT ran outside V, in the private execution that had replayed
         # write("before"): SQLite has no commit guard, so that write is
         # committed, and Dory finds the ended transaction only afterwards.
         assert rows(business, table) == ["before"]
@@ -242,7 +242,7 @@ def test_deferred_constraints_are_checked_per_step_and_keep_their_mode(
         add_family("c2", "p2")
         try:
             add_orphan("c3")
-        except StepError as exc:  # checked when the step returns, not at COMMIT
+        except DataCallError as exc:  # checked when the step returns, not at COMMIT
             return str(exc.sqlstate)
         return "no error"
 
@@ -253,7 +253,7 @@ def test_deferred_constraints_are_checked_per_step_and_keep_their_mode(
     assert rows(business, child) == ["c1", "c2"]
 
 
-@pytest.mark.parametrize("execution", [1, 2, 3], ids=["prepare", "re-executed", "validate"])
+@pytest.mark.parametrize("execution", [1, 2, 3], ids=["outside V", "replayed", "in V"])
 def test_a_raw_commit_commits_nothing(
     pg_dbos: None, pg_business: Business, tenant: str, execution: int
 ) -> None:
@@ -261,8 +261,8 @@ def test_a_raw_commit_commits_nothing(
     and when that fails tries again. The commit guard fails the COMMIT,
     which rolls back this step's write and the earlier steps' writes; the
     second try is refused before it reaches the database. The step's
-    executions: 1 in prepare, 2 when the next step outside V re-executes it,
-    3 in validate."""
+    executions: 1 outside V, 2 when the next call's private execution replays
+    it, 3 in V."""
     business = pg_business
     table = make_table(business, "notes", "k text PRIMARY KEY")
     ds = SQLAlchemyDatasource.create(business.url)
@@ -303,10 +303,10 @@ def test_a_raw_commit_commits_nothing(
     assert rows(business, table) == []
     with business.engine.connect() as conn:
         status = conn.execute(
-            sa.text("SELECT status FROM dory_meta.workflow_status WHERE tenant_id = :t AND workflow_id = :w"),
+            sa.text("SELECT status FROM dory_meta.completion WHERE tenant_id = :t AND workflow_id = :w"),
             {"t": tenant, "w": wid},
         ).scalar_one_or_none()
-    assert status != "SUCCESS"
+    assert status is None
 
 
 def test_the_guard_holds_after_a_failed_constraint_check(
@@ -338,7 +338,7 @@ def test_the_guard_holds_after_a_failed_constraint_check(
     def wf() -> None:
         try:
             add_orphan("c1")
-        except StepError:
+        except DataCallError:
             pass
         add_parent_and_commit("p1")
 

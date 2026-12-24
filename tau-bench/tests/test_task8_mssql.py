@@ -125,7 +125,7 @@ def test_the_template_holds_db_json_and_the_fixtures(t8: Any, session: Any) -> N
     t8.reset_business_database()
     assert t8.table_hashes(t8.TASK8_DATABASE) == before
     options = task8_mssql.server_settings(t8.TASK8_DATABASE)["business_database"]
-    assert options["change_tracking"] is False  # only the Dory methods' runs turn it on
+    assert options["change_tracking"] is False
     # Memory-optimized: db.json's nine tables and booking_audit.
     assert options["memory_optimized_tables"] == (10 if MEMORY else 0)
     assert options["seat_rows_under_update_locks"] is UPDATE_LOCKS
@@ -205,10 +205,6 @@ def test_a_method_books_every_request(t8: Any, tmp_path: Path, module: str, vari
     assert set(result["workflows"].values()) == {"SUCCESS"}
     assert result["system_database"]["found"] == result["system_database"]["expected"] == 4
     assert result["server"]["server"] == "SQL Server"
-    # Change Tracking, which Dory's progress rule reads, is on for the Dory
-    # methods only, and not with memory-optimized tables, which it does not see.
-    tracked = result["server"]["business_database"]["change_tracking"]
-    assert tracked is (method != "long-ssi" and not MEMORY)
     if method != "long-ssi":
         limits = result["launch"]["dory_limits"]
         # A transaction outside V gives up a lock wait early there (task8_dory.py),
@@ -216,8 +212,6 @@ def test_a_method_books_every_request(t8: Any, tmp_path: Path, module: str, vari
         assert limits["outside_v_lock_timeout_ms"] == 200
         assert limits["outside_v_lock_backoff_seconds"] == 0.2
         assert limits["outside_v_lock_backoff_max_seconds"] == 4.0
-        # Without Change Tracking Dory counts; the counts are set out of the way.
-        assert limits["max_validations"] == (1_000_000 if MEMORY else None)
     codes = {e["sqlstate"] for r in result["records"] for e in r["trace"] if e["kind"] == "db_error"}
     # SQL Server's errors under the codes task 8 counts: deadlocks and lock
     # timeouts under locks, the engine's checks (40001) on memory-optimized tables.

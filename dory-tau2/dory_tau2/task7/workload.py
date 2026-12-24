@@ -56,12 +56,7 @@ class Params:
     reasoning_delay: float = 10.0
     seed: int = 0
     arrival_jitter: float = 0.05
-    # Dory validates again as long as others commit, and tells a step that
-    # is not deterministic by nothing being committed (dory/_progress.py).
-    # Set, these cap it the old way: validates per task, and deviations of a
-    # step with the same input.
-    dory_max_validations: Optional[int] = None
-    max_step_deviations: Optional[int] = None
+    K: int = 1000  # Dory's attempts to commit a workflow; the deadline comes first
     deadline: float = 1800.0
     max_steps: int = 100
 

@@ -52,10 +52,10 @@ DBOS(
         "dory": {
             "database_url": TPCC_DATABASE_URL,
             "tenant_id": "tpcc",
-            # No max_validations: while others commit on the
-            # database, Dory validates again until the deadline.
-            "max_attempts": 3,
-            "max_step_executions": 256,
+            # While others commit on the database, Dory validates
+            # again until the deadline, not K.
+            "K": 1000,
+            "repair_mode": "selective_reuse",
             "deadline_seconds": WORKFLOW_DEADLINE,
             "compute_retry": {
                 "max_attempts": 3,

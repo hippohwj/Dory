@@ -360,20 +360,20 @@ def test_a_dory_workflow_commits_once(started: None, business: Business, counter
     assert in_order(
         story,
         [
-            "a1 PREPARE run outside V 0:read",
-            "a1 PREPARE execute 1:double",
-            "a1 PREPARE run outside V 2:write",
-            "a1 VALIDATE replay 0:read",
-            "a1 VALIDATE take recorded output 1:double",
-            "a1 VALIDATE replay 2:write",
-            "a1 VALIDATE commit",
-            "committed SUCCESS",
+            "SPECULATE run outside V 0:read",
+            "SPECULATE execute 1:double",
+            "SPECULATE run outside V 2:write",
+            "VALIDATE run in V 0:read",
+            "VALIDATE take recorded output 1:double",
+            "VALIDATE run in V 2:write",
+            "VALIDATE commit",
+            "committed in attempt 1",
         ],
     ), story
     assert recorded(business, workflow) == 0  # the datasource writes no checkpoints inside a Dory workflow
     with business.engine.connect() as conn:
         status = conn.execute(
-            text("SELECT status FROM dory_meta.workflow_status WHERE workflow_id = :wid"), {"wid": workflow}
+            text("SELECT status FROM dory_meta.completion WHERE workflow_id = :wid"), {"wid": workflow}
         ).scalar_one()
     assert status == "SUCCESS"
 
@@ -413,6 +413,6 @@ def test_a_dory_workflow_repairs_after_a_concurrent_commit(
     assert n_of(business, counters, "a") == 20
     assert computed == [1, 10]
     story = events.of(workflow)
-    assert any("VALIDATE miss 0:" in line for line in story), story
-    assert any("VALIDATE others committed since it read 0:" in line for line in story), story
-    assert story[-1].startswith("committed SUCCESS"), story
+    assert any(line.startswith("VALIDATE changed 0:") for line in story), story
+    assert any(line.startswith("VALIDATE deviation at call 1") for line in story), story
+    assert story[-1].startswith("committed in attempt 2"), story

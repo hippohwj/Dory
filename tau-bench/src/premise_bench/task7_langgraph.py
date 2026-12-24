@@ -31,6 +31,7 @@ from premise_bench import task7_dory_common as common
 from premise_bench.task7_dory_common import (
     DORY_DATABASE_URL,
     DORY_SETTINGS,
+    TENANT_ID,
     flights_of,
     plan_facts,
 )
@@ -182,18 +183,16 @@ def build_graph() -> StateGraph:
 # Running it
 # ============================================================
 
-def start() -> tuple[dory.DoryRuntime, dory_langgraph.DoryGraph]:
+def start() -> tuple[dory.Dory, dory_langgraph.DoryGraph]:
     common.ensure_database(DORY_DATABASE_URL)
-    runtime = dory.DoryRuntime(
-        {"database_url": DORY_DATABASE_URL, **DORY_SETTINGS}
-    )
-    runtime.migrate()
+    core = dory.Dory(DORY_DATABASE_URL, **DORY_SETTINGS)
     task7 = dory_langgraph.graph(
         build_graph().compile(),
-        runtime,
+        core,
+        tenant_id=TENANT_ID,
         name="task7",
     )
-    return runtime, task7
+    return core, task7
 
 
 def run_candidate(
@@ -224,11 +223,11 @@ def run_candidate(
 # ============================================================
 
 if __name__ == "__main__":
-    runtime, task7 = start()
+    core, task7 = start()
     common.run_experiment(
         lambda workflow_id, candidate: run_candidate(
             task7, workflow_id, candidate
         ),
         launch=lambda: None,
-        destroy=runtime.destroy,
+        destroy=core.close,
     )

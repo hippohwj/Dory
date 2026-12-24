@@ -177,9 +177,9 @@ class DBOSContext:
         # Every durable DBOS operation in a workflow (a step, a datasource
         # transaction, a child workflow, enqueue, send, recv, sleep,
         # set_event, ...) takes a function id first. A Dory workflow takes
-        # none, so taking one during a Dory attempt is refused here, before
-        # the operation has any effect (Dory Appendix A.4).
-        if dory_adapter.in_attempt():
+        # none, so taking one in a Dory workflow is refused here, before the
+        # operation has any effect.
+        if dory_adapter.in_workflow():
             dory_adapter.refuse_operation()
         self._function_id = value
 

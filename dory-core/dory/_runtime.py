@@ -1,48 +1,27 @@
-"""Dory Runtime interface (design §2.4, §6): the only way a host framework
-uses Dory. Every argument is a plain Python value or a Dory type; nothing
-of the host's own (its context, status types, decorators) crosses it.
+"""Dory's interface.
 
-    DoryRuntime.run         run one execution of a Dory workflow
-    DoryRuntime.run_async   the same for an async workflow function
-    DoryRuntime.cancel      cancel a workflow
-    DoryRuntime.input_digest  the digest of a workflow input, to derive IDs from
-    in_attempt             whether an attempt is running in this context
-    current_workflow_id    the workflow ID of the running attempt
-    run_db_step            a db step the running workflow function called
-    run_compute_step       a compute step the running workflow function called
-    refuse                 any other host operation the function started
-    validating             whether the function is running in V
-    leave_v                the host needs something it must not do in V
-    bind, bound            inside a db step: keep a value under a handle ID in
-                           the step's business transaction, and read one back
-    db_step_number         inside a db step: its number in the run, for
-                           handle IDs that are the same in every run
+    dory = Dory(database_url, K=100)
+    dory.run(f, args, kwargs)       Algorithm 1's Run(f, x, K); run_async for
+                                    an async function
 
-The host calls DoryRuntime.run in place of the workflow function. While the
-function runs, the host sends each step call it makes to run_db_step or
-run_compute_step, and hands the function the plain value they return. Each
-host does this in an adapter of its own (DBOS: dbos/_dory_adapter.py in
-dory-dbos; LangGraph: dory_langgraph/_adapter.py in dory-langgraph; the
-OpenAI Agents SDK: dory_openai_agents/_adapter.py in dory-openai-agents).
+    data_call(name, sql, input)     the two calls f makes to what is outside
+    reason_call(name, llm, request) it: the business database, and an LLM
 
-A host that makes workflows durable gives DoryRuntime.run its records of the
-workflow's completed steps (_records.py): Dory saves every step prepare and
-repair complete, and an execution after a crash goes on from them.
+    current()                       None outside a Dory workflow; .in_v says
+                                    whether f runs in V
+    refuse(what)                    f did what it cannot do under Dory: the
+                                    workflow fails
 
-Dory runs the workflow function at least twice: outside V to prepare, and in
-V, the transaction that commits, to validate (_attempt.py). In V a compute
-step does not execute, it takes the recorded result of the same request, so
-no step waits for a model while V is open. The function's own code runs
-there too, and the host's around it: neither may call a model or another
-service. A host that would have to asks leave_v first.
+These hold for any agent, whether its code fixes the order of the calls (a
+workflow) or the model chooses them (a ReAct loop): Dory sees only the calls.
+f is run several times, outside V and inside it, and must be what the paper
+assumes: its code is deterministic given what the calls return, it reads and
+writes shared state only through data_call, and an LLM's response depends on
+the request alone.
 
-A db step can pass a value on to the later db steps of its transaction
-without returning it (_handles.py): it binds the value under a handle ID
-and returns only the ID, and a later step reads the value its own
-transaction holds. Each transaction's db steps bind their values from that
-transaction's reads, so V uses V's values, and only the IDs are compared.
-The workflow option export (DoryWorkflowOptions) turns the output of the
-function's run in V into the one that commits, with the values V holds.
+Inside a Data call's SQL function, a value can be kept for the later Data
+calls of the same transaction without being returned (_handles.py): bind,
+bound, handle_ids, and data_call_number to build handle IDs from.
 """
 
 from __future__ import annotations
@@ -50,128 +29,70 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import threading
-from typing import Any, Callable, Optional
+import time
+from collections.abc import Callable
+from typing import Any, NoReturn, Optional
 
-from sqlalchemy.engine import Connection
-
-from ._attempt import VALIDATE, Attempt, current_attempt
 from . import _handles as handles
-from . import _mssql as mssql
 from ._binding import DatabaseBinding, business_engine
-from ._codec import Canonicalizer, Projector, TaggedJsonCodec
-from ._config import DoryConfig, DorySettings
+from ._codec import Canonicalizer, TaggedJsonCodec, projector
+from ._config import DoryConfig
 from ._errors import DoryError, Reason
-from ._lifecycle import LifecycleController
-from ._records import StepRecords
-from ._status import InMemoryWorkflowStatusManager, PostgresWorkflowStatusManager, WorkflowStatusManager
-from ._types import (
-    DoryStepOptions,
-    DoryWorkflowOptions,
-    DbStepInvoker,
-    RetryPolicy,
-    WorkflowSpec,
-    WorkflowStatus,
-)
-
-# Semantic projection rules (§7.2), registered with dory.register_projection
-# before or after the runtime is created.
-projector = Projector()
+from ._function import FunctionRun, current_run
+from ._protocol import Workflow, logger, run
+from ._types import Current, Llm, Sql, Step
 
 
-class DoryRuntime:
-    def __init__(self, settings: DorySettings) -> None:
-        config = DoryConfig.from_settings(settings)
-        self.config = config
-        self._canon = Canonicalizer(
+class Dory:
+    """Dory on one business database. The settings are DoryConfig's
+    (_config.py); its tables, if any, are the application's: Dory has none."""
+
+    def __init__(self, database_url: str, **settings: Any) -> None:
+        self.config = DoryConfig.from_settings({**settings, "database_url": database_url})
+        self.canon = Canonicalizer(
             TaggedJsonCodec(),
             projector,
-            max_input_bytes=config.max_input_bytes,
-            max_result_bytes=config.max_result_bytes,
+            max_input_bytes=self.config.max_input_bytes,
+            max_result_bytes=self.config.max_result_bytes,
         )
-        engine = business_engine(config.database_url, config.engine_kwargs)
-        codec = self._canon.codec.name
-        self._status: WorkflowStatusManager
-        if engine.dialect.name == "postgresql":
-            # dory_meta.workflow_status on the business database (Appendix B).
-            self._status = PostgresWorkflowStatusManager(engine, config, self._canon.digest, codec)
-        elif engine.dialect.name == mssql.NAME:
-            self._status = mssql.SqlServerWorkflowStatusManager(
-                engine, config, self._canon.digest, codec
-            )
-        else:
-            # FAKE: for trying the examples on SQLite; nothing survives the process.
-            self._status = InMemoryWorkflowStatusManager(config, self._canon.digest)
-        self._binding = DatabaseBinding(
-            config, engine=engine, canon=self._canon, status=self._status
-        )
-        self._controller = LifecycleController(
-            config=config,
-            binding=self._binding,
-            status=self._status,
-            canon=self._canon,
-        )
+        self.engine = business_engine(database_url, self.config.engine_kwargs)
+        self._db = DatabaseBinding(self.config, self.engine, self.canon)
+        places = self.config.max_concurrent_validates
+        self._places = None if places is None else threading.BoundedSemaphore(places)
 
     def run(
         self,
-        workflow_id: str,
-        execution_id: str,
-        name: str,
-        function: Callable[..., Any],
-        args: tuple[Any, ...],
-        kwargs: dict[str, Any],
-        options: Optional[DoryWorkflowOptions] = None,
+        f: Callable[..., Any],
+        args: tuple[Any, ...] = (),
+        kwargs: Optional[dict[str, Any]] = None,
         *,
-        cancelled: Optional[Callable[[], bool]] = None,
-        records: Optional[StepRecords] = None,
+        step: Optional[Step] = None,
+        name: Optional[str] = None,
     ) -> Any:
-        """Run one execution of the Dory workflow workflow_id and return its
-        committed output, or raise DoryError. The host calls it in place of
-        the workflow function, every time it runs the workflow.
+        """Run f(*args, **kwargs) as one Dory workflow and return what it
+        returned in the V that committed. An exception f raises in V rolls V
+        back and is raised here; DoryError says that Dory ended the workflow
+        (Reason). Either way nothing f wrote was published.
 
-        workflow_id   the workflow's identity, the same in every execution;
-                      the workflow commits at most once
-        execution_id  this execution's identity, new for every execution;
-                      the newest one owns the workflow (§8.2)
-        name          the workflow's name, recorded with its ID
-        function      the workflow function
-        args, kwargs  its arguments; their canonical encoding is bound to
-                      workflow_id (another input under the same ID: INPUT_MISMATCH)
-        options       DoryWorkflowOptions: business_errors (§8.4), and
-                      export, the hook that turns the function's output
-                      into the one that commits, with V's handles
-        cancelled     asked once, when this execution has taken the workflow:
-                      whether the host has cancelled it. A host that marks
-                      its own status before it calls cancel loses no cancel
-                      to an execution that starts at the same time (§2.2)
-        records       where a host that makes workflows durable keeps the
-                      steps this execution completes in prepare and repair;
-                      an execution after a crash takes their results
-                      instead of executing them again (_records.py)"""
-        return self._run(
-            self._spec(name, function, options, None, records),
-            workflow_id, execution_id, args, kwargs, cancelled,
-        )
+        step   a durable framework's step (_types.Step): every call that
+               executes outside V goes through it, so that an execution after
+               a crash gets the results of the calls that had completed
+        name   what the log calls this run; f's name without it"""
+        return self._run(f, args, kwargs, step, name, None)
 
     async def run_async(
         self,
-        workflow_id: str,
-        execution_id: str,
-        name: str,
-        function: Callable[..., Any],
-        args: tuple[Any, ...],
-        kwargs: dict[str, Any],
-        options: Optional[DoryWorkflowOptions] = None,
+        f: Callable[..., Any],
+        args: tuple[Any, ...] = (),
+        kwargs: Optional[dict[str, Any]] = None,
         *,
-        cancelled: Optional[Callable[[], bool]] = None,
-        records: Optional[StepRecords] = None,
+        step: Optional[Step] = None,
+        name: Optional[str] = None,
     ) -> Any:
-        """run for an async workflow function, which may call async compute
-        steps in parallel (§3.3). In prepare and repair the function runs
-        on this event loop; the attempt, with its blocking database work,
-        runs in a thread of its own, which waits for each run of the
-        function and in V runs it itself, on an event loop of its own."""
+        """run for an async f, which may make async Reason calls in parallel.
+        Outside V f runs on this event loop; what blocks, the database and V,
+        runs in a thread of its own (_function.py)."""
         loop = asyncio.get_running_loop()
-        spec = self._spec(name, function, options, loop, records)
         done: asyncio.Future[Any] = loop.create_future()
 
         def settle(result: Any, exc: Optional[BaseException]) -> None:
@@ -184,7 +105,7 @@ class DoryRuntime:
 
         def execute() -> None:
             try:
-                result = self._run(spec, workflow_id, execution_id, args, kwargs, cancelled)
+                result = self._run(f, args, kwargs, step, name, loop)
             except BaseException as exc:
                 loop.call_soon_threadsafe(settle, None, exc)
             else:
@@ -192,195 +113,112 @@ class DoryRuntime:
 
         context = contextvars.copy_context()
         threading.Thread(
-            target=context.run, args=(execute,), name=f"dory-{workflow_id}", daemon=True
+            target=context.run, args=(execute,), name=f"dory-{name or 'run'}", daemon=True
         ).start()
         return await done
 
-    def _spec(
-        self,
-        name: str,
-        function: Callable[..., Any],
-        options: Optional[DoryWorkflowOptions],
-        loop: Optional[asyncio.AbstractEventLoop],
-        records: Optional[StepRecords],
-    ) -> WorkflowSpec:
-        options = options or {}
-        return WorkflowSpec(
-            name, function, tuple(options.get("business_errors", ())), loop, options.get("export"),
-            records,
-        )
-
     def _run(
         self,
-        spec: WorkflowSpec,
-        workflow_id: str,
-        execution_id: str,
+        f: Callable[..., Any],
         args: tuple[Any, ...],
-        kwargs: dict[str, Any],
-        cancelled: Optional[Callable[[], bool]],
+        kwargs: Optional[dict[str, Any]],
+        step: Optional[Step],
+        name: Optional[str],
+        loop: Optional[asyncio.AbstractEventLoop],
     ) -> Any:
-        if current_attempt() is not None:
-            raise DoryError(Reason.UNSUPPORTED, "nested Dory workflows (§1.3)")
-        return self._controller.run(
-            spec, workflow_id, execution_id, args, dict(kwargs), cancelled
-        )
+        if current_run() is not None:
+            refuse("a Dory workflow")
+        name = name or getattr(f, "__name__", type(f).__name__)
+        ends_at = time.monotonic() + self.config.deadline_seconds
+        try:
+            return run(
+                Workflow(
+                    name, f, args, kwargs or {}, step, loop,
+                    self._db, self.canon, self.config, self._places, ends_at,
+                )
+            )
+        except BaseException as exc:
+            logger.debug(f"Dory {name} fails: {type(exc).__name__}: {exc}")
+            raise
 
-    def cancel(self, workflow_id: str) -> WorkflowStatus:
-        """Mark the workflow CANCELLED in dory_meta.workflow_status, so that no
-        execution of it can commit any more (§8.2). A finished workflow stays
-        as it is."""
-        return self._status.cancel(workflow_id)
-
-    def input_digest(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str:
-        """A hex digest of the canonical encoding of these arguments, the
-        input that run binds to a workflow ID. A host that derives workflow
-        IDs from the input uses it, so that equal inputs give equal IDs."""
-        return self._canon.digest(self._canon.input_bytes(args, dict(kwargs))).hex()
-
-    def not_progress(self, conn: Connection) -> None:
-        """The host's transaction open on conn is bookkeeping for Dory, such
-        as a step record: not to be taken for a commit of others on the
-        business database (_progress.py). Called inside that transaction,
-        after it wrote. conn may be on any database."""
-        self._binding.not_progress(conn)
-
-    def migrate(self) -> None:
-        """Create the dory_meta tables if they do not exist (Appendix B)."""
-        self._binding.migrate()
-
-    def destroy(self) -> None:
-        self._binding.dispose()
+    def close(self) -> None:
+        """Close Dory's connections to the business database."""
+        self._db.dispose()
 
 
-# --- calls made while the workflow function runs ------------------------------
-# They go to the attempt that is running it in this context.
+# --- in the workflow function -------------------------------------------------
 
 
-def in_attempt() -> bool:
-    """Whether a Dory attempt is running in this context. The host checks it
-    before it runs a step call itself."""
-    return current_attempt() is not None
+def data_call(name: str, sql: Sql, input: Any = None) -> Any:
+    """Data(name, input): run sql(session, input) on the business database
+    and return its result. session is a SQLAlchemy session that Dory
+    controls: V's, or one of a private transaction that is rolled back. sql
+    is SQL with the code between its statements, like a stored procedure:
+    given the database and input it returns the same, and it touches nothing
+    else. It runs more than once. Raises DataCallError when the database, or
+    sql itself, raised an error."""
+    return _current(name).data_call(name, sql, input)
 
 
-def current_workflow_id() -> str:
-    """The workflow ID of the attempt running in this context, the same in
-    every run of the workflow function."""
-    return _attempt().execution.workflow_id
+def reason_call(name: str, llm: Llm, request: Any) -> Any:
+    """Reason(request): return llm(request), or, in V, the response recorded
+    for this request. request is the complete request to the model: what is
+    not in it, V does not check. For an async llm this returns a coroutine.
+    Raises ReasonCallError when llm raised an error; to try such a call
+    again, wrap llm with dory.retrying."""
+    return _current(name).reason_call(name, llm, request)
 
 
-def run_db_step(
-    name: str,
-    invoke: DbStepInvoker,
-    args: tuple[Any, ...],
-    kwargs: dict[str, Any],
-    database_url: str,
-) -> Any:
-    """A db step the workflow function called; returns its result.
-
-    name          the step function's name, part of its step key (§3.3)
-    invoke        runs the step function on (session, args, kwargs), its
-                  SQL going through session, a session Dory controls
-    args, kwargs  the call's arguments
-    database_url  the database the step function expects; it must be the
-                  business database"""
-    return _attempt().run_db_step(name, invoke, args, kwargs, database_url)
+def current() -> Optional[Current]:
+    run = current_run()
+    return None if run is None else Current(run.in_v)
 
 
-def run_compute_step(
-    name: str,
-    options: Optional[DoryStepOptions],
-    fn: Callable[..., Any],
-    args: tuple[Any, ...],
-    kwargs: dict[str, Any],
-    retry: RetryPolicy,
-) -> Any:
-    """A compute step the workflow function called; returns its result, or
-    for an async step function a coroutine that does.
-
-    name          the step function's name, part of its step key (§3.3)
-    options       DoryStepOptions, possibly empty: the host marked the step as
-                  a compute step. version, the step's contract version
-                  (§7.1), defaults to a digest of fn's code
-    fn            the step function, called as fn(*args, **kwargs)
-    args, kwargs  the call's arguments: the whole of what decides its result,
-                  for a model call the whole request. The recorded result is
-                  taken again as long as they are the same, byte for byte
-    retry         how to retry it when it raises (§7.3)"""
-    return _attempt().run_compute_step(name, options, fn, args, kwargs, retry)
+def refuse(what: str) -> NoReturn:
+    """Raise DoryError UNSUPPORTED. In a Dory workflow that ends it, also
+    when the function catches the error."""
+    _current(what).refuse(what)
 
 
-def refuse(operation: str) -> None:
-    """The workflow function started a host operation other than a step call
-    (a child workflow, a message, a sleep, ...). Raises DoryError UNSUPPORTED."""
-    _attempt().refuse(operation)
+def _current(what: str) -> FunctionRun:
+    run = current_run()
+    if run is None:
+        raise DoryError(Reason.UNSUPPORTED, f"{what} outside a Dory workflow")
+    return run
 
 
-def validating() -> bool:
-    """Whether the workflow function is running in V in this context."""
-    attempt = current_attempt()
-    return attempt is not None and attempt.phase == VALIDATE
-
-
-def leave_v(why: str) -> None:
-    """The host has to call a service now (fetch a tool list, say), which must
-    not happen while V is open. In V this ends the run as a deviation: V is
-    rolled back, and repair comes here again outside V. Anywhere else it does
-    nothing. why is for the log. The host keeps what it then fetches, or V
-    would be left at the same place again."""
-    attempt = current_attempt()
-    if attempt is not None:
-        attempt.leave_v(why)
-
-
-# --- handles: calls made inside a db step's function ---------------------------
+# --- in a Data call's SQL function --------------------------------------------
 
 
 def bind(handle_id: str, value: Any) -> None:
-    """Inside a db step: keep value under handle_id in the step's business
-    transaction, for the later db steps of that transaction (_handles.py).
-    It takes effect when the step ends with a result and is dropped when
-    the step fails. Nothing records the value; only what the step returns
-    is compared. An ID bound already in the transaction raises HandleError,
-    the step's error."""
-    _step_scope("bind").bind(handle_id, value)
+    """Keep value under handle_id in the call's transaction, for its later
+    Data calls. It takes effect when the call ends with a result and is
+    dropped when the call fails. An ID that is bound already raises
+    HandleError, the call's error."""
+    _scope("bind").bind(handle_id, value)
 
 
 def bound(handle_id: str) -> Any:
-    """Inside a db step: the value bound under handle_id in this step's
-    business transaction, by an earlier db step of it or by this step. An ID
-    it does not hold raises HandleError, the step's error."""
-    return _step_scope("bound").bound(handle_id)
+    """The value an earlier Data call of this transaction, or this call, bound
+    under handle_id. An ID that is not bound raises HandleError."""
+    return _scope("bound").bound(handle_id)
 
 
 def handle_ids() -> list[str]:
-    """Inside a db step: the handle IDs its business transaction holds, this
-    step's own new ones included, sorted (for a host's messages: never values)."""
-    return _step_scope("handle_ids").ids()
+    """The IDs that are bound now, sorted."""
+    return _scope("handle_ids").ids()
 
 
-def db_step_number() -> int:
-    """Inside a db step: its number in the run, 1 for the run's first db
-    step, compute steps not counted. It is the same in every execution of
-    the step, so a handle ID built from it is too."""
-    return _step_scope("db_step_number").step_number()
+def data_call_number() -> int:
+    """This call's number in the run: 1 for the first Data call, Reason calls
+    not counted. The same in every run, and so a handle ID built from it."""
+    number = _scope("data_call_number").number
+    assert number is not None
+    return number
 
 
-def _step_scope(operation: str) -> handles.StepScope:
-    """The db step running in this context. Anywhere else (workflow code, a
-    compute step, outside any workflow) the operation is refused: DoryError
-    UNSUPPORTED, which fails the function's run even when it is caught."""
+def _scope(what: str) -> handles.CallScope:
     scope = handles.current()
-    if scope is not None:
-        return scope
-    message = f"{operation} outside a db step"
-    attempt = current_attempt()
-    if attempt is None:
-        raise DoryError(Reason.UNSUPPORTED, message)
-    attempt.fail_run(message)
-
-
-def _attempt() -> Attempt:
-    attempt = current_attempt()
-    if attempt is None:
-        raise DoryError(Reason.UNSUPPORTED, "a step call outside a Dory attempt")
-    return attempt
+    if scope is None:
+        refuse(f"{what} outside a Data call")
+    return scope

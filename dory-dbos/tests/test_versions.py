@@ -1,11 +1,11 @@
-"""A compute step's contract version (design §7.1, Appendix A.4).
+"""The version of a marked step (dbos/_dory_version.py).
 
-@DBOS.step(dory=True) marks a compute step; a step without dory is refused
-in a Dory workflow. The version is optional: without one Dory uses a digest
-of the function's code, which follows a changed prompt string or default
+@DBOS.step(dory=True) marks a step for Dory workflows; one without dory is
+refused there. The version is part of the step's request: without a declared
+one it is a digest of the function's code, which follows a changed prompt string or default
 argument but not a renamed local variable, and is the same in every
-process whatever its hash seed. A declared version is used as it is. The
-workflow tests run on SQLite and PostgreSQL.
+process whatever its hash seed. The workflow tests run on SQLite and
+PostgreSQL.
 """
 
 from __future__ import annotations
@@ -22,10 +22,9 @@ import pytest
 from conftest import Business
 import dory
 from dbos import DBOS, SetWorkflowID
-from dory._attempt import Attempt
-from dory._contract import code_version, step_version
-from dory._errors import DoryError, Reason
-from dory._types import StepKind
+from dbos._dory_version import code_version
+from dory import DoryError, Reason
+from dory._function import FunctionRun
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = Path(dory.__file__).resolve().parents[1]  # where the dory package was imported from
@@ -38,20 +37,19 @@ def run(workflow: Any, *args: Any) -> Any:
 
 @pytest.fixture
 def versions(monkeypatch: pytest.MonkeyPatch) -> dict[str, Optional[str]]:
-    """The version of every compute step call, by step function name."""
+    """The version in every step's request, by the step's function name."""
     seen: dict[str, Optional[str]] = {}
-    call_step = Attempt.call_step
+    reason_call = FunctionRun.reason_call
 
-    def spy(self: Attempt, kind: StepKind, name: str, version: Optional[str], *rest: Any) -> Any:
-        if kind is StepKind.COMPUTE:
-            seen[name.rsplit(".", 1)[-1]] = version
-        return call_step(self, kind, name, version, *rest)
+    def spy(self: FunctionRun, name: str, llm: Any, request: Any) -> Any:
+        seen[name.rsplit(".", 1)[-1]] = request["version"]
+        return reason_call(self, name, llm, request)
 
-    monkeypatch.setattr(Attempt, "call_step", spy)
+    monkeypatch.setattr(FunctionRun, "reason_call", spy)
     return seen
 
 
-def test_dory_true_marks_a_compute_step(
+def test_dory_true_marks_a_step(
     dbos: None, business: Business, versions: dict[str, Optional[str]]
 ) -> None:
     calls: list[str] = []
@@ -71,7 +69,7 @@ def test_dory_true_marks_a_compute_step(
 
     DBOS.launch()
     assert run(wf, "o-42") == "refund o-42: approved"
-    assert calls == ["o-42"]  # validate took the recorded result
+    assert calls == ["o-42"]  # V took the recorded result
     assert versions == {"propose": code_version(propose), "review": "review-v2"}
     assert versions["propose"].startswith("code:")  # type: ignore[union-attr]
 
@@ -126,7 +124,7 @@ def test_the_digest_is_the_same_in_every_process(tmp_path: Path) -> None:
             """
         )
     )
-    script = "import steps; from dory._contract import code_version; print(code_version(steps.classify))"
+    script = "import steps; from dbos._dory_version import code_version; print(code_version(steps.classify))"
     digests = {
         subprocess.run(
             [sys.executable, "-c", script],
@@ -139,11 +137,3 @@ def test_the_digest_is_the_same_in_every_process(tmp_path: Path) -> None:
         for seed in ("1", "2", "3")
     }
     assert len(digests) == 1 and digests.pop().startswith("code:")
-
-
-def test_a_declared_version_is_used_as_it_is() -> None:
-    def ask(question: str) -> str:
-        return question
-
-    assert step_version({"version": "prompt-file-v3"}, ask) == "prompt-file-v3"
-    assert step_version({}, ask) == code_version(ask)

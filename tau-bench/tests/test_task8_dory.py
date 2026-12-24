@@ -1,10 +1,10 @@
 """
 Task 8 on Dory on DBOS (task8_dory: dory and dory-facts): Dory's effective
 limits, one worker ending with the same business tables as running the
-requests without DBOS, a booking committed after a request's search in
-prepare (dory calls the two reasoning steps after the search again,
-dory-facts reuses them), a contended run that stays consistent, twenty
-runs without a nondeterministic step, and the deadline.
+requests without DBOS, a booking committed after a request's search
+outside V (dory calls the two reasoning steps after the search again,
+dory-facts commits as it is), a contended run that stays consistent,
+twenty runs, and the deadline.
 
 Needs the database connect_db() uses (TAU2_POSTGRES_*), dory-dbos and
 dory-core on the path; uses its own database, TASK8_DATABASE
@@ -117,11 +117,8 @@ def test_effective_limits(dory):
     limits = outcome["launch"]["dory_limits"]
 
     assert limits["deadline_seconds"] == t8.DEADLINE_SECONDS
-    assert limits["max_attempts"] == 1000
-    assert limits["max_step_executions"] == 100_000
-    assert limits["progress_stall_seconds"] == t8.DEADLINE_SECONDS
-    assert limits["max_validations"] is None
-    assert limits["max_step_deviations"] is None
+    assert limits["K"] == 1_000_000
+    assert limits["repair_mode"] == "selective_reuse"
     # Kept at Dory's defaults: they bound transactions outside validate.
     assert (limits["outside_v_lock_timeout_ms"], limits["outside_v_statement_timeout_ms"]) == (2000, 10000)
 
@@ -150,10 +147,10 @@ def test_one_worker_ends_as_without_dbos(dory, monkeypatch, variant):
 @pytest.mark.parametrize("variant", VARIANTS)
 def test_a_booking_after_the_search(dory, variant):
     """Another booking on the same flight/date commits right after the
-    request's search in prepare. Validate finds the search changed (400 ->
-    398 seats) and repair runs it again. dory calls confirm_booking and
-    final_response again, since their inputs hold the exact seats;
-    dory-facts reuses both, since the projection did not change. The two
+    request's search outside V, so in V the search returns 398 seats, not
+    400. dory's confirm_booking request holds the exact seats: V rolls back
+    at it and repair calls it and final_response again. dory-facts' requests
+    hold the projection, which did not change: V commits. The two
     calls before the search are never redone, and the committed booking was
     made on the inventory its search saw."""
 
@@ -172,13 +169,12 @@ def test_a_booking_after_the_search(dory, variant):
     assert done
     assert record["outcome"] == "booked"
     assert record["search_seats"] == 398
-    assert record["dory"]["deviations"] >= 1 and record["dory"]["repairs"] >= 1
     again = 2 if variant == "dory" else 1
+    assert (record["dory"]["validates"], record["dory"]["deviations"], record["dory"]["repairs"]) == (
+        (2, 1, 1) if variant == "dory" else (1, 0, 0))
     assert record["reasoning"] == {
         "pick_history": 1, "search_params": 1, "confirm_booking": again, "final_response": again,
     }
-    if variant == "dory-facts":
-        assert record["dory"]["reasoning_reused"] == 2
     assert t8.consistency_check(t8.TASK8_DATABASE, outcome["records"]) == []
     assert t8.business_check(
         t8.TASK8_DATABASE,
@@ -190,8 +186,8 @@ def test_a_booking_after_the_search(dory, variant):
 @pytest.mark.parametrize("variant", VARIANTS)
 def test_fake_model_a_booking_after_the_search(dory, monkeypatch, variant):
     """test_a_booking_after_the_search with the fake model behind the
-    compute steps: the same repair (dory calls the two calls after the
-    search again, dory-facts reuses them), the model's usage recorded."""
+    Reason calls: the same calls (dory's two after the search again,
+    dory-facts' none), the model's usage recorded."""
 
     pytest.importorskip("openai")
     monkeypatch.setattr(t8, "LLM", t8.LLMSettings(backend="fake", model=t8.FAKE_MODEL))
@@ -211,14 +207,13 @@ def test_fake_model_a_booking_after_the_search(dory, monkeypatch, variant):
     assert outcome["llm"] == t8.llm_record() and outcome["llm"]["backend"] == "fake"
     assert record["outcome"] == "booked"
     assert record["search_seats"] == 398
-    assert record["dory"]["deviations"] >= 1 and record["dory"]["repairs"] >= 1
     again = 2 if variant == "dory" else 1
+    assert (record["dory"]["validates"], record["dory"]["deviations"], record["dory"]["repairs"]) == (
+        (2, 1, 1) if variant == "dory" else (1, 0, 0))
     assert record["reasoning"] == {
         "pick_history": 1, "search_params": 1, "confirm_booking": again, "final_response": again,
     }
     assert record["model_usage"]["calls"] == sum(record["reasoning"].values())
-    if variant == "dory-facts":
-        assert record["dory"]["reasoning_reused"] == 2
     assert t8.consistency_check(t8.TASK8_DATABASE, outcome["records"]) == []
     assert t8.business_check(
         t8.TASK8_DATABASE,
@@ -230,7 +225,7 @@ def test_fake_model_a_booking_after_the_search(dory, monkeypatch, variant):
 @pytest.mark.parametrize("variant", VARIANTS)
 def test_three_calls_a_booking_after_the_search(dory, monkeypatch, variant):
     """The three-call variant: the same booking after the search, and
-    repair calls only confirm_booking again (dory) or reuses it
+    repair calls only confirm_booking again (dory), or V commits
     (dory-facts); there is no final_response call to redo."""
 
     monkeypatch.setattr(t8, "REASONING_CALLS", 3)
@@ -251,13 +246,12 @@ def test_three_calls_a_booking_after_the_search(dory, monkeypatch, variant):
     assert record["outcome"] == "booked"
     assert record["search_seats"] == 398
     assert record["reply"].startswith("Your one-way economy reservation")
-    assert record["dory"]["deviations"] >= 1 and record["dory"]["repairs"] >= 1
     again = 2 if variant == "dory" else 1
+    assert (record["dory"]["validates"], record["dory"]["deviations"], record["dory"]["repairs"]) == (
+        (2, 1, 1) if variant == "dory" else (1, 0, 0))
     assert record["reasoning"] == {
         "pick_history": 1, "search_params": 1, "confirm_booking": again, "final_response": 0,
     }
-    if variant == "dory-facts":
-        assert record["dory"]["reasoning_reused"] == 1
     assert t8.consistency_check(t8.TASK8_DATABASE, outcome["records"]) == []
     assert t8.business_check(
         t8.TASK8_DATABASE,

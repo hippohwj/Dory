@@ -1,41 +1,37 @@
-"""LangGraph's adapter to the Dory Runtime (Dory design §6): the one place where
-LangGraph's data structures meet Dory. LangGraph hosts Dory beside DBOS, not
+"""LangGraph's adapter to Dory: the one place where LangGraph's data
+structures meet the dory package. LangGraph hosts Dory beside DBOS, not
 through it: LangGraph is not changed, and nothing of DBOS is used.
 
-    one invoke of a Dory graph                  → DoryRuntime.run
-        the graph, run from the thread's latest → the workflow function; prepare
-        checkpoint with the input, writing         and repair run it again
-        nothing to the thread                     and V, the transaction that
-                                                  commits, does too
-        "dory_workflow_id" in configurable, or  → workflow_id
+    one invoke of a Dory graph                  → dory.Once.run
+        the graph, run from the thread's latest → the workflow function
+        checkpoint with the input, writing
+        nothing to the thread
+        "dory_workflow_id" in configurable, or  → the workflow ID
         thread + start checkpoint + input
-        a new UUID for every invoke             → execution_id
-    a node with metadata {"dory": "db"}         → run_db_step; its SQL goes
+    a node with metadata {"dory": "db"}         → dory.data_call; its SQL goes
                                                   through sql_session()
-    a node with metadata {"dory": "compute"}    → run_compute_step; the node's
-        and its retry_policy                      RetryPolicy becomes Dory's
-    interrupt() in a node, sql_session()        → refuse
+    a node with metadata {"dory": "compute"}    → dory.reason_call, with the
+                                                  node's retry_policy
+    interrupt() in a node, sql_session()        → dory.refuse
         outside a db node
     a store, a cache, a subgraph, interrupts    → refused when the graph is
         before or after nodes, a retry_policy     wrapped
         outside compute nodes
-    the committed outcome                       → the thread's next checkpoint,
+    the committed output                        → the thread's next checkpoint,
                                                   written once
     a DoryError UNKNOWN_OUTCOME                 → raised to the caller, who
                                                   invokes again later with the
                                                   same thread and input
 
-So a db node is a db step of the Dory workflow and a compute node a compute
-step; the dict form of a marking is {"kind": "db" or "compute", "version":
-...} (version for compute nodes). Any other node is workflow code: Dory
-runs it in every run of the graph, in V too, so it may not use the database
-and may not call a model or another service. The nodes of one super-step run
-one at a time, in LangGraph's task order, on the thread that runs the graph,
-so every run numbers the steps alike.
+Any other node is workflow code: Dory runs it in every run of the graph, in V
+too, so it may not use the database and may not call a model or another
+service. The nodes of one super-step run one at a time, in LangGraph's task
+order, on the thread that runs the graph, so every run numbers the calls
+alike.
 
-A compute node's input is the state it gets: the whole state, or the keys of
-its input_schema. In V it keeps its recorded update only as long as that is
-the same, so a node that is given less of the state is asked again less
+A compute node's request is the state it gets: the whole state, or the keys
+of its input_schema. In V it keeps its recorded update only as long as that
+is the same, so a node that is given less of the state is asked again less
 often.
 """
 
@@ -47,9 +43,9 @@ from collections.abc import Mapping, Sequence
 from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
-from dory import _runtime as dory
-from dory._errors import DoryError, Reason
-from dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy, WorkflowStatus
+import dory
+from dory import Dory, DoryError, Once, Reason, RetryPolicy
+from dory import langchain as dory_langchain
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langchain_core.runnables.config import ensure_config
 from langgraph._internal._constants import CONFIG_KEY_RUNNER_SUBMIT
@@ -60,12 +56,15 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
 if TYPE_CHECKING:
-    from dory import DoryRuntime
     from langgraph.types import RetryPolicy as GraphRetryPolicy
     from sqlalchemy.orm import Session
 
 DB = "db"
 COMPUTE = "compute"
+
+# What of a LangChain message, model or tool counts in a node's state. An
+# application's own rules (dory.register_projection) come later, and win.
+dory_langchain.register()
 
 # The session of the db node running in this context.
 _session: contextvars.ContextVar[Optional[Session]] = contextvars.ContextVar(
@@ -74,12 +73,12 @@ _session: contextvars.ContextVar[Optional[Session]] = contextvars.ContextVar(
 
 
 def sql_session() -> Session:
-    """The SQLAlchemy session of the running db node, which Dory controls: V,
-    or a transaction outside V that is rolled back (Dory Appendix A.3)."""
+    """The SQLAlchemy session of the running db node, which Dory controls:
+    V's, or one of a private transaction that is rolled back."""
     session = _session.get()
     if session is None:
         operation = "sql_session() outside a db node of a Dory graph"
-        if dory.in_attempt():
+        if dory.current() is not None:
             dory.refuse(operation)
         raise DoryError(Reason.UNSUPPORTED, operation)
     return session
@@ -88,43 +87,50 @@ def sql_session() -> Session:
 def workflow_id() -> str:
     """The workflow ID of the Dory graph run in this context, the same in
     every run of the graph."""
-    return dory.current_workflow_id()
+    found = dory.current_workflow_id()
+    if found is None:
+        raise DoryError(Reason.UNSUPPORTED, "workflow_id() outside a Dory graph")
+    return found
 
 
 def graph(
     compiled: CompiledStateGraph,
-    runtime: DoryRuntime,
+    dory: Dory,
     *,
+    tenant_id: str = "default",
     name: Optional[str] = None,
-    business_errors: Sequence[type[BaseException]] = (),
+    compute_retry: Optional[Mapping[str, Any]] = None,
 ) -> DoryGraph:
-    """The compiled graph as a Dory graph: each invoke is one Dory workflow."""
-    return DoryGraph(compiled, runtime, name=name, business_errors=business_errors)
+    """The compiled graph as a Dory graph: each invoke is one Dory workflow.
+
+    tenant_id      one business database may serve several applications: a
+                   workflow ID is unique in its tenant
+    compute_retry  the retry of the compute nodes without a retry_policy:
+                   max_attempts, interval_seconds, backoff_rate"""
+    return DoryGraph(compiled, dory, tenant_id=tenant_id, name=name, compute_retry=compute_retry)
 
 
 class DoryGraph:
     """A compiled StateGraph whose every invoke commits once, as one Dory
     workflow, or not at all. Its nodes are marked with node metadata:
-    {"dory": "db"}, {"dory": "compute"}, or {"dory": {"kind": "compute",
-    "version": "..."}} to declare the contract version (Dory §7.1)."""
+    {"dory": "db"} or {"dory": "compute"}."""
 
     def __init__(
         self,
         compiled: CompiledStateGraph,
-        runtime: DoryRuntime,
+        dory: Dory,
         *,
+        tenant_id: str = "default",
         name: Optional[str] = None,
-        business_errors: Sequence[type[BaseException]] = (),
+        compute_retry: Optional[Mapping[str, Any]] = None,
     ) -> None:
         if not isinstance(compiled, CompiledStateGraph):
             raise TypeError("a Dory graph is a compiled StateGraph")
         _check_graph(compiled)
         self.compiled = compiled
-        self.runtime = runtime
+        self.once = Once(dory, tenant_id)
         self.name = name or compiled.get_name()
-        self.options: DoryWorkflowOptions = {}
-        if business_errors:
-            self.options["business_errors"] = tuple(business_errors)
+        self._retry = RetryPolicy.of(compute_retry)
         saver = compiled.checkpointer
         self.checkpointer: Optional[BaseCheckpointSaver] = (
             saver if isinstance(saver, BaseCheckpointSaver) else None
@@ -135,8 +141,9 @@ class DoryGraph:
 
     def invoke(self, input: Any, config: Optional[RunnableConfig] = None) -> Any:
         """Run the graph as one Dory workflow and return its committed output.
-        Raises DoryError when the workflow fails; with UNKNOWN_OUTCOME, invoke
-        again later with the same thread and input to learn the outcome."""
+        Raises what a node raised in V, or DoryError when Dory ended the
+        workflow; with UNKNOWN_OUTCOME, invoke again later with the same
+        thread and input to learn the outcome."""
         config = ensure_config(config)
         conf = config.get("configurable") or {}
         thread_id = conf.get("thread_id")
@@ -150,31 +157,28 @@ class DoryGraph:
         def run(graph_input: Any) -> dict[str, Any]:
             return self._run(graph_input, thread_id or wid, base, config)
 
-        outcome = self.runtime.run(
-            wid, uuid.uuid4().hex, self.name, run, (input,), {}, self.options
-        )
+        outcome = self.once.run(wid, run, (input,), name=self.name)
         if self.checkpointer is not None and outcome["checkpoint"] is not None:
             self._write(thread_id, base, outcome["checkpoint"])
         return outcome["output"]
 
-    def cancel(self, workflow_id: str) -> WorkflowStatus:
-        """Mark a running (PENDING) Dory workflow CANCELLED, so that no invoke
-        can commit it, and return its status. A finished workflow stays as it
-        is. LangGraph keeps no status of its own, so a workflow that has not
-        started yet is not affected."""
-        return self.runtime.cancel(workflow_id)
+    def cancel(self, workflow_id: str) -> str:
+        """Cancel a workflow, also one that has not begun, so that no invoke
+        can commit it. Returns "CANCELLED", or "SUCCESS" when it had committed
+        before: that stays."""
+        return self.once.cancel(workflow_id)
 
     def _workflow_id(
         self, conf: Mapping[str, Any], base: Optional[CheckpointTuple], input: Any
     ) -> str:
         """The same for an invoke tried again (after a crash, a lost reply or
         UNKNOWN_OUTCOME) as long as the thread has not moved on: until the
-        committed outcome is written to it."""
+        committed output is written to it."""
         given = conf.get("dory_workflow_id")
         if given:
             return str(given)
         thread_id, namespace = conf.get("thread_id"), conf.get("checkpoint_ns")
-        digest = self.runtime.input_digest((input,), {})[:16]
+        digest = self.once.digest((input,), {})[:16]
         if self.checkpointer is not None:
             start = base.checkpoint["id"] if base is not None else "start"
             return f"{thread_id}/{start}/{digest}"
@@ -247,7 +251,7 @@ class DoryGraph:
     # --- nodes -----------------------------------------------------------------
 
     def _node(self, name: str, node: Any) -> Any:
-        kind, options = _marking(name, node.metadata)
+        kind = _marking(name, node.metadata)
         policies = list(node.retry_policy or ())
         if policies and kind != COMPUTE:
             raise DoryError(
@@ -255,30 +259,27 @@ class DoryGraph:
                 f"{name}: a retry_policy on a node that is not a compute node",
             )
         bound = node.bound
-        function = getattr(bound, "func", None) or bound  # the node's own function
         if kind == DB:
-            database_url = self.runtime.config.database_url
 
             def db_node(state: Any, config: RunnableConfig) -> Any:
-                def invoke(session: Session, a: tuple[Any, ...], kw: dict[str, Any]) -> Any:
+                def sql(session: Session, state: Any) -> Any:
                     token = _session.set(session)
                     try:
-                        return _refuse_interrupt(name, lambda: bound.invoke(a[0], config))
+                        return _refuse_interrupt(name, lambda: bound.invoke(state, config))
                     finally:
                         _session.reset(token)
 
-                return dory.run_db_step(name, invoke, (state,), {}, database_url)
+                return dory.data_call(name, sql, state)
 
             wrapper: Callable[..., Any] = db_node
         elif kind == COMPUTE:
-            retry = _retry(name, policies)
+            retry = _retry(name, policies) or self._retry
 
             def compute_node(state: Any, config: RunnableConfig) -> Any:
-                def step(s: Any) -> Any:
-                    return _refuse_interrupt(name, lambda: bound.invoke(s, config))
+                def llm(state: Any) -> Any:
+                    return _refuse_interrupt(name, lambda: bound.invoke(state, config))
 
-                step.__wrapped__ = function  # type: ignore[attr-defined]  # the contract version digests the node's code
-                return dory.run_compute_step(name, options, step, (state,), {}, retry)
+                return dory.reason_call(name, dory.retrying(llm, retry), state)
 
             wrapper = compute_node
         else:
@@ -318,41 +319,25 @@ def _check_graph(compiled: CompiledStateGraph) -> None:
             refuse(f"{name}: a cache_policy")
 
 
-def _marking(
-    name: str, metadata: Optional[Mapping[str, Any]]
-) -> tuple[Optional[str], DoryStepOptions]:
-    """A node's marking: its kind and its compute step options."""
-    value = (metadata or {}).get("dory")
-    if value is None:
-        return None, {}
-    if value in (DB, COMPUTE):
-        return value, {}
-    if isinstance(value, Mapping):
-        kind = value.get("kind")
-        keys = {"kind"} | ({"version"} if kind == COMPUTE else set())
-        if kind in (DB, COMPUTE) and set(value) <= keys:
-            options: DoryStepOptions = {}
-            if "version" in value:
-                options["version"] = str(value["version"])
-            return kind, options
+def _marking(name: str, metadata: Optional[Mapping[str, Any]]) -> Optional[str]:
+    """A node's marking."""
+    kind = (metadata or {}).get("dory")
+    if kind is None or kind in (DB, COMPUTE):
+        return kind
     raise DoryError(
-        Reason.UNSUPPORTED,
-        f'{name}: node metadata "dory" must be "db", "compute" or'
-        ' {"kind": "db" or "compute", "version": ...}',
+        Reason.UNSUPPORTED, f'{name}: node metadata "dory" must be "db" or "compute", not {kind!r}'
     )
 
 
-def _retry(name: str, policies: list[GraphRetryPolicy]) -> RetryPolicy:
-    """A compute node's LangGraph RetryPolicy as Dory's (Dory §7.3): Dory
-    retries the step, and every try counts against the step budget.
-    max_interval and jitter have no counterpart."""
+def _retry(name: str, policies: list[GraphRetryPolicy]) -> Optional[RetryPolicy]:
+    """A compute node's LangGraph RetryPolicy as Dory's: the tries are one
+    call to Dory. max_interval and jitter have no counterpart."""
     if not policies:
-        return RetryPolicy()
+        return None
     if len(policies) > 1:
         raise DoryError(Reason.UNSUPPORTED, f"{name}: more than one retry_policy")
     policy = policies[0]
     return RetryPolicy(
-        retries_allowed=True,
         interval_seconds=policy.initial_interval,
         max_attempts=policy.max_attempts,
         backoff_rate=policy.backoff_factor,

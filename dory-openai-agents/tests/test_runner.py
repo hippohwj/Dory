@@ -29,7 +29,7 @@ from conftest import (
     in_order,
     tool_results,
 )
-from dory import DoryError, Reason
+from dory import DoryError, Reason, ReasonCallError
 from dory_openai_agents import db_step
 
 
@@ -66,18 +66,18 @@ def test_a_run_commits_once(
     assert in_order(
         events.of(wid),
         [
-            "a1 PREPARE execute 0:model:m1",
-            "a1 PREPARE run outside V 1:read",
-            "a1 PREPARE execute 2:model:m1",
-            "a1 PREPARE run outside V 3:write",
-            "a1 PREPARE execute 4:model:m1",
-            "a1 VALIDATE take recorded output 0:model:m1",
-            "a1 VALIDATE run in V 1:read",
-            "a1 VALIDATE take recorded output 2:model:m1",
-            "a1 VALIDATE run in V 3:write",
-            "a1 VALIDATE take recorded output 4:model:m1",
-            "a1 VALIDATE commit",
-            "committed SUCCESS",
+            "SPECULATE execute 0:model:m1",
+            "SPECULATE run outside V 1:read",
+            "SPECULATE execute 2:model:m1",
+            "SPECULATE run outside V 3:write",
+            "SPECULATE execute 4:model:m1",
+            "VALIDATE take recorded output 0:model:m1",
+            "VALIDATE run in V 1:read",
+            "VALIDATE take recorded output 2:model:m1",
+            "VALIDATE run in V 3:write",
+            "VALIDATE take recorded output 4:model:m1",
+            "VALIDATE commit",
+            "committed in attempt",
         ],
     ), events.of(wid)
 
@@ -102,7 +102,7 @@ def test_a_concurrent_write_changes_the_request_and_repair_runs(
     agent = Agent(name="reviewer", instructions="Review the refund.", model=fake.model, tools=[others])
     result = dory_runner().run_sync(agent, "Refund 20000?")
     assert json.loads(result.final_output) == {"amount_cents": 10000}
-    # prepare asked twice (others 10000); V asked nothing and read 40000 in
+    # Speculate asked twice (others 10000); V asked nothing and read 40000 in
     # others, so the second request changed; repair ran the loop again, took
     # what V had up to there and asked only that second request.
     assert asked == [10000, 40000] and len(fake.server.requests) == 3
@@ -110,14 +110,14 @@ def test_a_concurrent_write_changes_the_request_and_repair_runs(
     assert in_order(
         events.of(wid),
         [
-            "a1 VALIDATE changed 1:others: recorded 10000, now 40000",
-            "a1 VALIDATE request changed 2:model:m1",
-            "a1 VALIDATE deviation at step 2: roll back V",
-            "a1 REPAIR claim 0:model:m1",
-            "a1 REPAIR claim 1:others",
-            "a1 REPAIR execute 2:model:m1",
-            "a1 VALIDATE commit",
-            "committed SUCCESS",
+            "VALIDATE changed 1:others: recorded 10000, now 40000",
+            "VALIDATE request changed 2:model:m1",
+            "VALIDATE deviation at call 2: roll back V",
+            "REPAIR claim 0:model:m1",
+            "REPAIR claim 1:others",
+            "REPAIR execute 2:model:m1",
+            "VALIDATE commit",
+            "committed in attempt",
         ],
     ), events.of(wid)
 
@@ -137,9 +137,9 @@ def test_the_tool_calls_of_a_turn_run_one_at_a_time_in_the_model_s_order(
     result = dory_runner().run_sync(agent, "read them")
     assert result.final_output == "5 1 5"
     [wid] = events.workflows()
-    ran = [e for e in events.of(wid) if e.startswith("a1 PREPARE run outside V")]
+    ran = [e for e in events.of(wid) if e.startswith("SPECULATE run outside V")]
     assert [e.split(" V ")[1] for e in ran] == ["1:read: 5", "2:read: 1", "3:read: 5"], ran
-    assert in_order(events.of(wid), ["a1 PREPARE execute 4:model:m1", "committed SUCCESS"])
+    assert in_order(events.of(wid), ["SPECULATE execute 4:model:m1", "committed in attempt"])
 
 
 def echo(request: dory.ChatRequest) -> str:
@@ -191,7 +191,7 @@ def test_the_session_gets_the_run_s_items_once_after_the_commit(
     assert first.final_output == "heard: hello" and len(fake.server.requests) == 2
     [wid] = events.workflows()
     assert wid.startswith("s1/0/")
-    assert any(e.endswith("already: return the recorded outcome") for e in events.of(wid))
+    assert events.workflows() == [wid]  # one execution: the second run found the recorded output
     assert [i.get("role") or i.get("type") for i in items()] == [
         "user", "function_call", "function_call_output", "assistant"
     ]
@@ -251,10 +251,9 @@ def test_what_a_dory_run_refuses(
     # A tool the model's side runs is the model call's part, not refused:
     # the run starts, and the model call is a step. Here the SDK's model
     # itself says that its API has no such tools, each time Dory tries the
-    # step, so the run fails with that step.
-    with pytest.raises(DoryError) as failed:
+    # step, so the run fails with that call's error.
+    with pytest.raises(ReasonCallError, match="UserError"):
         dory_runner().run_sync(Agent(name="a", model=fake.model, tools=[WebSearchTool()]), "go")
-    assert failed.value.reason is not Reason.UNSUPPORTED
     [wid] = events.workflows()
     assert any("0:model:m1" in line and "UserError" in line for line in events.of(wid)), events.of(wid)
 
@@ -281,9 +280,9 @@ def test_a_model_call_is_tried_again_as_its_retry_settings_say(
     [wid] = events.workflows()
     story = events.of(wid)
     assert in_order(
-        story, ["a1 PREPARE try 1 failed 2:model:m1: ", "a1 PREPARE result 2:model:m1", "committed SUCCESS"]
+        story, ["SPECULATE execute 2:model:m1", "SPECULATE result 2:model:m1", "committed in attempt"]
     ), story
-    assert any("RateLimitError" in line for line in story), story
+    assert any("LLM call: try 1 failed: RateLimitError" in line for line in events.lines), events.lines
 
 
 def test_compute_retry_retries_the_model_calls_without_retry_settings(
@@ -298,7 +297,7 @@ def test_compute_retry_retries_the_model_calls_without_retry_settings(
 
     fake = fake_model(script)
     agent = Agent(name="a", instructions="Echo.", model=fake.model, tools=[app.read])
-    runner = dory_runner(compute_retry={"max_attempts": 3, "interval_seconds": 0.01})  # a setting of Dory's
+    runner = dory_runner(compute_retry={"max_attempts": 3, "interval_seconds": 0.01})  # for those without their own
     assert runner.run_sync(agent, "go").final_output == "heard: go"
     assert len(fake.server.requests) == 3
 
@@ -342,7 +341,7 @@ def test_a_tool_s_error_goes_to_the_model_as_the_sdk_would_send_it(
     # The duplicate keys are the steps' results: the run goes on and commits.
     # Under Dory a tool's failure_error_function gets the step's error.
     default = default_tool_error_function(None, ValueError())  # type: ignore[arg-type]
-    assert result.final_output == f"{default} / failed: StepError / added"
+    assert result.final_output == f"{default} / failed: DataCallError / added"
     with business.engine.connect() as conn:
         assert conn.exec_driver_sql(f"SELECT count(*) FROM {table}").scalar_one() == 2
 
@@ -368,7 +367,7 @@ def test_a_handoff_stays_in_the_workflow(
     [wid] = events.workflows()
     assert in_order(
         events.of(wid),
-        ["a1 PREPARE execute 0:model:triage", "a1 PREPARE execute 1:model:m1", "a1 PREPARE run outside V 2:read"],
+        ["SPECULATE execute 0:model:triage", "SPECULATE execute 1:model:m1", "SPECULATE run outside V 2:read"],
     ), events.of(wid)
 
 
@@ -409,16 +408,16 @@ def test_an_agent_run_as_a_tool_is_one_compute_step(
     assert in_order(
         story,
         [
-            "a1 PREPARE execute 0:model:m1",
-            "a1 PREPARE run outside V 1:others",
-            "a1 PREPARE execute 2:policy",
-            "a1 PREPARE execute 3:model:m1",
-            "a1 VALIDATE changed 1:others",
-            "a1 VALIDATE take recorded output 2:policy",
-            "a1 VALIDATE request changed 3:model:m1",
-            "a1 REPAIR claim 2:policy",
-            "a1 REPAIR execute 3:model:m1",
-            "a1 VALIDATE commit",
+            "SPECULATE execute 0:model:m1",
+            "SPECULATE run outside V 1:others",
+            "SPECULATE execute 2:policy",
+            "SPECULATE execute 3:model:m1",
+            "VALIDATE changed 1:others",
+            "VALIDATE take recorded output 2:policy",
+            "VALIDATE request changed 3:model:m1",
+            "REPAIR claim 2:policy",
+            "REPAIR execute 3:model:m1",
+            "VALIDATE commit",
         ],
     ), story
     assert not any("model:policy" in line for line in story), story  # its model call is not a step
@@ -579,7 +578,7 @@ def test_a_guardrail_is_a_compute_step(
     assert not any("model:checker" in line for line in story), story
     for taken in ("VALIDATE take recorded output", "REPAIR claim"):
         assert any(f"{taken} " in x and ":guardrail:check" in x for x in story), story
-    assert in_order(story, ["a1 VALIDATE changed 2:others", "a1 REPAIR", "a1 VALIDATE commit"]), story
+    assert in_order(story, ["VALIDATE changed 2:others", "REPAIR", "VALIDATE commit"]), story
 
 
 def test_each_run_of_the_run_loop_gets_a_copy_of_the_context(
@@ -615,44 +614,42 @@ def test_each_run_of_the_run_loop_gets_a_copy_of_the_context(
     result = dory_runner().run_sync(agent, "go", context=context)
     assert result.final_output == "40000"
     # The caller's context is untouched. Every run of the loop started from a
-    # copy of it: prepare, V, and V again after the repair, which took others
+    # copy of it: speculate, V, and V again after the repair, which took others
     # from V's run. The result has the copy of the run that committed.
     assert context == [] and seen == [[], [], []], seen
     assert result.context_wrapper.context is not context and result.context_wrapper.context[0] == 40000
 
 
-def test_a_run_that_ends_early_goes_on_in_repair(
+def test_a_conflict_outside_v_is_tried_again(
     business: Business,
     dory_runner: Runners,
     events: Events,
     fake_model: Callable[..., FakeModel],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """write's transaction outside V meets a conflict twice: the run of the
-    run loop ends there, through the SDK's tool call, and repair goes on."""
+    """write's private transaction meets a conflict three times: it is run
+    again until it goes through, and the run of the run loop goes on."""
     from dory._binding import DatabaseBinding
     from dory._errors import RetryableDbError
 
-    run_outside_v = DatabaseBinding.run_outside_v
+    run_private = DatabaseBinding.run_private
     seen: list[int] = []
 
     def failing_run(self: DatabaseBinding, *args: Any) -> Any:
         seen.append(1)
-        if len(seen) in (2, 3):  # 1 is read's transaction, 2 and 3 are write's
+        if len(seen) in (2, 3, 4):  # 1 is read's transaction, the next three are write's
             raise RetryableDbError("40001")
-        return run_outside_v(self, *args)
+        return run_private(self, *args)
 
-    monkeypatch.setattr(DatabaseBinding, "run_outside_v", failing_run)
+    monkeypatch.setattr(DatabaseBinding, "run_private", failing_run)
     fake = fake_model(counter_script)
     app = counters(business)
-    agent = app.agent(fake.model)
-    result = dory_runner().run_sync(agent, "a")
+    result = dory_runner(outside_v_lock_backoff_seconds=0.01).run_sync(app.agent(fake.model), "a")
     assert result.final_output == "a is now 2" and app.value("a") == 2
     [wid] = events.workflows()
     story = events.of(wid)
-    assert sum("early end" in e for e in story) == 1, story
-    assert in_order(story, ["a1 PREPARE early end", "a1 REPAIR claim 2:model:m1", "committed SUCCESS"]), story
-    assert len(fake.server.requests) == 3  # repair asked only the last call, which prepare never reached
+    assert sum("40001 outside V" in e for e in story) == 3 and not any("REPAIR" in e for e in story), story
+    assert len(fake.server.requests) == 3
 
 
 def test_tools_of_every_shape_function_tool_makes(
@@ -687,7 +684,7 @@ def test_tools_of_every_shape_function_tool_makes(
     assert dory_runner().run_sync(agent, "a").final_output == "a is now 2" and app.value("a") == 2
     [wid] = events.workflows()
     assert in_order(
-        events.of(wid), ["a1 PREPARE run outside V 1:read", "a1 PREPARE execute 3:double", "committed SUCCESS"]
+        events.of(wid), ["SPECULATE run outside V 1:read", "SPECULATE execute 3:double", "committed in attempt"]
     ), events.of(wid)
 
 

@@ -970,8 +970,8 @@ def probe(method: str, kind: str) -> dict:
 def test_each_kind_affects_each_method_as_designed(database, method, kind):
     """5.5's table: plain sees stale seats (seat_hold) or pays a stale fare
     (price_change); long-ssi reruns its attempt for all three, ops_retime a
-    false conflict; dory repairs after seat_hold and price_change; dory-facts
-    reuses its calls after seat_hold, whose facts stay, and repairs after
+    false conflict; dory repairs after seat_hold and price_change;
+    dory-facts commits after seat_hold, whose facts stay, and repairs after
     price_change; ops_retime changes nothing dory's search returns."""
 
     pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
@@ -1007,10 +1007,9 @@ def test_each_kind_affects_each_method_as_designed(database, method, kind):
         assert record["serialization_failures"]["total"] == 1
         return
     dory = record["dory"]
-    if kind == "ops_retime":
+    # dory-facts after seat_hold: the facts (price, seats for 2 and for 1), all its model reads, did not change.
+    if kind == "ops_retime" or (method, kind) == ("dory-facts", "seat_hold"):
         assert (dory["validates"], dory["repairs"], dory["deviations"]) == (1, 0, 0)
         assert redone == once
-    elif method == "dory" or kind == "price_change":
+    else:
         assert dory["repairs"] >= 1 and redone == twice
-    else:  # dory-facts after seat_hold: the facts (price, seats for 2 and for 1) did not change
-        assert dory["repairs"] >= 1 and redone == once and dory["reasoning_reused"] == 2

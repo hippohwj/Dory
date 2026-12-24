@@ -2,13 +2,10 @@ import inspect
 from dataclasses import dataclass
 from enum import Enum
 from types import FunctionType
-from typing import TYPE_CHECKING, Any, Callable, List, Optional, Tuple, Type
+from typing import Any, Callable, List, Optional, Tuple, Type
 
 from dbos._error import DBOSWorkflowFunctionNotFoundError
 from dbos._serialization import WorkflowSerializationFormat
-
-if TYPE_CHECKING:
-    from dory import DoryWorkflowOptions
 
 DEFAULT_MAX_RECOVERY_ATTEMPTS = 100
 
@@ -52,8 +49,8 @@ class DBOSFuncInfo:
     max_recovery_attempts: Optional[int] = DEFAULT_MAX_RECOVERY_ATTEMPTS
     serialization_type: Optional["WorkflowSerializationFormat"] = None
     validate_args: Optional[ValidateArgsCallable] = None
-    # Set for @DBOS.workflow(dory=...): DBOS runs the body through Dory.
-    dory: Optional["DoryWorkflowOptions"] = None
+    # @DBOS.workflow(dory=True): the body runs through Dory (_dory_adapter.py).
+    dory: bool = False
 
 
 def get_or_create_class_info(

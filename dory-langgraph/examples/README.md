@@ -6,17 +6,17 @@
 
 Each invoke refunds an order and keeps each customer's refunds within 50000 cents:
 
-| Step | Kind | Node | What it does |
+| Call | Kind | Node | What it does |
 | --- | --- | --- | --- |
-| 0 | db step | `read_order` | reads the order: customer `c-17`, 40000 cents |
-| 1 | compute step | `propose_refund` | asks the model for a refund amount |
-| 2 | db step | `create_refund` | inserts the refund under the workflow ID |
-| 3 | db step | `read_refund_total` | sums the customer's refunds, this one included |
-| 4 | compute step | `review_refund` | asks the model to review the amount against the 50000 cap |
-| 5 | compute step | `apply_cap` | enforces the cap in code, whatever the model answered |
-| 6 | db step | `adjust_refund` | writes the lower amount, only when it changed (a conditional edge) |
+| 0 | Data call | `read_order` | reads the order: customer `c-17`, 40000 cents |
+| 1 | Reason call | `propose_refund` | asks the model for a refund amount |
+| 2 | Data call | `create_refund` | inserts the refund under the workflow ID |
+| 3 | Data call | `read_refund_total` | sums the customer's refunds, this one included |
+| 4 | Reason call | `review_refund` | asks the model to review the amount against the 50000 cap |
+| 5 | Reason call | `apply_cap` | enforces the cap in code, whatever the model answered |
+| 6 | Data call | `adjust_refund` | writes the lower amount, only when it changed (a conditional edge) |
 
-The db nodes are marked `{"dory": "db"}` in their metadata and run their SQL through `dory_langgraph.sql_session()`; the model nodes are marked `{"dory": "compute"}` and call a chat model through LangChain's `ChatOpenAI`, and so is `apply_cap`, which computes the capped amount without a model. No marking names parents: a node's parents are the step nodes that wrote the state it gets, and a db node also has the db node before it, since it may read that node's rows (`read_refund_total` reads the refund `create_refund` wrote). `apply_cap` reads the state that `read_order`, `propose_refund`, `read_refund_total` and `review_refund` wrote, so they are its parents, and `adjust_refund` follows them and `apply_cap`. When validate finds a deviation, repair runs again only the nodes it affects: the deviated node and its descendants. The compute nodes are retried as the setting `compute_retry` of the Dory runtime says, set once for the application (3 tries): a reply in another format, or an API error such as a rate limit, fails that try, and every try counts in Dory's step budget. A node's own `retry_policy` would take its place. A node without a marking would be workflow code, which prepare and repair run again; the key it writes would get the writers of the state it read.
+The db nodes are marked `{"dory": "db"}` in their metadata and run their SQL through `dory_langgraph.sql_session()`; the model nodes are marked `{"dory": "compute"}` and call a chat model through LangChain's `ChatOpenAI`, and so is `apply_cap`, which computes the capped amount without a model. A compute node's input is the state it gets: Dory asks the model again only when that state changed. The compute nodes are retried as the argument `compute_retry` of `dory_langgraph.graph` says, set once for the application (3 tries): a reply in another format, or an API error such as a rate limit, fails that try. A node's own `retry_policy` would take its place. A node without a marking would be workflow code, which runs again in every run of the graph.
 
 By default the script starts a fake model server in its own process, `dory.FakeLLMServer`, which answers after 0.5 to 1.5 seconds with the answers of `refund_model.py`: the order's amount as the proposal, and a review that keeps the customer's refunds within the cap. "Use a real model" below switches to a model of your own.
 
@@ -45,7 +45,7 @@ pip install langchain-openai            # the model client
 psql -d postgres -c "CREATE DATABASE refund_demo"
 ```
 
-The example uses `refund_demo` by default (`postgresql+psycopg:///refund_demo`: the server and user come from the variables above). It holds the example's tables (`orders`, `refunds`) and Dory's workflow status (`dory_meta.workflow_status`). To use another database, set `DORY_DATABASE_URL` to its SQLAlchemy URL, for example `postgresql+psycopg://dory@db.example.com:5432/other_db`. A SQLite file (`sqlite:///refund_business.sqlite`) works too, but only for tests: there Dory keeps the workflow status in memory.
+The example uses `refund_demo` by default (`postgresql+psycopg:///refund_demo`: the server and user come from the variables above). It holds the example's tables (`orders`, `refunds`) and Dory's row for each committed workflow (`dory_meta.completion`). To use another database, set `DORY_DATABASE_URL` to its SQLAlchemy URL, for example `postgresql+psycopg://dory@db.example.com:5432/other_db`. A SQLite file (`sqlite:///refund_business.sqlite`) works too, but only for tests.
 
 ## 3. Run the graph
 
@@ -54,42 +54,42 @@ cd dory-langgraph/examples
 DORY_LOG_LEVEL=DEBUG python refund_agent.py
 ```
 
-The last line is the result, `{'amount_cents': 40000}`. The script creates `dory_meta`, the tables and order `o-42` if they are missing, and invokes the graph on thread `refund-thread-1`. `DORY_LOG_LEVEL` is the level of the `dory` logger; at DEBUG it logs what Dory did:
+The last line is the result, `{'amount_cents': 40000}`. The script creates the tables and order `o-42` if they are missing, and invokes the graph on thread `refund-thread-1`. `DORY_LOG_LEVEL` is the level of the `dory` logger; at DEBUG it logs what Dory did:
 
+```text
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE run the function
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE run outside V 0:read_order: {"order":{"amount_cents":40000,"customer_id":"c-17"}}
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE execute 1:propose_refund
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE result 1:propose_refund: {"proposal":{"amount_cents":40000}}
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE run outside V 2:create_refund: {}
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE run outside V 3:read_refund_total: {"total_cents":40000}
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE execute 4:review_refund
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE result 4:review_refund: {"decision":{"amount_cents":40000}}
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE execute 5:apply_cap
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE result 5:apply_cap: {"amount_cents":40000}
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE trace complete
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE begin V
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 0:read_order
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE take recorded output 1:propose_refund
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 2:create_refund
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 3:read_refund_total
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE take recorded output 4:review_refund
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE take recorded output 5:apply_cap
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 6:dory.complete
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE commit
+Dory refund-thread-1/start/05128dd305c23b16 committed in attempt 1
 ```
-Dory refund-thread-1/start/05128dd305c23b16 taken by execution c455b15f76ed47eb95bed5e5fa4c7a28
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE run the function
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE run outside V 0:read_order: {"order":{"amount_cents":40000,"customer_id":"c-17"}}
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE execute 1:propose_refund
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE result 1:propose_refund: {"proposal":{"amount_cents":40000}}
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE run outside V 2:create_refund: {}
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE run outside V 3:read_refund_total: {"total_cents":40000}
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE execute 4:review_refund
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE result 4:review_refund: {"decision":{"amount_cents":40000}}
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE execute 5:apply_cap
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE result 5:apply_cap: {"amount_cents":40000}
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE memo complete
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE begin V
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 0:read_order
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE take recorded output 1:propose_refund
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 2:create_refund
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 3:read_refund_total
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE take recorded output 4:review_refund
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE take recorded output 5:apply_cap
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE commit
-Dory refund-thread-1/start/05128dd305c23b16 committed SUCCESS in attempt 1
-```
 
-The workflow ID is the thread, the checkpoint the run started from (`start`: the thread had none) and a digest of the input. A step's result is the node's state update. The two phases are:
+The workflow ID is the thread, the checkpoint the run started from (`start`: the thread had none) and a digest of the input. The number before a node's name is the call's position, and a call's result is the node's state update. The two phases are:
 
-- **prepare** (`PREPARE`) runs the graph outside V. Each db node runs in a SERIALIZABLE transaction that first re-executes the earlier db nodes, so step 3 sees the refund of step 2; the transaction is then rolled back. Each model node asks the model once, and `apply_cap` computes the capped amount.
-- **validate** (`VALIDATE`) opens V, a single SERIALIZABLE transaction. It replays the db nodes with their recorded inputs and takes the compute nodes' recorded outputs without asking the model. Every result matches, so V commits the refund and the outcome together. Then the thread gets one checkpoint: the committed state.
+- **Speculate** (`SPECULATE`) runs the graph outside V. Each db node runs in a SERIALIZABLE transaction that first runs the earlier db nodes again, so call 3 sees the refund of call 2; the transaction is then rolled back. Each model node asks the model once, and `apply_cap` computes the capped amount.
+- **Validate** (`VALIDATE`) runs the graph again in V, a single SERIALIZABLE transaction. The db nodes run in V, and the compute nodes take their recorded updates without asking the model. Every request is the same, so V commits the refund. The last call, `dory.complete`, is Dory's own: it records the workflow's output in the same transaction. Then the thread gets one checkpoint: the committed state.
 
 ## 4. Look at the outcome
 
 ```bash
 psql -d refund_demo -c "SELECT * FROM refunds"
-psql -d refund_demo -c "SELECT tenant_id, workflow_id, status, attempts_used, step_executions_used FROM dory_meta.workflow_status"
+psql -d refund_demo -c "SELECT tenant_id, workflow_id, name, status FROM dory_meta.completion"
 ```
 
 ```
@@ -97,18 +97,18 @@ psql -d refund_demo -c "SELECT tenant_id, workflow_id, status, attempts_used, st
 ----------------------------------------+-------------+--------------
  refund-thread-1/start/05128dd305c23b16 | c-17        |        40000
 
- tenant_id |              workflow_id               | status  | attempts_used | step_executions_used
------------+----------------------------------------+---------+---------------+----------------------
- shop      | refund-thread-1/start/05128dd305c23b16 | SUCCESS |             1 |                    3
+ tenant_id |              workflow_id               |     name     | status
+-----------+----------------------------------------+--------------+---------
+ shop      | refund-thread-1/start/05128dd305c23b16 | refund_agent | SUCCESS
 ```
 
-`step_executions_used` counts the compute node executions; there are three.
+The row in `dory_meta.completion` was written in V, so it is there exactly when the refund is. Its column `output` holds the committed state.
 
-If you run the script again, it prints the same result and runs nothing. The script's checkpointer is in memory, so the new process again starts the thread with no checkpoint, and the same input gives the same workflow ID: Dory finds its row in `dory_meta` and returns the recorded outcome (`Dory refund-thread-1/start/05128dd305c23b16 is SUCCESS already: return the recorded outcome`). With a checkpointer that keeps the thread, a second invoke would start from the committed checkpoint instead, and be the thread's next turn: a new workflow.
+If you run the script again, it prints the same result and runs nothing. The script's checkpointer is in memory, so the new process again starts the thread with no checkpoint, and the same input gives the same workflow ID: Dory finds its row in `dory_meta.completion` and returns the recorded output. With a checkpointer that keeps the thread, a second invoke would start from the committed checkpoint instead, and be the thread's next turn: a new workflow.
 
-## 5. A concurrent refund: validate misses, repair
+## 5. A concurrent refund: a changed request, repair
 
-The script runs one graph at a time, so validate always matches. `tests/test_example.py` runs the same graph while another workflow commits a refund of 30000 for the same customer during the first review. It needs pytest and a disposable database; each test creates and drops a schema of its own there:
+The script runs one graph at a time, so nothing it read ever changes. `tests/test_example.py` runs the same graph while another workflow commits a refund of 30000 for the same customer during the first review. It needs pytest and a disposable database; each test creates and drops a schema of its own there:
 
 ```bash
 pip install pytest pytest-timeout
@@ -121,45 +121,41 @@ DORY_TEST_DATABASE_URL=postgresql+psycopg://dory@db.example.com:5432/dory_test \
 
 The Dory lines:
 
-```
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE run outside V 3:read_refund_total: {"total_cents":40000}
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE execute 4:review_refund
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE result 4:review_refund: {"decision":{"amount_cents":40000}}
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE execute 5:apply_cap
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE result 5:apply_cap: {"amount_cents":40000}
-Dory refund-thread-1/start/05128dd305c23b16 a1 PREPARE memo complete
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE begin V
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 0:read_order
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE take recorded output 1:propose_refund
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 2:create_refund
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 3:read_refund_total
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE miss 3:read_refund_total: recorded {"total_cents":40000}, now {"total_cents":70000}
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE skip 4:review_refund: a parent is affected
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE skip 5:apply_cap: a parent is affected
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE deviation at step 3: roll back V
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR run the function, deviations at steps 3
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR claim 0:read_order
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR claim 1:propose_refund
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR claim 2:create_refund
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR affected 3:read_refund_total: it deviated
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR run outside V 3:read_refund_total: {"total_cents":70000}
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR affected 4:review_refund: a parent is affected
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR execute 4:review_refund
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR result 4:review_refund: {"decision":{"amount_cents":20000}}
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR affected 5:apply_cap: a parent is affected
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR execute 5:apply_cap
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR result 5:apply_cap: {"amount_cents":20000}
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR affected 6:adjust_refund: a parent is affected
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR run outside V 6:adjust_refund: {}
-Dory refund-thread-1/start/05128dd305c23b16 a1 REPAIR memo complete
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE begin V
+```text
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE run outside V 3:read_refund_total: {"total_cents":40000}
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE execute 4:review_refund
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE result 4:review_refund: {"decision":{"amount_cents":40000}}
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE execute 5:apply_cap
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE result 5:apply_cap: {"amount_cents":40000}
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE trace complete
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE begin V
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 0:read_order
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE take recorded output 1:propose_refund
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 2:create_refund
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 3:read_refund_total
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE changed 3:read_refund_total: recorded {"total_cents":40000}, now {"total_cents":70000}
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE request changed 4:review_refund: recorded ...0000},"total_cents":40000}..., now ...0000},"total_cents":70000}...
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE deviation at call 4: roll back V
+Dory refund-thread-1/start/05128dd305c23b16 REPAIR run the function from call 4
+Dory refund-thread-1/start/05128dd305c23b16 REPAIR claim 0:read_order
+Dory refund-thread-1/start/05128dd305c23b16 REPAIR claim 1:propose_refund
+Dory refund-thread-1/start/05128dd305c23b16 REPAIR claim 2:create_refund
+Dory refund-thread-1/start/05128dd305c23b16 REPAIR claim 3:read_refund_total
+Dory refund-thread-1/start/05128dd305c23b16 REPAIR execute 4:review_refund
+Dory refund-thread-1/start/05128dd305c23b16 REPAIR result 4:review_refund: {"decision":{"amount_cents":20000}}
+Dory refund-thread-1/start/05128dd305c23b16 REPAIR execute 5:apply_cap
+Dory refund-thread-1/start/05128dd305c23b16 REPAIR result 5:apply_cap: {"amount_cents":20000}
+Dory refund-thread-1/start/05128dd305c23b16 REPAIR run outside V 6:adjust_refund: {}
+Dory refund-thread-1/start/05128dd305c23b16 REPAIR trace complete
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE begin V
 ...
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE replay 6:adjust_refund
-Dory refund-thread-1/start/05128dd305c23b16 a1 VALIDATE commit
-Dory refund-thread-1/start/05128dd305c23b16 committed SUCCESS in attempt 1
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 6:adjust_refund
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 7:dory.complete
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE commit
+Dory refund-thread-1/start/05128dd305c23b16 committed in attempt 2
 ```
 
-validate replays `read_refund_total` and gets 70000 instead of the recorded 40000. It skips `review_refund` and `apply_cap`, whose parent it is, and rolls V back before any model call. repair runs the graph again outside V on a new memo: it claims steps 0–2 from the old memo; step 3 deviated and runs again, and steps 4 to 6 depend on it, so they run too. The review lowers the refund to 20000, `apply_cap` keeps it, the conditional edge takes the other branch and `adjust_refund` writes it. A node that does not depend on the deviation would be claimed; with `input_schema` a node receives only the state keys it reads, so a change elsewhere in the state leaves its input unchanged. The second validate matches every step and commits. The customer's refunds are now 20000 and 30000, 50000 in all; the proposal was asked once, the review twice, and `apply_cap` ran twice.
+In V, `read_refund_total` reads 70000 instead of 40000. That alone decides nothing: V has the current value. But `review_refund` gets the new total in its state, so its request is another one, and V is rolled back before the model is asked. Repair runs the graph again outside V: calls 0 to 3 keep the results they had in V, the review is asked with the new total and lowers the refund to 20000, `apply_cap` keeps it, the conditional edge takes the other branch and `adjust_refund` writes it. In the second V every request is the recorded one, and it commits. The customer's refunds are now 20000 and 30000, 50000 in all; the proposal was asked once, the review twice, and `apply_cap` ran twice. With `input_schema` a node receives only the state keys it reads, so a change elsewhere in the state leaves its request the same.
 
 ## Start over
 
@@ -167,7 +163,7 @@ validate replays `read_refund_total` and gets 70000 instead of the recorded 4000
 psql -d postgres -c "DROP DATABASE refund_demo"
 ```
 
-Then repeat step 2. `dory_meta.workflow_status` in the business database remembers the workflow, so dropping the tables alone is not enough.
+Then repeat step 2. `dory_meta.completion` in the business database remembers the workflow, so dropping the tables alone is not enough.
 
 ## Use a real model
 
@@ -184,4 +180,4 @@ Start over first: the same thread and input return the recorded outcome without 
 
 ## Checked by the tests
 
-`tests/test_example.py` runs the script as steps 3 and 4 do, in new processes, against the fake model server with a short latency, with `DORY_DATABASE_URL` set to a SQLite file and, with `DORY_TEST_DATABASE_URL`, to a new PostgreSQL database that it drops afterwards (the role must be allowed to create databases). It checks what the script prints, the Dory events and the refunds, and on PostgreSQL also `dory_meta` and the second run. It also runs the concurrent refund of step 5.
+`tests/test_example.py` runs the script as steps 3 and 4 do, in new processes, against the fake model server with a short latency, with `DORY_DATABASE_URL` set to a SQLite file and, with `DORY_TEST_DATABASE_URL`, to a new PostgreSQL database that it drops afterwards (the role must be allowed to create databases). It checks what the script prints, the Dory events and the refunds, and on PostgreSQL also `dory_meta.completion` and the second run. It also runs the concurrent refund of step 5.

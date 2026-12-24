@@ -35,7 +35,7 @@ from typing import (
     cast,
 )
 
-from dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy
+from dory import RetryPolicy
 
 from dbos._outcome import DeferredResult, Immediate, NoResult, Outcome, Pending
 from dbos._utils import GlobalParams
@@ -424,7 +424,7 @@ class StepOptions(TypedDict, total=False):
     should_retry: Optional[Callable[[BaseException], Union[bool, Awaitable[bool]]]]
     preemptible: bool
     timeout_seconds: Optional[float]
-    dory: Union[bool, DoryStepOptions, None]
+    dory: Union[bool, dory_adapter.DoryStepOptions, None]
 
 
 DEFAULT_STEP_OPTIONS: StepOptions = {
@@ -839,31 +839,21 @@ def _workflow_body(
     kwargs: dict[str, Any],
 ) -> Callable[[], Any]:
     """The workflow function as DBOS runs it, called or started, enqueued or
-    recovered. A Dory workflow's function goes to the Dory runtime, which runs
-    it in attempts and commits it once. The steps the runtime completes are
-    recorded in operation_outputs, as DBOS's own steps are, and a recovery goes
-    on from them (dory_adapter.WorkflowSteps)."""
+    recovered. A Dory workflow's function goes to Dory, which runs it outside
+    its transaction and then in it, and commits once (_dory_adapter.py)."""
     fi = get_func_info(func)
-    if fi is not None and fi.dory is not None:
-        options = fi.dory
-
+    if fi is not None and fi.dory:
         if inspect.iscoroutinefunction(func):
 
             async def run_dory_async() -> Any:
                 ctx = assert_current_dbos_context()
-                return await dory_adapter.run_workflow_async(
-                    dbos._dory, ctx, get_dbos_func_name(func), func, options, args, kwargs,
-                    dbos._sys_db,
-                )
+                return await dbos._dory.run_async(ctx, func, args, kwargs)
 
             return run_dory_async
 
         def run_dory() -> Any:
             ctx = assert_current_dbos_context()
-            return dory_adapter.run_workflow(
-                dbos._dory, ctx, get_dbos_func_name(func), func, options, args, kwargs,
-                dbos._sys_db,
-            )
+            return dbos._dory.run(ctx, func, args, kwargs)
 
         return run_dory
     return _dropping_datasource_checkpoints(
@@ -931,7 +921,7 @@ def _get_wf_invoke_func(
             if dory_adapter.leave_pending(dbos, status["workflow_uuid"], error):
                 # Dory could not tell whether the workflow committed: record
                 # nothing, so that an execution under the same workflow ID
-                # finds out (Dory design §8.5).
+                # finds out.
                 return adopt_recorded_outcome(
                     f"Workflow {status['workflow_uuid']}: whether it committed is unknown. Running it again to find out"
                 )
@@ -1966,7 +1956,7 @@ def workflow_wrapper(
     *,
     serialization_type: WorkflowSerializationFormat = WorkflowSerializationFormat.DEFAULT,
     validate_args: Optional["ValidateArgsCallable"] = None,
-    dory: Optional[DoryWorkflowOptions] = None,
+    dory: bool = False,
 ) -> Callable[P, R]:
     func.__orig_func = func  # type: ignore
 
@@ -2140,7 +2130,7 @@ def decorate_workflow(
     *,
     serialization_type: Optional[WorkflowSerializationFormat] = None,
     validate_args: Optional["ValidateArgsCallable"] = None,
-    dory: Optional[DoryWorkflowOptions] = None,
+    dory: bool = False,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     if serialization_type is None:
         serialization_type = WorkflowSerializationFormat.DEFAULT
@@ -2454,8 +2444,8 @@ def run_step(
     # If the step is called from a workflow, run it as a step.
     # Otherwise, run it as a normal function.
     ctx = get_local_dbos_context()
-    if dory_adapter.in_attempt():
-        # In a Dory attempt the Dory runtime runs the step, not DBOS (Dory design §6.1).
+    if dory_adapter.in_workflow():
+        # In a Dory workflow Dory runs the step, not DBOS.
         return cast(
             R,
             dory_adapter.run_step(
@@ -2555,8 +2545,7 @@ async def run_dory_step_async(
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
 ) -> R:
-    """DBOS.run_step_async in a Dory attempt: the Dory runtime runs the step
-    (Dory design §6.1)."""
+    """DBOS.run_step_async in a Dory workflow: Dory runs the step."""
     options = normalize_step_options(options)
     return cast(
         R,
@@ -2571,10 +2560,12 @@ async def run_dory_step_async(
     )
 
 
-def _retry_policy(options: StepOptions) -> RetryPolicy:
-    """The retry options of a step, for Dory to apply when it executes the step."""
+def _retry_policy(options: StepOptions) -> Optional[RetryPolicy]:
+    """The retry options of a step, for Dory to apply when it executes the
+    step; None when the step has no retries of its own."""
+    if not options["retries_allowed"]:
+        return None
     return RetryPolicy(
-        retries_allowed=options["retries_allowed"],
         interval_seconds=options["interval_seconds"],
         max_attempts=options["max_attempts"],
         backoff_rate=options["backoff_rate"],
@@ -2597,7 +2588,7 @@ def decorate_step(
     ] = None,
     preemptible: bool = False,
     timeout_seconds: Optional[float] = None,
-    dory: Union[bool, DoryStepOptions, None] = None,
+    dory: Union[bool, dory_adapter.DoryStepOptions, None] = None,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     retry = _retry_policy(
         {
@@ -2636,10 +2627,9 @@ def decorate_step(
             # If the step is called from a workflow, run it as a step.
             # Otherwise, run it as a normal function.
             ctx = get_local_dbos_context()
-            if dory_adapter.in_attempt():
-                # In a Dory attempt the Dory runtime runs the step, not DBOS
-                # (Dory design §6.1). Checked before snapshot_step_ctx, which
-                # would take a function id.
+            if dory_adapter.in_workflow():
+                # In a Dory workflow Dory runs the step, not DBOS. Checked before
+                # snapshot_step_ctx, which would take a function id.
                 return dory_adapter.run_step(step_name, dory, func, args, kwargs, retry)
             if ctx and ctx.is_workflow():
                 if dbosreg.dbos is None:

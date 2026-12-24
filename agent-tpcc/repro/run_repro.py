@@ -79,27 +79,27 @@ class Events(logging.Handler):
 
 
 def summarize(events: list[str]) -> dict:
-    attempts = {int(m.group(1)) for e in events if (m := re.match(r"a(\d+) ", e))}
     deviated = collections.Counter(
         m.group(1)
         for e in events
-        if (m := re.match(r"a\d+ VALIDATE changed \d+:(\w+): ", e))
+        if (m := re.match(r"VALIDATE changed \d+:(\w+): ", e))
     )
     outcome = next(
         (e for e in reversed(events) if e.startswith(("committed ", "fails: "))), "?"
     )
     return {
         "outcome": outcome,
-        "attempts": max(attempts, default=0),
+        # one attempt an execution, begun by speculate
+        "attempts": sum(1 for e in events if e == "SPECULATE run the function"),
         "validates": sum(1 for e in events if e.endswith("VALIDATE begin V")),
         # validates that ended with a conflict (40001, 40P01) in V
         "v_conflicts": sum(1 for e in events if re.search(r"VALIDATE \w+: validate again", e)),
-        "repairs": sum(1 for e in events if re.match(r"a\d+ REPAIR run the function", e)),
+        "repairs": sum(1 for e in events if re.match(r"REPAIR run the function", e)),
         "deviated": dict(deviated),
         # db steps that ended with an error (a duplicate order ID, ...)
         "db_errors": sum(1 for e in events if re.search(r"run outside V \d+:\w+: error", e)),
         # conflicts (40001, 40P01) of db steps run outside V
-        "outside_v_conflicts": sum(1 for e in events if "outside V, try again" in e),
+        "outside_v_conflicts": sum(1 for e in events if "outside V, wait " in e),
     }
 
 

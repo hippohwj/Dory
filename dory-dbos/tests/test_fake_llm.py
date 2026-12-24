@@ -1,4 +1,4 @@
-"""dory.FakeLLMServer, and Dory workflows whose compute steps call a chat
+"""dory.FakeLLMServer, and Dory workflows whose steps call a chat
 model over HTTP through LangChain's ChatOpenAI.
 
 The server answers the OpenAI Chat Completions API: the openai SDK and
@@ -135,7 +135,10 @@ def refund_review(request: dory.ChatRequest) -> str:
 
 def test_a_chat_model_through_a_repair(dbos: None, business: Business, events: Events) -> None:
     langchain_openai = pytest.importorskip("langchain_openai")
+    from dory import langchain
     from langchain_core.messages import HumanMessage
+
+    langchain.register()
 
     refunds = f"{business.prefix}refunds"
     with business.engine.begin() as conn:
@@ -169,20 +172,24 @@ def test_a_chat_model_through_a_repair(dbos: None, business: Business, events: E
             assert agent() == [20000, 10000]
     finally:
         server.stop()
-    # prepare asked twice (others 10000); validate asked nothing and missed at
-    # others(); repair claimed the first answer and asked the second again (40000).
+    # Outside V the model was asked twice (others 10000). In V nothing was asked,
+    # and the second request had changed: the repair claimed the first answer and
+    # asked again (40000).
     asked = [json.loads(r.last())["others_cents"] for r in server.requests]
     assert asked == [0, 10000, 40000]
     story = events.of(wid, strip=f"{test_a_chat_model_through_a_repair.__name__}.<locals>.")
     assert in_order(
         story,
-        ["a1 VALIDATE miss 1:others: recorded 10000, now 40000", "a1 REPAIR claim 0:review", "committed SUCCESS"],
+        ["VALIDATE changed 1:others: recorded 10000, now 40000", "REPAIR claim 0:review", "committed in attempt 2"],
     ), story
 
 
 def test_a_rate_limited_try_is_tried_again(dbos: None, business: Business, events: Events) -> None:
     langchain_openai = pytest.importorskip("langchain_openai")
+    from dory import langchain
     from langchain_core.messages import HumanMessage
+
+    langchain.register()
 
     server = dory.FakeLLMServer(echo, latency_seconds=(0.01, 0.02)).start()
     server.fail_next(1, 429)
@@ -203,7 +210,7 @@ def test_a_rate_limited_try_is_tried_again(dbos: None, business: Business, event
             assert agent() == "m1: Refund o-42?"
     finally:
         server.stop()
-    assert len(server.requests) == 2  # the 429, then the answer; validate asked nothing
+    assert len(server.requests) == 2  # the 429, then the answer; V asked nothing
     story = events.of(wid, strip=f"{test_a_rate_limited_try_is_tried_again.__name__}.<locals>.")
-    assert in_order(story, ["a1 PREPARE try 1 failed 0:ask: ", "a1 PREPARE result 0:ask", "committed SUCCESS"]), story
-    assert any("RateLimitError" in line for line in story), story
+    assert in_order(story, ["SPECULATE execute 0:ask", "SPECULATE result 0:ask", "committed in attempt 1"]), story
+    assert any("Dory LLM call: try 1 failed: " in line and "RateLimitError" in line for line in events.lines), events.lines

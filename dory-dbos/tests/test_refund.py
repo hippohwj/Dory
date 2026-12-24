@@ -1,11 +1,7 @@
-"""The refund example of the design (§5) end to end, through DBOS. Another
-workflow commits a refund for the same customer while the first attempt is in
-prepare, so the first validate misses at read_refund_total, repair continues
-from there, and the second validate commits 20000.
-
-It runs on SQLite, where the workflow status is in memory, and
-on PostgreSQL (with DORY_TEST_DATABASE_URL), where the workflow status is
-dory_meta.workflow_status and the test also checks it."""
+"""The refund example end to end, through DBOS. Another workflow commits a
+refund for the same customer while this one runs outside V, so in V the
+review's request is another one; the repair asks for the review again, and the
+second V commits 20000. On SQLite and PostgreSQL."""
 
 from __future__ import annotations
 
@@ -102,23 +98,23 @@ def test_refund_agent_deviates_repairs_and_commits(
     wid = f"refund-{uuid.uuid4().hex[:8]}"
     with SetWorkflowID(wid):
         assert refund_agent("c-17", "o-42") == {"amount_cents": 20000}
-    # prepare reviewed against 40000; repair, after the miss, against 70000.
+    # Outside V the review was for 40000; in the repair, for 70000.
     assert reviews == [40000, 70000]
     story = events.of(wid, strip=f"{test_refund_agent_deviates_repairs_and_commits.__name__}.<locals>.")
     assert in_order(
         story,
         [
-            "taken by execution ",
-            "a1 PREPARE run outside V 3:read_refund_total: 40000",
-            "a1 VALIDATE miss 3:read_refund_total: recorded 40000, now 70000",
-            "a1 VALIDATE deviation at step 3: roll back V",
-            "a1 REPAIR run the function, deviations at steps 3",
-            "a1 REPAIR run outside V 3:read_refund_total: 70000",
-            'a1 REPAIR result 4:review_refund: {"amount_cents":20000}',
-            "a1 REPAIR result 5:apply_cap: 20000",
-            "a1 REPAIR run outside V 6:adjust_refund: null",
-            "a1 VALIDATE commit",
-            "committed SUCCESS in attempt 1",
+            "SPECULATE run outside V 3:read_refund_total: 40000",
+            "VALIDATE changed 3:read_refund_total: recorded 40000, now 70000",
+            "VALIDATE request changed 4:review_refund",
+            "VALIDATE deviation at call 4: roll back V",
+            "REPAIR run the function from call 4",
+            "REPAIR claim 3:read_refund_total",
+            'REPAIR result 4:review_refund: {"amount_cents":20000}',
+            "REPAIR result 5:apply_cap: 20000",
+            "REPAIR run outside V 6:adjust_refund: null",
+            "VALIDATE commit",
+            "committed in attempt 2",
         ],
     ), story
 
@@ -128,18 +124,14 @@ def test_refund_agent_deviates_repairs_and_commits(
             "other-workflow": 30000,
         }
     if business.backend == "postgresql":
-        check_dory_meta(engine, tenant, wid)
+        with engine.connect() as conn:
+            status = conn.execute(
+                sa.text("SELECT status FROM dory_meta.completion WHERE tenant_id = :t AND workflow_id = :w"),
+                {"t": tenant, "w": wid},
+            ).scalar_one()
+        assert status == "SUCCESS"
 
-    # Running the workflow again returns the committed outcome and runs nothing.
+    # Running the workflow again returns the committed output and runs nothing.
     with SetWorkflowID(wid):
         assert refund_agent("c-17", "o-42") == {"amount_cents": 20000}
     assert reviews == [40000, 70000]
-
-
-def check_dory_meta(engine: sa.Engine, tenant: str, wid: str) -> None:
-    with engine.connect() as conn:
-        status = conn.execute(
-            sa.text("SELECT * FROM dory_meta.workflow_status WHERE tenant_id = :t AND workflow_id = :w"),
-            {"t": tenant, "w": wid},
-        ).one()
-    assert (status.status, status.attempts_used, status.step_executions_used) == ("SUCCESS", 1, 5)

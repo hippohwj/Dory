@@ -108,7 +108,7 @@ def _business(request: pytest.FixtureRequest, tmp_path: Path, backend: str) -> I
 
 @pytest.fixture(params=["sqlite", "postgresql"])
 def business(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Business]:
-    """SQLite, where the workflow status is in memory, and PostgreSQL."""
+    """SQLite and PostgreSQL."""
     yield from _business(request, tmp_path, request.param)
 
 
@@ -131,7 +131,7 @@ def start_dbos(business: Business, tenant: str, tmp_path: Path, **dory: object) 
         config={
             "name": "dory-test",
             **system_database(tmp_path),  # type: ignore[typeddict-item]
-            "log_level": os.environ.get("DORY_LOG_LEVEL", "INFO"),  # DEBUG shows what each attempt does
+            "log_level": os.environ.get("DORY_LOG_LEVEL", "INFO"),  # DEBUG shows what Dory does
             "dory": {"database_url": business.url, "tenant_id": tenant, **dory},  # type: ignore[typeddict-item]
         }
     )

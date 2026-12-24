@@ -13,8 +13,8 @@ through the task:
   pointed at the declared-input view, where each call sees only the
   entries it declares, as they returned them (nothing shrunk);
 - the configurations: C0 (repair_mode prefix, the raw search,
-  early_validation off), C1 (repair_mode reuse), C2 (the predicate search,
-  task8_tools), C3 (early_validation repair), and C2-observe, a
+  early_validation off), C1 (repair_mode selective_reuse), C2 (the
+  predicate search, task8_tools), C3 (early_validation repair), and C2-observe, a
   diagnostic (early_validation observe). Dory's two settings go into
   task8_common.DORY_EXTRA, which task8_dory.dory_settings() merges.
 
@@ -82,14 +82,17 @@ from toolspec import ToolSpec, check_observation
 HISTORY = 7  # K: the reservations a task opens (N = K + 3 reasoning calls)
 POSITIONS = (2, 4, 6, 8)  # a: the reasoning calls after the search
 
-REPAIR_MODES = ("reuse", "prefix")  # "reuse" is "lineage" in the result sets up to 2026-12
+# "selective_reuse" is "lineage" in the result sets up to 2026-12.
+REPAIR_MODES = ("selective_reuse", "prefix")
 EARLY_VALIDATION = ("off", "observe", "repair")
 LINES = {
     "C0": {"repair_mode": "prefix", "search": "raw", "early_validation": "off"},
-    "C1": {"repair_mode": "reuse", "search": "raw", "early_validation": "off"},
-    "C2": {"repair_mode": "reuse", "search": "predicate", "early_validation": "off"},
-    "C2-observe": {"repair_mode": "reuse", "search": "predicate", "early_validation": "observe"},
-    "C3": {"repair_mode": "reuse", "search": "predicate", "early_validation": "repair"},
+    "C1": {"repair_mode": "selective_reuse", "search": "raw", "early_validation": "off"},
+    "C2": {"repair_mode": "selective_reuse", "search": "predicate", "early_validation": "off"},
+    "C2-observe": {
+        "repair_mode": "selective_reuse", "search": "predicate", "early_validation": "observe",
+    },
+    "C3": {"repair_mode": "selective_reuse", "search": "predicate", "early_validation": "repair"},
 }
 AGENTS = {"react": "dory", "workflow": "dory-facts"}  # agent -> task8_dory's variant
 
@@ -103,7 +106,7 @@ class Configuration:
     """One line at one position: Dory's two settings, the search's shape and a."""
 
     position: int
-    repair_mode: str = "reuse"
+    repair_mode: str = "selective_reuse"
     early_validation: str = "off"
     search: str = "raw"
 
@@ -721,8 +724,8 @@ def run_on_dbos(*args: Any, **kwargs: Any) -> dict[str, Any]:
 # The Dory events of a workflow the window needs, each kept with its time
 # since the barrier's release (the clock of the trace and of b_oltp's events).
 TIMELINE = {
-    "run": re.compile(r" (PREPARE|REPAIR) run the function"),
-    "search": re.compile(r" (PREPARE|REPAIR) run outside V \d+:\S*search_direct_flight"),
+    "run": re.compile(r" (SPECULATE|REPAIR) run the function"),
+    "search": re.compile(r" (SPECULATE|REPAIR) run outside V \d+:\S*search_direct_flight"),
     "search_miss": re.compile(r" early miss \d+:\S*search_direct_flight"),
     "commit": re.compile(r" VALIDATE commit$"),
 }
@@ -787,13 +790,13 @@ def window(events: list[tuple[str, float]]) -> dict[str, Any] | None:
 # Dory's events the ablation counts besides DoryEvents' own.
 DORY_PATTERNS = {
     "reasoning_claimed": r" REPAIR claim \d+:\S*reason\S*(:|$)",
-    "early_checks": r" (PREPARE|REPAIR) early check \d+:",
-    "early_misses": r" (PREPARE|REPAIR) early miss \d+:",
-    "early_repairs": r" early repair: deviation at step \d+$",
-    # The reasoning executions split: the first attempt's prepare, and every later run.
-    "reasoning_first_runs": r" a1 PREPARE execute \d+:\S*reason\S*$",
-    "reasoning_reruns": r" (a\d+ REPAIR|a([2-9]|\d{2,}) PREPARE) execute \d+:\S*reason\S*$",
-    "db_outside_v": r" (PREPARE|REPAIR) run outside V \d+:",
+    "early_checks": r" (SPECULATE|REPAIR) early check \d+:",
+    "early_misses": r" (SPECULATE|REPAIR) early miss \d+:",
+    "early_repairs": r" early repair: deviation at call \d+$",
+    # The reasoning executions split: the first run, and the repairs.
+    "reasoning_first_runs": r" SPECULATE execute \d+:\S*reason\S*$",
+    "reasoning_reruns": r" REPAIR execute \d+:\S*reason\S*$",
+    "db_outside_v": r" (SPECULATE|REPAIR) run outside V \d+:",
 }
 
 _installed: dict[str, Any] = {

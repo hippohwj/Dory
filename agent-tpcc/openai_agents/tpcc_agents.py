@@ -248,7 +248,7 @@ AGENT_TIMEOUT = 180.0  # an attempt of the baselines
 MAX_RETRIES = 3  # M: the baselines' retries after the first attempt
 # TPCC_RETRY_TO_DEADLINE=1 (with --deadline): a request is tried until its deadline, as task 8's are, in place of
 # his limits: a baseline starts attempts until then (MAX_RETRIES does not apply), and Dory validates again until
-# then (DORY_TO_DEADLINE in place of the open loop's max_attempts, max_validations and max_step_executions).
+# then (DORY_TO_DEADLINE in place of the open loop's K).
 RETRY_TO_DEADLINE = os.environ.get("TPCC_RETRY_TO_DEADLINE", "") not in ("", "0")
 BASE_BACKOFF_SECONDS = 1.0
 MAX_BACKOFF_SECONDS = 8.0
@@ -257,18 +257,16 @@ MAX_BACKOFF_SECONDS = 8.0
 # (mini_dory_agent1_history.py) and the open loop's (dory_open_loop.py).
 DORY_CLOSED_LOOP = {
     "tenant_id": "tpcc",
-    "max_attempts": 3,
-    "max_step_executions": 256,
+    "K": 1000,
+    "repair_mode": "selective_reuse",
     "deadline_seconds": 900.0,
     "compute_retry": {"max_attempts": 3, "interval_seconds": 1.0},
 }
 DORY_OPEN_LOOP = {
     "tenant_id": "tpcc",
-    "max_attempts": 3,
-    "max_validations": 8,
-    "max_step_executions": 256,
+    "K": 24,
+    "repair_mode": "selective_reuse",
     "deadline_seconds": 200.0,
-    "progress_stall_seconds": 30.0,
     "conflict_backoff_seconds": 0.05,
     "compute_retry": {"max_attempts": 3, "interval_seconds": 1.0},
     "engine_kwargs": {"pool_size": 128, "max_overflow": 0, "pool_timeout": 30, "pool_pre_ping": True},
@@ -278,11 +276,8 @@ DORY_OPEN_LOOP = {
 # On SQL Server, as task 8's Dory: how long a transaction outside V waits for a lock.
 MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS = 200
 
-# Task 8's limits (task8_openai_agents.dory_settings), so high that only the deadline ends a request.
-DORY_TO_DEADLINE = {"max_attempts": 1000, "max_validations": None, "max_step_executions": 100_000}
-# And on SQL Server, whose TPC-C tables have no Change Tracking (the memory-optimized ones cannot): Dory cannot
-# see there that others committed and counts instead, by default 5 validates an attempt and 3 deviations of a step.
-MSSQL_COUNTING_LIMITS = {"max_validations": 1_000_000, "max_step_deviations": 1_000_000}
+# Task 8's limit (task8_openai_agents.dory_settings), so high that only the deadline ends a request.
+DORY_TO_DEADLINE = {"K": 1_000_000}
 
 INSTRUCTIONS = """
 You are an internal supply chain operations agent
@@ -1378,15 +1373,14 @@ class DoryEvents(logging.Handler):
 
     PATTERNS = {
         "validates": r" VALIDATE begin V$",
-        "commits": r" committed (SUCCESS|ERROR) ",
+        "commits": r" committed in attempt \d+$",
         "conflicts": r" VALIDATE (40001|40P01): validate again",
-        "deviations": r" VALIDATE deviations? at steps? [\d, ]+: roll back V$",
+        "deviations": r" VALIDATE deviation at call \d+: roll back V$",
         "repairs": r" REPAIR run the function",
-        "attempts": r" a\d+ PREPARE run the function$",
-        "model_runs": r" (PREPARE|REPAIR) execute \d+:model:\S*$",
+        "attempts": r" SPECULATE run the function$",
+        "model_runs": r" (SPECULATE|REPAIR) execute \d+:model:\S*$",
         "model_reused": r" REPAIR reuse \d+:model:\S*:",
-        "early_repairs": r" (PREPARE|REPAIR) early repair: deviation at step \d+$",
-        "early_ends": r" (PREPARE|REPAIR) early end: ",
+        "early_repairs": r" (SPECULATE|REPAIR) early repair: deviation at call \d+$",
     }
 
     def __init__(self) -> None:
@@ -1464,9 +1458,7 @@ def make_method(name: str, model: Model, open_loop: bool,
         if deadline is not None:
             settings["deadline_seconds"] = deadline
             if RETRY_TO_DEADLINE:
-                settings.update(DORY_TO_DEADLINE, progress_stall_seconds=deadline)
-                if MSSQL:
-                    settings.update(MSSQL_COUNTING_LIMITS)
+                settings.update(DORY_TO_DEADLINE)
         if MSSQL:  # as task 8's Dory on SQL Server
             settings["outside_v_lock_timeout_ms"] = MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS
         if "engine_kwargs" in settings:

@@ -1,64 +1,395 @@
-"""DBOS's adapter to the Dory Runtime (Dory design §6): the one place where
-DBOS's own data structures meet Dory.
+"""DBOS's adapter to Dory: the one place where DBOS's data meets the dory
+package, which imports nothing from DBOS.
 
-The dory package imports nothing from DBOS. DBOS calls it only through the
-functions below, and converts its own data on the way:
-
-    the function of an @DBOS.workflow(dory=...) workflow  → DoryRuntime.run,
-                                                          or run_async
-        DBOSContext.workflow_id                         → workflow_id
-        DBOSContext.owner_xid                           → execution_id
-        DBOS's CANCELLED status                         → cancelled()
-        the workflow's rows in operation_outputs        → records
-    a DoryError UNKNOWN_OUTCOME                           → the workflow stays
+    DBOSConfig["dory"]                                  → DoryOnDBOS: a
+                                                          dory.Dory and a
+                                                          dory.Once
+    the function of an @DBOS.workflow(dory=True)        → Once.run or run_async,
+        workflow                                          under DBOS's workflow ID
+    an @ds.transaction() function                       → dory.data_call, with
+                                                          ds.sql_session() bound
+                                                          to Dory's session
+    an @DBOS.step(dory=True) function                   → dory.reason_call, with
+                                                          the step's own retries
+    any other DBOS operation, an unmarked step and an   → dory.refuse
+        async datasource's transaction
+    operation_outputs, where DBOS records steps         → Dory's step (_Steps)
+    DoryError UNKNOWN_OUTCOME                           → the workflow stays
                                                           PENDING and is
-                                                          re-enqueued
-    SQLAlchemyDatasource.run_tx_step in an attempt        → dory.run_db_step
-        the @ds.transaction() function                  → an invoker that
-                                                          binds ds.sql_session()
-        the datasource's engine                         → database_url
-    the @DBOS.step wrapper, DBOS.run_step in an attempt   → dory.run_compute_step
-        @DBOS.step(dory=True or {...}) and its retry      → DoryStepOptions, RetryPolicy
-        options
-    an AsyncSQLAlchemyDatasource transaction, and any
-    other DBOS operation in an attempt                    → dory.refuse
+                                                          enqueued again
 
-So an @ds.transaction() function is a db step of the Dory workflow, and an
-@DBOS.step(dory=True) function a compute step. A call of either returns its
-result as DBOS would. Dory runs the workflow function again in V, the
-transaction that commits: there the db steps run in V, and a compute step
-returns its recorded output as long as its input is the same.
-
-The steps Dory completes outside V are steps of the DBOS workflow: DBOS
-records each in operation_outputs, and when it recovers the workflow after a
-crash Dory takes their results instead of executing them again
-(WorkflowSteps).
+A call of either kind returns its result as DBOS would. Dory runs the workflow
+function again in V, the transaction that commits: there the transactions'
+SQL runs in V, and a step returns its recorded output as long as its arguments
+are the same.
 """
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import threading
-from typing import TYPE_CHECKING, Any, Callable, Iterator, Optional, Union
+import time
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Mapping, Optional, TypedDict, Union
 
-from dory import _runtime as dory
-from dory._errors import DoryError, Reason
-from dory._records import StepRecord
-from dory._types import DoryStepOptions, DoryWorkflowOptions, RetryPolicy
+import dory
+from dory import Call, CallKind, DoryError, DorySettings, Reason, RetryPolicy
 
-from ._error import DBOSWorkflowConflictIDError
+from ._dory_version import code_version
+from ._registrations import get_dbos_func_name, get_func_info
 from ._serialization import DBOSPortableJSON, serialize_value_as
 from ._utils import INTERNAL_QUEUE_NAME, GlobalParams
 
 if TYPE_CHECKING:
-    from dory._runtime import DoryRuntime
     from sqlalchemy.engine import Engine
     from sqlalchemy.orm import Session
 
     from ._context import DBOSContext
     from ._dbos import DBOS
     from ._sys_db import SystemDatabase
+
+
+class DoryOnDBOSSettings(DorySettings, total=False):
+    """DBOSConfig["dory"]: Dory's own settings, database_url among them, and
+    the adapter's."""
+
+    # One business database may serve several applications: a workflow ID is
+    # unique in its tenant.
+    tenant_id: str
+    # The retry of a step without retries of its own: max_attempts,
+    # interval_seconds, backoff_rate. Without it such a step is tried once.
+    compute_retry: dict[str, Any]
+    # After UNKNOWN_OUTCOME the workflow stays PENDING and runs again, under the
+    # same workflow ID, this long after (30 s).
+    recovery_delay_seconds: float
+
+
+class DoryStepOptions(TypedDict, total=False):
+    """@DBOS.step(dory={...}); dory=True is the same without any."""
+
+    # What the step's arguments do not show: the prompt, the model or the logic
+    # behind it. It is part of the request, so a recorded result of another
+    # version is not taken. Without one it is a digest of the function's code.
+    version: str
+
+
+# The adapter whose workflow runs in this context.
+_running: ContextVar[Optional[DoryOnDBOS]] = ContextVar("dory_on_dbos", default=None)
+
+
+class DoryOnDBOS:
+    """Dory for one launched DBOS."""
+
+    def __init__(self, settings: Mapping[str, Any], sys_db: SystemDatabase) -> None:
+        own = dict(settings)
+        tenant_id = own.pop("tenant_id", "default")
+        self.recovery_delay_seconds = float(own.pop("recovery_delay_seconds", 30.0))
+        self.retry = RetryPolicy.of(own.pop("compute_retry", None))
+        self.dory = dory.Dory(own.pop("database_url"), **own)
+        self.once = dory.Once(self.dory, tenant_id)
+        self._sys_db = sys_db
+
+    def run(
+        self,
+        ctx: DBOSContext,
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ) -> Any:
+        """Run the function of a Dory workflow."""
+        token = _running.set(self)
+        try:
+            return self.once.run(
+                ctx.workflow_id, func, args, kwargs,
+                step=_Steps(self._sys_db, ctx), name=get_dbos_func_name(func),
+            )
+        finally:
+            _running.reset(token)
+
+    async def run_async(
+        self,
+        ctx: DBOSContext,
+        func: Callable[..., Any],
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+    ) -> Any:
+        token = _running.set(self)
+        try:
+            return await self.once.run_async(
+                ctx.workflow_id, func, args, kwargs,
+                step=_Steps(self._sys_db, ctx), name=get_dbos_func_name(func),
+            )
+        finally:
+            _running.reset(token)
+
+    def close(self) -> None:
+        self.dory.close()
+
+
+class _Steps:
+    """Dory's step (dory.Dory.run) for one execution of a workflow: DBOS's
+    operation_outputs. A call that executes outside V is a step of the DBOS
+    workflow, and a recovery takes the results of the calls that had completed.
+
+    A repair executes calls again, at positions that have a row already, so
+    function_id counts the rows and the position is in the output, with the
+    call's digest and its result (dory's Result.to_dict, its error included;
+    the column error stays empty). DBOS lists the rows, copies them to a fork
+    and deletes them with the workflow, like any others.
+
+    An execution that no longer owns its workflow, because another one replaced
+    it or the workflow was cancelled, cannot write a row: DBOS raises, as for
+    its own steps, and the run ends there."""
+
+    def __init__(self, sys_db: SystemDatabase, ctx: DBOSContext) -> None:
+        assert ctx.owner_xid is not None, "DBOS sets owner_xid before a workflow runs"
+        self._sys_db = sys_db
+        self._workflow_id = ctx.workflow_id
+        self._owner_xid = ctx.owner_xid
+        self._lock = threading.Lock()  # parallel async steps are written on other threads
+        # What earlier executions recorded: by position, the latest row.
+        self._recorded: dict[int, dict[str, Any]] = {}
+        self._rows: dict[int, int] = {}  # by position: the function_id of its latest row
+        self._last = 0
+        for row in sys_db.list_workflow_steps(self._workflow_id):
+            self._last = max(self._last, row["function_id"])
+            output = row["output"]
+            if isinstance(output, dict) and output.get("dory") == _FORMAT:
+                self._recorded[output["position"]] = output
+                self._rows[output["position"]] = row["function_id"]
+
+    def __call__(self, call: Call, execute: Callable[[], Any]) -> Any:
+        started_at = int(time.time() * 1000)
+        recorded = self._take(call)
+        if inspect.iscoroutinefunction(execute):
+            return self._step_async(call, execute, recorded, started_at)
+        if recorded is not None:
+            return recorded
+        result = execute()
+        self._save(call, result, started_at)
+        return result
+
+    async def _step_async(
+        self,
+        call: Call,
+        execute: Callable[[], Awaitable[dict[str, Any]]],
+        recorded: Optional[dict[str, Any]],
+        started_at: int,
+    ) -> dict[str, Any]:
+        if recorded is not None:
+            return recorded
+        result = await execute()
+        await asyncio.to_thread(self._save, call, result, started_at)
+        return result
+
+    def _take(self, call: Call) -> Optional[dict[str, Any]]:
+        """The result an earlier execution recorded for this call. It is
+        given once: when a repair comes to the position, the call is to be
+        executed.
+
+        A step's result follows from its arguments. A transaction's follows
+        from the calls before it too, so its row counts only when none of
+        them has a later one: it was executed again since."""
+        position = call.position
+        row = self._recorded.pop(position, None)
+        if row is None or (row["name"], row["kind"], row["input"]) != (
+            call.name, call.kind.value, call.digest
+        ):
+            return None
+        if call.kind is CallKind.DATA and any(
+            earlier < position and function_id > self._rows[position]
+            for earlier, function_id in self._rows.items()
+        ):
+            return None
+        return dict(row["result"])
+
+    def _save(self, call: Call, result: dict[str, Any], started_at: int) -> None:
+        output, serialization = serialize_value_as(
+            {
+                "dory": _FORMAT,
+                "position": call.position,
+                "name": call.name,
+                "kind": call.kind.value,
+                "input": call.digest,
+                "result": result,
+            },
+            DBOSPortableJSON.name(),
+            self._sys_db.serializer,
+        )
+        with self._lock:
+            self._sys_db.record_operation_result(
+                {
+                    "workflow_uuid": self._workflow_id,
+                    "function_id": self._last + 1,
+                    "function_name": call.name,
+                    "output": output,
+                    "error": None,
+                    "serialization": serialization,
+                    "started_at_epoch_ms": started_at,
+                    "child_workflow_id": None,
+                },
+                owner_xid=self._owner_xid,
+            )
+            self._last += 1
+            self._rows[call.position] = self._last
+
+
+_FORMAT = 2  # of a row's output; a row of another format is not taken
+
+
+# --- in a Dory workflow: what DBOS calls instead of its own handling ------------
+
+
+def in_workflow() -> bool:
+    """Whether a Dory workflow's function runs here: then the calls below
+    replace DBOS's own handling of transactions and steps."""
+    return dory.current() is not None
+
+
+def run_tx_step(
+    ctx: DBOSContext,
+    engine: Engine,
+    name: str,
+    func: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> Any:
+    """An @ds.transaction() call: a Data call. It runs on Dory's session,
+    which ds.sql_session() returns meanwhile."""
+    running = _running.get()
+    assert running is not None
+    if _database(engine.url) != _database(running.dory.engine.url):
+        dory.refuse(f"{name}: a datasource of another database than DBOSConfig[\"dory\"]'s")
+
+    def sql(session: Session, call: dict[str, Any]) -> Any:
+        ctx.sync_ds_session = session
+        try:
+            return func(*call["args"], **call["kwargs"])
+        finally:
+            ctx.sync_ds_session = None
+
+    return dory.data_call(name, sql, {"args": list(args), "kwargs": kwargs})
+
+
+def _database(url: Any) -> tuple[Any, ...]:
+    return url.get_backend_name(), url.host, url.port, url.database
+
+
+def run_step(
+    name: str,
+    options: Union[bool, DoryStepOptions, None],
+    func: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    retry: Optional[RetryPolicy],
+) -> Any:
+    """An @DBOS.step call: a Reason call, for an async step a coroutine. Only a
+    step marked with dory is accepted: Dory cannot tell one with side effects
+    from one whose result follows from its arguments."""
+    if options is None or options is False:
+        dory.refuse(f"{name}: a step without @DBOS.step(dory=True)")
+    running = _running.get()
+    assert running is not None
+    version = None if options is True else options.get("version")  # type: ignore[union-attr]
+    request = {
+        "args": list(args),
+        "kwargs": kwargs,
+        "version": version if version is not None else code_version(func),
+    }
+    llm: Callable[[Any], Any]
+    if inspect.iscoroutinefunction(func):
+
+        async def llm(request: Any) -> Any:
+            return await func(*request["args"], **request["kwargs"])
+
+    else:
+
+        def llm(request: Any) -> Any:
+            return func(*request["args"], **request["kwargs"])
+
+    return dory.reason_call(name, dory.retrying(llm, retry or running.retry), request)
+
+
+async def run_step_async(
+    name: str,
+    options: Union[bool, DoryStepOptions, None],
+    func: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    retry: Optional[RetryPolicy],
+) -> Any:
+    """run_step for DBOS.run_step_async, whose step may be sync or async."""
+    result = run_step(name, options, func, args, kwargs, retry)
+    return await result if inspect.isawaitable(result) else result
+
+
+def refuse_async_transaction(name: str) -> None:
+    """An AsyncSQLAlchemyDatasource transaction. Dory's Data calls run on a
+    sync session; this one would commit outside V."""
+    dory.refuse(f"{name}: an AsyncSQLAlchemyDatasource transaction (use SQLAlchemyDatasource)")
+
+
+def refuse_operation() -> None:
+    """Any other DBOS operation: a child workflow, enqueue, send, recv, sleep,
+    set_event, ... They all have effects outside V."""
+    dory.refuse("a DBOS operation other than @ds.transaction() and @DBOS.step(dory=True)")
+
+
+# --- around a Dory workflow --------------------------------------------------------
+
+
+def cancel_workflows(dbos: DBOS, workflow_ids: list[str]) -> None:
+    """DBOS has cancelled these workflows. For the Dory workflows among them
+    Dory is told too, so that no V can commit any more: V checks the business
+    database, not DBOS's status."""
+    host = dbos._dory_field
+    if host is None:
+        return
+    for workflow_id in workflow_ids:
+        status = dbos._sys_db.get_workflow_status(workflow_id)
+        registered = None if status is None else dbos._registry.workflow_info_map.get(status["name"])
+        if registered is not None and is_dory_workflow(registered):
+            host.once.cancel(workflow_id)
+
+
+def is_dory_workflow(func: Callable[..., Any]) -> bool:
+    info = get_func_info(func)
+    return info is not None and info.dory
+
+
+def leave_pending(dbos: DBOS, workflow_id: str, error: BaseException) -> bool:
+    """Whether DBOS must leave the workflow PENDING instead of recording
+    error as its outcome: Dory could not tell whether it committed
+    (UNKNOWN_OUTCOME). Then it is enqueued again after recovery_delay_seconds,
+    as a recovery would do, and the new execution finds out: it returns the
+    committed output, or runs the workflow. Each counts against DBOS's limit
+    on recovery attempts."""
+    host = dbos._dory_field
+    if host is None or not isinstance(error, DoryError):
+        return False
+    if error.reason is not Reason.UNKNOWN_OUTCOME:
+        return False
+    sys_db, executor_id = dbos._sys_db, GlobalParams.executor_id
+
+    def reenqueue() -> None:
+        try:
+            sys_db.reenqueue_for_recovery(workflow_id, [executor_id], INTERNAL_QUEUE_NAME)
+        except Exception as exc:
+            dbos.logger.error(f"Could not re-enqueue Dory workflow {workflow_id}: {exc}")
+        else:
+            dbos.logger.debug(f"Dory {workflow_id} re-enqueued")
+
+    delay = host.recovery_delay_seconds
+    dbos.logger.debug(f"Dory {workflow_id} left PENDING: running it again in {delay:g}s")
+    timer = threading.Timer(delay, reenqueue)
+    timer.daemon = True
+    timer.start()
+    return True
+
+
+# --- Dory's log ----------------------------------------------------------------------
 
 
 class _ToDbosLogger(logging.Handler):
@@ -100,215 +431,3 @@ def unshare_logger() -> None:
     if _set_level:
         dory_logger.setLevel(logging.NOTSET)
         _set_level = False
-
-
-def in_attempt() -> bool:
-    """Whether a Dory attempt is running: then the calls below replace
-    DBOS's own handling of transactions and steps."""
-    return dory.in_attempt()
-
-
-def run_workflow(
-    runtime: DoryRuntime,
-    ctx: DBOSContext,
-    name: str,
-    func: Callable[..., Any],
-    options: DoryWorkflowOptions,
-    args: tuple[Any, ...],
-    kwargs: dict[str, Any],
-    sys_db: SystemDatabase,
-) -> Any:
-    """Run the Dory workflow's function: DBOS's workflow ID and owner_xid are
-    Dory's workflow ID and execution ID. DBOS writes a new owner_xid for every
-    execution (first run, recovery, dequeue), so the newest execution owns
-    the workflow in Dory too. Once Dory has taken the workflow it asks
-    whether DBOS has cancelled it: a cancel before Dory's status row existed
-    had no row to mark."""
-    assert ctx.owner_xid is not None, "DBOS sets owner_xid before a workflow runs"
-    return runtime.run(
-        ctx.workflow_id, ctx.owner_xid, name, func, args, kwargs, options,
-        cancelled=_cancelled(sys_db, ctx.workflow_id),
-        records=WorkflowSteps(runtime, sys_db, ctx.workflow_id, ctx.owner_xid),
-    )
-
-
-async def run_workflow_async(
-    runtime: DoryRuntime,
-    ctx: DBOSContext,
-    name: str,
-    func: Callable[..., Any],
-    options: DoryWorkflowOptions,
-    args: tuple[Any, ...],
-    kwargs: dict[str, Any],
-    sys_db: SystemDatabase,
-) -> Any:
-    """run_workflow for an async workflow function."""
-    assert ctx.owner_xid is not None, "DBOS sets owner_xid before a workflow runs"
-    return await runtime.run_async(
-        ctx.workflow_id, ctx.owner_xid, name, func, args, kwargs, options,
-        cancelled=_cancelled(sys_db, ctx.workflow_id),
-        records=WorkflowSteps(runtime, sys_db, ctx.workflow_id, ctx.owner_xid),
-    )
-
-
-class WorkflowSteps:
-    """Dory's records of a workflow's completed steps (dory._records), as
-    rows of operation_outputs in DBOS's system database, where DBOS records
-    its own steps: DBOS lists them, copies them to a fork and deletes them with
-    the workflow.
-
-    A row's function_id counts the records of the workflow, 1 for the first:
-    a repair gives a call another result and records it again, in a row of its
-    own, and the latest row of a call is the one that holds. The output is the
-    record in DBOS's portable JSON, the call's error included, so error is
-    always empty. An execution that no longer owns the workflow cannot write a
-    row: DBOS checks owner_xid in the same transaction, and Dory's run ends."""
-
-    def __init__(
-        self, runtime: DoryRuntime, sys_db: SystemDatabase, workflow_id: str, owner_xid: str
-    ) -> None:
-        self._runtime = runtime
-        self._sys_db = sys_db
-        self._workflow_id = workflow_id
-        self._owner_xid = owner_xid
-        self._last = 0  # the workflow's last function_id
-
-    def load(self) -> Iterator[StepRecord]:
-        for step in self._sys_db.list_workflow_steps(self._workflow_id):
-            self._last = max(self._last, step["function_id"])
-            record = StepRecord.from_dict(step["output"])
-            if record is not None:
-                yield record
-
-    def save(self, record: StepRecord) -> None:
-        output, serialization = serialize_value_as(
-            record.to_dict(), DBOSPortableJSON.name(), self._sys_db.serializer
-        )
-        try:
-            self._sys_db.record_operation_result(
-                {
-                    "workflow_uuid": self._workflow_id,
-                    "function_id": self._last + 1,
-                    "function_name": record.function_name,
-                    "output": output,
-                    "error": None,
-                    "serialization": serialization,
-                    "started_at_epoch_ms": None,  # Dory gives the completion only
-                    "child_workflow_id": None,
-                },
-                owner_xid=self._owner_xid,
-                in_transaction=self._runtime.not_progress,
-            )
-        except DBOSWorkflowConflictIDError as exc:
-            cancelled = _cancelled(self._sys_db, self._workflow_id)()
-            reason = Reason.CANCELLED if cancelled else Reason.LOST_OWNERSHIP
-            raise DoryError(reason, workflow_id=self._workflow_id) from exc
-        self._last += 1
-
-
-def leave_pending(dbos: DBOS, workflow_id: str, error: BaseException) -> bool:
-    """Whether DBOS must leave the workflow PENDING instead of recording
-    error as its outcome: Dory could not tell whether the workflow committed
-    (UNKNOWN_OUTCOME, Dory design §8.5). Then the workflow is re-enqueued
-    after recovery_delay_seconds, as a recovery would, so that a new
-    execution under the same workflow ID finds out: it returns the committed
-    outcome, or takes the workflow over and runs it again. Each dispatch
-    counts against DBOS's limit on recovery attempts."""
-    runtime = dbos._dory_runtime
-    if runtime is None or not isinstance(error, DoryError):
-        return False
-    if error.reason is not Reason.UNKNOWN_OUTCOME:
-        return False
-    sys_db, executor_id = dbos._sys_db, GlobalParams.executor_id
-
-    delay = runtime.config.recovery_delay_seconds
-
-    def reenqueue() -> None:
-        try:
-            sys_db.reenqueue_for_recovery(workflow_id, [executor_id], INTERNAL_QUEUE_NAME)
-        except Exception as exc:
-            dbos.logger.error(f"Could not re-enqueue Dory workflow {workflow_id}: {exc}")
-        else:
-            dbos.logger.debug(f"Dory {workflow_id} re-enqueued")
-
-    dbos.logger.debug(f"Dory {workflow_id} left PENDING: running it again in {delay:g}s")
-    timer = threading.Timer(delay, reenqueue)
-    timer.daemon = True
-    timer.start()
-    return True
-
-
-def _cancelled(sys_db: SystemDatabase, workflow_id: str) -> Callable[[], bool]:
-    from ._sys_db import WorkflowStatusString  # _sys_db imports DBOS's context
-
-    def cancelled() -> bool:
-        status = sys_db.get_workflow_status(workflow_id)
-        return status is not None and status["status"] == WorkflowStatusString.CANCELLED.value
-
-    return cancelled
-
-
-def run_tx_step(
-    ctx: DBOSContext,
-    engine: Engine,
-    name: str,
-    func: Callable[..., Any],
-    args: tuple[Any, ...],
-    kwargs: dict[str, Any],
-) -> Any:
-    """An @ds.transaction() call inside a Dory attempt: a db step. Dory runs
-    it on its own session; ds.sql_session() returns that session while the
-    function runs."""
-
-    def invoke(session: Session, a: tuple[Any, ...], kw: dict[str, Any]) -> Any:
-        ctx.sync_ds_session = session
-        try:
-            return func(*a, **kw)
-        finally:
-            ctx.sync_ds_session = None
-
-    url = engine.url.render_as_string(hide_password=True)
-    return dory.run_db_step(name, invoke, args, kwargs, url)
-
-
-def run_step(
-    name: str,
-    options: Union[bool, DoryStepOptions, None],
-    func: Callable[..., Any],
-    args: tuple[Any, ...],
-    kwargs: dict[str, Any],
-    retry: RetryPolicy,
-) -> Any:
-    """An @DBOS.step call inside a Dory attempt: a compute step. Only a step
-    declared with dory=True or dory={...} is allowed (Dory Appendix A.4)."""
-    if options is None or options is False:
-        dory.refuse(f"{name}: a step without @DBOS.step(dory=True)")
-    step_options: DoryStepOptions = {} if options is True else options  # type: ignore[assignment]
-    return dory.run_compute_step(name, step_options, func, args, kwargs, retry)
-
-
-async def run_step_async(
-    name: str,
-    options: Union[bool, DoryStepOptions, None],
-    func: Callable[..., Any],
-    args: tuple[Any, ...],
-    kwargs: dict[str, Any],
-    retry: RetryPolicy,
-) -> Any:
-    """DBOS.run_step_async in a Dory attempt: a compute step, sync or async."""
-    result = run_step(name, options, func, args, kwargs, retry)
-    return await result if inspect.isawaitable(result) else result
-
-
-def refuse_async_transaction(name: str) -> None:
-    """An AsyncSQLAlchemyDatasource transaction in a Dory attempt. Dory's
-    db steps run on a sync session; this one would commit outside V."""
-    dory.refuse(f"{name}: an AsyncSQLAlchemyDatasource transaction (use SQLAlchemyDatasource)")
-
-
-def refuse_operation() -> None:
-    """Any other DBOS operation in a Dory attempt: a child workflow, enqueue,
-    send, recv, sleep, set_event, ... They all have effects outside V."""
-    dory.refuse(
-        "DBOS operations other than @ds.transaction() and @DBOS.step(dory=...)"
-    )

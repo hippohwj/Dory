@@ -1,35 +1,41 @@
-"""Tests of the Dory core without a host: what validate and repair do with
-each request (test_requests.py), handles with the export hook
-(test_handles.py), and validates that wait for a turn
-(test_validate_turns.py), on SQL Server and, with DORY_TEST_DATABASE_URL
-set, on PostgreSQL; and the SQL Server binding (dory/_mssql.py,
-test_mssql.py).
+"""Tests of the Dory core without an agent framework:
 
-Set DORY_TEST_MSSQL_URL to the SQLAlchemy URL of a disposable SQL Server
-database, for example
+    test_protocol.py    Algorithm 1: what decides whether V commits, repair,
+                        K, errors, parallel calls, early validation
+    test_step.py        a durable framework's step, and going on after a crash
+    test_once.py        a workflow ID that commits at most once, and cancel
+    test_private.py     which Data calls a private execution replays
+    test_waits.py       the waits after conflicts, the places for an open V,
+                        the deadline
+    test_handles.py     values kept inside a transaction
+    test_mssql.py       what only SQL Server shows (dory/_mssql.py)
+
+They run on PostgreSQL with DORY_TEST_DATABASE_URL, the SQLAlchemy URL of a
+disposable database, and on SQL Server with DORY_TEST_MSSQL_URL, for example
 
     mssql+pyodbc://user:password@host:port/database?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=yes
 
-Without it every SQL Server test is skipped. The tests turn Change Tracking
-on in that database and leave it on, and some create and drop a database of
-their own (one with a memory-optimized filegroup), so the login needs the
-rights for that. Each test works in a schema and a tenant of its own.
-
-The core is also tested through its hosts (dory-dbos,
-dory-langgraph, dory-openai-agents).
+Without a URL that backend's tests are skipped. SQLite needs no setup; its
+runs do not count as tests of the core. Each test works in a schema of its
+own. Some SQL Server tests create and drop a database (one with a
+memory-optimized filegroup), so the login needs the rights for that.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from collections.abc import Callable, Iterator
+from typing import Any, Optional
 
 import pytest
 import sqlalchemy as sa
 
-from dory import DoryRuntime
+from dory import Dory
+from support import Db, Events
 
+PG_URL = os.environ.get("DORY_TEST_DATABASE_URL")
 MSSQL_URL = os.environ.get("DORY_TEST_MSSQL_URL")
 
 
@@ -42,17 +48,8 @@ def mssql_url() -> str:
 
 @pytest.fixture(scope="session")
 def engine(mssql_url: str) -> Iterator[sa.Engine]:
-    """An engine of the test's own, with Change Tracking on in the database."""
+    """An engine of the test's own."""
     e = sa.create_engine(mssql_url)
-    with e.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-        on = conn.exec_driver_sql(
-            "SELECT COUNT(*) FROM sys.change_tracking_databases WHERE database_id = DB_ID()"
-        ).scalar()
-        if not on:
-            conn.exec_driver_sql(
-                "ALTER DATABASE CURRENT SET CHANGE_TRACKING = ON"
-                " (CHANGE_RETENTION = 2 DAYS, AUTO_CLEANUP = ON)"
-            )
     try:
         yield e
     finally:
@@ -84,39 +81,73 @@ def schema(engine: sa.Engine) -> Iterator[str]:
 
 @pytest.fixture
 def counters(engine: sa.Engine, schema: str) -> str:
-    """A tracked table with the rows a = 1 and b = 5."""
+    """A table with the rows a = 1 and b = 5."""
     table = f"{schema}.counters"
     with engine.begin() as conn:
         conn.exec_driver_sql(f"CREATE TABLE {table} (name NVARCHAR(32) NOT NULL PRIMARY KEY, n INT NOT NULL)")
-        conn.exec_driver_sql(f"ALTER TABLE {table} ENABLE CHANGE_TRACKING")
         conn.exec_driver_sql(f"INSERT INTO {table} VALUES ('a', 1), ('b', 5)")
     return table
 
 
-Runtimes = Callable[..., DoryRuntime]
+Dories = Callable[..., Dory]
 
 
 @pytest.fixture
-def runtimes(mssql_url: str, engine: sa.Engine) -> Iterator[Runtimes]:
-    """Dory runtimes on the test database (Change Tracking is on there: the
-    engine fixture), each with a tenant of its own unless the test names
-    one, and with the settings the test gives."""
-    made: list[DoryRuntime] = []
+def dories(mssql_url: str) -> Iterator[Dories]:
+    """Dory on the SQL Server test database, with the settings the test gives."""
+    made: list[Dory] = []
 
-    def make(url: str = mssql_url, **settings: object) -> DoryRuntime:
-        settings.setdefault("tenant_id", f"tenant-{uuid.uuid4().hex[:8]}")
-        rt = DoryRuntime({"database_url": url, **settings})  # type: ignore[typeddict-item]
-        rt.migrate()
-        made.append(rt)
-        return rt
+    def make(url: str = mssql_url, **settings: Any) -> Dory:
+        made.append(Dory(url, **settings))
+        return made[-1]
 
     try:
         yield make
     finally:
-        for rt in made:
-            rt.destroy()
+        for d in made:
+            d.close()
+
+
+@pytest.fixture(params=["postgresql", "mssql", "sqlite"])
+def db(request: pytest.FixtureRequest, tmp_path: Any) -> Iterator[Db]:
+    backend = request.param
+    schema: Optional[str] = None
+    text = "VARCHAR(32)"
+    if backend == "postgresql":
+        if not PG_URL:
+            pytest.skip("DORY_TEST_DATABASE_URL is not set")
+        url, engine = PG_URL, sa.create_engine(PG_URL)
+        schema = f"dory_core_{uuid.uuid4().hex[:10]}"
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f"CREATE SCHEMA {schema}")
+    elif backend == "mssql":
+        url = request.getfixturevalue("mssql_url")
+        engine = request.getfixturevalue("engine")
+        schema = request.getfixturevalue("schema")
+        text = "NVARCHAR(32)"
+    else:
+        url = f"sqlite:///{tmp_path}/business.db"
+        engine = sa.create_engine(url)
+    d = Db(backend, url, engine, schema)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(f"CREATE TABLE {d.t('counter')} (name {text} NOT NULL PRIMARY KEY, n INT NOT NULL)")
+        conn.exec_driver_sql(f"CREATE TABLE {d.t('orders')} (id INT NOT NULL PRIMARY KEY, note {text})")
+        conn.exec_driver_sql(f"INSERT INTO {d.t('counter')} (name, n) VALUES ('order', 41)")
+    try:
+        yield d
+    finally:
+        for made in d.made:
+            made.close()
+        if backend == "postgresql":
+            with engine.begin() as conn:
+                conn.exec_driver_sql(f"DROP SCHEMA {schema} CASCADE")
+            engine.dispose()
+        elif backend == "sqlite":
+            engine.dispose()
+        # SQL Server: the schema fixture drops the schema and its tables
 
 
 @pytest.fixture
-def runtime(runtimes: Runtimes) -> DoryRuntime:
-    return runtimes()
+def events(caplog: pytest.LogCaptureFixture) -> Events:
+    caplog.set_level(logging.DEBUG, logger="dory")
+    return Events(caplog)

@@ -32,6 +32,7 @@ from premise_bench import task7_dory_common as common
 from premise_bench.task7_dory_common import (
     DORY_DATABASE_URL,
     DORY_SETTINGS,
+    TENANT_ID,
     flights_of,
     plan_facts,
 )
@@ -56,6 +57,7 @@ DBOS(
         ),
         "dory": {
             "database_url": DORY_DATABASE_URL,
+            "tenant_id": TENANT_ID,
             **DORY_SETTINGS,
         },
     }

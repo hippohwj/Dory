@@ -1,10 +1,10 @@
-"""P5: async Dory workflows and parallel groups (design §3.3).
+"""Async Dory workflows and parallel groups.
 
 An async workflow function runs on the caller's event loop and may run its
-async compute steps concurrently, with asyncio.gather or a TaskGroup. Each
-step gets its step ID when it starts, in the order asyncio started the
+async steps concurrently, with asyncio.gather or a TaskGroup. Each
+step gets its position when it starts, in the order asyncio started the
 tasks, so repair claims the members of a group by position although they
-finished in another order. db steps stay sync and run one at a time. The
+finished in another order. Transactions stay sync and run one at a time. The
 tests run on SQLite and PostgreSQL unless they say otherwise.
 """
 
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 
 from conftest import Business
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
-from dory._errors import DoryError, Reason
+from dory import DoryError, Reason, ReasonCallError
 
 CAP_CENTS = 50_000
 
@@ -50,7 +50,7 @@ def make_refunds(business: Business, *rows: tuple[str, int]) -> str:
 
 
 def test_an_async_workflow_deviates_repairs_and_commits(dbos: None, business: Business) -> None:
-    """The refund example of the design (§5), with async compute steps."""
+    """The refund example, with async steps."""
     engine = business.engine
     orders = f"{business.prefix}orders"
     refunds = f"{business.prefix}refunds"
@@ -135,8 +135,8 @@ def test_an_async_workflow_deviates_repairs_and_commits(dbos: None, business: Bu
 
 
 def test_a_parallel_group_is_claimed_by_position(dbos: None, business: Business) -> None:
-    """Three reviews run at once and finish out of order; validate then
-    misses at the db step after them, and repair claims all three."""
+    """Three reviews run at once and finish out of order; V then finds
+    the total after them changed, and repair claims all three."""
     refunds = make_refunds(business, ("earlier", 10000))
     ds = SQLAlchemyDatasource.create(business.url)
     started: list[str] = []
@@ -192,20 +192,21 @@ def test_a_parallel_group_is_claimed_by_position(dbos: None, business: Business)
     assert started == ["a", "b", "c"]  # each review ran once, numbered as started
     assert finished == ["b", "c", "a"]
     assert running[1] == 3  # all three at once
-    assert summaries == [10000, 20000]  # prepare, then repair after the miss at total()
+    assert summaries == [10000, 20000]  # before V, then in the repair
     with business.engine.connect() as conn:
         assert conn.exec_driver_sql(f"SELECT amount_cents FROM {refunds} WHERE workflow_id = '{wid}'").scalar_one() == 20000
 
 
-def test_a_failing_task_group_member_is_repaired(dbos: None, business: Business) -> None:
-    """One member fails once; the TaskGroup cancels the other. Both entries
-    end with errors, which validate never takes: repair runs both again."""
+def test_a_failing_task_group_member(dbos: None, business: Business) -> None:
+    """One member fails; the TaskGroup cancels the other. V takes the error
+    and cancels the other member again, and the caller gets the group's
+    exception. No step runs twice."""
     calls = {"a": 0, "b": 0}
 
     @DBOS.step(dory={"version": "fetch-v1"})
     async def fetch(name: str) -> str:
         calls[name] += 1
-        if name == "b" and calls["b"] == 1:
+        if name == "b":
             await asyncio.sleep(0.05)
             raise RuntimeError("flaky")
         await asyncio.sleep(0.3)
@@ -224,8 +225,11 @@ def test_a_failing_task_group_member_is_repaired(dbos: None, business: Business)
         with SetWorkflowID(new_id()):
             return await agent()
 
-    assert run(main()) == ["A", "B"]
-    assert calls == {"a": 2, "b": 2}
+    with pytest.raises(ExceptionGroup) as failed:
+        run(main())
+    [error] = failed.value.exceptions
+    assert isinstance(error, ReasonCallError) and "flaky" in str(error)
+    assert calls == {"a": 1, "b": 1}
 
 
 def test_step_calls_from_another_thread_are_refused(dbos: None, business: Business) -> None:
@@ -252,7 +256,7 @@ def test_step_calls_from_another_thread_are_refused(dbos: None, business: Busine
 
 
 def test_an_async_datasource_transaction_is_refused(pg_dbos: None, pg_business: Business) -> None:
-    """PostgreSQL only (psycopg's async driver). Dory's db steps are sync;
+    """PostgreSQL only (psycopg's async driver). Dory's Data calls are sync;
     an AsyncSQLAlchemyDatasource transaction would commit outside V."""
     pytest.importorskip("greenlet")
     from dbos import AsyncSQLAlchemyDatasource

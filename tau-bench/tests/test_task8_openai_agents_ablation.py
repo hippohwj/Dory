@@ -76,8 +76,8 @@ def nothing_installed():
 def test_each_line_adds_one_thing():
     assert list(ab.LINES) == ["base", "pushdown", "early", "full"]
     assert [(x.variant, x.early_validation, x.repair_mode) for x in ab.LINES.values()] == [
-        ("dory", "off", "reuse"), ("dory-c2a", "off", "reuse"),
-        ("dory-c2a", "repair", "reuse"), ("dory-c2", "repair", "reuse"),
+        ("dory", "off", "selective_reuse"), ("dory-c2a", "off", "selective_reuse"),
+        ("dory-c2a", "repair", "selective_reuse"), ("dory-c2", "repair", "selective_reuse"),
     ]
     assert ab.CONTROLS["prefix"].dory_settings() == {"repair_mode": "prefix", "early_validation": "off"}
 
@@ -135,9 +135,7 @@ def test_install_and_uninstall():
     config = ab.install(ab.Configuration(8, "early"))
     assert agents.STAGES == ab.stages(8) and agents.MAX_TURNS == 16
     settings = agents.dory_settings(300.0)
-    assert (settings["repair_mode"], settings["early_validation"]) == ("reuse", "repair")
-    resolved = agents.DoryConfig.from_settings({**settings, "database_url": "postgresql+psycopg://user@host/db"})
-    assert (resolved.repair_mode, resolved.early_validation) == ("reuse", "repair")
+    assert (settings["repair_mode"], settings["early_validation"]) == ("selective_reuse", "repair")
     with pytest.raises(RuntimeError):
         ab.install(config)
     with pytest.raises(ValueError):
@@ -253,20 +251,18 @@ def test_the_probe_s_summary():
 
 def test_dory_s_events_are_counted():
     lines = {
-        "a1 PREPARE execute 1:model:fake-model": ("reasoning_runs", "reasoning_first_runs"),
-        "a1 REPAIR execute 5:model:fake-model": ("reasoning_runs", "reasoning_reruns"),
-        "a2 PREPARE execute 5:model:fake-model": ("reasoning_runs", "reasoning_reruns"),
-        "a1 REPAIR claim 3:model:fake-model: not affected": ("reasoning_claimed",),
-        "a1 REPAIR claim 3:model:fake-model": ("reasoning_claimed",),
-        "a1 REPAIR reuse 5:model:fake-model: input unchanged": ("reasoning_reused",),
-        "a1 PREPARE early check 6:get_reservation_details: 2 steps match": ("early_checks",),
-        "a1 PREPARE early miss 4:search_direct_flight: recorded [], now []": ("early_misses",),
-        "a1 PREPARE early repair: deviation at step 4": ("early_repairs",),
-        "a1 PREPARE run outside V 4:search_direct_flight: []": ("db_outside_v",),
-        "a1 PREPARE 40001 outside V, try again 20:book_reservation": ("retries_outside_v",),
-        "a1 VALIDATE changed 4:search_direct_flight: recorded [], now []": (),
-        "a1 VALIDATE deviation at step 5: roll back V": ("deviations",),
-        "a1 VALIDATE commit": (),
+        "SPECULATE execute 1:model:fake-model": ("reasoning_runs", "reasoning_first_runs"),
+        "REPAIR execute 5:model:fake-model": ("reasoning_runs", "reasoning_reruns"),
+        "REPAIR claim 3:model:fake-model": ("reasoning_claimed",),
+        "REPAIR reuse 5:model:fake-model: request unchanged": ("reasoning_reused",),
+        "SPECULATE early check 6:get_reservation_details: 2 calls match": ("early_checks",),
+        "SPECULATE early miss 4:search_direct_flight: recorded [], now []": ("early_misses",),
+        "SPECULATE early repair: deviation at call 4": ("early_repairs",),
+        "SPECULATE run outside V 4:search_direct_flight: []": ("db_outside_v",),
+        "SPECULATE 40001 outside V, wait 150 ms 20:book_reservation": ("retries_outside_v",),
+        "VALIDATE changed 4:search_direct_flight: recorded [], now []": (),
+        "VALIDATE deviation at call 5: roll back V": ("deviations",),
+        "VALIDATE commit": (),
     }
     ab.install(ab.Configuration(8, "early"))
     for text, names in lines.items():
@@ -364,7 +360,7 @@ def test_a_run_s_checks(tmp_path):
     records[0]["outcome"] = "failed"
     assert line(records=records)["problems"] == ["1 failed"]
     assert line(consistency_check=[{}])["problems"] == ["1 inconsistent bookings or replies"]
-    assert line(launch={"dory_limits": {"repair_mode": "reuse", "early_validation": "off"}})["problems"] == [
+    assert line(launch={"dory_limits": {"repair_mode": "selective_reuse", "early_validation": "off"}})["problems"] == [
         "Dory ran with early_validation 'off', not 'repair'"]
     assert line(sampled={"sha256": "another"})["problems"] == ["the run's calibration is not the one asked for"]
     assert "is not" in line(ablation={})["problems"][0]

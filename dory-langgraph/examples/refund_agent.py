@@ -1,4 +1,4 @@
-"""The refund agent of design §5 as a LangGraph graph that Dory runs: each
+"""The refund agent as a LangGraph graph that Dory runs: each
 invoke commits once, like one database transaction, or not at all.
 
 LangGraph hosts Dory here beside DBOS, not through it; dory-dbos has the
@@ -7,8 +7,8 @@ things differ: the nodes that use the database are marked "db" in their
 metadata and run their SQL through dory_langgraph.sql_session(), the nodes
 that call the model, and apply_cap, are marked "compute", and the compiled
 graph is wrapped by dory_langgraph.graph(...). In Dory's terms each db node
-is a db step and each compute node a compute step, whose input is the state
-it is given.
+is a Data call and each compute node a Reason call, whose request is the
+state it is given.
 
 The two model nodes call a chat model through LangChain's ChatOpenAI, over
 any OpenAI-compatible API. With neither DORY_LLM_BASE_URL nor an API key
@@ -99,8 +99,7 @@ def build(llm: BaseChatModel) -> StateGraph:
         ).one()
         return {"order": row._asdict()}
 
-    # A model node's prompt is in its code, so the version Dory gives it
-    # changes when the prompt changes. Its input is the state.
+    # A model node's request is the state it gets.
     def propose_refund(state: RefundState) -> RefundState:
         order = state["order"]
         reply = llm.invoke(
@@ -178,13 +177,13 @@ def build(llm: BaseChatModel) -> StateGraph:
     # Dory runs the graph again in the transaction that commits: when a compute
     # node is given another state there, repair runs from that node on again.
     builder = StateGraph(RefundState)
-    builder.add_node("read_order", read_order, metadata={"dory": "db"})  # step 0
-    builder.add_node("propose_refund", propose_refund, metadata={"dory": "compute"})  # step 1
-    builder.add_node("create_refund", create_refund, metadata={"dory": "db"})  # step 2, write
-    builder.add_node("read_refund_total", read_refund_total, metadata={"dory": "db"})  # step 3
-    builder.add_node("review_refund", review_refund, metadata={"dory": "compute"})  # step 4
-    builder.add_node("apply_cap", apply_cap, metadata={"dory": "compute"})  # step 5
-    builder.add_node("adjust_refund", adjust_refund, metadata={"dory": "db"})  # step 6, write
+    builder.add_node("read_order", read_order, metadata={"dory": "db"})  # call 0
+    builder.add_node("propose_refund", propose_refund, metadata={"dory": "compute"})  # call 1
+    builder.add_node("create_refund", create_refund, metadata={"dory": "db"})  # call 2, write
+    builder.add_node("read_refund_total", read_refund_total, metadata={"dory": "db"})  # call 3
+    builder.add_node("review_refund", review_refund, metadata={"dory": "compute"})  # call 4
+    builder.add_node("apply_cap", apply_cap, metadata={"dory": "compute"})  # call 5
+    builder.add_node("adjust_refund", adjust_refund, metadata={"dory": "db"})  # call 6, write
     builder.add_edge(START, "read_order")
     builder.add_edge("read_order", "propose_refund")
     builder.add_edge("propose_refund", "create_refund")
@@ -198,7 +197,7 @@ def build(llm: BaseChatModel) -> StateGraph:
 
 def create_schema(database_url: str) -> None:
     """Create the tables and the order once. A second run keeps the refunds,
-    so it shows that the workflow ID returns the recorded outcome."""
+    so it shows that the workflow ID returns the recorded output."""
     engine = create_engine(database_url)
     try:
         with engine.begin() as conn:
@@ -224,23 +223,21 @@ def create_schema(database_url: str) -> None:
 if __name__ == "__main__":
     logging.basicConfig(format="%(message)s")
     logging.getLogger("dory").setLevel(LOG_LEVEL)
-    runtime = dory.DoryRuntime(
-        {
-            "database_url": DSN,
-            "tenant_id": "shop",
-            "max_attempts": 3,
-            # Every compute node is retried this way unless it has a retry_policy
-            # of its own; each try counts against Dory's step budget.
-            "compute_retry": {"max_attempts": 3, "interval_seconds": 1.0},
-        }
-    )
-    runtime.migrate()  # dory_meta, on PostgreSQL
+    core = dory.Dory(DSN)
     create_schema(DSN)
     compiled = build(chat_model()).compile(checkpointer=InMemorySaver())
-    agent = dory_langgraph.graph(compiled, runtime, name="refund_agent")
+    agent = dory_langgraph.graph(
+        compiled,
+        core,
+        tenant_id="shop",
+        name="refund_agent",
+        # Every compute node is retried this way unless it has a retry_policy
+        # of its own.
+        compute_retry={"max_attempts": 3, "interval_seconds": 1.0},
+    )
     result = agent.invoke(
         {"customer_id": "c-17", "order_id": "o-42"},
         {"configurable": {"thread_id": "refund-thread-1"}},
     )
     print({"amount_cents": result["amount_cents"]})
-    runtime.destroy()
+    core.close()

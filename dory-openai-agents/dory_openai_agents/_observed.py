@@ -20,13 +20,12 @@ function for @function_tool to read:
   against the tool's own parameter types, the tool called, and the result
   reduced as the model asked.
 
-The handles are those of the transaction the call runs in: in a db step of
-a Dory run, the core's (dory.bind, bound, handle_ids, db_step_number);
+The handles are those of the transaction the call runs in: in a db tool of
+a Dory run, the core's (dory.bind, bound, handle_ids, data_call_number);
 elsewhere the request environment toolspec.request_environment() set up, if
 any. In neither, observe works and bind, handles and inspect are refused
-with a message. A DoryRunner gives Dory an export hook: when the
-run's transaction holds handles, the {{...}} of a final output that is text
-are filled in from V's handles before the commit (toolspec.render). A
+with a message. When V holds handles, the {{...}} of a final output that is
+text are filled in from them before the commit (rendered). A
 final reply whose {{...}} does not parse or names a handle the tools have
 not shown the model goes back to the model first (correction): it is asked
 for the reply again, up to REPLY_RETRIES times, so that a slip of the model
@@ -45,12 +44,12 @@ import typing
 from collections.abc import Iterator, Mapping
 from typing import Annotated, Any, Callable, Optional, Union
 
+import dory
 import pydantic
 import toolspec
 from agents import RunContextWrapper, function_tool
 from agents.tool_context import ToolContext
-from dory import _runtime as dory
-from dory._handles import HandleError
+from dory import HandleError
 from typing_extensions import NotRequired, TypedDict, is_typeddict
 
 from ._adapter import DB, _inside, db_step
@@ -204,7 +203,7 @@ class _Wrapped:
 
 
 class _DoryStep:
-    """The handles of the Dory db step running in this context: the core's."""
+    """The handles of the Data call running in this context: the core's."""
 
     def bind(self, handle_id: str, value: Any) -> None:
         dory.bind(handle_id, value)
@@ -219,12 +218,12 @@ class _DoryStep:
         return dory.handle_ids()
 
     def step_number(self) -> int:
-        return dory.db_step_number()
+        return dory.data_call_number()
 
 
 @contextlib.contextmanager
 def environment() -> Iterator[Optional[toolspec.StepEnvironment]]:
-    """The handles a wrapped call uses: in a db step of a Dory run, the
+    """The handles a wrapped call uses: in a db tool of a Dory run, the
     core's; elsewhere the request environment of the context, as one call
     of it; or none."""
     if _inside.get() == DB:
@@ -238,21 +237,22 @@ def environment() -> Iterator[Optional[toolspec.StepEnvironment]]:
         yield env
 
 
-def export(output: Any, env: Mapping[str, Any]) -> Any:
-    """Dory's export hook for a DoryRunner's runs: the final output's
-    {{...}} filled in from V's handles, when it is text and the transaction
-    holds handles; the outcome as it is otherwise."""
-    if not env or not isinstance(output, dict):
-        return output
-    final = output.get("final_output")
-    if not isinstance(final, str):
-        return output
-    rendered = toolspec.render(final, env)
-    return output if rendered == final else {**output, "final_output": rendered}
+def rendered(text: str) -> str:
+    """In V: a final output with its {{...}} filled in from V's handles, which
+    only a Data call can read. As it is when V holds none. No request has the
+    rendered text."""
+    if "{{" not in text:
+        return text
+
+    def render(session: Any, text: str) -> str:
+        env = {handle_id: dory.bound(handle_id) for handle_id in dory.handle_ids()}
+        return toolspec.render(text, env) if env else text
+
+    return str(dory.data_call("dory.render", render, text))
 
 
 # How often the model is asked again for a final reply whose {{...}} cannot
-# be filled in. After that the reply stands, and its export fails the run.
+# be filled in. After that the reply stands, and rendering it fails the run.
 REPLY_RETRIES = 2
 
 
@@ -261,7 +261,7 @@ def correction(input: Any, output: list[Any]) -> Optional[dict[str, Any]]:
     reply again when its {{...}} cannot be filled in from the handles the
     tools have returned to the model (toolspec.reply_problem). None when it
     can, when the response asks for a tool, or when no tool has returned a
-    handle (then nothing is exported). It reads only the request and the
+    handle (then nothing is rendered). It reads only the request and the
     response, so a repair that takes the response again decides the same."""
     if any(isinstance(item, Mapping) and item.get("type") == "function_call" for item in output):
         return None

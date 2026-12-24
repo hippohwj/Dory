@@ -1,16 +1,14 @@
-"""Dory's own failures and compute step errors (design §2.2, §3.1, §3.4, §7.3,
-§8.6).
+"""What ends a Dory workflow of DBOS's, errors of its steps, cancelling, and a
+second execution.
 
-A DoryError raised into the workflow function, by a refused call, a refused
-DBOS operation or a budget, fails the workflow although the function catches
-it, and the run's later step calls raise it again. A compute step's result
-over the size limit fails the workflow at once, without retries. Every try
-of a compute step takes a unit of the step execution budget, and a step
-without retries of its own is retried as the settings' compute_retry says. A failed
-compute step reaches the function as a ComputeStepError built from the
-recorded fields. A cancel that lands before Dory has taken the workflow is
-not lost, and a second execution of a running workflow waits for the first
-instead of failing. The tests run on SQLite and PostgreSQL.
+A DoryError raised into the workflow function, by a refused call or a refused
+DBOS operation, fails the workflow although the function catches it, and the
+run's later calls raise it again. A step's result over the size limit fails
+the workflow at once, without retries. A step without retries of its own is
+retried as the setting compute_retry says. A failed step reaches the function
+as a ReasonCallError built from the recorded fields. A cancel before the
+workflow has begun is not lost, and of two executions of a running workflow
+one commits. The tests run on SQLite and PostgreSQL.
 """
 
 from __future__ import annotations
@@ -23,13 +21,12 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 
-from conftest import Business, Events, in_order, start_dbos
+from conftest import Business, Events, start_dbos
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 from dbos._dbos import _get_dbos_instance
 from dbos._error import DBOSAwaitedWorkflowCancelledError
 from dbos._utils import GlobalParams
-from dory._errors import ComputeStepError, DoryError, Reason
-from dory._types import WorkflowStatus
+from dory import DoryError, Reason, ReasonCallError
 
 
 def new_id() -> str:
@@ -132,32 +129,7 @@ def test_a_caught_refused_dbos_operation_fails_the_workflow(dbos: None, business
     assert info.value.reason is Reason.UNSUPPORTED
 
 
-def test_a_caught_budget_failure_fails_the_workflow(
-    dbos: None, business: Business, tenant: str, tmp_path: Path
-) -> None:
-    start_dbos(business, tenant, tmp_path, max_step_executions=2)
-
-    @DBOS.step(dory={"version": "v1"})
-    def ask(n: int) -> int:
-        return n
-
-    @DBOS.workflow(dory=True)
-    def wf() -> list[int]:
-        answers = []
-        for n in range(3):
-            try:
-                answers.append(ask(n))
-            except DoryError:
-                pass
-        return answers
-
-    DBOS.launch()
-    with pytest.raises(DoryError) as info:
-        run(wf)
-    assert info.value.reason is Reason.BUDGET_EXHAUSTED
-
-
-# --- compute steps -------------------------------------------------------------------
+# --- steps ---------------------------------------------------------------------------
 
 
 def test_an_oversized_result_fails_without_retries(
@@ -183,35 +155,6 @@ def test_an_oversized_result_fails_without_retries(
         run(wf)
     assert info.value.reason is Reason.SIZE_LIMIT
     assert calls == [1]
-
-
-def test_every_try_takes_a_unit_of_budget(
-    dbos: None, business: Business, tenant: str, tmp_path: Path, events: Events
-) -> None:
-    start_dbos(business, tenant, tmp_path, max_step_executions=3)
-    calls: list[int] = []
-
-    @DBOS.step(dory={"version": "v1"}, retries_allowed=True, max_attempts=5, interval_seconds=0.01)
-    def flaky() -> str:
-        calls.append(1)
-        raise TimeoutError("rate limited")
-
-    @DBOS.workflow(dory=True)
-    def wf() -> str:
-        return flaky()
-
-    DBOS.launch()
-    wid = new_id()
-    with SetWorkflowID(wid), pytest.raises(DoryError) as info:
-        wf()
-    assert info.value.reason is Reason.BUDGET_EXHAUSTED
-    assert calls == [1, 1, 1]  # the fourth try found the budget used up
-    story = events.of(wid, strip="test_every_try_takes_a_unit_of_budget.<locals>.")
-    failed = "0:flaky: TimeoutError: rate limited"
-    assert in_order(
-        story,
-        [f"a1 PREPARE try {n} failed {failed}" for n in (1, 2, 3)] + ["fails: BUDGET_EXHAUSTED"],
-    ), story
 
 
 def test_compute_retry_retries_the_steps_without_retries_of_their_own(
@@ -240,17 +183,16 @@ def test_compute_retry_retries_the_steps_without_retries_of_their_own(
         answer = flaky()
         try:
             return f"{answer} {once()}"
-        except ComputeStepError:
+        except ReasonCallError:
             return answer
 
     DBOS.launch()
-    assert run(wf) == "answer again"
+    assert run(wf) == "answer"
     assert flaky_calls == [1, 1, 1]  # tried three times, as compute_retry says
-    # Its own options try once() only once: repair asked again.
-    assert once_calls == [1, 1]
+    assert once_calls == [1]  # its own options: once
 
 
-def test_a_failed_compute_step_reaches_the_function_in_canonical_form(
+def test_a_failed_step_reaches_the_function_in_canonical_form(
     dbos: None, business: Business
 ) -> None:
     calls: list[int] = []
@@ -270,30 +212,28 @@ def test_a_failed_compute_step_reaches_the_function_in_canonical_form(
     def wf() -> str:
         try:
             return ask()
-        except ComputeStepError as exc:
+        except ReasonCallError as exc:
             seen.append(exc)
             return "no answer"
 
     DBOS.launch()
-    # validate never takes an error: repair asks again and gets the answer.
-    assert run(wf) == "answer"
-    assert calls == [1, 1]
-    [exc] = seen
+    assert run(wf) == "no answer"
+    assert calls == [1]  # the error is the step's recorded result: V took it
+    exc = seen[0]
     assert not isinstance(exc, ModelRefused) and not hasattr(exc, "code")
     assert (exc.error.category, exc.error.message) == ("ModelRefused", "refused")
-    assert exc.step_key is not None
+    assert exc.call is not None and exc.call.startswith("0:")
     assert exc.__cause__ is None and exc.__context__ is None
 
 
 # --- cancellation ---------------------------------------------------------------------
 
 
-def test_a_cancel_before_dory_takes_the_workflow_is_not_lost(
+def test_a_cancel_before_the_function_runs_is_not_lost(
     dbos: None, business: Business, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """DBOS has started the execution, but Dory has not created its status
-    row yet when the cancel comes: Dory's cancel finds no row to mark, and
-    Dory sees DBOS's mark when it asks (§2.2)."""
+    """DBOS has started the execution, but Dory has not begun when the cancel
+    comes."""
     table = notes_table(business)
     ds = SQLAlchemyDatasource.create(business.url)
     writes: list[str] = []
@@ -309,37 +249,47 @@ def test_a_cancel_before_dory_takes_the_workflow_is_not_lost(
         return "done"
 
     DBOS.launch()
-    runtime = _get_dbos_instance()._dory_runtime
-    assert runtime is not None
-    status = runtime._status
-    take = status.init_workflow
+    host = _get_dbos_instance()._dory
+    begin = host.once.run
 
-    def cancel_then_take(workflow_id: str, *args: Any) -> Any:
+    def cancel_then_run(workflow_id: str, *args: Any, **kwargs: Any) -> Any:
         canceller = threading.Thread(target=DBOS.cancel_workflow, args=(workflow_id,))
         canceller.start()
         canceller.join()
-        return take(workflow_id, *args)
+        return begin(workflow_id, *args, **kwargs)
 
-    monkeypatch.setattr(status, "init_workflow", cancel_then_take)
+    monkeypatch.setattr(host.once, "run", cancel_then_run)
     wid = new_id()
     with SetWorkflowID(wid), pytest.raises(DBOSAwaitedWorkflowCancelledError):
         wf()  # DBOS's own answer for a cancelled workflow
     assert writes == []
     assert rows(business, table) == []
-    assert runtime.cancel(wid) is WorkflowStatus.CANCELLED  # already CANCELLED
+    assert host.once.find(wid).status == "CANCELLED"
+
+
+def test_cancelling_a_workflow_that_is_not_dorys(dbos: None, business: Business) -> None:
+    """Dory's table is left alone."""
+
+    @DBOS.workflow()
+    def plain() -> str:
+        return "done"
+
+    DBOS.launch()
+    wid = new_id()
+    with SetWorkflowID(wid):
+        assert plain() == "done"
+    DBOS.cancel_workflow(wid)
+    assert _get_dbos_instance()._dory.once.find(wid) is None
 
 
 # --- executions -----------------------------------------------------------------------
 
 
-def test_a_second_execution_waits_for_the_first(
-    dbos: None, business: Business, monkeypatch: pytest.MonkeyPatch, events: Events
-) -> None:
+def test_two_executions_of_one_workflow(dbos: None, business: Business, events: Events) -> None:
     """A recovery starts a second execution of a workflow whose first one is
-    still running in this process. It waits for the first (§8.2), which no
-    longer owns the workflow and ends when its step is to be recorded; then
-    the second takes the workflow over and commits it. Refusing it would have
-    DBOS record an error while the first one may still commit."""
+    still running in this process. The first no longer owns the workflow and
+    ends when its step is to be recorded; the second commits, and both
+    callers get its result."""
     entered, gate = threading.Event(), threading.Event()
     calls: list[int] = []
 
@@ -355,17 +305,6 @@ def test_a_second_execution_waits_for_the_first(
         return slow(n)
 
     DBOS.launch()
-    runtime = _get_dbos_instance()._dory_runtime
-    assert runtime is not None
-    lock = runtime._controller._lock
-    waiting = threading.Event()
-    wait = lock.wait
-
-    def spy(timeout: Any = None) -> bool:
-        waiting.set()
-        return wait(timeout)
-
-    monkeypatch.setattr(lock, "wait", spy)
     wid = new_id()
     results: list[Any] = []
 
@@ -377,7 +316,6 @@ def test_a_second_execution_waits_for_the_first(
     runner.start()
     assert entered.wait(20)
     handles = DBOS._recover_pending_workflows([GlobalParams.executor_id])
-    assert waiting.wait(20)  # the second execution waits for the first
     gate.set()
     runner.join(20)
     assert results == [42]
@@ -386,13 +324,5 @@ def test_a_second_execution_waits_for_the_first(
     status = DBOS.get_workflow_status(wid)
     assert status is not None and status.status == "SUCCESS"
     story = events.of(wid)
-    assert in_order(
-        story,
-        [
-            "taken by execution ",
-            "waits for the execution running in this process",
-            "fails: LOST_OWNERSHIP",
-            "taken by execution ",
-            "committed SUCCESS in attempt 1",
-        ],
-    ), story
+    assert sum(e.startswith("fails: DBOSWorkflowConflictIDError") for e in story) == 1, story
+    assert sum(e.startswith("committed in attempt") for e in story) == 1, story

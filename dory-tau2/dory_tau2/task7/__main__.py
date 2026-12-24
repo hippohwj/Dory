@@ -23,10 +23,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--scripted-delay", type=float, default=10.0)
     run.add_argument("--reasoning-delay", type=float, default=10.0)
     run.add_argument("--seed", type=int, default=0)
-    run.add_argument("--dory-max-validations", type=int, default=None,
-                     help="cap Dory's validates per task (default: validate while others commit)")
-    run.add_argument("--max-step-deviations", type=int, default=None,
-                     help="cap Dory's deviations of a step (default: progress tells nondeterminism)")
+    run.add_argument("--K", type=int, default=1000, help="Dory's attempts to commit a workflow")
     run.add_argument("--deadline", type=float, default=1800.0)
     report = commands.add_parser("report", help="write comparison.md again from a run's files")
     report.add_argument("directory")
@@ -53,8 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         experiment.method_of(m)  # unknown names fail before anything runs
     params = workload.Params(workers=args.workers, scripted_delay=args.scripted_delay,
                              reasoning_delay=args.reasoning_delay, seed=args.seed, deadline=args.deadline,
-                             dory_max_validations=args.dory_max_validations,
-                             max_step_deviations=args.max_step_deviations)
+                             K=args.K)
     output = Path(args.output or f"results/task7-{time.strftime('%Y%m%dT%H%M%S')}")
     output.mkdir(parents=True, exist_ok=False)
     (output / "manifest.json").write_text(json.dumps(experiment.manifest(params, methods), indent=2) + "\n")

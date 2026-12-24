@@ -1542,43 +1542,6 @@ def test_relaxed_durability_is_set_after_the_databases_reset(monkeypatch):
     assert t8.run_workers is not ol.run_workers
 
 
-def test_a_relaxed_run_on_sql_servers_disk_tables_leaves_change_tracking_off(monkeypatch):
-    from premise_bench import task8_mssql
-
-    calls: list[str] = []
-    monkeypatch.setattr(t8, "prepare_business_database", lambda manifest: calls.append("reset"))
-    monkeypatch.setattr(ol, "relax_durability", lambda: calls.append("relax") or "FORCED")
-    monkeypatch.setattr(task8_mssql, "enable_change_tracking", lambda database: calls.append("tracked") or ["flights"])
-    monkeypatch.setattr(t8, "DORY_EXTRA", {"max_attempts": 7})
-    task8s, extra = task8_mssql.enable_change_tracking, t8.DORY_EXTRA
-
-    # SQL Server, disk-based tables: a write to a tracked table would be fully durable, so nothing is tracked
-    # and Dory counts, with limits that contention does not reach; an experiment's own settings stay.
-    monkeypatch.setattr(t8, "MSSQL", True)
-    monkeypatch.setattr(t8, "MSSQL_MEMORY", False)
-    ol.install(environ={ol.RATE_ENV: "80", ol.DURABILITY_ENV: "relaxed"})
-    try:
-        assert task8_mssql.enable_change_tracking("business") == [] and calls == []
-        assert t8.DORY_EXTRA == {"max_validations": 1_000_000, "max_step_deviations": 1_000_000, "max_attempts": 7}
-        outcome = t8.run_workers(MANIFEST, lambda req: t8.ended(req, "booked", ""), 5.0, None, b_oltp=None)
-        assert outcome["hybrid_ol"]["change_tracking"] is False
-    finally:
-        ol.uninstall()
-    assert task8_mssql.enable_change_tracking is task8s and t8.DORY_EXTRA is extra
-
-    # Full durability there, and relaxed durability on memory-optimized tables or PostgreSQL: task 8's own.
-    for mssql, memory, durability in ((True, False, "full"), (True, True, "relaxed"), (False, False, "relaxed")):
-        monkeypatch.setattr(t8, "MSSQL", mssql)
-        monkeypatch.setattr(t8, "MSSQL_MEMORY", memory)
-        ol.install(environ={ol.RATE_ENV: "80", ol.DURABILITY_ENV: durability})
-        try:
-            assert task8_mssql.enable_change_tracking is task8s and t8.DORY_EXTRA is extra
-            outcome = t8.run_workers(MANIFEST, lambda req: t8.ended(req, "booked", ""), 5.0, None, b_oltp=None)
-            assert "change_tracking" not in outcome["hybrid_ol"]
-        finally:
-            ol.uninstall()
-
-
 def test_the_requests_ramp_stage_and_options():
     rate = chosen("--stage", "hybrid-ol-agents-rate")
     assert (rate["policies"], rate["workers"], rate["requests_per_worker"]) == (["hotspot:0.8"], [16], 9)

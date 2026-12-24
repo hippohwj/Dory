@@ -19,7 +19,7 @@ reads anything:
 and any argument of the tool, nested ones too, may be {"$ref": "<handle>"}
 or {"$expr": "<expression over handles>"}, resolved in the transaction the
 call runs in. Everything happens inside the call, so whoever records the
-call (Dory's memo) and validates it again (V) sees only what the model saw.
+call (Dory's trace) and validates it again (V) sees only what the model saw.
 Which rows a list holds is the tool's own business: a model that wants one
 row asks the tool for it through the tool's own parameters (a flight
 number, an ID), so that the query itself reads only that row.

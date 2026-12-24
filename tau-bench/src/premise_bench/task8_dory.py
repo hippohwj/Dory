@@ -1,30 +1,30 @@
 """
 Task 8 on Dory on DBOS, beside task7_dory.py: dory and dory-facts. The
 same dory-dbos package as plain and long-ssi, with Dory configured. The
-workflow is @DBOS.workflow(dory=True): the tools are db steps
+workflow is @DBOS.workflow(dory=True): the tools are Data calls
 (@ds.transaction(), on Dory's session; Dory runs them in transactions that
-are rolled back, replays them in validate and commits the run there), the
-reasoning calls compute steps (@DBOS.step(dory=...), versioned by the
-model behind them, task8_common.reasoning_version); Dory owns
+are rolled back, and again in V, which commits), the reasoning calls Reason
+calls (@DBOS.step(dory=...), versioned by the model behind them,
+task8_common.reasoning_version); Dory owns
 speculation, validation and repair, and the business functions never
 commit. dory and dory-facts differ only in the view task8_body passes to the
 reasoning calls: the whole history, or facts_view's projection of the
 search.
 
 Dory's limits: deadline_seconds is the request deadline, so Dory's own
-deadline ends a request when the harness's would; max_attempts,
-max_step_executions and progress_stall_seconds are raised so that none of
-them ends a request before it; the others keep Dory's defaults. run()
-records the runtime's effective limits.
+deadline ends a request when the harness's would, and K, the attempts to
+commit it, is too large to end it before; the others keep Dory's defaults.
+run() records the effective limits.
 
-A business rejection raised inside a db step reaches the workflow as
-dory.StepError, built from canonical fields only; db() turns one whose
+A business rejection raised inside a Data call reaches the workflow as
+dory.DataCallError, built from canonical fields only; db() turns one whose
 category is BookingRejected back into BookingRejected, so task8_body ends
 the request as rejected. Each record carries Dory's event counts
 (task7_dory_common.DoryEvents: validates, conflicts, deviations, repairs,
 attempts, reasoning steps run and reused; conflicts_unchanged: validate
 conflicts after which the next validate found no deviation) and the
-workflow's attempts and step executions from dory_meta.workflow_status.
+workflow's status in dory_meta.completion: SUCCESS, or none for one that did
+not commit.
 Workflow IDs are
 task8-<variant>-<run ID>-<request ID>. The business database must exist
 when this module is imported (build-template creates it). From tau-bench/:
@@ -41,12 +41,11 @@ import logging
 from collections import Counter
 from typing import Any
 
-import sqlalchemy as sa
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
-from dory import StepError
+from dory import DataCallError
 
 from premise_bench import task8_common as common
-from premise_bench.task7_dory_common import DoryEvents, count_dory_events
+from premise_bench.task7_dory_common import DoryEvents, count_dory_events, workflow_statuses
 
 
 VARIANTS = ("dory", "dory-facts")
@@ -66,12 +65,8 @@ ds = SQLAlchemyDatasource.create(
 # long (Dory's default is 2 s) and whoever it stood in the way of goes on.
 MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS = 200
 
-# On SQL Server's memory-optimized tables (TASK8_MSSQL_TABLES=memory) Dory
-# cannot see whether others committed, so it counts validations and a step's
-# deviations instead of asking. Left alone, the counts would end an attempt
-# after five validates, back to prepare and every reasoning call, and fail a
-# step that deviated three times, though here both only mean contention.
-MSSQL_MEMORY_LIMIT = 1_000_000
+# Dory's attempts to commit a request: its deadline ends it first.
+K = 1_000_000
 
 
 def dory_settings(deadline: float) -> dict[str, Any]:
@@ -82,24 +77,19 @@ def dory_settings(deadline: float) -> dict[str, Any]:
         "tenant_id": "task8",
         "engine_kwargs": {"pool_size": common.POOL_SIZE, "max_overflow": 0},
         "deadline_seconds": deadline,
-        "max_attempts": 1000,
-        "max_step_executions": 100_000,
-        "progress_stall_seconds": deadline,
+        "K": K,
+        "repair_mode": "selective_reuse",
         **({"outside_v_lock_timeout_ms": MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS} if common.MSSQL else {}),
-        **(
-            {"max_validations": MSSQL_MEMORY_LIMIT, "max_step_deviations": MSSQL_MEMORY_LIMIT}
-            if common.MSSQL_MEMORY else {}
-        ),
         **common.DORY_EXTRA,  # an installed experiment's settings (task8_ablation); none otherwise
     }
 
 
 # ============================================================
-# Db steps and compute steps
+# Data calls and Reason calls
 # ============================================================
 
 def _tool(name: str, **args: Any) -> Any:
-    common.count_tool_attempt(name)  # every execution: prepare, repair, validate
+    common.count_tool_attempt(name)  # every execution, outside V and in it
     return common.TOOLS[name](ds.sql_session(), **args)
 
 
@@ -134,7 +124,7 @@ TOOLS = {
 def db(name: str, **args: Any) -> Any:
     try:
         return TOOLS[name](**args)
-    except StepError as e:
+    except DataCallError as e:
         if e.error.category == common.BookingRejected.__name__:
             raise common.BookingRejected(e.error.message) from None
         raise
@@ -226,7 +216,7 @@ def conflicts_unchanged(order: list[str]) -> int:
         for later in order[i + 1:]:
             if later == "deviations":
                 break
-            if later in ("conflicts", "commits", "repairs"):
+            if later in ("conflicts", "commits", "rejections", "repairs"):
                 unchanged += 1
                 break
     return unchanged
@@ -250,27 +240,12 @@ def ordered_dory_events() -> OrderedDoryEvents:
     return ordered
 
 
-def workflow_budgets() -> dict[str, dict[str, Any]]:
-    """Each task8 workflow's status, attempts and step executions, from Dory's status table."""
-
-    engine = sa.create_engine(BUSINESS_URL)
-    try:
-        with engine.connect() as conn:
-            rows = conn.execute(sa.text(
-                "SELECT workflow_id, status, error_reason, attempts_used, "
-                "step_executions_used, max_step_executions "
-                "FROM dory_meta.workflow_status WHERE tenant_id = 'task8'"
-            )).mappings().all()
-    finally:
-        engine.dispose()
-    return {row["workflow_id"]: dict(row) for row in rows}
-
 def effective_limits() -> dict[str, Any]:
-    """The running Dory runtime's limits, as it resolved its settings (no database URL)."""
+    """The running Dory's limits, as it resolved its settings (no database URL)."""
 
     from dbos._dbos import _get_dbos_instance
 
-    config = dataclasses.asdict(_get_dbos_instance()._dory_runtime.config)
+    config = dataclasses.asdict(_get_dbos_instance()._dory.dory.config)
     config.pop("database_url", None)
     config.pop("engine_kwargs", None)
     return {"dory_limits": config}
@@ -286,25 +261,17 @@ def run(
     """One run of the manifest in this process (task8_common.run_on_dbos), with b_oltp beside it when given."""
 
     events: list[OrderedDoryEvents] = []
-    budgets: list[dict[str, dict[str, Any]]] = []
+    statuses: list[dict[str, str]] = []
 
     def on_launch() -> dict[str, Any]:
         events.append(ordered_dory_events())
         return effective_limits()
 
     def record_extra(req: dict[str, Any]) -> dict[str, Any]:
-        if not budgets:
-            budgets.append(workflow_budgets())
+        if not statuses:
+            statuses.append(workflow_statuses(BUSINESS_URL, "task8"))
         wid = workflow_id(variant, run_id, req)
-        budget = budgets[0].get(wid, {})
-        return {"dory": {
-            **events[0].of(wid),
-            "status": budget.get("status"),
-            "error_reason": budget.get("error_reason"),
-            "attempts_used": budget.get("attempts_used"),
-            "step_executions": budget.get("step_executions_used"),
-            "max_step_executions": budget.get("max_step_executions"),
-        }}
+        return {"dory": {**events[0].of(wid), "status": statuses[0].get(wid)}}
 
     return common.run_on_dbos(
         variant,

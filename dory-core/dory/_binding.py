@@ -1,82 +1,69 @@
-"""Database binding: the only component that opens and ends business
-transactions (design §2.4, §4.6, §8.3), and the controlled session a db
-step's function gets inside a Dory workflow (Appendix A.3).
+"""Database binding: the only component that opens and ends transactions on
+the business database, and the controlled session a Data call's SQL gets.
 
 It works on its own SQLAlchemy engine for the business database (the
-database_url setting). Every business transaction it opens is
-SERIALIZABLE. V is one of them. In prepare and repair each db step runs
-outside V, in a business transaction of its own that first re-executes this
-run's earlier db steps (§4.5; with the setting replay_writers_only those
-that wrote, which the binding then measures). The two differ only in how they
-end: V commits, a transaction outside V is always rolled back. Every db step
-runs in a savepoint of one of them.
+database_url setting). Every business transaction it opens is SERIALIZABLE,
+and there are two kinds, which differ only in how they end: V, in which
+Validate runs the workflow function, commits; a private transaction, in which
+Speculate and Repair execute one Data call after replaying the ones before it,
+is always rolled back. Every Data call runs in a savepoint of one of them.
 
-The step's function gets a ControlledSession on that savepoint. It refuses
-what would end or reconfigure Dory's transaction (Appendix A.3), and after
-the function returns the binding checks what it cannot refuse beforehand:
-that no savepoint of the function is still open, and that the transaction
-is still open, which raw COMMIT or ROLLBACK in SQL would have ended. Dory
+The call's SQL function gets a ControlledSession on that savepoint. It
+refuses what would end or reconfigure Dory's transaction, and after the
+function returns the binding checks what it cannot refuse beforehand: that
+no savepoint of the function is still open, and that the transaction is
+still open, which raw COMMIT or ROLLBACK in SQL would have ended. Dory
 parses no SQL.
 
 On PostgreSQL a commit guard keeps such a COMMIT from committing anything:
 each business transaction holds two equal rows in a temp table whose unique
 constraint is checked at COMMIT, so a COMMIT fails and rolls everything
 back; only Dory deletes the rows, right before it commits V. Once the
-step's SQL has ended the transaction, the binding refuses the step's further
+call's SQL has ended the transaction, the binding refuses its further
 statements, which the driver would run in a new transaction without the
 guard.
 
 On SQL Server (_mssql.py) there is no such guard, and an error can end the
 whole transaction: the binding compares the transaction's ID at the end of
-every db step and before COMMIT, and never commits another transaction than
+every Data call and before COMMIT, and never commits another transaction than
 the one it began.
 """
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import logging
 import sys
+import time
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Callable, NamedTuple, NoReturn, Optional
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Connection, Engine, NestedTransaction, Transaction
+from sqlalchemy.engine import Connection, Engine, Transaction
 from sqlalchemy.orm import Session
 
 from . import _handles as handles
 from . import _mssql as mssql
-from . import _progress as progress
 from ._codec import Canonicalizer
 from ._config import DoryConfig
 from ._errors import (
-    DoryError,
     CanonicalError,
     CommitOutcomeUnknown,
+    DoryError,
+    DorySignal,
     Reason,
     RetryableDbError,
-    DorySignal,
-    ValidationConflict,
+    VAborted,
 )
-from ._status import WorkflowStatusManager
-from ._schema import DDL
-from ._types import (
-    Outcome,
-    WorkflowExecution,
-    WorkflowStatus,
-    StepCall,
-    StepResult,
-)
+from ._function import executing
+from ._types import Call, Result
 
 _log = logging.getLogger("dory")
 
-# Runs the db step's function with its controlled session (see
-# Attempt.execute_db_step).
-StepRunner = Callable[[Session], Any]
-
-CONFLICT = "40001"  # serialization_failure: a conflict with another transaction
-_CONFLICT = frozenset({CONFLICT, "40P01"})
+DEADLOCK = "40P01"
+_CONFLICT = frozenset({"40001", DEADLOCK})  # serialization_failure
 LOCK_TIMEOUT = "55P03"  # lock_not_available: a lock wait given up
 _TIMING = frozenset({LOCK_TIMEOUT, "57014"})
 # The server went away: admin_shutdown, crash_shutdown, cannot_connect_now.
@@ -86,9 +73,9 @@ CONNECTION_LOST = "08006"
 
 
 def is_retryable_sqlstate(sqlstate: str) -> bool:
-    """Not step results: in V they end the validation, outside V the
-    execution is tried again (§4.5, §4.6). Besides conflicts and timeouts
-    these are resource errors (class 53) and a lost connection (class 08)."""
+    """Not results of a call: they abort V, and a private transaction is run
+    again. Besides conflicts and timeouts these are resource errors (class
+    53) and a lost connection (class 08)."""
     return (
         sqlstate in _CONFLICT
         or sqlstate in _TIMING
@@ -97,53 +84,43 @@ def is_retryable_sqlstate(sqlstate: str) -> bool:
     )
 
 
-def is_conflict_sqlstate(sqlstate: str) -> bool:
-    return sqlstate in _CONFLICT
-
-
 @dataclass(eq=False)
 class BusinessTx:
-    """One physical business transaction: V, or one transaction outside V."""
+    """One physical business transaction: V, or a private one."""
 
-    label: str  # "V" or "outside-V"
     connection: Connection
     transaction: Transaction
-    savepoints: dict[str, NestedTransaction] = field(default_factory=dict)
-    after_commit: list[Callable[[], None]] = field(default_factory=list)
     active: bool = True
     # Constraints declared INITIALLY DEFERRED, read once per transaction:
-    # each db step puts them back in that mode after its check (§4.6).
+    # each Data call puts them back in that mode after its check.
     initially_deferred: Optional[list[str]] = None
-    # V's session on the server (pid, backend_start), to end it when the
-    # client loses the connection (§8.5). None outside V and on SQLite.
+    # PostgreSQL, V only: its session on the server (pid, backend_start) and
+    # its transaction ID, to find out what became of V when the connection is
+    # lost at COMMIT (has_committed).
     backend: Optional[tuple[int, Any]] = None
-    # The PostgreSQL snapshot the transaction reads on, taken when it begins
-    # (_progress.py); on SQL Server the Change Tracking version read then.
-    # None on SQLite, and on SQL Server with Change Tracking off.
-    snapshot: Optional[str] = None
-    # SQL Server: the transaction's ID, and whether an error or the step's
+    xid: Optional[str] = None
+    # SQL Server: the transaction's ID, and whether an error or the call's
     # SQL has ended that transaction since (_mssql.py).
     txid: Optional[int] = None
     lost: bool = False
-    # The handles the transaction's db steps bound, by ID (_handles.py):
+    # The handles the transaction's Data calls bound, by ID (_handles.py):
     # empty when it begins, cleared when it ends.
     env: dict[str, Any] = field(default_factory=dict)
 
 
 class ControlledSession(Session):
-    """The session a db step's function gets inside a Dory workflow
-    (Appendix A.3).
+    """The session a Data call's function gets inside a Dory workflow.
 
-    Bound to V or a transaction outside V with join_transaction_mode=
-    "create_savepoint", so the session's own transaction is the step's
+    Bound to V or a private transaction with join_transaction_mode=
+    "create_savepoint", so the session's own transaction is the call's
     savepoint. Only the runtime ends it:
 
         commit, rollback, begin, invalidate   refused; the workflow fails
                                               with UNSUPPORTED
         begin_nested                          allowed: a savepoint inside the
-                                              step's, to end before returning
+                                              call's, to end before returning
         get_transaction,                      a ControlledTransaction; the
-        get_nested_transaction                step's own savepoint is Dory's
+        get_nested_transaction                call's own savepoint is Dory's
         an isolation level for a statement    refused; Dory fixes it
         execution options for the connection, refused: the session's
         bind = ..., bind_mapper, bind_table   configuration is frozen
@@ -155,7 +132,7 @@ class ControlledSession(Session):
                                               physical connection
 
     A refused call stays refused when the function catches the DoryError:
-    the step fails all the same when the function returns. SQLAlchemy's own
+    the call fails all the same when the function returns. SQLAlchemy's own
     calls of get_bind and bind still get the physical connection.
     """
 
@@ -206,7 +183,7 @@ class ControlledSession(Session):
         self._dory_refuse("Session.bind_table()")
 
     def close(self) -> None:
-        """Ends the step's logical handle only; the savepoint stays open."""
+        """Ends the call's logical handle only; the savepoint stays open."""
         self.expunge_all()
 
     def reset(self) -> None:
@@ -217,7 +194,7 @@ class ControlledSession(Session):
         bind_arguments: Optional[dict[str, Any]] = None,
         execution_options: Optional[dict[str, Any]] = None,
     ) -> ControlledConnection:
-        if execution_options:  # they would stay on the connection for later steps
+        if execution_options:  # they would stay on the connection for later calls
             self._dory_refuse("setting execution options on Dory's connection")
         return ControlledConnection(self, super().connection(bind_arguments=bind_arguments))
 
@@ -235,7 +212,7 @@ class ControlledSession(Session):
 
     def _dory_refuse(self, what: str) -> NoReturn:
         self._dory_refused = self._dory_refused or what
-        raise DoryError(Reason.UNSUPPORTED, f"{what} inside a Dory db step")
+        raise DoryError(Reason.UNSUPPORTED, f"{what} inside a Dory Data call")
 
     def _dory_check_options(self, options: Optional[Mapping[str, Any]]) -> None:
         if options and "isolation_level" in options:
@@ -251,14 +228,14 @@ class ControlledSession(Session):
         self._dory_root = Session.get_transaction(self)
 
     def _dory_violation(self) -> Optional[str]:
-        """What the function did that the step cannot end with, if anything."""
+        """What the function did that the call cannot end with, if anything."""
         if self._dory_refused is not None:
-            return f"{self._dory_refused} inside a Dory db step"
+            return f"{self._dory_refused} inside a Dory Data call"
         root = self._dory_root
         if Session.get_transaction(self) is not root or not root.is_active:
-            return "a Dory db step ended its savepoint"
+            return "a Dory Data call ended its savepoint"
         if self.in_nested_transaction():
-            return "a savepoint the db step began with begin_nested() is still open"
+            return "a savepoint the Data call began with begin_nested() is still open"
         return None
 
     def _dory_release(self) -> None:
@@ -272,10 +249,10 @@ class ControlledSession(Session):
 
 
 class ControlledConnection:
-    """What ControlledSession.connection() returns: SQL runs on the step's
+    """What ControlledSession.connection() returns: SQL runs on the call's
     savepoint as before, but the physical connection, its DBAPI connection,
-    its engine (whose new connections would be outside V) and the ends of
-    its transaction stay with Dory (Appendix A.3)."""
+    its engine (whose new connections would be outside it) and the ends of
+    its transaction stay with Dory."""
 
     def __init__(self, session: ControlledSession, connection: Connection) -> None:
         self._session = session
@@ -298,7 +275,7 @@ class ControlledConnection:
         return self._connection.scalars(statement, *args, **kwargs)
 
     def begin_nested(self) -> ControlledTransaction:
-        """A savepoint inside the step's, to end before the step returns."""
+        """A savepoint inside the call's, to end before the call returns."""
         return ControlledTransaction(self._session, self._connection.begin_nested())
 
     def in_transaction(self) -> bool:
@@ -312,7 +289,7 @@ class ControlledConnection:
 
     def execution_options(self, **options: Any) -> ControlledConnection:
         """Refused with options: they would stay on the connection for the
-        later steps. A statement takes them: execute(..., execution_options=)."""
+        later calls. A statement takes them: execute(..., execution_options=)."""
         if options:
             self._session._dory_refuse("setting execution options on Dory's connection")
         return self
@@ -354,14 +331,14 @@ class ControlledConnection:
         self._session._dory_refuse("the engine")
 
     def __getattr__(self, name: str) -> NoReturn:
-        raise AttributeError(f"{name} is not available on a Dory db step's connection")
+        raise AttributeError(f"{name} is not available on a Dory Data call's connection")
 
 
 class ControlledTransaction:
-    """A savepoint as the db step's function sees it: one it began with
-    begin_nested(), which it ends as usual, or the step's own, from
+    """A savepoint as the Data call's function sees it: one it began with
+    begin_nested(), which it ends as usual, or the call's own, from
     get_transaction(), which only Dory ends. Neither hands out its
-    connection (Appendix A.3)."""
+    connection."""
 
     def __init__(self, session: ControlledSession, transaction: Any) -> None:
         self._session = session
@@ -396,65 +373,43 @@ class ControlledTransaction:
         self._session._dory_refuse("a savepoint's connection")
 
     def __getattr__(self, name: str) -> NoReturn:
-        raise AttributeError(f"{name} is not available on a Dory db step's savepoint")
+        raise AttributeError(f"{name} is not available on a Dory Data call's savepoint")
 
     def _dory_check(self, what: str) -> None:
         if self._transaction is self._session._dory_root:
-            self._session._dory_refuse(f"{what} on the db step's own savepoint")
+            self._session._dory_refuse(f"{what} on the Data call's own savepoint")
 
 
-class OutsideV(NamedTuple):
-    """What a transaction outside V did (run_outside_v): the call's result,
-    None when it stopped before the call; the snapshot it read on; and the
-    results of the earlier db steps it re-executed, in order."""
+class Private(NamedTuple):
+    """What a private execution did (run_private): the call's result, None
+    when it stopped before the call, and the results of the earlier Data
+    calls it replayed, in order."""
 
-    result: Optional[StepResult]
-    snapshot: Optional[str]
-    earlier: list[StepResult]
+    result: Optional[Result]
+    earlier: list[Result]
 
 
 class DatabaseBinding:
     """FAKE on SQLite: no isolation levels (SQLite transactions are
     serializable anyway; V uses BEGIN IMMEDIATE for writer exclusion), no
     SET LOCAL, no deferred-constraint check, no commit guard (a raw COMMIT
-    in a db step commits), and "database is locked" stands in for 55P03.
+    in a Data call commits), and "database is locked" stands in for 55P03.
     On SQL Server see _mssql.py.
     """
 
-    def __init__(
-        self,
-        config: DoryConfig,
-        *,
-        engine: Engine,
-        canon: Canonicalizer,
-        status: WorkflowStatusManager,
-    ) -> None:
+    def __init__(self, config: DoryConfig, engine: Engine, canon: Canonicalizer) -> None:
         self.engine = engine
         self._canon = canon
-        self._status = status
         self._config = config
         self._sqlite = self.engine.dialect.name == "sqlite"
         self._mssql = self.engine.dialect.name == mssql.NAME
         if self._mssql:
             mssql.listen(engine)
-        self._tracking: Optional[bool] = None  # SQL Server: is Change Tracking on
         self._memory_optimized: Optional[bool] = None  # SQL Server: see optimistic
         self._writes: Optional[str] = None  # the query rows_written asks
         self._writes_asked = False  # whether writes_query has tried it
-        # Servers by their start time: whether each is this database's (not_progress).
-        self._own_server: dict[str, bool] = {}
         if not sa.event.contains(engine, "before_cursor_execute", _refuse_after_end):
             sa.event.listen(engine, "before_cursor_execute", _refuse_after_end)
-
-    def same_database(self, database_url: str) -> bool:
-        """Whether database_url names the business database."""
-        a, b = self.engine.url, sa.engine.make_url(database_url)
-        return (a.get_backend_name(), a.host, a.port, a.database) == (
-            b.get_backend_name(),
-            b.host,
-            b.port,
-            b.database,
-        )
 
     @property
     def optimistic(self) -> bool:
@@ -467,30 +422,28 @@ class DatabaseBinding:
             self._memory_optimized = mssql.memory_optimized(self.engine)
         return self._memory_optimized
 
-    def begin(self, *, outside_v: bool = False) -> BusinessTx:
-        """Open a SERIALIZABLE business transaction: V, or one outside V,
-        with the commit guard armed. A transaction outside V also gets short
-        lock and statement timeouts, since it holds real locks while it runs
-        (§4.5). On SQL Server's memory-optimized tables the tables carry the
-        level and the session keeps its default (_mssql.py)."""
+    def begin(self, *, private: bool = False) -> BusinessTx:
+        """Open a SERIALIZABLE business transaction, V or a private one, with
+        the commit guard armed. A private one also gets short lock and
+        statement timeouts, since it holds real locks while it runs. On SQL
+        Server's memory-optimized tables the tables carry the level and the
+        session keeps its default (_mssql.py). A conflict, a timing error or a
+        lost connection raises RetryableDbError."""
         optimistic = self.optimistic
+        config = self._config
         conn = self.engine.connect()
-        backend: Optional[tuple[int, Any]] = None
-        snapshot: Optional[str] = None
-        txid: Optional[int] = None
+        tx = BusinessTx(conn, conn.begin()) if self._sqlite else None
         try:
-            if self._sqlite:
-                trans = conn.begin()
-                conn.exec_driver_sql("BEGIN" if outside_v else "BEGIN IMMEDIATE")
+            if tx is not None:
+                conn.exec_driver_sql("BEGIN" if private else "BEGIN IMMEDIATE")
             elif self._mssql:
                 if not optimistic:
                     conn.execution_options(isolation_level="SERIALIZABLE")
-                trans = conn.begin()
-                config = self._config
-                snapshot, txid = mssql.begin(
+                tx = BusinessTx(conn, conn.begin())
+                tx.txid = mssql.begin(
                     conn,
-                    lock_timeout_ms=config.outside_v_lock_timeout_ms if outside_v else None,
-                    statement_timeout_ms=config.outside_v_statement_timeout_ms if outside_v else None,
+                    lock_timeout_ms=config.outside_v_lock_timeout_ms if private else None,
+                    statement_timeout_ms=config.outside_v_statement_timeout_ms if private else None,
                 )
             else:
                 if not conn.info.get(_GUARD_CREATED):  # once per physical connection
@@ -498,111 +451,56 @@ class DatabaseBinding:
                     conn.commit()
                     conn.info[_GUARD_CREATED] = True
                 conn.execution_options(isolation_level="SERIALIZABLE")
-                trans = conn.begin()
+                tx = BusinessTx(conn, conn.begin())
                 conn.exec_driver_sql(_ARM_GUARD)
-                snapshot = conn.execute(sa.text(progress.SNAPSHOT)).scalar_one()
-                if not outside_v:
-                    pid, started = conn.execute(sa.text(_BACKEND)).one()
-                    backend = (pid, started)
-                if outside_v:
+                if private:
                     conn.exec_driver_sql(
-                        f"SET LOCAL lock_timeout = {int(self._config.outside_v_lock_timeout_ms)}"
+                        f"SET LOCAL lock_timeout = {int(config.outside_v_lock_timeout_ms)}"
                     )
                     conn.exec_driver_sql(
-                        "SET LOCAL statement_timeout = "
-                        f"{int(self._config.outside_v_statement_timeout_ms)}"
+                        f"SET LOCAL statement_timeout = {int(config.outside_v_statement_timeout_ms)}"
                     )
-        except Exception:
+                else:
+                    pid, started, tx.xid = conn.execute(sa.text(_V)).one()
+                    tx.backend = (pid, started)
+        except Exception as exc:
             conn.close()
+            sqlstate = sqlstate_of(exc)
+            if sqlstate is not None and is_retryable_sqlstate(sqlstate):
+                raise RetryableDbError(sqlstate, str(exc)) from exc
             raise
-        return BusinessTx(
-            "outside-V" if outside_v else "V", conn, trans, backend=backend,
-            snapshot=snapshot, txid=txid,
-        )
+        return tx
 
-    @property
-    def tracks_progress(self) -> bool:
-        """Whether committed_since can tell: on PostgreSQL, on SQL Server
-        with Change Tracking on (asked once), not on SQLite."""
-        if self._mssql:
-            if self.optimistic:  # Change Tracking does not see those tables
-                return False
-            if self._tracking is None:
-                self._tracking = mssql.tracking_enabled(self.engine)
-            return self._tracking
-        return not self._sqlite
-
-    def committed_since(self, snapshot: Optional[str]) -> Optional[bool]:
-        """Whether any transaction but Dory's own bookkeeping in this process
-        committed on the database since snapshot was taken (_progress.py).
-        None when that cannot be told: on SQLite, or without a snapshot."""
-        if self._sqlite or snapshot is None:
-            return None
-        if self._mssql:
-            return None if self.optimistic else mssql.committed_since(self.engine, snapshot)
-        own = getattr(self._status, "own", None)
-        with self.engine.connect() as conn:
-            conn.execution_options(isolation_level="READ COMMITTED")
-            found = conn.execute(
-                sa.text(progress.COMMITTED_SINCE),
-                {"snapshot": snapshot, "own": own.recent() if own is not None else []},
-            ).scalar_one()
-            conn.rollback()
-        return bool(found)
-
-    def not_progress(self, conn: Connection) -> None:
-        """The transaction open on conn, the host's, is bookkeeping and not
-        progress. It matters only on the business database's own PostgreSQL
-        server, whose transaction IDs committed_since reads; servers are told
-        apart by when they started. On SQL Server only transactions that
-        change a tracked table count, and the host's change none."""
-        own = getattr(self._status, "own", None)
-        if own is None or conn.dialect.name != "postgresql":
-            return
-        started, xid = conn.exec_driver_sql(_STARTED_AND_XID).one()
-        if self._own_server.get(started) is None:
-            with self.engine.connect() as business:
-                here = business.exec_driver_sql(_STARTED_AND_XID).one()[0]
-                business.rollback()
-            self._own_server[started] = here == started
-        if self._own_server[started] and xid is not None:
-            own.add(int(xid))
-
-    def run_outside_v(
+    def run_private(
         self,
-        prior: Sequence[StepCall],
-        call: StepCall,
-        runner_for: Callable[[StepCall], StepRunner],
-        stop: Optional[Callable[[int, StepResult], bool]] = None,
+        earlier: Sequence[Call],
+        call: Call,
+        stop: Optional[Callable[[int, Result], bool]] = None,
         measure: Collection[int] = (),
-    ) -> OutsideV:
-        """Run a db step of prepare or repair outside V (§4.5): in a new
-        SERIALIZABLE transaction, re-execute prior, this run's earlier db
-        steps or those that wrote, in order so that their writes are
-        visible, run the call, then roll everything back. Returns the call's result, the snapshot it read on
-        and the re-executed results, which early validation compares with
-        the memo; validate checks the memo in any case. stop, when given,
-        sees each re-executed result with its index in prior as it comes;
-        when it says so the transaction is rolled back without running the
-        call, and the result is None. measure holds the step IDs of the steps
-        whose results are to say what they left (StepResult.left). Conflict
-        and timing errors raise RetryableDbError."""
+    ) -> Private:
+        """ExecPrivate: in a new transaction replay earlier, the run's Data
+        calls before the call, in order, so that their writes are visible,
+        then execute the call, then roll everything back.
+
+        stop, when given, sees each replayed result with its index in earlier
+        as it comes; when it says so the transaction is rolled back without
+        executing the call, and the result is None. measure holds the
+        positions of the calls whose results are to say what they left
+        (Result.left). Conflict and timing errors raise RetryableDbError."""
         if measure:
             self.writes_query()  # tried once, before the transaction is open
-        tx = self.begin(outside_v=True)
+        tx = self.begin(private=True)
 
-        def execute(step: StepCall) -> StepResult:
-            return self.run_in_savepoint(
-                tx, step, runner_for(step), measure=step.key.step_id in measure
-            )
+        def execute(c: Call) -> Result:
+            return self.run_in_savepoint(tx, c, measure=c.position in measure)
 
         try:
-            earlier: list[StepResult] = []
-            for i, step in enumerate(prior):
-                earlier.append(execute(step))
-                if stop is not None and stop(i, earlier[-1]):
-                    return OutsideV(None, tx.snapshot, earlier)
-            return OutsideV(execute(call), tx.snapshot, earlier)
+            replayed: list[Result] = []
+            for n, c in enumerate(earlier):
+                replayed.append(execute(c))
+                if stop is not None and stop(n, replayed[-1]):
+                    return Private(None, replayed)
+            return Private(execute(call), replayed)
         finally:
             self.rollback(tx)
 
@@ -612,7 +510,7 @@ class DatabaseBinding:
         Tried once, on a connection of its own: on SQL Server the dynamic
         management views it reads need VIEW SERVER STATE (VIEW DATABASE
         STATE for memory-optimized tables), and PostgreSQL counts nothing
-        with track_counts off. Without it every db step counts as one that
+        with track_counts off. Without it every Data call counts as one that
         wrote."""
         if not self._writes_asked:
             name = self.engine.dialect.name
@@ -627,8 +525,8 @@ class DatabaseBinding:
                 why = type(exc).__name__
             if why:
                 _log.warning(
-                    "Dory cannot count a db step's writes on %s (%s): replay_writers_only"
-                    " leaves out no step", name, why,
+                    "Dory cannot count a Data call's writes on %s (%s): skip_read_only"
+                    " leaves out no call", name, why,
                 )
             self._writes = None if why else sql
             self._writes_asked = True
@@ -648,56 +546,54 @@ class DatabaseBinding:
         count = tx.connection.exec_driver_sql(sql).scalar()
         return None if count is None else int(count)
 
-    def run_in_savepoint(
-        self, tx: BusinessTx, call: StepCall, runner: StepRunner, *, measure: bool = False
-    ) -> StepResult:
-        """Run one db step in its own savepoint. Its errors roll back the
+    def run_in_savepoint(self, tx: BusinessTx, call: Call, *, measure: bool = False) -> Result:
+        """Run one Data call in its own savepoint. Its errors roll back the
         savepoint and come back as error results; conflict, timing and
-        connection errors raise RetryableDbError (§4.6). A step that broke
-        the rules of its session (Appendix A.3) fails the workflow with
-        UNSUPPORTED. SQL Server's memory-optimized tables have no savepoints
-        (_mssql.py): there the step runs in the transaction itself.
+        connection errors raise RetryableDbError. A call that broke the rules
+        of its session fails the workflow with UNSUPPORTED. SQL Server's
+        memory-optimized tables have no savepoints (_mssql.py): there the
+        call runs in the transaction itself.
 
-        While the function runs, the step can bind handles in tx's
-        environment and read the ones earlier steps of tx bound (_handles.py).
+        While the function runs, the call can bind handles in tx's
+        environment and read the ones earlier calls of tx bound (_handles.py).
         Its new bindings join the environment only when it ends with a
         result, its savepoint released; an error result or a failure drops
         them.
 
-        With measure, the result says whether the step left something in tx
-        for the later db steps (StepResult.left): handles it bound, or rows it
+        With measure, the result says whether the call left something in tx
+        for the later Data calls (Result.left): handles it bound, or rows it
         changed, counted inside its savepoint before Dory's own check of
         deferred constraints. An error result left nothing."""
         session = ControlledSession(
             bind=tx.connection,
             join_transaction_mode="rollback_only" if self.optimistic else "create_savepoint",
         )
-        scope = handles.StepScope(tx.env, call.db_number)
+        scope = handles.CallScope(tx.env, call.number)
         token = handles.enter(scope)
         info = tx.connection.info
-        info[_IN_STEP] = True  # see _refuse_after_end
+        info[_IN_CALL] = True  # see _refuse_after_end
         try:
             try:
-                result = self._run_step(tx, session, runner, measure)
+                result = self._run_call(tx, session, call, measure)
             except BaseException:
                 try:
                     session._dory_close()
                 except Exception:
-                    pass  # the step failed already: keep its error
+                    pass  # the call failed already: keep its error
                 raise
             session._dory_close()
-            if not result.is_error:  # the savepoint was released
+            if result.error is None:  # the savepoint was released
                 if measure and scope.new:
                     result = dataclasses.replace(result, left=True)
                 scope.publish()
             return result
         finally:
-            info.pop(_IN_STEP, None)
+            info.pop(_IN_CALL, None)
             handles.leave(token)
 
-    def _run_step(
-        self, tx: BusinessTx, session: ControlledSession, runner: StepRunner, measure: bool
-    ) -> StepResult:
+    def _run_call(
+        self, tx: BusinessTx, session: ControlledSession, call: Call, measure: bool
+    ) -> Result:
         try:
             session._dory_begin()
         except Exception as exc:
@@ -707,21 +603,22 @@ class DatabaseBinding:
             raise
         try:
             before = self.rows_written(tx) if measure else None
-            value = runner(session)
+            with executing(call):
+                value = call.function(session, copy.deepcopy(call.input))
             violation = session._dory_violation()
             if violation is not None:
                 raise DoryError(Reason.UNSUPPORTED, violation)
-            session.flush()  # unflushed ORM writes are invisible to SQL (Appendix A.3)
+            session.flush()  # unflushed ORM writes are invisible to SQL
             wrote = None if before is None else self.rows_written(tx) != before
             self._check_deferred_constraints(tx)
             payload = self._canon.result_bytes(value)
         except (DorySignal, DoryError):
-            self._end_step(tx, session, release=False)
+            self._end_call(tx, session, release=False)
             raise
         except Exception as exc:
             # A refused call stays refused when the function caught it.
             violation = session._dory_violation()
-            self._end_step(tx, session, release=False)
+            self._end_call(tx, session, release=False)
             if violation is not None:
                 raise DoryError(Reason.UNSUPPORTED, violation) from exc
             if _is_commit_guard(exc):  # the transaction is still open
@@ -732,16 +629,16 @@ class DatabaseBinding:
             if tx.lost:  # SQL Server: no savepoint holds this error
                 why = mssql.NO_SAVEPOINT if self.optimistic else mssql.LOST
                 raise DoryError(Reason.UNSUPPORTED, why, sqlstate=sqlstate) from exc
-            return StepResult(error=canonical_error(exc, sqlstate), left=False if measure else None)
-        self._end_step(tx, session, release=True)
-        return StepResult(output=payload, left=wrote)
+            return Result(error=canonical_error(exc, sqlstate), left=False if measure else None)
+        self._end_call(tx, session, release=True)
+        return Result(output=payload, left=wrote)
 
-    def _end_step(self, tx: BusinessTx, session: ControlledSession, *, release: bool) -> None:
-        """Release the step's savepoint, or roll back to it. When that fails
-        and the transaction is gone, the step's SQL ended it (raw COMMIT or
+    def _end_call(self, tx: BusinessTx, session: ControlledSession, *, release: bool) -> None:
+        """Release the call's savepoint, or roll back to it. When that fails
+        and the transaction is gone, the call's SQL ended it (raw COMMIT or
         ROLLBACK): UNSUPPORTED. A lost connection is retryable. On SQL
-        Server an error of the step may have ended the transaction too
-        (_mssql.py): tx.lost says so, and _run_step decides what the error
+        Server an error of the call may have ended the transaction too
+        (_mssql.py): tx.lost says so, and _run_call decides what the error
         means."""
         try:
             if release and _driver_in_transaction(tx.connection) is False:
@@ -749,9 +646,9 @@ class DatabaseBinding:
             if release and self._mssql and self._lost(tx):
                 raise DoryError(Reason.UNSUPPORTED, mssql.LOST)
             if not release and self._mssql and (self.optimistic or self._lost(tx)):
-                # The step's error ended the transaction on the server, and the
+                # The call's error ended the transaction on the server, and the
                 # savepoint with it; or the tables are memory-optimized and the
-                # step never had one. Rolling back to the savepoint could only
+                # call never had one. Rolling back to the savepoint could only
                 # fail: end SQLAlchemy's transaction instead, which ends its
                 # savepoints without a statement.
                 tx.lost = True
@@ -768,7 +665,7 @@ class DatabaseBinding:
             if tx.connection.invalidated or (sqlstate or "").startswith("08"):
                 if release:
                     raise RetryableDbError(sqlstate or CONNECTION_LOST, str(exc)) from exc
-                return  # the step failed anyway, and its transaction is gone
+                return  # the call failed anyway, and its transaction is gone
             if self._mssql and not release and self._lost(tx):
                 return  # the savepoint went with the transaction
             if _driver_in_transaction(tx.connection) is False or sqlstate in _NO_SAVEPOINT:
@@ -785,18 +682,8 @@ class DatabaseBinding:
                 tx.lost = True
         return tx.lost
 
-    def savepoint(self, tx: BusinessTx, name: str) -> None:
-        if not self.optimistic:  # memory-optimized tables have none (_mssql.py)
-            tx.savepoints[name] = tx.connection.begin_nested()
-
-    def rollback_to_savepoint(self, tx: BusinessTx, name: str) -> None:
-        if self.optimistic:
-            self.rollback(tx)
-            raise DoryError(Reason.UNSUPPORTED, mssql.NO_UNDO)
-        tx.savepoints.pop(name).rollback()
-
     def rollback(self, tx: BusinessTx) -> None:
-        """Best effort: a transaction outside V, or an abandoned V."""
+        """Best effort: a private transaction, or an abandoned V."""
         if not tx.active:
             return
         tx.active = False
@@ -809,36 +696,84 @@ class DatabaseBinding:
         finally:
             tx.connection.close()
 
-    def rollback_confirmed(self, tx: BusinessTx) -> None:
-        """Roll V back before repair may execute a compute step (§4.4). When
-        the connection is lost, end V's session on the server: V never ran
-        COMMIT, so that rolls it back. Raise UNKNOWN_OUTCOME when neither can
-        be confirmed (§8.5)."""
-        if not tx.active:
+    def rollback_confirmed(self, v: BusinessTx) -> None:
+        """Roll V back before repair may call an LLM. When the connection is
+        lost, end V's session on the server: V never ran COMMIT, so that
+        rolls it back. Raise UNKNOWN_OUTCOME when neither can be confirmed."""
+        if not v.active:
             return
-        tx.active = False
-        tx.env.clear()
+        v.active = False
+        v.env.clear()
         try:
-            tx.transaction.rollback()
+            v.transaction.rollback()
         except Exception as exc:
-            tx.connection.invalidate()
-            if not self.end_session(tx):
-                raise DoryError(
-                    Reason.UNKNOWN_OUTCOME, f"rollback of {tx.label} not confirmed"
-                ) from exc
+            v.connection.invalidate()
+            if not self._end_session(v):
+                raise DoryError(Reason.UNKNOWN_OUTCOME, "rollback of V not confirmed") from exc
         finally:
-            tx.connection.close()
+            v.connection.close()
 
-    def end_session(self, tx: BusinessTx) -> bool:
-        """End V's session on the server, from a new connection, after the
-        client lost V's (§8.5). A session that has run COMMIT has committed;
-        any other ends rolled back, and its locks go with it. Return whether
-        the session is gone; False when that cannot be confirmed, as when
-        the database cannot be reached. The session's start time keeps a
-        reused pid from ending another session."""
-        if tx.backend is None:
+    def commit(self, v: BusinessTx) -> None:
+        """COMMIT V; when that fails it is rolled back. Raises VAborted for a
+        conflict, CommitOutcomeUnknown when the connection was lost, and
+        DoryError COMMIT_FAILED for anything else, such as a deferred
+        constraint of the application's."""
+        try:
+            if self._mssql:
+                if self._lost(v):  # never commit another transaction than V
+                    raise DoryError(Reason.UNSUPPORTED, mssql.LOST)
+            elif not self._sqlite:
+                v.connection.exec_driver_sql(_LIFT_GUARD)
+            v.transaction.commit()
+        except DoryError:
+            self.rollback(v)
+            raise
+        except Exception as exc:
+            self.rollback(v)
+            sqlstate = sqlstate_of(exc)
+            if sqlstate in _CONFLICT:
+                raise VAborted(str(sqlstate)) from exc
+            if isinstance(exc, sa.exc.DBAPIError) and exc.connection_invalidated:
+                raise CommitOutcomeUnknown(str(exc)) from exc
+            raise DoryError(Reason.COMMIT_FAILED, str(exc), sqlstate=sqlstate) from exc
+        v.active = False
+        v.env.clear()
+        v.connection.close()
+
+    def has_committed(self, v: BusinessTx) -> Optional[bool]:
+        """After the connection was lost at COMMIT: whether V committed. None
+        when that cannot be told: the database cannot be reached within
+        resolve_timeout_seconds, or it is not PostgreSQL, which alone answers
+        for a transaction that has ended (pg_xact_status). V's session is
+        ended first, if it still runs: one that has run COMMIT has committed,
+        any other ends rolled back, and its locks go with it."""
+        if v.xid is None:
+            return None
+        ends_at = time.monotonic() + self._config.resolve_timeout_seconds
+        delay = 0.05
+        while True:
+            if self._end_session(v):
+                try:
+                    with self.engine.connect() as conn:
+                        status = conn.execute(sa.text(_XACT_STATUS), {"xid": v.xid}).scalar()
+                    if status in ("committed", "aborted"):
+                        return bool(status == "committed")
+                except sa.exc.DBAPIError:
+                    pass  # the database may still be unreachable: ask again
+            left = ends_at - time.monotonic()
+            if left <= 0:
+                return None
+            time.sleep(min(delay, left))
+            delay = min(delay * 2, 1.0)
+
+    def _end_session(self, v: BusinessTx) -> bool:
+        """End V's session on the server, from a new connection. Returns
+        whether it is gone; False when that cannot be confirmed, as when the
+        database cannot be reached. The session's start time keeps a reused
+        pid from ending another session."""
+        if v.backend is None:
             return False
-        pid, started = tx.backend
+        pid, started = v.backend
         wait_ms = max(int(self._config.resolve_timeout_seconds * 1000), 1)
         try:
             with self.engine.connect() as conn:
@@ -849,55 +784,13 @@ class DatabaseBinding:
             return False
         return ended is None or bool(ended)  # no row: the session was gone already
 
-    def commit(
-        self,
-        tx: BusinessTx,
-        execution: WorkflowExecution,
-        status: WorkflowStatus,
-        outcome: Outcome,
-        error_reason: Optional[Reason] = None,
-    ) -> None:
-        """Check the execution ID, write the workflow's outcome and COMMIT,
-        all in V (§8.3). V is rolled back when any of it fails."""
-        try:
-            self._status.update_outcome_in(tx, execution, status, outcome, error_reason)
-            for sp in reversed(list(tx.savepoints.values())):
-                if sp.is_active:
-                    sp.commit()
-            if self._mssql:
-                if self._lost(tx):  # never commit another transaction than V
-                    raise DoryError(Reason.UNSUPPORTED, mssql.LOST)
-            elif not self._sqlite:
-                tx.connection.exec_driver_sql(_LIFT_GUARD)
-            tx.transaction.commit()
-        except DoryError:
-            self.rollback(tx)  # e.g. a newer execution owns the workflow
-            raise
-        except Exception as exc:
-            self.rollback(tx)
-            sqlstate = sqlstate_of(exc)
-            if sqlstate is not None and is_conflict_sqlstate(sqlstate):
-                raise ValidationConflict(sqlstate) from exc
-            if isinstance(exc, sa.exc.DBAPIError) and exc.connection_invalidated:
-                # Only the acknowledgement may have been lost: resolve it (§8.5).
-                raise CommitOutcomeUnknown(str(exc)) from exc
-            raise DoryError(Reason.COMMIT_FAILED, str(exc), sqlstate=sqlstate) from exc
-        tx.active = False
-        tx.env.clear()
-        tx.connection.close()
-        for hook in tx.after_commit:
-            hook()
-
-    def migrate(self) -> None:
-        migrate_engine(self.engine)
-
     def dispose(self) -> None:
         self.engine.dispose()
 
     def _check_deferred_constraints(self, tx: BusinessTx) -> None:
-        """§4.6: check the step's deferred constraints inside its savepoint,
+        """Check the call's deferred constraints inside its savepoint,
         then put the constraints declared INITIALLY DEFERRED back in that
-        mode, so that the next step starts as it would in a transaction of
+        mode, so that the next call starts as it would in a transaction of
         its own. The commit guard is lifted for the check and armed again
         after it; that list includes it. SQLite checks deferred constraints
         only at COMMIT, and SQL Server has none."""
@@ -912,13 +805,12 @@ class DatabaseBinding:
         conn.exec_driver_sql(_ARM_GUARD)
 
 
-_STARTED_AND_XID = (
-    "SELECT extract(epoch FROM pg_postmaster_start_time())::text,"
-    " pg_current_xact_id_if_assigned()::text"
+# V's session on the server, and its transaction ID.
+_V = (
+    "SELECT pid, backend_start, pg_current_xact_id()::text FROM pg_catalog.pg_stat_activity"
+    " WHERE pid = pg_backend_pid()"
 )
-_BACKEND = (
-    "SELECT pid, backend_start FROM pg_catalog.pg_stat_activity WHERE pid = pg_backend_pid()"
-)
+_XACT_STATUS = "SELECT pg_xact_status(CAST(:xid AS xid8))"
 _END_SESSION = (
     "SELECT pg_catalog.pg_terminate_backend(pid, :wait_ms) FROM pg_catalog.pg_stat_activity"
     " WHERE pid = :pid AND backend_start = :started"
@@ -955,11 +847,11 @@ _PG_WRITES = (
 _SQLITE_WRITES = "SELECT total_changes()"
 # Keys in Connection.info, which belongs to the physical connection.
 _GUARD_CREATED = "dory_commit_guard"
-_IN_STEP = "dory_in_step"
+_IN_CALL = "dory_in_call"
 
-_ENDED = "a Dory db step ended Dory's database transaction or its savepoint"
+_ENDED = "a Dory Data call ended Dory's database transaction or its savepoint"
 _GUARD_CHECKED = (
-    "SET CONSTRAINTS ALL IMMEDIATE inside a Dory db step: it checks Dory's "
+    "SET CONSTRAINTS ALL IMMEDIATE inside a Dory Data call: it checks Dory's "
     "commit guard; name the constraints to check instead"
 )
 
@@ -983,16 +875,16 @@ def _driver_in_transaction(connection: Connection) -> Optional[bool]:
 
 def _called_by_sqlalchemy() -> bool:
     """Whether the method that calls this was called by SQLAlchemy itself,
-    which needs the physical connection, rather than by the step's function."""
+    which needs the physical connection, rather than by the call's function."""
     return str(sys._getframe(2).f_globals.get("__name__", "")).startswith("sqlalchemy.")
 
 
 def _refuse_after_end(conn: Connection, *_: Any) -> None:
-    """before_cursor_execute: while a db step runs, refuse each statement
-    once the step's SQL has ended Dory's transaction. The driver would begin
+    """before_cursor_execute: while a Data call runs, refuse each statement
+    once the call's SQL has ended Dory's transaction. The driver would begin
     a new transaction for it, without the commit guard, which another COMMIT
-    in the step would commit."""
-    if conn.info.get(_IN_STEP) and _driver_in_transaction(conn) is False:
+    in the call would commit."""
+    if conn.info.get(_IN_CALL) and _driver_in_transaction(conn) is False:
         raise DoryError(Reason.UNSUPPORTED, _ENDED)
 
 
@@ -1030,18 +922,6 @@ def business_engine(database_url: str, engine_kwargs: Mapping[str, Any]) -> Engi
     return sa.create_engine(url, **kwargs)
 
 
-def migrate_engine(engine: Engine) -> None:
-    """Create the dory_meta tables. FAKE: no versioned upgrades, grants or
-    retention jobs yet (Appendix B)."""
-    if engine.dialect.name == "sqlite":
-        return  # SQLite keeps the workflow status in memory and needs no tables
-    if engine.dialect.name == mssql.NAME:
-        mssql.migrate(engine)
-        return
-    with engine.begin() as conn:
-        conn.exec_driver_sql(DDL)
-
-
 def sqlstate_of(exc: BaseException) -> Optional[str]:
     orig = getattr(exc, "orig", None) or exc  # SQLAlchemy wraps the driver error
     if mssql.is_driver_error(orig):
@@ -1062,7 +942,7 @@ def sqlstate_of(exc: BaseException) -> Optional[str]:
 
 
 def canonical_error(exc: BaseException, sqlstate: Optional[str]) -> CanonicalError:
-    """Only stable PostgreSQL error fields; no pids, timestamps or driver objects (§3.4).
+    """Only stable PostgreSQL error fields; no pids, timestamps or driver objects.
     From SQL Server, the server's message with its error number."""
     orig = getattr(exc, "orig", None) or exc
     if mssql.is_driver_error(orig):
