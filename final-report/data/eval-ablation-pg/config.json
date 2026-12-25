@@ -35,22 +35,22 @@
     "base": {
       "variant": "dory",
       "early_validation": "off",
-      "repair_mode": "lineage"
+      "repair_mode": "selective_reuse"
     },
     "pushdown": {
       "variant": "dory-c2a",
       "early_validation": "off",
-      "repair_mode": "lineage"
+      "repair_mode": "selective_reuse"
     },
     "early": {
       "variant": "dory-c2a",
       "early_validation": "repair",
-      "repair_mode": "lineage"
+      "repair_mode": "selective_reuse"
     },
     "full": {
       "variant": "dory-c2",
       "early_validation": "repair",
-      "repair_mode": "lineage"
+      "repair_mode": "selective_reuse"
     },
     "prefix": {
       "variant": "dory",
@@ -138,7 +138,7 @@
     "server_version": "16.11",
     "deadlock_timeout": "1000ms",
     "default_transaction_isolation": "read committed",
-    "max_connections": "200",
+    "max_connections": "1200",
     "max_pred_locks_per_page": "2",
     "max_pred_locks_per_relation": "-2",
     "max_pred_locks_per_transaction": "64",

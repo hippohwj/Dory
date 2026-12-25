@@ -1,0 +1,146 @@
+{
+  "method": "dory-c2",
+  "mode": "open_loop",
+  "model": "llm-replay:gpt-4o-2024-11-20",
+  "concurrency": 48,
+  "workflows_per_thread": null,
+  "skewness": 1.5,
+  "logical_workflow_count": 10,
+  "completed_count": 10,
+  "success_count": 6,
+  "failure_count": 4,
+  "no_order_count": 0,
+  "deadline_seconds": 100.0,
+  "retry_to_deadline": true,
+  "timed_out_count": 4,
+  "wall_seconds": 150.75935664505232,
+  "latency_seconds": {
+    "mean": 64.18824918301543,
+    "p50": 67.9009469934972,
+    "p95": 100.38375534707447,
+    "p99": 100.40750873421086,
+    "max": 100.41344708099496
+  },
+  "throughput": 0.039798524838006534,
+  "total_model_calls": 74,
+  "model_calls_per_request": 7.4,
+  "loop_runs_per_request": 3.2,
+  "place_new_order_calls": 23,
+  "model_usage": {
+    "calls": 74,
+    "model_seconds": 0.084746,
+    "seconds": 160.625789,
+    "prompt_tokens": 303905,
+    "cached_tokens": 254592,
+    "completion_tokens": 9252,
+    "errors": 0,
+    "sampled_seconds": 160.439129
+  },
+  "model_cost": {
+    "calls": 74,
+    "prompt_tokens": 304774.4,
+    "cached_tokens": 244964.8,
+    "completion_tokens": 9686.4,
+    "dollars": 0.552595
+  },
+  "sampled": {
+    "path": "agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json",
+    "sha256": "c493e52c4e700a753cb9965bc6dee369903995a4a93cd91e85352d5ac272e785",
+    "workload": "agent-tpcc-w1",
+    "model": "gpt-4o",
+    "served_models": [
+      "gpt-4o-2024-11-20"
+    ],
+    "dates": [
+      "2026-12-19",
+      "2026-12-21"
+    ],
+    "classes": {
+      "get_latest_order": 100,
+      "get_order_lines": 100,
+      "inspect_items": 102,
+      "place_new_order": 101,
+      "reply": 100,
+      "c2/get_latest_order": 100,
+      "c2/get_order_lines": 100,
+      "c2/inspect_items": 100,
+      "c2/place_new_order": 103,
+      "c2/reply": 105
+    },
+    "replay": "replay-1",
+    "rules": "tpcc"
+  },
+  "dory": {
+    "validates": 640,
+    "commits": 6,
+    "conflicts": 616,
+    "deviations": 9,
+    "repairs": 13,
+    "attempts": 10,
+    "model_runs": 74,
+    "model_reused": 0,
+    "early_repairs": 4
+  },
+  "early_validation": "repair",
+  "skip_read_only": true,
+  "skip_unchanged_run": true,
+  "dory_errors": {
+    "DoryError:CANCELLED": 4
+  },
+  "replies_with_the_order_id": 6,
+  "open_loop": {
+    "arrival_rate_target": 0.0666666666667,
+    "measurement_duration_s": 150.0,
+    "measurement_start_epoch": 1798206280.5464654,
+    "measurement_end_epoch": 1798206430.5464654,
+    "seed": 42,
+    "planned_arrivals": 10,
+    "submitted_arrivals": 10,
+    "missed_arrivals": 0,
+    "actual_submission_rate": 0.06666666666666667,
+    "started_in_window": 10,
+    "completed_in_window": 5,
+    "successful_in_window": 1,
+    "failed_in_window": 4,
+    "goodput_in_window": 0.006666666666666667,
+    "queued_at_cutoff": 0,
+    "running_at_cutoff": 5,
+    "peak_active_in_window": 6,
+    "mean_active_in_window": 4.265939317723581,
+    "queue_wait_seconds": {
+      "mean": 0.0003265462932176888,
+      "p50": 0.00038595497608184814,
+      "p95": 0.0005119620531331746,
+      "p99": 0.0005497628019656986,
+      "max": 0.0005592129891738296
+    },
+    "dispatch_lag_seconds": {
+      "mean": 9.35549265705049e-05,
+      "p50": 8.638162398710847e-05,
+      "p95": 0.0001175283046904951,
+      "p99": 0.00012879773159511388,
+      "max": 0.00013161508832126856
+    },
+    "end_to_end_latency_seconds": {
+      "mean": 64.1891219011275,
+      "p50": 67.90171589457896,
+      "p95": 100.384850523778,
+      "p99": 100.40866867599426,
+      "max": 100.41462321404833
+    },
+    "drain_seconds": 0.7593566450523213,
+    "transactions_in_window": {
+      "count": 922,
+      "commits": 345,
+      "ms": {
+        "mean": 41.225237329313714,
+        "p50": 38.860947475768626,
+        "p95": 90.862359944731,
+        "p99": 149.32459214469395,
+        "max": 245.65912096295506
+      }
+    }
+  },
+  "cohort_success_rate": 0.6,
+  "counter_scope": "all submitted workflows, including drain"
+}

@@ -1,14 +1,14 @@
 | method | requests | policy | d | llm | rate /s | OLTP threads | valid / runs | booked | not booked | timed out | agent errors | completed | backlog /s | pass | batch s | in flight max | waited | latency avg s | p95 s | reasoning / req | db steps / req | 40001s | consistent |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| dory-c2 | 10 | hotspot:0.8 | 0.0 | fake | 0.03333333333333333 | 0 | 1 / 1 | 10 | 0 | 0 | 0 | 100.0% | -0.0004 | pass | 281.39 | 1 | 0 | 11.66 | 14.15 | 5 | 14 | 0 | 1.0 |
-| dory-c2 | 10 | hotspot:0.8 | 0.0 | fake | 0.06666666666666667 | 0 | 1 / 1 | 10 | 0 | 0 | 0 | 100.0% | -0.0001 | pass | 146.4 | 1 | 0 | 11.67 | 14.16 | 5 | 14 | 0 | 1.0 |
-| dory-c2 | 15 | hotspot:0.8 | 0.0 | fake | 0.1 | 0 | 1 / 1 | 15 | 0 | 0 | 0 | 100.0% | 0.0017 | pass | 154.32 | 2 | 0 | 12.55 | 15.51 | 5 | 14 | 0 | 1.0 |
+| dory-c2 | 10 | hotspot:0.8 | 0.0 | fake | 0.03333333333333333 | 0 | 1 / 1 | 10 | 0 | 0 | 0 | 100.0% | -0.0004 | pass | 281.38 | 1 | 0 | 11.66 | 14.15 | 5 | 15 | 0 | 1.0 |
+| dory-c2 | 10 | hotspot:0.8 | 0.0 | fake | 0.06666666666666667 | 0 | 1 / 1 | 10 | 0 | 0 | 0 | 100.0% | -0.0001 | pass | 146.37 | 1 | 0 | 11.65 | 14.15 | 5 | 15 | 0 | 1.0 |
+| dory-c2 | 15 | hotspot:0.8 | 0.0 | fake | 0.1 | 0 | 1 / 1 | 15 | 0 | 0 | 0 | 100.0% | 0.0017 | pass | 154.3 | 2 | 0 | 12.55 | 15.52 | 5 | 15 | 0 | 1.0 |
 
 | method | policy | rate /s | OLTP threads | validates / req | conflicts / req | unchanged | deviations / req | repairs / req | reused / req | max step executions |
 |---|---|---|---|---|---|---|---|---|---|---|
-| dory-c2 | hotspot:0.8 | 0.03333333333333333 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 5 |
-| dory-c2 | hotspot:0.8 | 0.06666666666666667 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 5 |
-| dory-c2 | hotspot:0.8 | 0.1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 5 |
+| dory-c2 | hotspot:0.8 | 0.03333333333333333 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |  |
+| dory-c2 | hotspot:0.8 | 0.06666666666666667 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |  |
+| dory-c2 | hotspot:0.8 | 0.1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |  |
 
 Feasible range: 10 requests, hotspot:0.8, d 0, fake, no OLTP
 

@@ -24,6 +24,10 @@ WHAT (all by default):
     backends       Dory on each database: Figure 6 (a)(b)'s requests with
                    Dory on PostgreSQL (SSI), SQL Server with update locks
                    (2PL) and memory-optimized tables (OCC)
+    backends-db    the same runs without the model's time: (a) the time a
+                   request spends in its tools' SQL, (b) its latency less the
+                   time of its model calls; the bars are 95% intervals of the
+                   mean over the requests
     backends-tpcc  the same three beside TPC-C's OLTP transactions: E10's 4
                    requests a minute and 100, 200 and 300 transactions a
                    second; a point with several runs is their mean with a bar
@@ -409,6 +413,63 @@ def backends() -> None:
     save(fig, "backends")
 
 
+def backends_db_points() -> list[dict]:
+    """
+    Per request, in ms: sql, the time in the tools' SQL (every execution, lock waits included, the commit not), and
+    without_model, the latency less the time of the model calls (Dory, the SDK, the database, the commit).
+    """
+
+    rows = []
+    for name, _, _, set_name, experiments in BACKENDS:
+        for experiment in experiments:
+            requests = defaultdict(list)
+            for x in jsonl(TASK8 / f"eval-{experiment}-{set_name}" / "requests.jsonl"):
+                requests[x["run_id"]].append(x)
+            for r in task8_runs(experiment, set_name, "dory-c2"):
+                rate = round(per_minute(r["hybrid_ol"]["rate"]))
+                if rate not in (RATES_HIGH if experiment.endswith("high") else RATES):
+                    continue
+                of = requests[r["run_id"]]
+                assert len(of) == r["hybrid_ol"]["requests"], (name, rate, len(of))
+                row = {"line": name, "tasks_per_min": rate, "requests": len(of)}
+                for column, values in {
+                        "sql_ms": [1000 * sum(x["tool_seconds"].values()) for x in of],
+                        "without_model_ms": [1000 * (x["latency"] - x["model_usage"]["sampled_seconds"])
+                                             for x in of]}.items():
+                    mean, half = statistics.mean(values), 1.96 * statistics.stdev(values) / math.sqrt(len(values))
+                    row |= {column: round(mean, 1), f"{column}_low": round(mean - half, 1),
+                            f"{column}_high": round(mean + half, 1)}
+                row |= {"latency_ms": round(1000 * statistics.mean(x["latency"] for x in of), 1),
+                        "requests_with_conflicts": sum(x["dory"]["conflicts"] > 0 for x in of),
+                        "model_calls_per_request": round(statistics.mean(x["model_usage"]["calls"] for x in of), 3)}
+                rows.append(row)
+    return rows
+
+
+def backends_db() -> None:
+    rows = backends_db_points()
+    write_csv("e1-backends-db", rows)
+    fig, axes = plt.subplots(1, 2, figsize=(4.0, 2.05))
+    fig.subplots_adjust(left=.13, right=.975, bottom=.25, top=.84, wspace=.42)
+    for name, color, mark, *_ in BACKENDS:
+        sample = sorted((r for r in rows if r["line"] == name), key=lambda r: r["tasks_per_min"])
+        for ax, column in zip(axes, ("sql_ms", "without_model_ms")):
+            line(ax, [r["tasks_per_min"] for r in sample], [r[column] for r in sample], name, color, mark,
+                 [r[f"{column}_low"] for r in sample], [r[f"{column}_high"] for r in sample])
+    handles, names = axes[0].get_legend_handles_labels()
+    fig.legend(handles, names, loc="upper center", ncol=3, columnspacing=1.0, bbox_to_anchor=(.53, 1.03))
+    for ax in axes:
+        ax.set_xscale("log")
+        ev.labels(ax, "x", RATES + RATES_HIGH)
+        for label in ax.get_xticklabels():
+            label.set_rotation(90)
+    ev.setup(axes[0], "(a) Arrival rate (tasks/min)", "Time in SQL (ms)")
+    ev.setup(axes[1], "(b) Arrival rate (tasks/min)", "Latency − model (ms)")
+    for ax, column in zip(axes, ("sql_ms_high", "without_model_ms_high")):
+        linear_axis(ax, max(r[column] for r in rows))
+    save(fig, "backends-db")
+
+
 # Dory on each database beside TPC-C's OLTP load (E10's A1, A2, A3): the sets and Dory's method in them.
 BACKENDS_TPCC = {"Dory (SSI)": (["eval-e10-s1.5-pg-r1", "eval-e10-s1.5-pg-r1-again1", "eval-e10-s1.5-pg-r1-again2"],
                                 "dory-c2"),
@@ -469,7 +530,7 @@ def backends_tpcc() -> None:
     ev.setup(latency, "(b) OLTP rate (txn/s)", "Mean latency (s)")
     latency.set_ylim(0, 80)
     ev.setup(oltp, "(c) OLTP rate (txn/s)", "OLTP latency (ms)")
-    log_axis(oltp, "y", [1, 10, 100, 1000], (1, 1000))
+    log_axis(oltp, "y", [1, 10, 100, 1000, 10000], (1, 10000))
     save(fig, "backends-tpcc")
 
 
@@ -895,8 +956,9 @@ def tables() -> None:
             "overhead.}", "tab:evalnew:tpcc-cost"))
 
 
-WHAT = {"scaling": scaling, "backends": backends, "backends-tpcc": backends_tpcc, "scaling-tpcc": scaling_tpcc,
-        "sensitivity": sensitivity, "hybrid": hybrid, "hybrid-tpcc": hybrid_tpcc, "tables": tables}
+WHAT = {"scaling": scaling, "backends": backends, "backends-db": backends_db, "backends-tpcc": backends_tpcc,
+        "scaling-tpcc": scaling_tpcc, "sensitivity": sensitivity, "hybrid": hybrid, "hybrid-tpcc": hybrid_tpcc,
+        "tables": tables}
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

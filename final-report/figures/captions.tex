@@ -46,6 +46,19 @@
 \end{figure}
 
 % ---------------------------------------------------------------------------------------------------------
+% The same runs without the model's time: backends-db.pdf
+% ---------------------------------------------------------------------------------------------------------
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/07/revised/backends-db.pdf}
+  \caption{\textbf{\sys on three concurrency controls, without the model's time.} \normalfont{The runs of
+  Figure~\ref{fig:evalnew:backends}. (a) The time a request spends in its tools' SQL, with lock waits and repeated
+  executions but not the commit, and (b) its latency less the time of its model calls. Bars are 95\% intervals of
+  the mean over the requests.}}
+  \label{fig:evalnew:backends-db}
+\end{figure}
+
+% ---------------------------------------------------------------------------------------------------------
 % Dory on each database beside TPC-C's OLTP load: backends-tpcc.pdf
 % ---------------------------------------------------------------------------------------------------------
 \begin{figure*}[t]
@@ -54,8 +67,8 @@
   \caption{\textbf{\sys on three concurrency controls, beside TPC-C.} \normalfont{Four new-order requests a
   minute ($s=1.5$, one warehouse) beside go-tpc's standard TPC-C mix, with \sys on PostgreSQL (SSI), on SQL
   Server's disk-based tables (2PL), and on its memory-optimized tables (OCC). (a) Orders a minute, (b) mean
-  latency of a request, where one that times out counts 100\,s, and (c) mean OLTP latency on a log scale. The
-  SSI and 2PL points at 300 transactions/s are means of three runs, with bars from the lowest to the highest.}}
+  latency of a request, where one that times out counts 100\,s, and (c) mean OLTP latency on a log scale. Every
+  point is the mean of three runs, with bars from the lowest to the highest.}}
   \label{fig:evalnew:backends-tpcc}
 \end{figure*}
 
@@ -68,8 +81,8 @@
   \caption{\textbf{Sensitivity.} \normalfont{Panels (a) and (c) share the top legend and use $h=0.9$.
   Panel (a) gives every call a fixed delay $d$, with 30 workers and three tasks each. Both axes use log scales.
   Panel (b) shows the latency CDF for 360 calls per model. Panel (c) varies the calls per task with
-  16 workers and three tasks each; each call takes the latency of a recorded GPT-4o call. Plain and \sys nearly
-  overlap.}}
+  16 workers and three tasks each; each call takes the latency of a recorded GPT-4o call. In \sys-Full-History,
+  each call sees the entire history and the tools' whole results. Plain and \sys nearly overlap.}}
   \label{fig:evalnew:sensitivity}
 \end{figure*}
 
@@ -126,6 +139,6 @@
   TPC-C mix, which $s$ does not skew. Each LLM call replays a recorded GPT-4o call. Panel (b) shows mean OLTP
   latency on a log scale. In (d), the solid A-line varies the OLTP arrival rate as in (a), and the dashed
   T-line varies the agent arrival rate as in (b,c). Filled markers indicate the shared setting of 4 tasks/min
-  and 200 transactions/s. \sys at 300 transactions/s is the mean of three runs.}}
+  and 200 transactions/s. Every point of \sys is the mean of three runs.}}
   \label{fig:evalnew:fixed-tpcc}
 \end{figure*}
