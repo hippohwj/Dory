@@ -34,7 +34,7 @@ import dataclasses
 import inspect
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, NoReturn, Optional
@@ -229,20 +229,34 @@ class FunctionRun:
     # --- running the function ---------------------------------------------------
 
     def run(self) -> tuple[Any, Optional[BaseException]]:
-        """Run the function on fresh copies of its input. Returns what it
-        returned, or the exception it raised. What ended the run is raised,
-        whatever the function made of it, and so is a DoryError."""
+        """Run the function on fresh copies of its input, and in V finish on
+        what it returned. Returns the output, or the exception that was
+        raised. What ended the run is raised, whatever the function made of
+        it, and so is a DoryError."""
         w = self.workflow
         args, kwargs = copy.deepcopy((w.args, w.kwargs))
+        if inspect.iscoroutinefunction(w.function):
+            return self._ended(lambda: self._wait_for(args, kwargs))
+        return self._ended(lambda: self._here(lambda: self._finish(w.function(*args, **kwargs))))
+
+    def _here(self, body: Callable[[], Any]) -> tuple[Any, Optional[BaseException]]:
+        """body on this thread, as the workflow function."""
+        self._thread, self._open = threading.get_ident(), True
+        return body(), None
+
+    def _finish(self, output: Any) -> Any:
+        """The end of the function in V (Dory.run's finish)."""
+        finish = self.workflow.finish
+        return output if finish is None or not self.in_v else finish(output)
+
+    def _ended(
+        self, body: Callable[[], tuple[Any, Optional[BaseException]]]
+    ) -> tuple[Any, Optional[BaseException]]:
         output: Any = None
         error: Optional[BaseException] = None
         token = _run.set(self)
         try:
-            if inspect.iscoroutinefunction(w.function):
-                output, error = self._wait_for(args, kwargs)
-            else:
-                self._thread, self._open = threading.get_ident(), True
-                output = w.function(*args, **kwargs)
+            output, error = body()
         except Exception as exc:
             error = exc
         except BaseException:
@@ -281,7 +295,7 @@ class FunctionRun:
         self._thread, self._open = threading.get_ident(), True
         try:
             try:
-                return await self.workflow.function(*args, **kwargs), None
+                return self._finish(await self.workflow.function(*args, **kwargs)), None
             finally:
                 # Calls may still be running, as those that asyncio.gather
                 # left when it raised.

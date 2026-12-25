@@ -21,6 +21,7 @@ class DorySettings(TypedDict, total=False):
     repair_mode: Literal["prefix", "selective_reuse"]
     early_validation: Literal["off", "observe", "repair"]
     skip_read_only: bool
+    skip_unchanged_run: bool
     max_concurrent_validates: Optional[int]
     conflict_backoff_seconds: float
     conflict_backoff_max_seconds: float
@@ -69,6 +70,14 @@ class DoryConfig:
     # executions; V always runs every call, and so does early validation's
     # check.
     skip_read_only: bool = False
+    # Validate first executes the trace's Data calls in a V without running the
+    # function. When each returns what the trace has, V commits with what the
+    # function returned outside V: its code is deterministic (A1), so in V it
+    # would make the same requests. Otherwise that V is rolled back and Validate
+    # runs the function in a new one, as Algorithm 1 has it. V is then mostly
+    # open for its SQL only, not for the function's own time. What the function
+    # does in V alone goes into Dory.run's finish.
+    skip_unchanged_run: bool = False
 
     # --- running parameters: when things run, not what runs -------------------
 

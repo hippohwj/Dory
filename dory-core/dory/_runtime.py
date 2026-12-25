@@ -66,6 +66,7 @@ class Dory:
         args: tuple[Any, ...] = (),
         kwargs: Optional[dict[str, Any]] = None,
         *,
+        finish: Optional[Callable[[Any], Any]] = None,
         step: Optional[Step] = None,
         name: Optional[str] = None,
     ) -> Any:
@@ -74,11 +75,15 @@ class Dory:
         back and is raised here; DoryError says that Dory ended the workflow
         (Reason). Either way nothing f wrote was published.
 
+        finish f's last part, for V only: called with what f returned, before
+               V commits, and what it returns is the workflow's output. It may
+               make Data calls. It runs again in every V and must leave its
+               argument as it is
         step   a durable framework's step (_types.Step): every call that
                executes outside V goes through it, so that an execution after
                a crash gets the results of the calls that had completed
         name   what the log calls this run; f's name without it"""
-        return self._run(f, args, kwargs, step, name, None)
+        return self._run(f, args, kwargs, finish, step, name, None)
 
     async def run_async(
         self,
@@ -86,11 +91,12 @@ class Dory:
         args: tuple[Any, ...] = (),
         kwargs: Optional[dict[str, Any]] = None,
         *,
+        finish: Optional[Callable[[Any], Any]] = None,
         step: Optional[Step] = None,
         name: Optional[str] = None,
     ) -> Any:
-        """run for an async f, which may make async Reason calls in parallel.
-        Outside V f runs on this event loop; what blocks, the database and V,
+        """run for an async f, which may make async Reason calls in parallel;
+        finish is sync. Outside V f runs on this event loop; what blocks, the database and V,
         runs in a thread of its own (_function.py)."""
         loop = asyncio.get_running_loop()
         done: asyncio.Future[Any] = loop.create_future()
@@ -105,7 +111,7 @@ class Dory:
 
         def execute() -> None:
             try:
-                result = self._run(f, args, kwargs, step, name, loop)
+                result = self._run(f, args, kwargs, finish, step, name, loop)
             except BaseException as exc:
                 loop.call_soon_threadsafe(settle, None, exc)
             else:
@@ -122,6 +128,7 @@ class Dory:
         f: Callable[..., Any],
         args: tuple[Any, ...],
         kwargs: Optional[dict[str, Any]],
+        finish: Optional[Callable[[Any], Any]],
         step: Optional[Step],
         name: Optional[str],
         loop: Optional[asyncio.AbstractEventLoop],
@@ -134,7 +141,7 @@ class Dory:
             return run(
                 Workflow(
                     name, f, args, kwargs or {}, step, loop,
-                    self._db, self.canon, self.config, self._places, ends_at,
+                    self._db, self.canon, self.config, self._places, ends_at, finish,
                 )
             )
         except BaseException as exc:

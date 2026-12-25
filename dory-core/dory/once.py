@@ -10,8 +10,8 @@ it commits together with what the workflow wrote:
 
     before the run     a row for the workflow ID? Then the workflow is done:
                        return the recorded output, and run nothing
-    at the end of f    in V only, one more Data call inserts the row with
-                       f's output
+    after f            in V only (Dory.run's finish), one more Data call
+                       inserts the row with f's output
     two executions     both insert the same key. One commits; the other's
                        insert fails, its V is rolled back, and it returns the
                        output the first one recorded
@@ -25,7 +25,6 @@ same workflow ID may run again.
 
 from __future__ import annotations
 
-import inspect
 import threading
 import uuid
 from collections.abc import Callable
@@ -80,6 +79,7 @@ class Once:
         args: tuple[Any, ...] = (),
         kwargs: Optional[dict[str, Any]] = None,
         *,
+        finish: Optional[Callable[[Any], Any]] = None,
         step: Optional[Step] = None,
         name: Optional[str] = None,
     ) -> Any:
@@ -87,13 +87,15 @@ class Once:
         is recorded: a copy with what the canonical encoding keeps. name (f's
         without it) and a digest of the input are recorded too: another name
         or input under the same ID is refused with INPUT_MISMATCH."""
-        this = _Execution(self, workflow_id, f, args, kwargs or {}, step, name)
+        this = _Execution(self, workflow_id, f, args, kwargs or {}, finish, step, name)
         done = this.recorded()
         if done is not None:
             return done[0]
         token = _workflow.set((self.tenant_id, workflow_id))
         try:
-            return self.dory.run(this.function, args, kwargs, step=this.step, name=workflow_id)
+            return self.dory.run(
+                f, args, kwargs, finish=this.finish, step=this.step, name=workflow_id
+            )
         except Exception as exc:
             return this.after(exc)
         finally:
@@ -106,18 +108,19 @@ class Once:
         args: tuple[Any, ...] = (),
         kwargs: Optional[dict[str, Any]] = None,
         *,
+        finish: Optional[Callable[[Any], Any]] = None,
         step: Optional[Step] = None,
         name: Optional[str] = None,
     ) -> Any:
         """Dory.run_async, at most once for workflow_id."""
-        this = _Execution(self, workflow_id, f, args, kwargs or {}, step, name)
+        this = _Execution(self, workflow_id, f, args, kwargs or {}, finish, step, name)
         done = this.recorded()
         if done is not None:
             return done[0]
         token = _workflow.set((self.tenant_id, workflow_id))
         try:
             return await self.dory.run_async(
-                this.function, args, kwargs, step=this.step, name=workflow_id
+                f, args, kwargs, finish=this.finish, step=this.step, name=workflow_id
             )
         except Exception as exc:
             return this.after(exc)
@@ -190,7 +193,7 @@ class Once:
 
 
 class _Execution:
-    """One execution of a workflow: the function and the step Dory.run gets,
+    """One execution of a workflow: the finish and the step Dory.run gets,
     with what Once adds to them, and the workflow's recorded output."""
 
     def __init__(
@@ -200,6 +203,7 @@ class _Execution:
         f: Callable[..., Any],
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
+        finish: Optional[Callable[[Any], Any]],
         step: Optional[Step],
         name: Optional[str],
     ) -> None:
@@ -209,6 +213,7 @@ class _Execution:
         self._workflow_id = workflow_id
         self._name = name or getattr(f, "__name__", type(f).__name__)
         self._digest = once.digest(args, kwargs)
+        self._finish = finish
         self._step = step
         if once.dory.engine.dialect.name == mssql.NAME:
             for what, value, limit in (
@@ -218,28 +223,17 @@ class _Execution:
                 if len(value) > limit:
                     message = f"a {what} of {len(value)} characters; on SQL Server at most {limit}"
                     raise DoryError(Reason.UNSUPPORTED, message, workflow_id=workflow_id)
-        if inspect.iscoroutinefunction(f):
 
-            async def function(*args: Any, **kwargs: Any) -> Any:
-                return self._complete(await f(*args, **kwargs))
-
-        else:
-
-            def function(*args: Any, **kwargs: Any) -> Any:
-                return self._complete(f(*args, **kwargs))
-
-        self.function: Callable[..., Any] = function
-
-    def _complete(self, output: Any) -> Any:
-        """The end of the function. In V, record the completion there: the
-        insert fails when another execution has completed the workflow, or it
-        was cancelled, and so V is rolled back."""
+    def finish(self, output: Any) -> Any:
+        """Record the completion in V, with the output as the caller's finish
+        makes it: the insert fails when another execution has completed the
+        workflow, or it was cancelled, and so V is rolled back."""
+        if self._finish is not None:
+            output = self._finish(output)
         canon = self._once.dory.canon
         payload = canon.result_bytes(output)
-        now = current()
-        if now is not None and now.in_v:
-            row = self._once.row(self._workflow_id, SUCCESS, self._name, self._digest, payload)
-            data_call("dory.complete", lambda session, _: self._once.insert(session, row))
+        row = self._once.row(self._workflow_id, SUCCESS, self._name, self._digest, payload)
+        data_call("dory.complete", lambda session, _: self._once.insert(session, row))
         return canon.decode(payload)
 
     def step(self, call: Call, execute: Execute) -> Any:

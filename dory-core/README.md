@@ -27,7 +27,7 @@ core.run(book, args=(request,))
 | Call | What it does |
 | --- | --- |
 | `Dory(database_url, K=100, **settings)` | Dory on one business database; `close()` closes its connections. The settings, all optional, are the fields of `DoryConfig` in `dory/_config.py`, with what each does |
-| `run(f, args, kwargs, *, step=None, name=None)` | run `f` as one Dory workflow and return what it returned in the transaction that committed. `run_async` is the same for an async `f`, which may make async Reason calls in parallel |
+| `run(f, args, kwargs, *, finish=None, step=None, name=None)` | run `f` as one Dory workflow and return what it returned in the transaction that committed. `finish(output)` is `f`'s last part, for that transaction only: it gets what `f` returned, may make Data calls, and returns the workflow's output. `run_async` is the same for an async `f`, which may make async Reason calls in parallel |
 | `data_call(name, sql, input)` | a Data call: `sql(session, input)` on the business database, on a session that Dory controls. An error of the database or of `sql` is a `DataCallError` in `f` |
 | `reason_call(name, llm, request)` | a Reason call: `llm(request)`. `request` is the complete request: what is not in it is not checked. An error is a `ReasonCallError` in `f` |
 | `current()` | `None` outside a Dory workflow; `current().in_v` says whether `f` runs in V, where an adapter turns off what waits for a service |
@@ -53,13 +53,14 @@ What this asks of `f`:
 
 ## Optimizations
 
-All are off by default, and none changes what commits. The names are the paper's: prefix repair and selective reuse, early validation, and skipping read-only Data calls.
+All are off by default, and none changes what commits. The first three are the paper's and have its names: prefix repair and selective reuse, early validation, and skipping read-only Data calls.
 
 | Setting | What it changes |
 | --- | --- |
 | `repair_mode = "selective_reuse"` | after the deviation, a Reason call whose request is the one recorded at its position keeps its response; `"prefix"` calls the model for all of them, as Algorithm 1 does |
 | `early_validation = "repair"` | between two model calls, before the next call executes, Dory runs the Data calls so far again in a private transaction of their own and compares what they return with the trace; at the first difference repair begins there, without waiting for V. It takes one of the `K` attempts. `"observe"` only logs |
 | `skip_read_only = True` | a private execution leaves out the earlier Data calls that changed no row and bound no handle. Early validation's check still runs all of them |
+| `skip_unchanged_run = True` | validate first executes the trace's Data calls in V, in their order, without running `f`. When each returns what the trace has, V commits with what `f` returned outside V. Otherwise that V is rolled back and `f` runs in a new one, as above. It relies on `f` being deterministic: a run in V would make the same requests. What `f` does only when `current().in_v` belongs in `finish` |
 
 The other settings are waits, timeouts and sizes. A V that the database aborted, and a private transaction that met a conflict or a lock timeout, wait before they run again, longer each time; at most `max_concurrent_validates` (4) workflows of a process have a V open at once.
 
@@ -67,7 +68,7 @@ The other settings are waits, timeouts and sizes. A V that the database aborted,
 
 | | |
 | --- | --- |
-| `Once(dory, tenant_id).run(workflow_id, f, args, kwargs, *, step, name)` | commits at most once for a workflow ID: V also inserts a row with the output into `dory_meta.completion`, and a completed workflow returns that output. `cancel(workflow_id)` stops a workflow that has not committed. A failure is not recorded, so the same ID can run again. `current_workflow_id()` and `stable_id(label)` belong to it |
+| `Once(dory, tenant_id).run(workflow_id, f, args, kwargs, *, finish, step, name)` | commits at most once for a workflow ID: V also inserts a row with the output into `dory_meta.completion`, and a completed workflow returns that output. `cancel(workflow_id)` stops a workflow that has not committed. A failure is not recorded, so the same ID can run again. `current_workflow_id()` and `stable_id(label)` belong to it |
 | `retrying(llm, RetryPolicy(...))` | tries a model call again when it fails |
 | `bind`, `bound`, `handle_ids`, `data_call_number` | in a Data call: keep a value in the transaction for its later Data calls, without returning it. Every transaction has values of its own, so in V a later call gets what V read, and a changed value behind a handle reaches no request |
 | `register_projection(type, rule)` | what of an object counts when calls are compared. `dory.langchain.register()` registers the rules for LangChain's messages |
@@ -125,4 +126,4 @@ Dory order-7 committed in attempt 2
 DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB PYTHONPATH=$PWD python -m pytest -q tests
 ```
 
-The database must be disposable. `DORY_TEST_MSSQL_URL` adds SQL Server. `test_protocol.py` follows Algorithm 1; `test_private.py` has the private transactions, early validation and `skip_read_only`; `test_step.py` a durable framework's step and crashes; `test_once.py` the workflow ID and cancelling; `test_handles.py` handles; `test_waits.py` the waits and `max_concurrent_validates`; `test_mssql.py` what only SQL Server shows. The adapters have tests of their own.
+The database must be disposable. `DORY_TEST_MSSQL_URL` adds SQL Server. `test_protocol.py` follows Algorithm 1; `test_private.py` has the private transactions, early validation and `skip_read_only`; `test_unchanged_run.py` `skip_unchanged_run` and `finish`; `test_step.py` a durable framework's step and crashes; `test_once.py` the workflow ID and cancelling; `test_handles.py` handles; `test_waits.py` the waits and `max_concurrent_validates`; `test_mssql.py` what only SQL Server shows. The adapters have tests of their own.

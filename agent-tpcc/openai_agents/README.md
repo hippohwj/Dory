@@ -66,7 +66,7 @@ place of the loop's own (off in the closed loop, repair in the open loop, as
 in his two scripts): with repair, a check between two model calls that finds
 a Data call's result changed ends the run and repair starts from that call at
 once, before any later model call and without a validate. Both loops set
-`skip_read_only`.
+`skip_read_only` and `skip_unchanged_run`.
 
 ## Open loop and the cross
 

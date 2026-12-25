@@ -255,12 +255,13 @@ MAX_BACKOFF_SECONDS = 8.0
 
 # Dory's settings in his two scripts: the closed loop's
 # (mini_dory_agent1_history.py) and the open loop's (dory_open_loop.py), and
-# skip_read_only as in Section 3.4.1 of the paper.
+# skip_read_only as in Section 3.4.1 of the paper, and skip_unchanged_run.
 DORY_CLOSED_LOOP = {
     "tenant_id": "tpcc",
     "K": 1000,
     "repair_mode": "selective_reuse",
     "skip_read_only": True,
+    "skip_unchanged_run": True,
     "deadline_seconds": 900.0,
     "compute_retry": {"max_attempts": 3, "interval_seconds": 1.0},
 }
@@ -269,6 +270,7 @@ DORY_OPEN_LOOP = {
     "K": 24,
     "repair_mode": "selective_reuse",
     "skip_read_only": True,
+    "skip_unchanged_run": True,
     "deadline_seconds": 200.0,
     "conflict_backoff_seconds": 0.05,
     "compute_retry": {"max_attempts": 3, "interval_seconds": 1.0},
@@ -1939,6 +1941,7 @@ def summarize(method: str, model: str, records: list[dict[str, Any]], wall_secon
         settings = DORY_OPEN_LOOP if summary.get("mode") == "open_loop" else DORY_CLOSED_LOOP
         summary["early_validation"] = EARLY_VALIDATION or settings.get("early_validation", "off")
         summary["skip_read_only"] = settings["skip_read_only"]
+        summary["skip_unchanged_run"] = settings["skip_unchanged_run"]
         summary["dory_errors"] = dict(Counter(
             f"{r['error_type']}:{r['error'][:80]}" for r in records if r["status"] == "FAILED"
         ).most_common())

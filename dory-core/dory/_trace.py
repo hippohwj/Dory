@@ -31,11 +31,14 @@ class Entry:
 class Trace:
     """One run's trace. When the run ended at a deviation, `rest` holds what
     the trace it was checked against had from there on: only the optimizations
-    look at that (selective reuse and early repair)."""
+    look at that (selective reuse and early repair). `returned` holds what the
+    function returned at the end of the trace, for skip_unchanged_run; None
+    when it raised, or the run ended before."""
 
     def __init__(self, entries: tuple[Entry, ...] = (), rest: tuple[Entry, ...] = ()) -> None:
         self._entries = list(entries)
         self._rest = rest
+        self.returned: Optional[tuple[Any]] = None
 
     def __len__(self) -> int:
         return len(self._entries)

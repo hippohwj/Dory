@@ -47,6 +47,9 @@ class Codec(Protocol):
 
 
 _TAG = "$t"
+_dumps = json.JSONEncoder(
+    sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+).encode
 
 
 class TaggedJsonCodec:
@@ -60,13 +63,7 @@ class TaggedJsonCodec:
     name = "dory-tagged-json/0"
 
     def encode(self, value: Any) -> bytes:
-        return json.dumps(
-            self._to_json(value),
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=False,
-            allow_nan=False,
-        ).encode("utf-8")
+        return _dumps(self._to_json(value)).encode("utf-8")
 
     def decode(self, data: bytes, revive: Optional[Reviver] = None) -> Any:
         return self._from_json(json.loads(data), revive)
@@ -155,12 +152,15 @@ class Projector:
 
     def __init__(self) -> None:
         self._rules: list[tuple[type, Callable[[Any], Any]]] = []
+        self.plain_containers = True  # no rule applies to a dict or a list
         self._revivers: dict[str, Callable[[Any], Any]] = {}
 
     def register(self, typ: type, rule: Callable[[Any], Any]) -> None:
         """Rules run before the generic ones; later registrations win.
         A rule may return a Tagged value; see register_reviver."""
         self._rules.insert(0, (typ, rule))
+        if issubclass(dict, typ) or issubclass(list, typ):
+            self.plain_containers = False
 
     def register_reviver(self, kind: str, revive: Callable[[Any], Any]) -> None:
         """How decode rebuilds an object from a Tagged value of this kind."""
@@ -206,6 +206,28 @@ class Projector:
         return v  # leaf types the codec knows (Decimal, datetime, UUID, ...)
 
 
+_PLAIN = frozenset({str, int, bool, type(None)})
+
+
+def _is_json(v: Any) -> bool:
+    """Whether v consists of JSON values of exactly Python's own types, which
+    projection and TaggedJsonCodec's tags leave as they are."""
+    t = type(v)
+    if t in _PLAIN:
+        return True
+    if t is dict:
+        for k, x in v.items():
+            if type(k) is not str or k == _TAG or (type(x) not in _PLAIN and not _is_json(x)):
+                return False
+        return True
+    if t is list:
+        for x in v:
+            if type(x) not in _PLAIN and not _is_json(x):
+                return False
+        return True
+    return t is float and math.isfinite(v)
+
+
 # The rules of this process, for every Dory in it (dory.register_projection).
 projector = Projector()
 
@@ -227,14 +249,25 @@ class Canonicalizer:
         self._max_input = max_input_bytes
         self._max_result = max_result_bytes
 
+    def _encode(self, value: Any) -> bytes:
+        if (
+            type(self.codec) is TaggedJsonCodec
+            and self.projector.plain_containers
+            and _is_json(value)
+        ):
+            # Most of what is encoded is a request to a model: plain JSON, long,
+            # and encoded again in V. The bytes are the same, without the copies.
+            return _dumps(value).encode("utf-8")
+        return self.codec.encode(self.projector.project(value))
+
     def input_bytes(self, value: Any) -> bytes:
-        data = self.codec.encode(self.projector.project(value))
+        data = self._encode(value)
         if len(data) > self._max_input:
             raise DoryError(Reason.SIZE_LIMIT, f"input of {len(data)} bytes")
         return data
 
     def result_bytes(self, value: Any) -> bytes:
-        data = self.codec.encode(self.projector.project(value))
+        data = self._encode(value)
         if len(data) > self._max_result:
             raise DoryError(Reason.SIZE_LIMIT, f"result of {len(data)} bytes")
         return data

@@ -472,6 +472,15 @@ def _restored(result: RunResult, originals: dict[int, Agent[Any]]) -> RunResult:
     return result
 
 
+class _Outcome(dict[str, Any]):
+    """What one run of the run loop returns: its outcome (_outcome), and the
+    SDK's result."""
+
+    def __init__(self, result: RunResult, outcome: dict[str, Any]) -> None:
+        super().__init__(outcome)
+        self.result = result
+
+
 def _outcome(result: RunResult, added: list[Any], start: int) -> dict[str, Any]:
     """What a run of the run loop ended with, as the workflow's outcome
     (JSON values): the final output, the new items, the last agent's name,
@@ -659,7 +668,7 @@ class DoryRunner:
             return await call.run(run_input, session, base, runs)
 
         name = call.name or starting_agent.name
-        outcome = await self._once.run_async(wid, one_run, (input,), name=name)
+        outcome = await self._once.run_async(wid, one_run, (input,), finish=call.finish, name=name)
         if session is not None:
             # From where the workflow's run started in the session: a run
             # made again after its items were written does not write them again.
@@ -760,15 +769,15 @@ class _Call:
         self.clone: Optional[Agent[Any]] = None  # the starting agent as the SDK runs it
         self._names: dict[str, Agent[Any]] = {}
         self._originals: dict[int, Agent[Any]] = {}  # a copy the SDK runs → the application's agent
-        # The last run of the run loop: the SDK's result, and it as an outcome.
+        # What the last V ended with (finish): the SDK's result, and it as an outcome.
         self._last: Optional[RunResult] = None
         self._last_outcome: Optional[dict[str, Any]] = None
 
     async def run(self, run_input: Any, session: Any, base: list[Any], runs: dict[str, Any]) -> dict[str, Any]:
         """One run of the SDK's run loop, from the session's items with the
         input to the final output, on a copy of the session and of the
-        context that nothing else sees. Returns the workflow's outcome. In V
-        it is traced nowhere: the runs before it were."""
+        context that nothing else sees. Returns the workflow's outcome, for
+        finish. In V it is traced nowhere: the runs before it were."""
         assert self.clone is not None
         in_v = _in_v()
         private = _SessionCopy(session, base) if session is not None else None
@@ -783,15 +792,24 @@ class _Call:
                 await self.clone.get_mcp_tools(RunContextWrapper(context=context))
             with trace(config.workflow_name, disabled=True) if in_v else contextlib.nullcontext():
                 result = await Runner.run(self.clone, run_input, **kwargs)
-            if in_v and isinstance(result.final_output, str):
-                from ._observed import rendered
-
-                result.final_output = rendered(result.final_output)
         finally:
             _run.reset(token)
-        self._last = result
-        self._last_outcome = _outcome(result, private.added() if private is not None else [], len(base))
-        return self._last_outcome
+        return _Outcome(result, _outcome(result, private.added() if private is not None else [], len(base)))
+
+    def finish(self, outcome: _Outcome) -> dict[str, Any]:
+        """The end of the workflow in V: the final output with its {{...}}
+        filled in from V's handles. The outcome is V's own run's, or, when
+        nothing changed, that of the run before V (skip_unchanged_run), and
+        the next V may get it again: it stays as it is."""
+        from ._observed import rendered
+
+        result = outcome.result
+        finished = dict(outcome)
+        if isinstance(result.final_output, str):
+            result = copy.copy(result)
+            finished["final_output"] = result.final_output = rendered(result.final_output)
+        self._last, self._last_outcome = result, finished
+        return finished
 
     def result(self, starting_agent: Agent[Any], input: Any, outcome: dict[str, Any], context: Any) -> RunResult:
         """The result of the run that committed, in V. When that was this call's

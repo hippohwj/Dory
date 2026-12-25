@@ -38,6 +38,9 @@ What the settings add, all off by default:
                             without V (RunWorkflow._check_early)
     skip_read_only          the replay leaves out Data calls that changed
                             nothing (RunWorkflow._exec_private)
+    skip_unchanged_run      a V that executes the trace's Data calls without
+                            the function commits when each returned the same;
+                            otherwise Validate begins as ever (Validate.run_sql)
 
 What the algorithm leaves open: the waits after a conflict, the deadline, and
 how many workflows of a process have a V open at once.
@@ -74,7 +77,7 @@ from ._errors import (
     RetryableDbError,
     VAborted,
 )
-from ._function import FunctionRun, executing
+from ._function import FunctionRun, _run, executing
 from ._retry import growing_wait
 from ._trace import Entry, Trace
 from ._types import Call, CallKind, Result, Step
@@ -103,6 +106,7 @@ class Workflow:
     config: DoryConfig
     places: Optional[threading.BoundedSemaphore]  # max_concurrent_validates
     ends_at: float  # the deadline, by time.monotonic()
+    finish: Optional[Callable[[Any], Any]] = None  # Dory.run's
     private_waits: int = 0  # how often a private execution has waited (_wait)
     # Early validation: Data calls whose changed result changed no request in
     # the repair for it. Not compared again until V has had its turn.
@@ -187,12 +191,14 @@ def run_workflow(
     w.event(phase, "run the function" if deviation is None else f"run the function from call {d}")
     this = RunWorkflow(w, phase, trace, d, early=isinstance(deviation, DeviatedEarly))
     try:
-        _, error = this.run()
+        value, error = this.run()
     except DeviatedEarly as exc:
         w.event(phase, f"early repair: deviation at call {exc.position}")
         return this.trace.cut(exc.position, trace), exc
     if error is not None:
         w.event(phase, "the function raised", detail=f"{type(error).__name__}: {error}")
+    else:
+        this.trace.returned = (value,)
     w.event(phase, "trace complete")
     return this.trace, None
 
@@ -442,26 +448,38 @@ def validate(w: Workflow, trace: Trace) -> Any:
     raises in V is the workflow's own: V is rolled back, and the caller gets
     the exception."""
     with w.place_for_v():
-        w.event(VALIDATE, "begin V")
-        w.unseen.clear()
-        try:
-            v = w.db.begin()
-        except RetryableDbError as exc:
-            raise VAborted(exc.sqlstate) from exc
-        this = Validate(w, trace, v)
-        try:
-            value, error = this.run()
-            if error is not None:
-                w.event(VALIDATE, "the function raised", detail=f"{type(error).__name__}: {error}")
-                raise error
-            w.event(VALIDATE, "commit")
-            _commit(w, v)
-            return value
-        except Deviated as exc:
-            exc.trace = this.trace.cut(exc.position, trace)
-            raise
-        finally:
-            w.db.rollback(v)  # unless it has ended
+        if w.config.skip_unchanged_run and trace.returned is not None:
+            try:
+                return _in_v(w, trace, Validate.run_sql)
+            except _AnotherResult:
+                w.event(VALIDATE, "another result: roll back V")
+        return _in_v(w, trace, Validate.run)
+
+
+def _in_v(
+    w: Workflow, trace: Trace, run: Callable[[Validate], tuple[Any, Optional[BaseException]]]
+) -> Any:
+    """One V, from its begin to its commit or rollback, and run in it."""
+    w.event(VALIDATE, "begin V")
+    w.unseen.clear()
+    try:
+        v = w.db.begin()
+    except RetryableDbError as exc:
+        raise VAborted(exc.sqlstate) from exc
+    this = Validate(w, trace, v)
+    try:
+        value, error = run(this)
+        if error is not None:
+            w.event(VALIDATE, "the function raised", detail=f"{type(error).__name__}: {error}")
+            raise error
+        w.event(VALIDATE, "commit")
+        _commit(w, v)
+        return value
+    except Deviated as exc:
+        exc.trace = this.trace.cut(exc.position, trace)
+        raise
+    finally:
+        w.db.rollback(v)  # unless it has ended
 
 
 def _commit(w: Workflow, v: BusinessTx) -> None:
@@ -481,6 +499,10 @@ def _commit(w: Workflow, v: BusinessTx) -> None:
             raise VAborted(CONNECTION_LOST) from exc
 
 
+class _AnotherResult(Exception):
+    """A Data call returned in V something else than the trace has."""
+
+
 class Validate(FunctionRun):
     phase = VALIDATE
     in_v = True
@@ -489,6 +511,30 @@ class Validate(FunctionRun):
         super().__init__(workflow)
         self._old = trace
         self._v = v
+
+    def run_sql(self) -> tuple[Any, Optional[BaseException]]:
+        """skip_unchanged_run: execute the trace's Data calls, in their order,
+        without the function. When each returns what the trace has, the
+        function, which is deterministic (A1), would make the trace's calls
+        again and return what it returned there. At the first that returns
+        something else this raises _AnotherResult."""
+        returned = self._old.returned
+        assert returned is not None
+        token = _run.set(self)
+        try:
+            for i in range(len(self._old)):
+                entry = self._old[i]
+                if entry.call.kind is CallKind.DATA:
+                    entry = Entry(entry.call, self._execute(entry.call))
+                    self._data_calls += 1
+                    if entry.result != self._old[i].result:
+                        raise _AnotherResult
+                self.trace.add(entry)
+        finally:
+            _run.reset(token)
+        self._started = len(self.trace)
+        self.event("every Data call returned the same: the function is not run")
+        return self._ended(lambda: self._here(lambda: self._finish(returned[0])))
 
     def _recorded(self, call: Call) -> Optional[Entry]:
         """Lines 28 to 30. The request is the whole observation: the same
