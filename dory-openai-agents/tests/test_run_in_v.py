@@ -353,7 +353,8 @@ def test_a_tripwire_that_cancels_the_model_call_beside_it(
 
     @input_guardrail
     async def refuse(context: Any, agent: Agent[Any], input: Any) -> GuardrailFunctionOutput:
-        await asyncio.sleep(0.1)
+        while not fake.server.requests:  # the model has been asked
+            await asyncio.sleep(0.01)
         return GuardrailFunctionOutput(output_info="no", tripwire_triggered=True)
 
     fake = fake_model(slow)
