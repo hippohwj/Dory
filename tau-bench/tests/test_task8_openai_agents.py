@@ -332,16 +332,17 @@ def test_the_deadline_ends_requests_cleanly(agents, monkeypatch, variant):
     engine = t8.admin_engine()
     try:
         with engine.connect() as conn:
-            open_transactions = conn.scalar(
+            open_transactions = conn.execute(
                 sa.text(
-                    "SELECT count(*) FROM pg_stat_activity "
-                    "WHERE datname = :name AND xact_start IS NOT NULL"
+                    "SELECT backend_type, state, clock_timestamp() - xact_start AS age, query "
+                    "FROM pg_stat_activity WHERE datname = :name AND xact_start IS NOT NULL "
                 ),
                 {"name": t8.TASK8_DATABASE},
-            )
+            ).all()
     finally:
         engine.dispose()
-    assert open_transactions == 0
+    # Not autovacuum's: the server's own workers have transactions there too.
+    assert [t for t in open_transactions if t.backend_type == "client backend"] == [], open_transactions
 
 
 @pytest.mark.parametrize("variant", ("plain", "dory"))
