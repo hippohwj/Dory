@@ -96,6 +96,10 @@ HYBRID_LINES = [(HYBRID_NAMES.get(line[0], line[0]), *line[1:])
 # Figure 9 (task 8) also has Dory on SQL Server with the seat rows read under update locks: dory-c2 in the 2pl
 # database, its runs in eval-e8-2pl-dory (no TPC-C run of it).
 E8_EXTRA = [("Dory (2PL)", paper.COLOR["dory"], "X", "2pl-dory", "dory-c2", None)]
+# Figure 7 (a)(c) also has Dory whose calls see the whole history and the tools' whole results: method dory, its runs in
+# eval-{e5,e6}-pg-full.
+FULL_HISTORY = ("Dory-Full-History", paper.COLOR["dory"], paper.MARKER["dory"], "pg-full", "dory", None)
+SENSITIVITY_LINES = [*LINES[:-1], FULL_HISTORY, LINES[-1]]
 RATES = [2, 4, 8, 16, 32, 64, 128]  # requests a minute, E1 and E3 (E1 at 128: 160 requests, the fixtures' limit)
 # The figures end at 128 a minute. RATES_HIGH = [256] draws that rate too where --results has its runs
 # (eval-e1-high-<set> with 1024 request fixtures, eval-e1-dory-high-<set>, eval-e3-s1.5-<set>-r1).
@@ -410,7 +414,8 @@ BACKENDS_TPCC = {"Dory (SSI)": (["eval-e10-s1.5-pg-r1", "eval-e10-s1.5-pg-r1-aga
                                 "dory-c2"),
                  "Dory (2PL)": (["eval-e10-s1.5-2pl-dory-r1", "eval-e10-s1.5-2pl-dory-r1-again1",
                                  "eval-e10-s1.5-2pl-dory-r1-again2"], "dory-2pl"),
-                 "Dory (OCC)": (["eval-e10-s1.5-occ-dory-r1"], "dory-occ")}
+                 "Dory (OCC)": (["eval-e10-s1.5-occ-dory-r1", "eval-e10-s1.5-occ-dory-r1-again1",
+                                 "eval-e10-s1.5-occ-dory-r1-again2"], "dory-occ")}
 
 
 def backends_tpcc_points() -> list[dict]:
@@ -607,7 +612,7 @@ def sensitivity_row(panel: str, name: str, x: float, experiment: str, set_name: 
 
 def sensitivity_points() -> list[dict]:
     rows = []
-    for name, _, _, set_name, method, _ in LINES:
+    for name, _, _, set_name, method, _ in SENSITIVITY_LINES:
         rows += [sensitivity_row("delay", name, float(r["reasoning_seconds"]), "e5", set_name, method, r,
                                  "reasoning_seconds") for r in task8_sweep("e5", set_name, method)]
         rows += [sensitivity_row("calls", name, int(r["calls_per_task"]), "e6", set_name, method, r, "history")
@@ -619,7 +624,7 @@ def sensitivity() -> None:
     rows = sensitivity_points()
     write_csv("e5-e6-sensitivity", rows)
     fig, (d, cdf, n) = ev.three_panels()
-    for name, color, mark, *_ in LINES:
+    for name, color, mark, *_ in SENSITIVITY_LINES:
         for panel, ax in (("delay", d), ("calls", n)):
             sample = sorted((r for r in rows if r["line"] == name and r["panel"] == panel), key=lambda r: r["x"])
             if sample:

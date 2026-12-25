@@ -25,8 +25,9 @@ DATABASE = {"pg": "PostgreSQL", "2pl": "SQL Server, disk-based tables", "occ": "
 LINE = {("pg", "plain"): "Plain", ("pg", "nocc"): "Plain", ("pg", "long-ssi"): "Long-SSI", ("pg", "postgres"): "Long-SSI",
         ("2pl", "long-ssi"): "Long-2PL", ("2pl", "long-2pl"): "Long-2PL", ("occ", "long-ssi"): "Long-OCC",
         ("occ", "long-occ"): "Long-OCC", ("occ", "long-cache"): "Long-OCC + Cache",
-        ("occ", "long-occ-cache"): "Long-OCC + Cache", ("pg", "dory-c2"): "Dory", ("2pl", "dory-c2"): "Dory (2PL)",
-        ("occ", "dory-c2"): "Dory (OCC)", ("2pl", "dory-2pl"): "Dory (2PL)", ("occ", "dory-occ"): "Dory (OCC)"}
+        ("occ", "long-occ-cache"): "Long-OCC + Cache", ("pg", "dory-c2"): "Dory", ("pg", "dory"): "Dory-Full-History",
+        ("2pl", "dory-c2"): "Dory (2PL)", ("occ", "dory-c2"): "Dory (OCC)", ("2pl", "dory-2pl"): "Dory (2PL)",
+        ("occ", "dory-occ"): "Dory (OCC)"}
 ABLATION = {"base": "Base", "pushdown": "+ Predicate pushdown", "early": "+ Early repair",
             "full": "+ Variable binding (Dory)", "prefix": "Prefix repair (control)"}
 NOT_DRAWN = "not drawn"
