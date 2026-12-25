@@ -23,11 +23,15 @@ WHAT (all by default):
                    eval-e1-wide-*'s runs, with 256
     backends       Dory on each database: Figure 6 (a)(b)'s requests with
                    Dory on PostgreSQL (SSI), SQL Server with update locks
-                   (2PL) and memory-optimized tables (OCC)
+                   (2PL) and memory-optimized tables (OCC); its CSV also has
+                   h = 1 at 64 tasks/min, which is not drawn
     backends-db    the same runs without the model's time: (a) the time a
                    request spends in its tools' SQL, (b) its latency less the
                    time of its model calls; the bars are 95% intervals of the
                    mean over the requests
+    backends-rate-tpcc
+                   backends for TPC-C: Figure 6's TPC-C version (a)(b)'s
+                   requests with Dory on the three databases
     backends-tpcc  the same three beside TPC-C's OLTP transactions: E10's 4
                    requests a minute and 100, 200 and 300 transactions a
                    second; a point with several runs is their mean with a bar
@@ -381,12 +385,17 @@ def backends_points() -> list[dict]:
                 rate = round(per_minute(r["hybrid_ol"]["rate"]))
                 if rate in (RATES_HIGH if experiment.endswith("high") else RATES):
                     rows.append(e1_row("rate", name, rate, experiment, set_name, "dory-c2", r))
+    for name, _, _, set_name, _ in BACKENDS:  # one hot date for every request: not drawn, in the CSV and the report
+        experiment = "e1-skew-64" if set_name == "pg" else "e1-dory-h1"
+        rows += [e1_row("h = 1", name, SKEW_RATE, experiment, set_name, "dory-c2", r)
+                 for r in task8_runs(experiment, set_name, "dory-c2") if r["policy"] == "hotspot:1"]
     return rows
 
 
 def backends() -> None:
     rows = backends_points()
     write_csv("e1-backends", rows)
+    rows = [r for r in rows if r["panel"] == "rate"]
     fig, (t, lat) = plt.subplots(1, 2, figsize=(4.0, 2.05))
     fig.subplots_adjust(left=.12, right=.975, bottom=.25, top=.84, wspace=.42)
     rates = RATES + RATES_HIGH
@@ -468,6 +477,55 @@ def backends_db() -> None:
     for ax, column in zip(axes, ("sql_ms_high", "without_model_ms_high")):
         linear_axis(ax, max(r[column] for r in rows))
     save(fig, "backends-db")
+
+
+# Dory on each database, TPC-C's requests alone (Figure 6's TPC-C version (a)(b)): the set and Dory's method in it.
+BACKENDS_RATE_TPCC = {"Dory (SSI)": ("eval-e3-s1.5-pg-r1", "dory-c2"),
+                      "Dory (2PL)": ("eval-e3-s1.5-2pl-dory-r1", "dory-2pl"),
+                      "Dory (OCC)": ("eval-e3-s1.5-occ-dory-r1", "dory-occ")}
+
+
+def backends_rate_tpcc_points() -> list[dict]:
+    rows = []
+    for name, (directory, method) in BACKENDS_RATE_TPCC.items():
+        runs = {per_minute(r["rate"]): {**r, "_dir": directory} for r in jsonl(TPCC / directory / "agents.jsonl")
+                if r["method"] == method}  # the last of a run made again
+        for rate in E3_RATES:
+            if rate not in runs:
+                print(f"backends-rate-tpcc: {name} has no run at {rate}")
+                continue
+            r = runs[rate]
+            assert (r["warehouses"], r["skewness"]) == (1, E3_SKEWNESS), (name, rate)
+            records = tpcc_records(r, method)
+            rows.append(e3_row("rate", name, rate, method, [r]) | {
+                "conflicts_per_request": round(statistics.mean(x["dory"]["conflicts"] for x in records), 3),
+                "validates_per_request": round(statistics.mean(x["dory"]["validates"] for x in records), 3),
+                "without_model_s": round(statistics.mean(x["end_to_end_latency_s"] - sum(c["seconds"] for c in x["calls"])
+                                                         for x in records), 3)})
+    return rows
+
+
+def backends_rate_tpcc() -> None:
+    rows = backends_rate_tpcc_points()
+    write_csv("e3-backends-tpcc", rows)
+    fig, (t, lat) = plt.subplots(1, 2, figsize=(4.0, 2.05))
+    fig.subplots_adjust(left=.12, right=.975, bottom=.25, top=.84, wspace=.42)
+    for name, color, mark, *_ in BACKENDS:
+        sample = [r for r in rows if r["line"] == name]
+        line(t, [r["x"] for r in sample], [r["orders_per_min"] for r in sample], name, color, mark)
+        line(lat, [r["x"] for r in sample], [r["latency_mean_s"] for r in sample], name, color, mark)
+    handles, names = t.get_legend_handles_labels()
+    fig.legend(handles, names, loc="upper center", ncol=3, columnspacing=1.0, bbox_to_anchor=(.53, 1.03))
+    for ax in (t, lat):
+        ax.set_xscale("log")
+        ev.labels(ax, "x", E3_RATES)
+        for label in ax.get_xticklabels():
+            label.set_rotation(90)
+    log_axis(t, "y", auto_log_ticks([r["orders_per_min"] for r in rows if r["orders_per_min"]] or [1]))
+    ev.setup(t, "(a) Arrival rate (tasks/min)", "Orders/min")
+    ev.setup(lat, "(b) Arrival rate (tasks/min)", "Mean latency (s)")
+    linear_axis(lat, max((r["latency_mean_s"] for r in rows), default=5))
+    save(fig, "backends-rate-tpcc")
 
 
 # Dory on each database beside TPC-C's OLTP load (E10's A1, A2, A3): the sets and Dory's method in them.
@@ -957,7 +1015,7 @@ def tables() -> None:
 
 
 WHAT = {"scaling": scaling, "backends": backends, "backends-db": backends_db, "backends-tpcc": backends_tpcc,
-        "scaling-tpcc": scaling_tpcc, "sensitivity": sensitivity, "hybrid": hybrid, "hybrid-tpcc": hybrid_tpcc,
+        "backends-rate-tpcc": backends_rate_tpcc, "scaling-tpcc": scaling_tpcc, "sensitivity": sensitivity, "hybrid": hybrid, "hybrid-tpcc": hybrid_tpcc,
         "tables": tables}
 
 if __name__ == "__main__":

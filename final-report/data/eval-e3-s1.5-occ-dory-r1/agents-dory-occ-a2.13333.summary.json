@@ -1,0 +1,144 @@
+{
+  "method": "dory-c2",
+  "mode": "open_loop",
+  "model": "llm-replay:gpt-4o-2024-11-20",
+  "concurrency": 512,
+  "workflows_per_thread": null,
+  "skewness": 1.5,
+  "logical_workflow_count": 256,
+  "completed_count": 256,
+  "success_count": 256,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "deadline_seconds": 100.0,
+  "retry_to_deadline": true,
+  "timed_out_count": 0,
+  "wall_seconds": 157.734378849098,
+  "latency_seconds": {
+    "mean": 16.387118984298695,
+    "p50": 12.525322673027404,
+    "p95": 39.863089919497725,
+    "p99": 63.884963632025745,
+    "max": 91.63731515000109
+  },
+  "throughput": 1.6229816344914332,
+  "total_model_calls": 1735,
+  "model_calls_per_request": 6.77734375,
+  "loop_runs_per_request": 2.6796875,
+  "place_new_order_calls": 524,
+  "model_usage": {
+    "calls": 1735,
+    "model_seconds": 1.381322,
+    "seconds": 4046.505732,
+    "prompt_tokens": 6963610,
+    "cached_tokens": 5733888,
+    "completion_tokens": 210834,
+    "errors": 0,
+    "sampled_seconds": 4037.366859
+  },
+  "model_cost": {
+    "calls": 1735,
+    "prompt_tokens": 7112304.6,
+    "cached_tokens": 5733787.6,
+    "completion_tokens": 221688.2,
+    "dollars": 12.830422
+  },
+  "sampled": {
+    "path": "agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json",
+    "sha256": "c493e52c4e700a753cb9965bc6dee369903995a4a93cd91e85352d5ac272e785",
+    "workload": "agent-tpcc-w1",
+    "model": "gpt-4o",
+    "served_models": [
+      "gpt-4o-2024-11-20"
+    ],
+    "dates": [
+      "2026-12-19",
+      "2026-12-21"
+    ],
+    "classes": {
+      "get_latest_order": 100,
+      "get_order_lines": 100,
+      "inspect_items": 102,
+      "place_new_order": 101,
+      "reply": 100,
+      "c2/get_latest_order": 100,
+      "c2/get_order_lines": 100,
+      "c2/inspect_items": 100,
+      "c2/place_new_order": 103,
+      "c2/reply": 105
+    },
+    "replay": "replay-1",
+    "rules": "tpcc"
+  },
+  "dory": {
+    "validates": 607,
+    "commits": 256,
+    "conflicts": 23,
+    "deviations": 164,
+    "repairs": 266,
+    "attempts": 256,
+    "model_runs": 1735,
+    "model_reused": 0,
+    "early_repairs": 102
+  },
+  "early_validation": "repair",
+  "skip_read_only": true,
+  "skip_unchanged_run": true,
+  "dory_errors": {},
+  "replies_with_the_order_id": 256,
+  "open_loop": {
+    "arrival_rate_target": 2.13333333333,
+    "measurement_duration_s": 120.0,
+    "measurement_start_epoch": 1798221996.0472744,
+    "measurement_end_epoch": 1798222116.0472744,
+    "seed": 42,
+    "planned_arrivals": 256,
+    "submitted_arrivals": 256,
+    "missed_arrivals": 0,
+    "actual_submission_rate": 2.1333333333333333,
+    "started_in_window": 256,
+    "completed_in_window": 216,
+    "successful_in_window": 216,
+    "failed_in_window": 0,
+    "goodput_in_window": 1.8,
+    "queued_at_cutoff": 0,
+    "running_at_cutoff": 40,
+    "peak_active_in_window": 41,
+    "mean_active_in_window": 31.350765481123137,
+    "queue_wait_seconds": {
+      "mean": 0.00037632527255482273,
+      "p50": 9.284802945330739e-05,
+      "p95": 0.0005393757164711133,
+      "p99": 0.005760365721653193,
+      "max": 0.022348576050717384
+    },
+    "dispatch_lag_seconds": {
+      "mean": 0.0016229461130023992,
+      "p50": 8.769400301389396e-05,
+      "p95": 0.001955204439582303,
+      "p99": 0.030234087505959854,
+      "max": 0.14614285592688248
+    },
+    "end_to_end_latency_seconds": {
+      "mean": 16.389357615916197,
+      "p50": 12.525633732962888,
+      "p95": 39.864440929406555,
+      "p99": 63.88536501670605,
+      "max": 91.6377597109531
+    },
+    "drain_seconds": 37.73437884909799,
+    "transactions_in_window": {
+      "count": 6086,
+      "commits": 218,
+      "ms": {
+        "mean": 14.64716484745312,
+        "p50": 5.269151006359607,
+        "p95": 56.501293744076975,
+        "p99": 135.34142814751223,
+        "max": 684.0095820371062
+      }
+    }
+  },
+  "cohort_success_rate": 1.0,
+  "counter_scope": "all submitted workflows, including drain"
+}

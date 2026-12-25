@@ -29,8 +29,8 @@ Every run of Dory in `data/` is of this day, E7's whole set with it. The other m
 | Commit | 16b4851: `dory-core` and `dory-openai-agents` rebuilt on Algorithm 1 of the paper, with `skip_unchanged_run` (`dory-core/README.md`) |
 | Settings | K = 1,000,000, `repair_mode` selective_reuse, `early_validation` repair, `skip_read_only` and `skip_unchanged_run` on, at most four transactions of validate open at once; E7's first configurations as in its table |
 | Commands | The experiments' own, below, with Dory's method alone; E5 and E6 a second time with method `dory` (Dory-Full-History: neither views nor handles, so each call sees the whole history and the tools' whole results), into `eval-e5-pg-full` and `eval-e6-pg-full` |
-| Machines and dates (UTC) | Machine B: E1 09:31 to 10:43, E3 10:43 to 11:13, E7 11:13 to 14:32. Machine A: E5 and E6 09:41 to 09:52, Dory-Full-History 09:52 to 11:13, E8 11:13 to 12:26, E10 12:26 to 14:11 |
-| Runs | 185, all valid: E1 26, E3 12, E5 7, E6 4, Dory-Full-History 11, E7 67, E8 22, E10 36. E10's points beside the OLTP transactions were run three times each, with the same seed: go-tpc draws its hot items and customers anew at each start, and a request that needs one of them repairs far more often. One run at a time on each machine |
+| Machines and dates (UTC) | Machine B: E1 09:31 to 10:43, E3 10:43 to 11:13, E7 11:13 to 14:32, and on SQL Server E1 at h = 1 and E3 17:34 to 18:09. Machine A: E5 and E6 09:41 to 09:52, Dory-Full-History 09:52 to 11:13, E8 11:13 to 12:26, E10 12:26 to 14:11 |
+| Runs | 199, all valid: E1 28, E3 24, E5 7, E6 4, Dory-Full-History 11, E7 67, E8 22, E10 36. E10's points beside the OLTP transactions were run three times each, with the same seed: go-tpc draws its hot items and customers anew at each start, and a request that needs one of them repairs far more often. One run at a time on each machine |
 | Replaced | Dory's runs before these are in commit d3299aa, in the sets of the same names under `final-report/data` |
 
 ## E1: Figure 6 and Table 3, task 8
@@ -51,12 +51,12 @@ Every run of Dory in `data/` is of this day, E7's whole set with it. The other m
 | Item | Record |
 | --- | --- |
 | Date | 2026-12-21, 12:42 to 13:39; Dory 2026-12-25; machine B |
-| Command | `eval-task8-run.sh SET e1-wide-64`, `e1-wide-128`; `eval-task8-run.sh SET e1-dory-R` (R = 2 to 128, SET 2pl and occ) |
+| Command | `eval-task8-run.sh SET e1-wide-64`, `e1-wide-128`; `eval-task8-run.sh SET e1-dory-R` (R = 2 to 128) and `e1-dory-h1`, SET 2pl and occ |
 | Model | The LLM replay of task 8's calls |
 | Hardware limits | As E1; PostgreSQL's `max_connections` 600 |
 | Databases | As E1. Dory (2PL) runs on Long-2PL's database, Dory (OCC) on Long-OCC's |
-| Parameters | As E1, with up to 256 requests in flight: the long transactions' points at 64 a minute (h = 0.5 to 1) and 128 a minute had reached the 48 of E1, where later requests wait in the client. Dory (2PL) and Dory (OCC) at every rate of (a)(b). The long transactions' runs went beside those of another set |
-| Raw results | `eval-e1-wide-{pg,2pl,occ}` (20 runs), `eval-e1-dory-{2pl,occ}` (14); all valid |
+| Parameters | As E1, with up to 256 requests in flight: the long transactions' points at 64 a minute (h = 0.5 to 1) and 128 a minute had reached the 48 of E1, where later requests wait in the client. Dory (2PL) and Dory (OCC) at every rate of (a)(b), and at h = 1 with 64 a minute, where every request wants one date. The long transactions' runs went beside those of another set |
+| Raw results | `eval-e1-wide-{pg,2pl,occ}` (20 runs), `eval-e1-dory-{2pl,occ}` (14), `eval-e1-dory-h1-{2pl,occ}` (2); all valid |
 | Deliverables | `scaling.pdf`, `e1-scaling.csv`; `backends.pdf`, `e1-backends.csv`; `backends-db.pdf`, `e1-backends-db.csv` (the same runs without the model's time) |
 
 ## E3: Figure 6 and Table 3, TPC-C
@@ -64,13 +64,13 @@ Every run of Dory in `data/` is of this day, E7's whole set with it. The other m
 | Item | Record |
 | --- | --- |
 | Date | (a)(b): 2026-12-21, 13:03 to 14:45 (64 and 128 a minute without Dory, and Long-SSI's at 32) and 2026-12-22, 03:19 to 04:01 (the others). (c)(d): 2026-12-24, 16:26 to 17:31. Dory 2026-12-25. Machine B |
-| Command | `eval-tpcc-run.sh SET e3`; `SKEWNESS=S E3_W_RATE=64/min eval-tpcc-run.sh SET e3-w8` (S = 0, 0.5, 1, 1.5, 2, 2.5; at 0 with `OUT=.../eval-e3-w8-s0-SET-r1`) |
+| Command | `eval-tpcc-run.sh SET e3`; `SKEWNESS=S E3_W_RATE=64/min eval-tpcc-run.sh SET e3-w8` (S = 0, 0.5, 1, 1.5, 2, 2.5; at 0 with `OUT=.../eval-e3-w8-s0-SET-r1`); Dory on SQL Server: `METHODS=dory-SET OUT=.../eval-e3-s1.5-SET-dory-r1 eval-tpcc-run.sh SET e3` (SET 2pl and occ) |
 | Model | The LLM replay of the TPC-C agent's calls |
 | Hardware limits | The database containers' CPUs not limited (8), 16 GB each; PostgreSQL's `max_connections` 600 |
-| Databases | PostgreSQL (Plain, Long-SSI, Dory); SQL Server disk-based (Long-2PL) and memory-optimized (Long-OCC, Long-OCC + Cache); commits that do not wait for the log's flush on the run database (synchronous_commit off, DELAYED_DURABILITY FORCED); on PostgreSQL also enable_seqscan off and jit off, for every method (the ten rows of the district table are otherwise read by a sequential scan, for which SSI takes a read lock on the whole table); the database is restored from a template before every run |
+| Databases | PostgreSQL (Plain, Long-SSI, Dory); SQL Server disk-based (Long-2PL) and memory-optimized (Long-OCC, Long-OCC + Cache); for the Dory backends figure, (a)(b)'s points with Dory (2PL) on Long-2PL's tables and Dory (OCC) on Long-OCC's; commits that do not wait for the log's flush on the run database (synchronous_commit off, DELAYED_DURABILITY FORCED); on PostgreSQL also enable_seqscan off and jit off, for every method (the ten rows of the district table are otherwise read by a sequential scan, for which SSI takes a read lock on the whole table); the database is restored from a template before every run |
 | Parameters | Open loop, up to 512 requests in flight (256 in the points of 2026-12-21), more than any of the points had, so none waits its turn. A request's district and customer follow a Zipf distribution of skewness s over the districts of all warehouses, ten each, in one list, and over the district's customers. (a)(b): one warehouse, s = 1.5, where the hottest district gets half of the requests; 4, 8, 16, 32, 64 and 128 requests a minute. (c)(d): 8 warehouses, 64 a minute; s = 0, 0.5, 1, 1.5, 2 and 2.5: the hottest district gets 1.3%, 6%, 20%, 42%, 61% and 75% of the requests on average. A point's requests arrive for 2 minutes, at least 10. A request is tried until its deadline, 100 s from the arrival, under every method. Seed 42, one run a point. The runs up to 64 a minute, (c)(d)'s too: PostgreSQL's beside SQL Server's; Dory's on their own; the points of 2026-12-21 beside runs of task 8 or of the other database. Every planned request was sent and every model call replayed. |
-| Raw results | `eval-e3-s1.5-{pg,2pl,occ}-r1` (36 runs), `eval-e3-w8-s{0,0.5,1,1.5,2,2.5}-{pg,2pl,occ}-r1` (36). Plain's and Long-SSI's points of 2026-12-21 ran with jit on, which none of their statements costs enough to use. |
-| Deliverables | `scaling-tpcc.pdf`, `table3-tpcc-cost.tex`, `e3-scaling-tpcc.csv`, `table3-tpcc-cost.csv` |
+| Raw results | `eval-e3-s1.5-{pg,2pl,occ}-r1` (36 runs), `eval-e3-w8-s{0,0.5,1,1.5,2,2.5}-{pg,2pl,occ}-r1` (36), `eval-e3-s1.5-{2pl,occ}-dory-r1` (12). At 128 a minute 10 of Dory (2PL)'s 256 requests timed out, all for the hottest customer; no other point of Dory on SQL Server has a timeout. Plain's and Long-SSI's points of 2026-12-21 ran with jit on, which none of their statements costs enough to use. |
+| Deliverables | `scaling-tpcc.pdf`, `table3-tpcc-cost.tex`, `e3-scaling-tpcc.csv`, `table3-tpcc-cost.csv`; `backends-rate-tpcc.pdf`, `e3-backends-tpcc.csv` |
 
 ## E5: Figure 7a
 

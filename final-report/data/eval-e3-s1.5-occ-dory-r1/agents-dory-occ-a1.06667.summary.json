@@ -1,0 +1,144 @@
+{
+  "method": "dory-c2",
+  "mode": "open_loop",
+  "model": "llm-replay:gpt-4o-2024-11-20",
+  "concurrency": 512,
+  "workflows_per_thread": null,
+  "skewness": 1.5,
+  "logical_workflow_count": 128,
+  "completed_count": 128,
+  "success_count": 128,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "deadline_seconds": 100.0,
+  "retry_to_deadline": true,
+  "timed_out_count": 0,
+  "wall_seconds": 135.38682489446364,
+  "latency_seconds": {
+    "mean": 13.774405506923813,
+    "p50": 12.124044178519398,
+    "p95": 22.72341177198102,
+    "p99": 41.477109623531604,
+    "max": 58.937438381952234
+  },
+  "throughput": 0.9454391156582496,
+  "total_model_calls": 751,
+  "model_calls_per_request": 5.8671875,
+  "loop_runs_per_request": 1.8515625,
+  "place_new_order_calls": 194,
+  "model_usage": {
+    "calls": 751,
+    "model_seconds": 0.437116,
+    "seconds": 1724.897338,
+    "prompt_tokens": 2989298,
+    "cached_tokens": 2457856,
+    "completion_tokens": 95372,
+    "errors": 0,
+    "sampled_seconds": 1722.54319
+  },
+  "model_cost": {
+    "calls": 751,
+    "prompt_tokens": 3038823.8,
+    "cached_tokens": 2470822.3,
+    "completion_tokens": 97647.5,
+    "dollars": 5.485019
+  },
+  "sampled": {
+    "path": "agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json",
+    "sha256": "c493e52c4e700a753cb9965bc6dee369903995a4a93cd91e85352d5ac272e785",
+    "workload": "agent-tpcc-w1",
+    "model": "gpt-4o",
+    "served_models": [
+      "gpt-4o-2024-11-20"
+    ],
+    "dates": [
+      "2026-12-19",
+      "2026-12-21"
+    ],
+    "classes": {
+      "get_latest_order": 100,
+      "get_order_lines": 100,
+      "inspect_items": 102,
+      "place_new_order": 101,
+      "reply": 100,
+      "c2/get_latest_order": 100,
+      "c2/get_order_lines": 100,
+      "c2/inspect_items": 100,
+      "c2/place_new_order": 103,
+      "c2/reply": 105
+    },
+    "replay": "replay-1",
+    "rules": "tpcc"
+  },
+  "dory": {
+    "validates": 215,
+    "commits": 128,
+    "conflicts": 3,
+    "deviations": 42,
+    "repairs": 67,
+    "attempts": 128,
+    "model_runs": 751,
+    "model_reused": 0,
+    "early_repairs": 25
+  },
+  "early_validation": "repair",
+  "skip_read_only": true,
+  "skip_unchanged_run": true,
+  "dory_errors": {},
+  "replies_with_the_order_id": 128,
+  "open_loop": {
+    "arrival_rate_target": 1.06666666667,
+    "measurement_duration_s": 120.0,
+    "measurement_start_epoch": 1798221850.068086,
+    "measurement_end_epoch": 1798221970.068086,
+    "seed": 42,
+    "planned_arrivals": 128,
+    "submitted_arrivals": 128,
+    "missed_arrivals": 0,
+    "actual_submission_rate": 1.0666666666666667,
+    "started_in_window": 128,
+    "completed_in_window": 116,
+    "successful_in_window": 116,
+    "failed_in_window": 0,
+    "goodput_in_window": 0.9666666666666667,
+    "queued_at_cutoff": 0,
+    "running_at_cutoff": 12,
+    "peak_active_in_window": 19,
+    "mean_active_in_window": 13.960829664073632,
+    "queue_wait_seconds": {
+      "mean": 0.00014061190540815005,
+      "p50": 0.0001012310094665736,
+      "p95": 0.0003410311910556629,
+      "p99": 0.0003947837662417443,
+      "max": 0.0011963399592787027
+    },
+    "dispatch_lag_seconds": {
+      "mean": 0.0010742609883891419,
+      "p50": 8.314909064210951e-05,
+      "p95": 0.0007240035687573243,
+      "p99": 0.004984844714053921,
+      "max": 0.1106162957730703
+    },
+    "end_to_end_latency_seconds": {
+      "mean": 13.775840756914022,
+      "p50": 12.124455578625202,
+      "p95": 22.723824593753644,
+      "p99": 41.47750268730803,
+      "max": 58.93788337067235
+    },
+    "drain_seconds": 15.386824894463643,
+    "transactions_in_window": {
+      "count": 2783,
+      "commits": 117,
+      "ms": {
+        "mean": 9.439418366675989,
+        "p50": 4.54095599707216,
+        "p95": 37.76486816932448,
+        "p99": 69.62934209965161,
+        "max": 563.4828230249695
+      }
+    }
+  },
+  "cohort_success_rate": 1.0,
+  "counter_scope": "all submitted workflows, including drain"
+}

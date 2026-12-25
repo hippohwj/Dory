@@ -57,6 +57,8 @@
 #   e1-dory-R   Dory on each database: e1-rate-R (R = 2 to 128, up to 256 in
 #               flight) and e1-high-R (R = 256) with Dory (dory-c2) alone, on
 #               2pl and occ; on pg they are e1-rate-R's and e1-high-R's runs
+#   e1-dory-h1  the same at hotspot:1 and 64 requests a minute; on pg it is
+#               e1-skew-64's run
 #   e5          E5 (Figure 7a): closed loop, 30 workers x 1 request (one
 #               round; 3 a worker until 2026-12-20, which Figure 7a's data
 #               were run with),
@@ -208,6 +210,12 @@ case "$POINT" in
     WINDOW=$(window "$R") || exit 1
     # shellcheck disable=SC2206
     ARGS=(--stage eval-rate --arrival-rate "$(rate "$R")" $WINDOW) ;;
+  e1-dory-h1)
+    EXPERIMENT=e1-dory-h1
+    METHODS=${GIVEN_METHODS:-dory-c2}
+    WINDOW=$(window 64) || exit 1
+    # shellcheck disable=SC2206
+    ARGS=(--stage eval-skew --policies hotspot:1 --arrival-rate "$(rate 64)" $WINDOW) ;;
   e5)
     EXPERIMENT=e5
     EVAL=(-m premise_bench.task8_openai_agents_compare)

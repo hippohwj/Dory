@@ -54,7 +54,7 @@ def used_in_e1(experiment: str, line: str, rate: float, h: float, again: set) ->
     if rate == 32:
         where.append("Table 3")
     if line == "Dory":
-        where += ["Dory backends"] if h == .9 else []
+        where += ["Dory backends"] if h == .9 or (rate, h) == (64, 1) else []
     return "; ".join(where) or NOT_DRAWN
 
 
@@ -74,7 +74,7 @@ def task8(directory: Path, database: str, experiment: str, again: set) -> list[d
             rate, h = number(ol["rate"] * 60), float(policy.split(":")[1])
             row |= {"tasks_per_min": rate, "requests": ol["requests"], "in_flight_limit": ol["in_flight_limit"],
                     "arrival_seconds": number(ol["requests"] / ol["rate"])}
-            if experiment == "e1-dory":
+            if experiment in ("e1-dory", "e1-dory-h1"):
                 row["used_in"] = "Dory backends"
             elif experiment.startswith("e1"):
                 row["used_in"] = used_in_e1(experiment, line, rate, h, again)
@@ -130,6 +130,8 @@ def tpcc(directory: Path, database: str, experiment: str) -> list[dict]:
             where = ["Figure 6 TPC-C (a)(b)"] if one and s == 1.5 and 4 <= rate <= 128 else []
             where += ["Figure 6 TPC-C (c)(d)"] if r["warehouses"] == 8 and rate == 64 else []
             where += ["Table 3 TPC-C"] if one and s == 1.5 and rate == 32 else []
+            if line.startswith("Dory") and where and one:
+                where = [w for w in where if line == "Dory"] + ["Dory backends TPC-C"]
             row["used_in"] = "; ".join(where) or NOT_DRAWN
         rows.append(row)
     for r in jsonl(directory / "oltp.jsonl"):
@@ -194,6 +196,9 @@ def check(rows: list[dict]) -> None:
     same("Dory backends TPC-C", Counter({(r["line"].replace("SSI", "PG"), float(r["oltp_per_s"])): int(r["repetitions"])
                                          for r in figure("e10-backends-tpcc")}),
          Counter((r["line"], float(r["oltp_per_s"])) for r in of("Dory backends TPC-C", "E10")))
+    same("Dory backends TPC-C, the requests alone",
+         Counter((r["line"].replace(" (SSI)", ""), float(r["x"])) for r in figure("e3-backends-tpcc")),
+         Counter((r["line"], float(r["tasks_per_min"])) for r in of("Dory backends TPC-C", "E3")))
     panels = {"rate": "Figure 6 TPC-C (a)(b)", "skew": "Figure 6 TPC-C (c)(d)"}
     same("Figure 6 TPC-C", Counter((panels[r["panel"]], r["line"], float(r["x"])) for r in figure("e3-scaling-tpcc")),
          Counter((w, r["line"], float(r["tasks_per_min"] if "(a)" in w else r["skewness"][4:]))
