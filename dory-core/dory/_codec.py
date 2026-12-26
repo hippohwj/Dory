@@ -149,7 +149,7 @@ class Projector:
     Generic rules: SQLAlchemy rows, dataclasses, pydantic models (an
     instance by its fields, a class by its JSON schema), mappings and
     sequences. Applications and adapters add rules with `register`; those
-    for LangChain's objects are in langchain.py, for whoever uses them.
+    for LangChain's objects are in dory_langgraph's langchain.py.
     """
 
     def __init__(self) -> None:

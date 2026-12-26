@@ -79,7 +79,7 @@ None changes what commits.
 | `early_validation` | `"repair"` | Section 5.2: before each new Data call, what the replayed Data calls return is compared with the trace. At the first one whose result changed, speculation stops and repair begins there: this call and all later calls execute again. It takes one of the `K` attempts. When that changed no request, the call is not compared again before the next V, or a new ID in every execution would use up the attempts. The check is stricter than validate: a result may change without changing any request, and the later Reason calls then execute again all the same. `"observe"` only logs, `"off"` leaves it all to validate |
 | `skip_read_only` | `True` | Section 3.4.1: the replay leaves out the earlier Data calls that changed no row and bound no variable. Where early validation compares after a model call, it replays them all, once |
 | `repair_mode` | `"prefix"` | `"prefix"` executes every call from the deviation on, as Algorithm 1 does; with `"selective_reuse"` a Reason call after it whose request is the one recorded at its position keeps its response |
-| `skip_unchanged_run` | `False` | not in the paper. With `True`, validate first executes the trace's Data calls in V, in their order, without running `f`. When each returns what the trace has, V commits with what `f` returned outside V. Otherwise that V is rolled back, which is no failed attempt, and `f` runs in a new one, as above. V is then open for its SQL only, not for the time `f` itself takes, so it meets fewer conflicts. It relies on `f` being deterministic: in V it would make the same requests. What `f` does only when `current().in_v` belongs in `finish` |
+| `skip_unchanged_run` | `False` | not in Algorithm 1; it is the validation of Section 11.1. With `True`, validate first executes the trace's Data calls in V, in their order, without running `f`. When each returns what the trace has, V commits with what `f` returned outside V. Otherwise that V is rolled back, which is no failed attempt, and `f` runs in a new one, as above. V is then open for its SQL only, not for the time `f` itself takes, so it meets fewer conflicts. The requests are not compared then: the same results give the same requests, and what `f` chose by itself outside V, a time or a random value, stands. Shared state that `f` reads outside its Data calls is not checked. What `f` does only when `current().in_v` belongs in `finish` |
 
 The other settings are waits, timeouts and sizes. A V that the database aborted, and a private transaction that met a conflict or a lock timeout, wait before they run again, longer each time; at most `max_concurrent_validates` (1) workflows of a process have a V open at once, so its Vs do not conflict with each other.
 
@@ -90,7 +90,7 @@ The other settings are waits, timeouts and sizes. A V that the database aborted,
 | `Once(dory, tenant_id).run(workflow_id, f, args, kwargs, *, finish, step, name)` | commits at most once for a workflow ID: V also inserts a row with the output into `dory_meta.completion`, and a completed workflow returns that output. `cancel(workflow_id)` stops a workflow that has not committed. A failure is not recorded, so the same ID can run again. `current_workflow_id()` and `stable_id(label)` belong to it |
 | `retrying(call, RetryPolicy(...))` | a Reason call's callback that is tried again when it fails |
 | `bind`, `bound`, `variables`, `data_call_number` | in a Data call: the paper's opaque variable bindings. A value is kept in the transaction for its later Data calls, without being returned. Every transaction has values of its own, so in V a later call gets what V read, and a changed value behind a variable reaches no request |
-| `register_projection(type, rule)` | what of an object counts when calls are compared. `dory.langchain.register()` registers the rules for LangChain's messages |
+| `register_projection(type, rule)` | what of an object counts when calls are compared. The rules for LangChain's messages, models and tools are in `dory-langgraph` (`dory_langgraph/langchain.py`) |
 | `FakeLLMServer` | a fake server with OpenAI's chat completions API, for tests and examples |
 
 **After a crash.** Dory persists nothing of a run. A framework that makes workflows durable passes `step`, its own way to run a durable step: every call that executes outside V goes through it, so the next execution gets the results of the calls that had completed. They may be out of date, and nothing trusts them: V runs every Data call and compares every request.
@@ -121,7 +121,7 @@ An adapter integrates one framework in three steps, one for each operation: it p
 | `_mssql.py` | SQL Server (`pip install dory-core[mssql]` and Microsoft's ODBC driver): its errors, lost transactions, memory-optimized tables |
 | `_codec.py` | the canonical form in which requests and results are kept and compared |
 | `_config.py`, `_errors.py`, `_types.py` | the settings, the errors, the types |
-| `once.py`, `_retry.py`, `langchain.py`, `_fake_llm.py` | what stands beside the core |
+| `once.py`, `_retry.py`, `_fake_llm.py` | what stands beside the core |
 
 ## Log
 

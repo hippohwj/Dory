@@ -45,3 +45,23 @@ def test_what_it_refuses_and_a_rule_for_dicts() -> None:
     projector = Projector()
     projector.register(dict, lambda d: sorted(d))
     assert canon(projector).input_bytes({"b": 1, "a": 2}) == b'["a","b"]'
+
+
+def test_pydantic_model_classes_by_their_schema() -> None:
+    pydantic = pytest.importorskip("pydantic")
+    canon = Canonicalizer(
+        TaggedJsonCodec(), Projector(), max_input_bytes=1 << 20, max_result_bytes=1 << 20
+    )
+
+    class Decision(pydantic.BaseModel):  # type: ignore[misc, name-defined]
+        amount_cents: int
+
+    class Decision2(pydantic.BaseModel):  # type: ignore[misc, name-defined]
+        amount_cents: int
+
+    class Other(pydantic.BaseModel):  # type: ignore[misc, name-defined]
+        amount_cents: str
+
+    Decision2.__name__ = "Decision"
+    assert canon.input_bytes([Decision]) == canon.input_bytes([Decision2])
+    assert canon.input_bytes([Decision]) != canon.input_bytes([Other])

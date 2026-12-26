@@ -9,7 +9,6 @@ from typing import Any, Callable, Optional, TypeVar
 
 import dory
 from dory import Tagged
-from dory import langchain as projections
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
 from langchain_core.language_models.chat_models import generate_from_stream
@@ -19,6 +18,7 @@ from langgraph.types import Command, Send
 from pydantic_core import to_jsonable_python
 from toolspec.reduction import Reduction, accepting_variables, filled, filled_item
 
+from . import langchain as projections
 from ._run import REASON, Run, inside, running
 
 # --- requests and results ------------------------------------------------------------
@@ -28,7 +28,7 @@ _MESSAGE, _COMMAND, _SEND = "langgraph.message", "langgraph.command", "langgraph
 
 def register() -> None:
     """The rules for these objects in the core. In an input a message counts by
-    what a model reads of it (dory.langchain); in a result it is kept whole."""
+    what a model reads of it (langchain.py); in a result it is kept whole."""
     projections.register()
     dory.register_projection(Command, recorded)
     dory.register_projection(Send, recorded)

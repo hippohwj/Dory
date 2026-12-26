@@ -12,9 +12,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The projection rules for LangChain objects (dory/langchain.py); without
-# langchain-core they are never used.
-langchain = ["langchain-core>=1.0"]
 # SQL Server as the business database (a mssql+pyodbc URL, dory/_mssql.py).
 # pyodbc also needs Microsoft's ODBC driver for SQL Server on the machine.
 mssql = ["pyodbc>=5.0"]

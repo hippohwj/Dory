@@ -159,6 +159,7 @@ DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB python -m
 | --- | --- |
 | `test_graph.py` | a commit and its calls; the same graph without Dory; a concurrent write that changes a request, with `ChatOpenAI` on the fake model server; an invoke tried again before the checkpoint was written; the next turn of a thread; parallel nodes and `Send`; what a Dory graph refuses; retries; a Dory graph in a node of another graph; an explicit workflow ID; an invoke without one; cancelling |
 | `test_model.py` | `model()`: what stays of the model; streaming, callbacks, structured output, a rate limiter, LangChain's cache; what is part of the request and what is not; what a model call refuses; the whole response, kept |
+| `test_projection.py` | what of LangChain's messages, models, tools and bindings counts when calls are compared (`dory_langgraph/langchain.py`) |
 | `test_tools.py` | `@db_step`: a ReAct agent, and one whose read changes; a turn's calls one at a time; errors, and what the `ToolNode` makes of them; `interrupt()` in a tool; injected arguments and `Command`; a tool that reads the state; predicates and variables |
 | `test_recovery.py` | an invoke that goes on after a crash with a framework's `step`; one that had committed; a recorded read that is out of date |
 | `test_unchanged_run.py` | the setting `skip_unchanged_run`: the graph is not run in V when nothing it read changed; the output, the thread's checkpoint and the variables in them |

@@ -31,7 +31,6 @@ What stands beside it, for adapters:
     Step                     a durable framework's step, for crash recovery
     retrying, RetryPolicy    an LLM call that is tried again (_retry.py)
     register_projection      what of an object counts when calls are compared
-    dory.langchain           those rules for LangChain's objects
     FakeLLMServer            a fake OpenAI-compatible server, for tests
 """
 

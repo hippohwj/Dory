@@ -91,7 +91,7 @@ The business database role needs:
 
 ## Tests
 
-`tests/` needs pytest and pytest-timeout, and a disposable PostgreSQL 16 database; the tests that call a chat model over HTTP need langchain-openai (they are skipped without it). Set `DORY_TEST_DATABASE_URL` to its SQLAlchemy URL and run pytest; without it the PostgreSQL tests are skipped. `DORY_LOG_LEVEL=DEBUG` shows Dory's events:
+`tests/` needs pytest and pytest-timeout, and a disposable PostgreSQL 16 database; the tests that call a chat model over HTTP need langchain-openai, and those with LangChain's objects also `dory-langgraph`, which has the rules for them (they are skipped without). Set `DORY_TEST_DATABASE_URL` to its SQLAlchemy URL and run pytest; without it the PostgreSQL tests are skipped. `DORY_LOG_LEVEL=DEBUG` shows Dory's events:
 
 ```bash
 DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB python -m pytest -q tests
@@ -108,7 +108,7 @@ DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB python -m
 | `test_parallel.py` | async workflows and parallel model steps |
 | `test_versions.py` | `@DBOS.step(dory=True)`, a step without it, and a step's version |
 | `test_settings.py` | the settings and the engine Dory opens |
-| `test_projection.py`, `test_fake_llm.py` | LangChain's objects as arguments and results; `dory.FakeLLMServer` with `openai` and `ChatOpenAI` |
+| `test_projection.py`, `test_fake_llm.py` | LangChain's objects as arguments and results of steps; `dory.FakeLLMServer` with `openai` and `ChatOpenAI` |
 | `test_savepoint_ssi.py` | a read that was rolled back to a savepoint still counts as V's |
 | `test_mssql.py`, `test_mssql_system.py` | SQL Server as the business database and as DBOS's system database |
 

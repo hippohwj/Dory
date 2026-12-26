@@ -72,12 +72,13 @@ class DoryConfig:
     skip_read_only: bool = True
     # Validate first executes the trace's Data calls in a V without running the
     # function. When each returns what the trace has, V commits with what the
-    # function returned outside V: its code is deterministic (A1), so in V it
-    # would make the same requests. Otherwise that V is rolled back and Validate
+    # function returned outside V: from the same results it makes the same
+    # requests, and what it chose by itself there (a time, a random value)
+    # stands. Otherwise that V is rolled back and Validate
     # runs the function in a new one, as Algorithm 1 has it. V is then mostly
     # open for its SQL only, not for the function's own time. What the function
-    # does in V alone goes into Dory.execute's finish. The paper does not have
-    # this one.
+    # does in V alone goes into Dory.execute's finish. Not in Algorithm 1: it is
+    # the validation of the paper's Section 11.1.
     skip_unchanged_run: bool = False
 
     # --- running parameters: when things run, not what runs -------------------

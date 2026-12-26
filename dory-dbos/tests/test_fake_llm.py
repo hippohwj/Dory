@@ -8,7 +8,8 @@ the server's request log shows what Dory asks the model: validate takes the
 recorded answers without a request, repair asks again only from the
 deviation on, and a rate-limited try is retried by the step's retry options
 and counts against the step budget. The workflow tests run on SQLite and
-PostgreSQL; the client tests need openai and langchain-openai.
+PostgreSQL; the client tests need openai and langchain-openai, those with ChatOpenAI
+also dory-langgraph.
 """
 
 from __future__ import annotations
@@ -135,7 +136,7 @@ def refund_review(request: dory.ChatRequest) -> str:
 
 def test_a_chat_model_through_a_repair(dbos: None, business: Business, events: Events) -> None:
     langchain_openai = pytest.importorskip("langchain_openai")
-    from dory import langchain
+    langchain = pytest.importorskip("dory_langgraph.langchain")
     from langchain_core.messages import HumanMessage
 
     langchain.register()
@@ -186,7 +187,7 @@ def test_a_chat_model_through_a_repair(dbos: None, business: Business, events: E
 
 def test_a_rate_limited_try_is_tried_again(dbos: None, business: Business, events: Events) -> None:
     langchain_openai = pytest.importorskip("langchain_openai")
-    from dory import langchain
+    langchain = pytest.importorskip("dory_langgraph.langchain")
     from langchain_core.messages import HumanMessage
 
     langchain.register()

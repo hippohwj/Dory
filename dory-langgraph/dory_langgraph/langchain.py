@@ -1,7 +1,9 @@
-"""Projection rules for LangChain's objects, for an adapter or an application
-that has them in calls' inputs and results. The core does not use this module:
+"""What of LangChain's objects counts when the core compares calls: projection
+rules for messages, models and tools (dory.register_projection). The adapter
+registers them itself. An application that calls the core's operations with
+such objects and without the adapter registers them so:
 
-    from dory import langchain
+    from dory_langgraph import langchain
     langchain.register()
 
 LangChain's objects carry fields that change on every run (message IDs,
@@ -34,9 +36,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from ._codec import Projector, Tagged, projector as _projector
+from dory import Tagged
+from dory import projector as _projector
+
+if TYPE_CHECKING:
+    from dory._codec import Projector
 
 MESSAGE = "langchain.message"
 
