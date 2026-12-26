@@ -13,7 +13,7 @@ The adapter, `dory_openai_agents/_adapter.py`, is the only place where the SDK's
 The SDK reaches every tool of a run through the agent and every model through the `RunConfig`, whose model provider returns it. So the wrappers go into these two objects: the copy of the agent has the wrapped tools, and the provider is a `DoryProvider`.
 
 ```bash
-pip install -e dory-core -e dory-openai-agents    # openai-agents 0.24 or 0.25
+pip install -e dory-core -e toolspec -e dory-openai-agents    # openai-agents 0.24 or 0.25
 ```
 
 `examples/README.md` runs the refund example on PostgreSQL step by step: the agent, whose model is called over the OpenAI API (a fake model server by default, or a real model), its log, what it leaves in the database, a second run, and a concurrent refund that changes a request and makes repair run.
@@ -47,10 +47,11 @@ result.final_output
 
 | Piece | What it does |
 | --- | --- |
-| `DoryRunner(engine, ...)` | The runner of the application's Dory runs, made once. `engine` is the application's engine, or the URL, of the database the db tools use: Dory runs its transaction there, on connections of its own made from that URL, and keeps its table (`dory_meta.completion`) there, made at the first run |
-| `DoryRunner(..., tenant_id=..., compute_retry=..., **settings)` | `tenant_id` (`default` without one): a workflow ID is unique in its tenant. `compute_retry`: how model calls are tried again (`{"max_attempts": 3, "interval_seconds": 1.0}`). The other keywords are Dory's settings (`K`, `deadline_seconds`, `repair_mode`, ...: `../dory-core/README.md`) |
+| `DoryRunner(engine, ...)` | The runner of the application's Dory runs, made once. `engine` is the application's engine, or the URL, of the database the db tools use: Dory runs its transaction there, on connections of its own made from that URL, and keeps its table (`dory_meta.completion`) there, made at the first run that has a workflow ID |
+| `DoryRunner(..., tenant_id=..., compute_retry=..., **settings)` | `tenant_id` (`default` without one): a workflow ID is unique in its tenant. `compute_retry`: how model calls are tried again (`{"max_attempts": 3, "interval_seconds": 1.0}`). The other keywords are Dory's settings (`K`, `deadline_seconds`, `repair_mode`, `early_validation`, ...: `../dory-core/README.md`) |
 | `runner.run(agent, input, ...)`, `runner.run_sync(...)` | Runs the agent as one Dory workflow and returns the SDK's `RunResult`. They take what `Runner.run` and `Runner.run_sync` take (`context`, `max_turns`, `hooks`, `run_config`, `session`, `error_handlers`), but for a conversation kept on the server and a paused run. `run_config` is the SDK's own `RunConfig`; its `workflow_name`, when given, is the Dory workflow's name too, which is otherwise the starting agent's |
 | `run(..., workflow_id=...)` | The workflow's ID: the application's own request ID, say. Once a run with an ID has committed, a run with the same ID runs nothing and writes nothing: it returns what was committed. Without it, see the table below |
+| `run(..., step=...)` | A durable framework's step, for a run that goes on after a crash (After a crash, below) |
 | `runner.cancel(workflow_id)`, `runner.close()` | Cancels a running workflow of that database. `close()` closes the connections Dory keeps (a later run opens them again; the process's end closes them too) |
 | `@db_step` | Under `@function_tool`, on the tool's own function: marks a tool that uses the business database. Each call of it in a Dory run is a Data call. The mark is an attribute on the function and nothing else |
 | `@db_step(predicate=..., bind=...)` | The same, and what every call of the tool returns to the model is reduced (Observation reduction, below) |
@@ -63,7 +64,7 @@ Dory's terms map onto the SDK's:
 | Dory | OpenAI Agents SDK |
 | --- | --- |
 | Dory workflow | one `runner.run`: the SDK's run loop from the input to the final output, with every turn and handoff between |
-| workflow ID | `run`'s `workflow_id`, if it gives one; otherwise, with a session, the session, the number of items it had when the run started and a digest of the input (`<session_id>/<items>/<digest>`); without either, a new ID for every run |
+| workflow ID | `run`'s `workflow_id`, if it gives one; otherwise, with a session, the session, the number of items it had when the run started and a digest of the input (`<session_id>/<items>/<digest>`); without either, none: Dory writes no record for the run, which cannot be cancelled or asked for again |
 | Reason call | one model call (`Model.get_response`), named `model:<model name>`; one call of a function tool that is not marked `@db_step` (the application's, an MCP server's, an agent run as a tool); one run of a guardrail (of an agent, the `RunConfig` or a tool), named `guardrail:<name>` |
 | Data call | one call of a tool marked `@db_step` |
 | workflow code, run to speculate, in V and in every repair | the turn loop, handoffs, hooks, dynamic instructions |
@@ -71,7 +72,7 @@ Dory's terms map onto the SDK's:
 
 ## Observation reduction
 
-A model often needs to know only whether a value meets a condition, or only has to pass a value on. A tool that declares it keeps the value itself out of the prompt, so a change of it changes no request and causes no repair (the paper's Section 5.1, `_reduction.py`):
+A model often needs to know only whether a value meets a condition, or only has to pass a value on. A tool that declares it keeps the value itself out of the prompt, so a change of it changes no request and causes no repair (the paper's Section 5.1, `toolspec.reduction`):
 
 ```python
 @function_tool
@@ -104,9 +105,11 @@ The tool then has two more arguments: `observe`, named expressions over a row, a
 
 ## How a run goes
 
-`runner.run` copies the agent (and the agents it can hand off to), wraps the copy's models and tools, and starts the workflow with `Once.run`, the core's `run` with a completion record for the workflow ID; the workflow function is the SDK's own `Runner.run` on that copy. The application's agents and tools are not changed. So the adapter calls Dory in three places: `run` for the run, `data_call` for a call of a marked tool, and `reason_call` for a model call, a call of any other function tool and a guardrail.
+`runner.run` copies the agent (and the agents it can hand off to), wraps the copy's models and tools, and starts the workflow with the core's `run`, for a run with a workflow ID through `Once.run`, which adds its completion record to the transaction; the workflow function is the SDK's own `Runner.run` on that copy. The application's agents and tools are not changed. So the adapter calls Dory in three places: `run` for the run, `data_call` for a call of a marked tool, and `reason_call` for a model call, a call of any other function tool and a guardrail.
 
-What decides whether a model is called again, and whether the run commits, is the model's request (the prompt), not what the db tools returned. Dory first runs the loop outside V (speculate): every model call and tool call executes and goes into the trace. Then it runs the loop again inside one SERIALIZABLE transaction V (validate): the db tools run in V itself, and a model call, a tool that is not a db tool and a guardrail take the recorded answer as long as their request is the same, byte for byte. When the loop reaches its final output, V commits. When the data a db tool read has changed so that a later request changed with it, V is rolled back at that request, before any model is called, and Dory repairs: it runs the loop outside V, where the calls before that request take what they had in V, and the db tools and the model calls from there on execute again. (With the setting `repair_mode="selective_reuse"` a later request that is the same as the recorded one at its place keeps its recorded answer.) Then it validates again. So an application that sends the model facts instead of raw rows (enough seats, not the seat count) pays no model call, and no repair either, when the rows change under it. The result the caller gets is the one of the run in V.
+What decides whether a model is called again, and whether the run commits, is the model's request (the prompt), not what the db tools returned. Dory first runs the loop outside V (speculate): every model call and tool call executes and goes into the trace. Then it runs the loop again inside one SERIALIZABLE transaction V (validate): the db tools run in V itself, and a model call, a tool that is not a db tool and a guardrail take the recorded answer as long as their request is the same, byte for byte. When the loop reaches its final output, V commits. When the data a db tool read has changed so that a later request changed with it, V is rolled back at that request, before any model is called, and Dory repairs: it runs the loop outside V, where the calls before that request take what they had in V, and the db tools and the model calls from there on execute again. (With the setting `repair_mode="selective_reuse"` a later request that is the same as the recorded one at its place keeps its recorded answer.) Then it validates again. The result the caller gets is the one of the run in V.
+
+Outside V, Dory also looks for such a change early (`early_validation`, the paper's Section 5.2): before a new db tool runs, the earlier ones run again in its transaction, and when one of them returns something else than before, repair starts there at once, at that db tool. This check looks at what the tool returned to the model, not at the next request, so a change in it always repairs. An application that sends the model facts instead of raw rows (enough seats, not the seat count; Observation reduction, above) pays no model call and no repair when the rows change under it.
 
 No model, guardrail, MCP server or tool that is not a db tool is called while V is open, tracing is off in that run, and the models' clean-up at a run's end is left to the runs outside V.
 
@@ -143,6 +146,26 @@ While a run goes on, the SDK reads and writes a copy of the session that nothing
 
 A run tried again before the items were written (after a crash, a lost reply, or `UNKNOWN_OUTCOME`) has the same session, start and input, so it gets the same workflow ID: Dory returns the committed outcome, or runs the workflow, and the items are written then. Once they are written, the same input is the session's next turn. An application that needs one workflow across turns, such as one refund per request ID, names it with `run`'s `workflow_id`; the items are then not written a second time.
 
+## After a crash
+
+Dory keeps nothing of a run that has not committed, so after a crash the same `workflow_id` runs from the start. A framework that makes workflows durable gives `run` its own step, and the run then goes on where it stopped (the paper's Section 3.5):
+
+```python
+def step(call, execute):              # call.position, call.name, call.digest
+    found = load(call.position)       # what an earlier execution of this workflow recorded
+    if found is not None and found["digest"] == call.digest:
+        return found["result"]        # for a Reason call: an awaitable of it
+    ...                               # execute(), record what it returns (JSON values), return it
+
+await runner.run(agent, input, workflow_id="refund-0001", step=step)
+```
+
+- Every model call, db tool and other tool that runs outside V, to speculate or in a repair, goes through the step. The next execution gets the recorded results of the calls that had completed and runs the others.
+- A model call and a tool that is not a db tool are async: `execute` is then a coroutine function, and what the step returns is awaited. `tests/test_recovery.py` has a whole step.
+- A recorded result may be out of date. V runs every db tool and compares every request as always, so nothing relies on it.
+- A run with a step needs a workflow ID or a session: a run that had committed before the crash returns what it committed.
+- Guardrails, and the list of an MCP server's tools, are no steps: what they return is no JSON value, so they run again after a crash.
+
 ## What a Dory run refuses
 
 When the run starts: a tool that needs approval, and a tool the SDK runs here that is not a function (`ComputerTool`, the shell and patch tools: the SDK would run it again each time Dory runs the loop), on the starting agent or one it can hand off to; `previous_response_id`, `conversation_id` and `auto_previous_response_id` (the model would read what the server kept); a run from a `RunState`; a run of a `DoryRunner` inside a Dory run. While it runs: a session on the runner's database outside a db tool (a tool that uses the database is marked `@db_step`), a streamed model response, and a session whose earlier items the run removes. In a db tool: a session of another database, a connection the tool opens itself, a commit or rollback of the whole transaction, and an `async def` function that waits for something. Each fails with `DoryError` `UNSUPPORTED`, also when the SDK would have handed the error to the model.
@@ -164,8 +187,9 @@ DORY_TEST_MSSQL_URL='mssql+pyodbc://USER:PASSWORD@HOST:PORT/DB?driver=ODBC+Drive
 | `test_application.py` | what the application writes and what follows: the same agent run by the SDK's `Runner` and by a `DoryRunner`; what `@db_step` takes; a run without a db tool; tools without the mark, through a repair; the workflow ID, and the same ID again; the application's sessions and its transaction as a savepoint; a database conflict that passes the application's retry loop; a context with an engine in it; what such a run may not do |
 | `test_runner.py` | a run as a workflow: a commit and its calls; a concurrent write that changes a request, where the fake server's request log shows that repair asks again only from the change on; the tool calls of a turn; the session and its next turn; what a run refuses at its start; retries; a tool's error as the model gets it; handoffs; an agent run as a tool or by a guardrail; the final output as the agent's `output_type`; cancelling; the copy of the context |
 | `test_run_in_v.py` | the run in V: nothing waits for a service and nothing is traced there; guardrails of every kind; instructions that differ in every run, which fail the run; SQL in a hook, which is refused |
-| `test_reduction.py` | `@db_step(predicate=, bind=)`: the paper's flight booking and order programs, each with a change committed while the model thinks; variables in later calls, the reply, the session and a typed reply; what the model is told; what cannot be declared |
+| `test_reduction.py` | `@db_step(predicate=, bind=)` in runs: the paper's flight booking and order programs, each with a change committed while the model thinks; variables in later calls, the reply, the session and a typed reply; what the model is told; early validation compares the reduced result (what can be declared is tested in `../toolspec`) |
 | `test_observed.py` | `@observed` and `inspect`, with the SDK's own `Runner` and in Dory runs, each with one change committed between speculate and V |
 | `test_example.py` | the example script as `examples/README.md` runs it, in new processes, on SQLite and on a new PostgreSQL database (the role must be allowed to create databases), and the concurrent refund of its step 5; not on SQL Server |
+| `test_recovery.py` | a run without a workflow ID or a session, which leaves no record; a run that goes on after a crash with a framework's `step`; a recorded read that is out of date; guardrails after a crash |
 | `test_unchanged_run.py` | the setting `skip_unchanged_run`: the run loop is not run in V when nothing it read changed; the reply, the session, the context and the same ID again |
 | `test_mssql.py` | what only SQL Server shows: four runs that update one row at once, under its lock-based SERIALIZABLE and on a memory-optimized table |

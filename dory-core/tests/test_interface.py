@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 import dory
 from dory import DataCallError, Dory, DoryError, Reason
-from support import Calls, Db, Events
+from support import Calls, Db, Events, data, reason
 
 
 class Refund:
@@ -273,3 +273,55 @@ def test_outside_a_workflow_a_session_is_what_it_was(db: Db) -> None:
     refund = Refund(db)
     assert refund.pay("refunded", 100) == {"paid": 100}
     assert db.value("refunded") == 400
+
+
+# --- finish: execute's last part, for V only --------------------------------------------
+
+
+class Order:
+    """Reads the next order ID, asks an LLM about something else, and places
+    the order. While the LLM answers, others take `more` IDs."""
+
+    def __init__(self, db: Db, more: int = 0) -> None:
+        self.db = db
+        self.llm = Calls(lambda: db.add("order", more) if more else None)
+
+    def __call__(self) -> int:
+        n = int(data("read", self.db.read, "order"))
+        reason("llm", self.llm, "the same")
+        data("insert", self.db.insert, n)
+        data("next", self.db.write, "order", n + 1)
+        return n
+
+
+@pytest.mark.parametrize("more", [0, 10])
+@pytest.mark.parametrize("sync", [True, False])
+def test_finish_runs_in_v_only(db: Db, more: int, sync: bool) -> None:
+    """It gets what f returned in V, may make Data calls, and what it returns
+    is the workflow's output."""
+    order, seen = Order(db, more), []
+
+    async def later() -> int:
+        return order()
+
+    def finish(n: int) -> str:
+        now = dory.current()
+        assert now is not None and now.in_v
+        seen.append(n)
+        data("log", db.write, "order", 100 + n)
+        return f"order {n}"
+
+    d = db.dory(early_validation="off")
+    output = d.execute(order, finish=finish) if sync else asyncio.run(d.execute(later, finish=finish))
+    n = 41 + more
+    assert output == f"order {n}" and seen == [n]
+    assert db.value("order") == 100 + n and db.orders() == [n]
+
+
+def test_finish_raises_and_nothing_is_committed(db: Db) -> None:
+    def finish(_: int) -> None:
+        raise ValueError("finish")
+
+    with pytest.raises(ValueError, match="finish"):
+        db.dory().execute(Order(db), finish=finish)
+    assert db.orders() == [] and db.value("order") == 41

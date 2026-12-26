@@ -1,7 +1,8 @@
 """dory-langgraph: the workload as ordinary LangGraph graphs that Dory runs
-(dory-langgraph). Model nodes are marked {"dory": "compute"} and call
-LangChain's ChatOpenAI; nodes that use the database are marked
-{"dory": "db"} and run their SQL through dory_langgraph.sql_session().
+(dory-langgraph). The models are LangChain's ChatOpenAI, wrapped by
+dory_langgraph.model(); the nodes that use the database are marked @db_step and
+run their SQL through dory_langgraph.sql_session(); the background's reasoning
+is no model of LangChain's, so its nodes make their Reason calls themselves.
 Edges and routing are the graph's own code; τ² provides the prompts, the
 tool schemas and the airline tools on SQL tables. Each invoke is one Dory
 workflow.
@@ -26,17 +27,6 @@ class Conversation(TypedDict, total=False):
     stop: bool
 
 
-class UserView(TypedDict):
-    """What the user node reads: its side of the conversation only, as τ²'s
-    user simulator sees it. So its parents are the steps that wrote it."""
-
-    user_messages: list[Any]
-
-
-class AgentView(TypedDict):
-    agent_messages: list[Any]
-
-
 class Update(TypedDict, total=False):
     worker: int
     delay: float
@@ -59,7 +49,7 @@ class LangGraphMethod:
         self.conversation = dory_langgraph.graph(
             _conversation(run).compile(), self.dory, tenant_id=run.tenant, name="task7")
         self.update = dory_langgraph.graph(
-            _background(run).compile(), self.dory, tenant_id=run.tenant, name="background")
+            _background(run, self.dory).compile(), self.dory, tenant_id=run.tenant, name="background")
 
     def stop(self) -> None:
         self.dory.close()
@@ -91,31 +81,35 @@ def _config(workflow_id: str) -> dict[str, Any]:
 
 
 def _conversation(run: Run) -> Any:
-    from dory_langgraph import sql_session
+    import dory_langgraph
+    from dory_langgraph import db_step, sql_session
     from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
     from langchain_openai import ChatOpenAI
     from langgraph.graph import END, START, StateGraph
 
     def model(name: str) -> ChatOpenAI:
-        return ChatOpenAI(model=name, base_url=run.llm_base_url, api_key="fake", max_retries=0, timeout=120)
+        return dory_langgraph.model(
+            ChatOpenAI(model=name, base_url=run.llm_base_url, api_key="fake", max_retries=0, timeout=120))
 
     agent_llm = model(workload.AGENT_MODEL).bind_tools(workload.tool_schemas())
     user_llm = model(workload.USER_MODEL)
     agent_prompt, user_prompt = workload.agent_prompt(), workload.user_prompt()
     t = run.tables
 
-    def user(state: UserView) -> Conversation:
+    # Each side reads its own half of the conversation, as in τ².
+    def user(state: Conversation) -> Conversation:
         said = str(user_llm.invoke([SystemMessage(user_prompt), *state["user_messages"]]).content)
         return {"user_messages": [AIMessage(said)], "agent_messages": [HumanMessage(said)],
                 "stop": workload.STOP in said}
 
-    def agent(state: AgentView) -> Conversation:
+    def agent(state: Conversation) -> Conversation:
         reply = agent_llm.invoke([SystemMessage(agent_prompt), *state["agent_messages"]])
         if reply.tool_calls:
             return {"agent_messages": [reply]}
         return {"agent_messages": [reply], "user_messages": [HumanMessage(str(reply.content))]}
 
-    def tools(state: AgentView) -> Conversation:
+    @db_step
+    def tools(state: Conversation) -> Conversation:
         call = state["agent_messages"][-1].tool_calls[0]
         result = workload.run_tool(sql_session(), t, call["name"], call["args"])
         return {"agent_messages": [ToolMessage(result["content"], tool_call_id=call["id"])],
@@ -128,9 +122,9 @@ def _conversation(run: Run) -> Any:
         return "tools" if state["agent_messages"][-1].tool_calls else "user"
 
     builder = StateGraph(Conversation)
-    builder.add_node("user", user, input_schema=UserView, metadata={"dory": "compute"})
-    builder.add_node("agent", agent, input_schema=AgentView, metadata={"dory": "compute"})
-    builder.add_node("tools", tools, input_schema=AgentView, metadata={"dory": "db"})
+    builder.add_node("user", user)
+    builder.add_node("agent", agent)
+    builder.add_node("tools", tools)
     builder.add_edge(START, "user")
     builder.add_conditional_edges("user", after_user, ["agent", END])
     builder.add_conditional_edges("agent", after_agent, ["tools", "user"])
@@ -138,42 +132,43 @@ def _conversation(run: Run) -> Any:
     return builder
 
 
-def _background(run: Run) -> Any:
-    from dory_langgraph import sql_session
+def _background(run: Run, core: Any) -> Any:
+    from dory_langgraph import db_step, sql_session
     from langgraph.graph import END, START, StateGraph
 
     t = run.tables
 
+    def reason(name: str, state: Update, facts: dict[str, Any]) -> dict[str, Any]:
+        return core.reason_call((state["worker"], state["delay"], facts), workload.reason, name=name)
+
+    @db_step
     def read_flight(state: Update) -> Update:
         return {"status": workload.read_flight_status(sql_session(), t)}
 
     def reason_flight(state: Update) -> Update:
         facts = workload.flight_facts(state["status"])
-        return {"flight_decision": workload.reason(state["worker"], state["delay"], facts)}
+        return {"flight_decision": reason("reason_flight", state, facts)}
 
+    @db_step
     def read_reservation(state: Update) -> Update:
         return {"facts": workload.read_reservation_facts(sql_session(), t)}
 
     def reason_reservation(state: Update) -> Update:
         facts = workload.reservation_facts(state["facts"])
-        return {"reservation_decision": workload.reason(state["worker"], state["delay"], facts)}
+        return {"reservation_decision": reason("reason_reservation", state, facts)}
 
+    @db_step
     def read_counter(state: Update) -> Update:
         return {"counter": workload.read_counter(sql_session(), t, state["worker"])}
 
+    @db_step
     def write_counter(state: Update) -> Update:
         workload.write_counter(sql_session(), t, state["worker"], state["counter"] + 1)
         return {"output": workload.increment(state["worker"])}
 
     builder = StateGraph(Update)
-    steps = [("read_flight", read_flight, "db"), ("reason_flight", reason_flight, "compute"),
-             ("read_reservation", read_reservation, "db"),
-             ("reason_reservation", reason_reservation, "compute"),
-             ("read_counter", read_counter, "db"), ("write_counter", write_counter, "db")]
-    previous = START
-    for name, node, kind in steps:
-        builder.add_node(name, node, metadata={"dory": kind})
-        builder.add_edge(previous, name)
-        previous = name
-    builder.add_edge(previous, END)
+    builder.add_sequence(
+        [read_flight, reason_flight, read_reservation, reason_reservation, read_counter, write_counter])
+    builder.add_edge(START, "read_flight")
+    builder.add_edge("write_counter", END)
     return builder

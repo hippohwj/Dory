@@ -35,7 +35,8 @@ once, like one database transaction, or not at all.
                                                   function opens run in the
                                                   transaction the core chose
         predicate=, bind=                       → the call's result is reduced
-                                                  inside the call (_reduction.py)
+                                                  inside the call
+                                                  (toolspec.reduction)
     any other function tool (the                → a Reason call around the SDK's
         application's, an MCP server's, an        own invoker: validation takes
         agent run as a tool)                      its recorded result
@@ -49,7 +50,13 @@ once, like one database transaction, or not at all.
     workflow_id=, or session + start + input    → the workflow ID: Once writes a
                                                   completion record in the
                                                   committing transaction
-                                                  (Section 3.5)
+                                                  (Section 3.5). A run with
+                                                  neither has no ID, and Dory
+                                                  writes nothing for it
+    step=                                       → a durable framework's step
+                                                  (Section 3.5): every Data call
+                                                  and Reason call outside V goes
+                                                  through it
     the run's result                            → the SDK's RunResult of the
                                                   execution that committed; the
                                                   session's new items, written
@@ -103,6 +110,7 @@ import weakref
 from collections.abc import Iterable, Mapping
 from typing import Any, Callable, Optional, TypeVar, Union, overload
 
+import dory as dory_package
 import pydantic
 from agents import (
     Agent,
@@ -147,6 +155,7 @@ from dory import (
     Reason,
     ReasonCallError,
     RetryPolicy,
+    Step,
     bound,
     current,
     guarded,
@@ -155,7 +164,8 @@ from dory import (
     variables,
 )
 
-from ._reduction import Reduction, accepting_variables, filled, filled_item, variables_of
+from toolspec.reduction import Reduction, accepting_variables, filled, filled_item, variables_of
+
 from ._sdk import SessionCopy, jsonable, output_items, request_of, response_data, response_of, retry_of, sdk_config
 
 DB = "db"  # inside a Data call: a db tool
@@ -194,7 +204,7 @@ def db_step(function: Any = None, /, *, predicate: Any = None, bind: Any = None)
     chose, where the function's own commit and rollback only end a savepoint.
 
     Two optional parameters reduce what every call of the tool returns to the
-    model (_reduction.py):
+    model (toolspec.reduction):
 
         predicate   {"seats_for_2": "seats >= 2"}: the outcome of the
                     condition stands in place of the field it tests
@@ -456,9 +466,9 @@ class DoryRunner:
 
         engine          the application's engine, or the URL, of the database
                         the db tools use: Dory runs its transaction there, on
-                        connections of its own, and keeps the workflows that
-                        have completed there (dory_meta.completion, made at
-                        the first run)
+                        connections of its own, and records there which
+                        workflow IDs have completed (dory_meta.completion,
+                        made at the first run that has an ID)
         tenant_id       which workflow IDs these are; "default" without it
         compute_retry   how a model call without ModelSettings.retry is
                         tried again: max_attempts, interval_seconds,
@@ -489,16 +499,25 @@ class DoryRunner:
         input: Union[str, list[Any]],
         *,
         workflow_id: Optional[str] = None,
+        step: Optional[Step] = None,
         **kwargs: Any,
     ) -> RunResult:
         """Run the agent as one Dory workflow, and return the SDK's
         RunResult. It takes what the SDK's Runner.run takes (context,
         max_turns, hooks, run_config, session, error_handlers), but for a
-        conversation kept on the server and a paused run, and workflow_id:
-        the workflow's ID (the application's own request ID, say). Once a
-        run with an ID has committed, a run with the same ID writes nothing
-        again and returns what was committed. Without one the ID comes from
-        the session, its length and the input, or is new for every run.
+        conversation kept on the server and a paused run, and:
+
+        workflow_id   the workflow's ID (the application's own request ID,
+                      say). Once a run with an ID has committed, a run with the
+                      same ID writes nothing again and returns what was
+                      committed. Without one the ID comes from the session, its
+                      length and the input. A run with neither has no ID: it
+                      cannot be cancelled or asked for again
+        step          a durable framework's step (dory.Step), for a run that
+                      goes on after a crash: step(call, execute) returns what
+                      it recorded for the call, or calls execute and records
+                      what that returns. It needs an ID, so that a run that
+                      had committed does not commit again
 
         Raises what the SDK's run loop raises, and DoryError when Dory ends
         the run; either way nothing committed. With UNKNOWN_OUTCOME, run again
@@ -517,23 +536,28 @@ class DoryRunner:
         base: list[Any] = []
         if session is not None:
             base = list(await session.get_items())
-        if workflow_id:
-            wid = str(workflow_id)
-        elif session is not None:
+        wid = str(workflow_id) if workflow_id else None
+        if wid is None and session is not None:
             # The same for a run tried again (after a crash, a lost reply or
             # UNKNOWN_OUTCOME) as long as the session has not moved on:
             # until the committed outcome is written to it.
             wid = f"{session.session_id}/{len(base)}/{self._once.digest((input,), {})[:16]}"
-        else:
-            wid = uuid.uuid4().hex
+        if wid is None and step is not None:
+            _refuse("a step without a workflow_id or a session")
 
         async def one_run(run_input: Any) -> dict[str, Any]:
             # The workflow function: the SDK's run loop from its start to
             # the final output.
             return await call.run(run_input, session, base, runs)
 
-        name = call.name or starting_agent.name
-        outcome = await self._once.run(wid, one_run, (input,), finish=call.finish, name=name)
+        if wid is None:
+            # Nothing of the run is kept. The log needs a name for it.
+            outcome = await self.dory.execute(one_run, (input,), finish=call.finish, name=uuid.uuid4().hex)
+        else:
+            outcome = await self._once.run(
+                wid, one_run, (input,), finish=call.finish, step=call.through(step),
+                name=call.name or starting_agent.name,
+            )
         if session is not None:
             # From where the workflow's run started in the session: a run
             # made again after its items were written does not write them again.
@@ -546,6 +570,7 @@ class DoryRunner:
         input: Union[str, list[Any]],
         *,
         workflow_id: Optional[str] = None,
+        step: Optional[Step] = None,
         **kwargs: Any,
     ) -> RunResult:
         """run for a caller without an event loop. Like the SDK's
@@ -567,7 +592,7 @@ class DoryRunner:
         if loop is None or loop.is_closed():
             loop = policy.new_event_loop()
             policy.set_event_loop(loop)
-        return loop.run_until_complete(self.run(starting_agent, input, workflow_id=workflow_id, **kwargs))
+        return loop.run_until_complete(self.run(starting_agent, input, workflow_id=workflow_id, step=step, **kwargs))
 
     def cancel(self, workflow_id: str) -> str:
         """Cancel the workflow, so that no run of it can commit any more.
@@ -618,6 +643,7 @@ class _Call:
         # guardrail's, an MCP server's tools), or the errors they raised: the
         # trace has an answer's index here.
         self._kept: list[Any] = []
+        self._kept_calls: set[str] = set()  # the names of these calls
         # The SDK's own RunConfig, with what a Dory run needs set.
         self.config = dataclasses.replace(
             given,
@@ -682,6 +708,14 @@ class _Call:
                 finished["final_output"] = result.final_output = form.rendered(self.dory, result.final_output)
         self._last, self._last_outcome = result, finished
         return finished
+
+    def through(self, step: Optional[Step]) -> Optional[Step]:
+        """The framework's step for this run. The calls whose answers are kept
+        here are no steps of it, since after a crash the answers are gone:
+        a recovered run makes these calls again."""
+        if step is None:
+            return None
+        return lambda call, execute: execute() if call.name in self._kept_calls else step(call, execute)
 
     def result(self, starting_agent: Agent[Any], input: Any, outcome: dict[str, Any], context: Any) -> RunResult:
         """The result of the run that committed, in V. When that was this call's
@@ -849,6 +883,7 @@ class _Call:
             self._kept.append(answer)
             return {"answer": len(self._kept) - 1}
 
+        self._kept_calls.add(name)
         response = await self.dory.reason_call(request, llm, name=name)
         answer = self._kept[response["answer"]]
         if isinstance(answer, Exception):
@@ -898,7 +933,8 @@ def wrap_db_tool(dory: Dory, tool: FunctionTool, mark: _Mark) -> Callable[..., A
             token = _inside.set(DB)
             try:
                 value = _call_function(mark, context, arguments, hide=bool(named))
-                return reduction.reduce(_finish(name, value) if inspect.iscoroutine(value) else value)
+                result = _finish(name, value) if inspect.iscoroutine(value) else value
+                return reduction.reduce(jsonable(result), dory_package) if reduction.declared else result
             finally:
                 _inside.reset(token)
 

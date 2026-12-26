@@ -134,10 +134,10 @@ def test_a_concurrent_refund_makes_repair_run(
     business: Business, events: Events, refund_agent: Any, fake_model: Callable[..., FakeModel]
 ) -> None:
     """While the model decides the amount, another workflow commits a refund
-    of 30000 for the same customer. V reads it in read_refund_total, so the
-    model's next request changed; repair claims calls 0 to 2 and runs from
-    call 3 on: the model lowers the refund to 20000, and create_refund writes
-    it."""
+    of 30000 for the same customer. Before create_refund, early validation finds
+    that read_refund_total returns something else now; repair claims calls 0 and
+    1 and runs from call 2 on: the model lowers the refund to 20000, and
+    create_refund writes it."""
     if business.backend == "mssql":
         pytest.skip("the example makes its tables as PostgreSQL does; test_runner.py has this case on SQL Server")
     agent_module, model = refund_agent
@@ -168,7 +168,7 @@ def test_a_concurrent_refund_makes_repair_run(
         engine.dispose()
     assert result.final_output == agent_module.Refund(amount_cents=20000)
     assert totals == [0, 30000]  # the amount was decided twice
-    assert len(fake.server.requests) == 5  # the first call was asked once, the two others twice
+    assert len(fake.server.requests) == 4  # the first call, the second twice, the reply
     [wid] = events.workflows()
     assert wid == "refund-0001"
     with engine.connect() as conn:
@@ -179,12 +179,11 @@ def test_a_concurrent_refund_makes_repair_run(
     assert in_order(
         story,
         [
-            "VALIDATE changed 2:read_refund_total: recorded 0, now 30000",
-            "VALIDATE request changed 3:model:m1",
-            "VALIDATE deviation at call 3: roll back V",
+            "SPECULATE early miss 2:read_refund_total: recorded 0, now 30000",
+            "SPECULATE early repair: deviation at call 2",
             "REPAIR claim 0:model:m1",
             "REPAIR claim 1:read_order",
-            "REPAIR claim 2:read_refund_total",
+            "REPAIR run outside V 2:read_refund_total: 30000",
             "REPAIR execute 3:model:m1",
             "REPAIR run outside V 4:create_refund",
             "REPAIR execute 5:model:m1",

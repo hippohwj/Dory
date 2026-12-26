@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 import dory
 from dory import Call, DoryError, Reason, ReasonCallError
-from support import Db, Events, reason
+from support import ALGORITHM_1, Db, Events, reason
 from test_private import Counted
 
 
@@ -167,7 +167,7 @@ def test_a_crash_in_repair(db: Db) -> None:
         call("insert", call.insert, n)
         return int(n)
 
-    framework = Framework(db.dory(), workflow)
+    framework = Framework(db.dory(**ALGORITHM_1), workflow)
     framework.crash()
     assert framework.steps() == ["0:read", "1:first", "2:second", "3:insert", "1:first"]
     assert framework.run() == 46 and db.orders() == [46]

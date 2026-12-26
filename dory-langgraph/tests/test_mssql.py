@@ -1,8 +1,8 @@
-"""Dory workflows on SQL Server, end to end, with LangGraph as the host
-(which needs no DBOS): an invoke that commits; a concurrent commit that V
-notices and repair answers; several workflows that update one row at once,
-where SQL Server's lock-based SERIALIZABLE answers with deadlocks instead of
-PostgreSQL's serialization failures.
+"""Dory workflows on SQL Server, end to end, in LangGraph: an invoke that
+commits; a concurrent commit that V notices and repair answers; several
+workflows that update one row at once, where SQL Server's lock-based
+SERIALIZABLE answers with deadlocks instead of PostgreSQL's serialization
+failures.
 
 Set DORY_TEST_MSSQL_URL to the SQLAlchemy URL of a disposable SQL Server
 database (see dory-core/tests/conftest.py); without it these are skipped.
@@ -22,9 +22,9 @@ import sqlalchemy as sa
 from sqlalchemy import text
 
 import dory_langgraph
-from conftest import Events, in_order
+from conftest import Events, Scripted, in_order
 from dory import Dory
-from dory_langgraph import sql_session
+from dory_langgraph import db_step, sql_session
 from langgraph.graph import END, START, StateGraph
 
 MSSQL_URL = os.environ.get("DORY_TEST_MSSQL_URL")
@@ -80,18 +80,25 @@ def n_of(engine: sa.Engine, table: str, name: str) -> int:
 
 
 def counter_graph(table: str, between: Any = None) -> StateGraph:
-    """read (db) → double (compute) → write (db). `between` runs in the
-    compute step, where no transaction is open."""
+    """read → double → write: the first and the last use the database, the second
+    asks the model, during which `between` runs: no transaction is open then."""
 
+    def answer(messages: Any) -> str:
+        if between is not None:
+            between()
+        return str(int(messages[-1].content) * 2)
+
+    llm = dory_langgraph.model(Scripted(answer=answer))
+
+    @db_step
     def read(state: Counter) -> Counter:
         n = sql_session().execute(text(f"SELECT n FROM {table} WHERE name = :name"), {"name": state["name"]})
         return {"n": n.scalar_one()}
 
     def double(state: Counter) -> Counter:
-        if between is not None:
-            between()
-        return {"doubled": state["n"] * 2}
+        return {"doubled": int(llm.invoke(str(state["n"])).content)}
 
+    @db_step
     def write(state: Counter) -> Counter:
         sql_session().execute(
             text(f"UPDATE {table} SET n = :n WHERE name = :name"), {"n": state["doubled"], "name": state["name"]}
@@ -99,9 +106,9 @@ def counter_graph(table: str, between: Any = None) -> StateGraph:
         return {}
 
     builder = StateGraph(Counter)
-    builder.add_node("read", read, metadata={"dory": "db"})
-    builder.add_node("double", double, metadata={"dory": "compute"})
-    builder.add_node("write", write, metadata={"dory": "db"})
+    builder.add_node("read", read)
+    builder.add_node("double", double)
+    builder.add_node("write", write)
     builder.add_edge(START, "read")
     builder.add_edge("read", "double")
     builder.add_edge("double", "write")
@@ -111,7 +118,8 @@ def counter_graph(table: str, between: Any = None) -> StateGraph:
 
 def test_an_invoke_commits_once(engine: sa.Engine, counters: str, core: Dory, events: Events) -> None:
     agent = dory_langgraph.graph(counter_graph(counters).compile(), core)
-    assert agent.invoke({"name": "a"}) == {"name": "a", "n": 1, "doubled": 2}
+    config = {"configurable": {"dory_workflow_id": f"w-{uuid.uuid4().hex}"}}
+    assert agent.invoke({"name": "a"}, config) == {"name": "a", "n": 1, "doubled": 2}
     assert (n_of(engine, counters, "a"), n_of(engine, counters, "b")) == (2, 5)
     [wid] = events.workflows()
     assert in_order(
@@ -134,9 +142,7 @@ def test_an_invoke_commits_once(engine: sa.Engine, counters: str, core: Dory, ev
     assert status == "SUCCESS"
 
 
-def test_a_concurrent_commit_is_repaired(
-    engine: sa.Engine, counters: str, core: Dory, events: Events
-) -> None:
+def test_a_concurrent_commit_is_repaired(engine: sa.Engine, counters: str, events: Events) -> None:
     """While the workflow computes, another session commits a change to the
     row it read. V reads the new value, so the computation's request changed:
     repair runs it again, and the workflow commits on the new value."""
@@ -148,8 +154,10 @@ def test_a_concurrent_commit_is_repaired(
             with engine.begin() as conn:
                 conn.exec_driver_sql(f"UPDATE {counters} SET n = 10 WHERE name = 'a'")
 
-    agent = dory_langgraph.graph(counter_graph(counters, another_commits).compile(), core)
+    # Without early validation, which would find the change before V.
+    agent = dory_langgraph.graph(counter_graph(counters, another_commits).compile(), engine, early_validation="off")
     assert agent.invoke({"name": "a"}) == {"name": "a", "n": 10, "doubled": 20}
+    agent.close()
     assert n_of(engine, counters, "a") == 20
     assert len(calls) == 2  # outside V, and in the repair
     [wid] = events.workflows()
@@ -177,22 +185,26 @@ def test_workflows_that_update_one_row_at_once_all_commit(
         who: int
         n: int
 
+    llm = dory_langgraph.model(Scripted(answer=lambda messages: str(int(messages[-1].content) + 1)))
+
+    @db_step
     def read(state: Add) -> Add:
         n = sql_session().execute(text(f"SELECT n FROM {counters} WHERE name = 'a'")).scalar_one()
         time.sleep(0.05)  # hold the read lock a little, so that the Vs overlap
         return {"n": n}
 
     def add(state: Add) -> Add:
-        return {"n": state["n"] + 1}
+        return {"n": int(llm.invoke(str(state["n"])).content)}
 
+    @db_step
     def write(state: Add) -> Add:
         sql_session().execute(text(f"UPDATE {counters} SET n = :n WHERE name = 'a'"), {"n": state["n"]})
         return {}
 
     builder = StateGraph(Add)
-    builder.add_node("read", read, metadata={"dory": "db"})
-    builder.add_node("add", add, metadata={"dory": "compute"})
-    builder.add_node("write", write, metadata={"dory": "db"})
+    builder.add_node("read", read)
+    builder.add_node("add", add)
+    builder.add_node("write", write)
     builder.add_edge(START, "read")
     builder.add_edge("read", "add")
     builder.add_edge("add", "write")

@@ -4,21 +4,31 @@ They run on SQLite without any setup. For PostgreSQL set
 DORY_TEST_DATABASE_URL to the SQLAlchemy URL of a disposable PostgreSQL 16
 database (postgresql+psycopg://user:password@host:port/database); without it
 those cases are skipped. Each test works in a schema and tenant of its own.
+The chat model is scripted: Scripted in this process, or dory.FakeLLMServer
+over HTTP.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Optional
 
 import pytest
 import sqlalchemy as sa
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import Field
 
-from dory import Dory
+from dory import Call, Dory
 
 DATABASE_URL = os.environ.get("DORY_TEST_DATABASE_URL")
 
@@ -116,3 +126,68 @@ def events() -> Iterator[Events]:
     finally:
         logger.removeHandler(handler)
         logger.setLevel(level)
+
+
+# --- a chat model without a server --------------------------------------------------
+
+
+class Scripted(BaseChatModel):
+    """A chat model that answers with a function of the messages: text, or the
+    tool calls [(name, arguments), ...]. It keeps what it was asked."""
+
+    answer: Callable[[list[BaseMessage]], Any] = Field(exclude=True)
+    asked: list[list[BaseMessage]] = Field(default_factory=list, exclude=True)
+    tools_told: list[Any] = Field(default_factory=list, exclude=True)
+    threads: list[int] = Field(default_factory=list, exclude=True)
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        return self.bind(tools=[convert_to_openai_tool(tool) for tool in tools], **kwargs)
+
+    def _generate(self, messages: Any, stop: Any = None, run_manager: Any = None, **kwargs: Any) -> ChatResult:
+        self.asked.append(list(messages))
+        self.tools_told.append(kwargs.get("tools"))
+        self.threads.append(threading.get_ident())
+        said = self.answer(messages)
+        calls = [] if isinstance(said, str) else said
+        message = AIMessage(
+            said if isinstance(said, str) else "",
+            tool_calls=[
+                {"name": name, "args": args, "id": f"call-{len(self.asked)}-{n}"}
+                for n, (name, args) in enumerate(calls)
+            ],
+            usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+        )
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+
+# --- a durable framework --------------------------------------------------------------
+
+
+class Crash(BaseException):
+    """The process ends here."""
+
+
+class Framework:
+    """One workflow of a durable framework: its steps' results, by position,
+    kept through JSON as a real one would."""
+
+    def __init__(self) -> None:
+        self.recorded: dict[int, str] = {}
+        self.executed: list[str] = []  # by the execution in progress
+        self.crash_at: Optional[int] = None
+
+    def step(self, call: Call, execute: Callable[[], Any]) -> Any:
+        if call.position == self.crash_at:
+            self.crash_at = None
+            raise Crash
+        found = self.recorded.get(call.position)
+        if found is not None and json.loads(found)["digest"] == call.digest:
+            return json.loads(found)["result"]
+        self.executed.append(str(call))
+        result = execute()
+        self.recorded[call.position] = json.dumps({"digest": call.digest, "result": result})
+        return result

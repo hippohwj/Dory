@@ -8,8 +8,9 @@
     def place_new_order(items): ...            # {"order_id": 3001, "status": "PLACED"}
                                                # → {"order_id": "$order_id", "status": "PLACED"}
 
-The adapter applies both inside the Data call (Reduction.reduce), so the trace
-and the model get only the reduced result. A predicate is an expression of
+Each framework's adapter has its own @db_step, and this module is what they
+share. The adapter applies both inside the Data call (Reduction.reduce), so the
+trace and the model get only the reduced result. A predicate is an expression of
 toolspec's small language over the fields of the result, and its outcome takes
 the place of the fields it tests. A bound field's value stays in the
 transaction, under a variable of the field's name (order_id_2 for the next one
@@ -30,10 +31,9 @@ import copy
 import json
 import re
 from collections.abc import Iterable, Mapping
-from typing import Any, Optional
+from typing import Any, Optional, Protocol
 
-from dory import bind, variables
-from toolspec._expression import (
+from ._expression import (
     Binary,
     Field,
     Name,
@@ -47,12 +47,19 @@ from toolspec._expression import (
     text_of,
 )
 
-from ._sdk import jsonable
-
 Path = tuple[str, ...]  # a field of a row: ("seats",), or ("prices", "economy")
 
 _VARIABLE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
 _QUOTED = re.compile(r"""(['"])\$([A-Za-z_][A-Za-z0-9_]*)\1""")
+
+
+class Scope(Protocol):
+    """Where the bound values stay: the transaction of the Data call that runs.
+    The dory module is one."""
+
+    def bind(self, name: str, value: Any) -> None: ...
+
+    def variables(self) -> list[str]: ...
 
 
 class Reduction:
@@ -76,8 +83,9 @@ class Reduction:
 
     # --- in the Data call ---
 
-    def reduce(self, result: Any) -> Any:
-        """The tool's result as the trace and the model get it."""
+    def reduce(self, result: Any, scope: Scope) -> Any:
+        """The tool's result, JSON values or a JSON text, as the trace and the
+        model get it."""
         if not self.declared:
             return result
         if isinstance(result, str):
@@ -85,15 +93,15 @@ class Reduction:
                 data = json.loads(result)
             except ValueError:
                 return result
-            return json.dumps(self._rows(data), ensure_ascii=False) if isinstance(data, (dict, list)) else result
-        return self._rows(jsonable(result))
+            return json.dumps(self._rows(data, scope), ensure_ascii=False) if isinstance(data, (dict, list)) else result
+        return self._rows(result, scope)
 
-    def _rows(self, data: Any) -> Any:
+    def _rows(self, data: Any, scope: Scope) -> Any:
         if isinstance(data, list):
-            return [self._row(item) if isinstance(item, dict) else item for item in data]
-        return self._row(data) if isinstance(data, dict) else data
+            return [self._row(item, scope) if isinstance(item, dict) else item for item in data]
+        return self._row(data, scope) if isinstance(data, dict) else data
 
-    def _row(self, row: dict[str, Any]) -> dict[str, Any]:
+    def _row(self, row: dict[str, Any], scope: Scope) -> dict[str, Any]:
         instead: dict[Path, dict[str, Any]] = {}  # a declared field → what stands in its place
         for name, node, tested in self._predicates:
             present = [path for path in tested if _has(row, path)]
@@ -106,7 +114,7 @@ class Reduction:
         for path in self.bound:
             value = _get(row, path)
             if value is not None:
-                instead[path] = {path[-1]: _bind(path[-1], value), **instead.get(path, {})}
+                instead[path] = {path[-1]: _bind(path[-1], value, scope), **instead.get(path, {})}
         return _replaced(row, (), instead)
 
     # --- what the model is told ---
@@ -183,14 +191,14 @@ def _replaced(row: dict[str, Any], at: Path, instead: dict[Path, dict[str, Any]]
     return out
 
 
-def _bind(field: str, value: Any) -> str:
+def _bind(field: str, value: Any, scope: Scope) -> str:
     """Keep value in the call's transaction under the first free name of its
     field, and return the variable."""
-    taken, name, n = set(variables()), field, 1
+    taken, name, n = set(scope.variables()), field, 1
     while name in taken:
         n += 1
         name = f"{field}_{n}"
-    bind(name, value)
+    scope.bind(name, value)
     return f"${name}"
 
 

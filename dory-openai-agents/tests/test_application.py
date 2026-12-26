@@ -282,7 +282,8 @@ def test_a_tool_that_is_not_a_db_tool_runs_as_the_sdk_runs_it(
     server = Words()
     tools = [others, refund, note, half]
     agent = Agent(name="a", instructions="Go.", model=fake.model, tools=tools, mcp_servers=[server])
-    result = dory_runner().run_sync(agent, "go")
+    # Without early validation, which would find the change before V.
+    result = dory_runner(early_validation="off").run_sync(agent, "go")
     # others was 10000 at first and 40001 in V: repair asked the
     # model again, which asked half for another value, and that one failed
     # as it fails in the SDK: the model got the SDK's message for it.
@@ -444,14 +445,15 @@ def test_a_concurrent_write_is_repaired_under_the_application_s_own_sessions(
 
     agent = Agent(name="reviewer", instructions="Review.", model=fake_model(reviewer).model, tools=[others, refund])
     assert dory_runner().run_sync(agent, "Refund 20000?").final_output == "done"
-    # Speculate decided on 10000 of others; V read 40000, and repair asked
-    # again with that: the refund that committed is the one for what is there.
+    # Speculate decided on 10000 of others. Early validation, before the refund,
+    # read 40000, and repair asked again with that: the refund that committed is
+    # the one for what is there.
     assert asked == [10000, 40000]
     with business.engine.connect() as conn:
         rows = conn.exec_driver_sql(f"SELECT workflow_id, amount_cents FROM {refunds} ORDER BY 1").all()
     assert [tuple(row) for row in rows] == [("earlier", 10000), ("mine", 10000), ("other", 30000)]
     [wid] = events.workflows()
-    assert in_order(events.of(wid), ["VALIDATE changed 1:others", "REPAIR", "committed in attempt"]), events.of(wid)
+    assert in_order(events.of(wid), ["SPECULATE early miss 1:others", "REPAIR", "committed in attempt"]), events.of(wid)
 
 
 def test_the_application_s_transaction_is_a_savepoint_of_the_step(

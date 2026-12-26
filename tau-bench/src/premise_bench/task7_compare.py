@@ -24,8 +24,8 @@ both reservations of every candidate,
 and it times each workflow; the Dory versions add what Dory did.
 
 From tau-bench/, with the official dbos and LangGraph installed and
-dory-dbos, dory-langgraph and dory-core next to tau-bench (only the Dory
-versions get them on their path):
+dory-dbos, dory-langgraph, dory-core and toolspec next to tau-bench (only
+the Dory versions get them on their path):
 
     PYTHONPATH=src:external/tau2-bench/src \\
         python -m premise_bench.task7_compare --runs 3 --output task7-compare
@@ -63,7 +63,7 @@ METHODS = {
 # What each Dory version adds to PYTHONPATH, from --dory-root.
 DORY_PATHS = {
     "dory": ("dory-dbos", "dory-core"),
-    "langgraph": ("dory-langgraph", "dory-core"),
+    "langgraph": ("dory-langgraph", "dory-core", "toolspec"),
 }
 
 DORY_COUNTS = (
@@ -462,7 +462,7 @@ def main() -> None:
         "--dory-root",
         type=Path,
         default=TAU_BENCH.parent,
-        help="the directory with dory-dbos, dory-langgraph and dory-core",
+        help="the directory with dory-dbos, dory-langgraph, dory-core and toolspec",
     )
     parser.add_argument(
         "--summarize",

@@ -26,18 +26,18 @@ its Data calls return is not compared with the trace: it is current, and it
 counts only if a request built from it changed. No LLM is called while a
 business transaction is open.
 
-What the settings add, all off by default:
+What the settings add, the first two on by default:
 
-    repair_mode = "selective_reuse"
-                            a Reason call after the deviation whose request is
-                            the one recorded at its position takes the
-                            recorded result (RunWorkflow._recorded)
     early_validation        the replay before a new Data call is compared with
                             the trace, and a changed result ends the run:
                             repair starts there, without V
                             (RunWorkflow._exec_private)
     skip_read_only          the replay leaves out Data calls that changed
                             nothing (RunWorkflow._exec_private)
+    repair_mode = "selective_reuse"
+                            a Reason call after the deviation whose request is
+                            the one recorded at its position takes the
+                            recorded result (RunWorkflow._recorded)
     skip_unchanged_run      a V that executes the trace's Data calls without
                             the function commits when each returned the same;
                             otherwise Validate begins as ever (Validate.run_sql)

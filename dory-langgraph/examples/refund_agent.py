@@ -1,27 +1,23 @@
-"""The refund agent as a LangGraph graph that Dory runs: each
-invoke commits once, like one database transaction, or not at all.
+"""The refund agent as a LangGraph graph that Dory runs: each invoke commits
+once, like one database transaction, or not at all.
 
-LangGraph hosts Dory here beside DBOS, not through it; dory-dbos has the
-same agent written for DBOS. Compared with a plain LangGraph graph, three
-things differ: the nodes that use the database are marked "db" in their
-metadata and run their SQL through dory_langgraph.sql_session(), the nodes
-that call the model, and apply_cap, are marked "compute", and the compiled
-graph is wrapped by dory_langgraph.graph(...). In Dory's terms each db node
-is a Data call and each compute node a Reason call, whose request is the
-state it is given.
+Compared with a plain LangGraph graph, three things differ: the functions that
+use the database are marked @db_step, the model is wrapped by
+dory_langgraph.model(...), and the compiled graph by dory_langgraph.graph(...).
+In Dory's terms each call of such a function is a Data call and each call of the
+model a Reason call; the rest of the graph is workflow code.
 
-The two model nodes call a chat model through LangChain's ChatOpenAI, over
-any OpenAI-compatible API. With neither DORY_LLM_BASE_URL nor an API key
-set, the script starts a fake model server in this process
-(dory.FakeLLMServer): the same HTTP calls, a model's latency, and the
-answers of refund_model.py (propose the order's 40000, then lower it to keep
-the customer's refunds within the 50000 cap).
+The model is LangChain's ChatOpenAI, over any OpenAI-compatible API. With
+neither DORY_LLM_BASE_URL nor an API key set, the script starts a fake model
+server in this process (dory.FakeLLMServer): the same HTTP calls, a model's
+latency, and the answers of refund_model.py (propose the order's 40000, then
+lower it to keep the customer's refunds within the 50000 cap).
 
-Needs the dory and dory-langgraph packages and LangChain's OpenAI client:
-pip install -e dory-core -e dory-langgraph langchain-openai. It runs on the
-PostgreSQL database refund_demo, reached as psql reaches it (PGHOST, PGPORT,
-PGUSER, PGPASSWORD); DORY_DATABASE_URL names another database. README.md in
-this directory runs it step by step and with a real model;
+Needs the dory, toolspec and dory-langgraph packages and LangChain's OpenAI
+client: pip install -e dory-core -e toolspec -e dory-langgraph langchain-openai.
+It runs on the PostgreSQL database refund_demo, reached as psql reaches it
+(PGHOST, PGPORT, PGUSER, PGPASSWORD); DORY_DATABASE_URL names another database.
+README.md in this directory runs it step by step and with a real model;
 DORY_LOG_LEVEL=DEBUG shows what Dory does.
 """
 
@@ -35,13 +31,15 @@ from typing import Any, TypedDict
 import dory
 import dory_langgraph
 import refund_model
-from dory_langgraph import sql_session
+from dory_langgraph import db_step
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
-from sqlalchemy import create_engine, text
+from langgraph.types import RetryPolicy
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.orm import Session
 
 CAP_CENTS = 50_000
 # The business database: by default refund_demo, on the server and as the user
@@ -67,8 +65,8 @@ class RefundState(TypedDict, total=False):
 
 
 def chat_model() -> ChatOpenAI:
-    """The chat model the model nodes call. Retries are left to Dory
-    (compute_retry below), so the client itself does not retry."""
+    """The application's chat model. The nodes' retry_policy tries a call
+    again, so the client itself does not."""
     base_url, api_key = LLM_BASE_URL, LLM_API_KEY
     if base_url is None and api_key is None:
         low, high = (float(s) for s in FAKE_LLM_LATENCY.split(","))
@@ -89,17 +87,18 @@ def parse_amount(content: Any, most: int) -> dict[str, int]:
     return {"amount_cents": amount}
 
 
-def build(llm: BaseChatModel) -> StateGraph:
-    """The graph: the seven steps of the DBOS version."""
+def build(llm: BaseChatModel, engine: Engine) -> StateGraph:
+    """The graph. llm comes from dory_langgraph.model()."""
 
+    @db_step
     def read_order(state: RefundState) -> RefundState:
-        row = sql_session().execute(
-            text("SELECT customer_id, amount_cents FROM orders WHERE id = :id"),
-            {"id": state["order_id"]},
-        ).one()
+        with Session(engine) as session:
+            row = session.execute(
+                text("SELECT customer_id, amount_cents FROM orders WHERE id = :id"),
+                {"id": state["order_id"]},
+            ).one()
         return {"order": row._asdict()}
 
-    # A model node's request is the state it gets.
     def propose_refund(state: RefundState) -> RefundState:
         order = state["order"]
         reply = llm.invoke(
@@ -113,26 +112,30 @@ def build(llm: BaseChatModel) -> StateGraph:
         )
         return {"proposal": parse_amount(reply.content, order["amount_cents"])}
 
+    @db_step
     def create_refund(state: RefundState) -> RefundState:
-        sql_session().execute(
-            text(
-                "INSERT INTO refunds (workflow_id, customer_id, amount_cents)"
-                " VALUES (:w, :c, :a)"
-            ),
-            {
-                "w": dory_langgraph.workflow_id(),
-                "c": state["customer_id"],
-                "a": state["proposal"]["amount_cents"],
-            },
-        )
+        with Session(engine) as session, session.begin():
+            session.execute(
+                text(
+                    "INSERT INTO refunds (workflow_id, customer_id, amount_cents)"
+                    " VALUES (:w, :c, :a)"
+                ),
+                {
+                    "w": dory_langgraph.workflow_id(),
+                    "c": state["customer_id"],
+                    "a": state["proposal"]["amount_cents"],
+                },
+            )
         return {}
 
+    @db_step
     def read_refund_total(state: RefundState) -> RefundState:
-        total = sql_session().execute(
-            text("SELECT COALESCE(SUM(amount_cents), 0) FROM refunds WHERE customer_id = :c"),
-            {"c": state["customer_id"]},
-        )
-        return {"total_cents": int(total.scalar_one())}
+        with Session(engine) as session:
+            total = session.execute(
+                text("SELECT COALESCE(SUM(amount_cents), 0) FROM refunds WHERE customer_id = :c"),
+                {"c": state["customer_id"]},
+            ).scalar_one()
+        return {"total_cents": int(total)}
 
     def review_refund(state: RefundState) -> RefundState:
         proposal = state["proposal"]
@@ -158,32 +161,33 @@ def build(llm: BaseChatModel) -> StateGraph:
         return {"decision": parse_amount(reply.content, proposal["amount_cents"])}
 
     # The cap is a business rule: the code enforces it, whatever the model said.
-    # It computes only; as a compute node it runs once for the same state.
     def apply_cap(state: RefundState) -> RefundState:
         proposed = state["proposal"]["amount_cents"]
         allowed = max(0, CAP_CENTS - (state["total_cents"] - proposed))
         return {"amount_cents": min(state["decision"]["amount_cents"], allowed)}
 
+    @db_step
     def adjust_refund(state: RefundState) -> RefundState:
-        sql_session().execute(
-            text("UPDATE refunds SET amount_cents = :a WHERE workflow_id = :w"),
-            {"a": state["amount_cents"], "w": dory_langgraph.workflow_id()},
-        )
+        with Session(engine) as session, session.begin():
+            session.execute(
+                text("UPDATE refunds SET amount_cents = :a WHERE workflow_id = :w"),
+                {"a": state["amount_cents"], "w": dory_langgraph.workflow_id()},
+            )
         return {}
 
     def adjusted(state: RefundState) -> str:
         return "adjust_refund" if state["amount_cents"] != state["proposal"]["amount_cents"] else END
 
-    # Dory runs the graph again in the transaction that commits: when a compute
-    # node is given another state there, repair runs from that node on again.
+    # An API error, such as a rate limit, and a reply that is no amount.
+    retry = RetryPolicy(max_attempts=3, initial_interval=1.0, retry_on=Exception)
     builder = StateGraph(RefundState)
-    builder.add_node("read_order", read_order, metadata={"dory": "db"})  # call 0
-    builder.add_node("propose_refund", propose_refund, metadata={"dory": "compute"})  # call 1
-    builder.add_node("create_refund", create_refund, metadata={"dory": "db"})  # call 2, write
-    builder.add_node("read_refund_total", read_refund_total, metadata={"dory": "db"})  # call 3
-    builder.add_node("review_refund", review_refund, metadata={"dory": "compute"})  # call 4
-    builder.add_node("apply_cap", apply_cap, metadata={"dory": "compute"})  # call 5
-    builder.add_node("adjust_refund", adjust_refund, metadata={"dory": "db"})  # call 6, write
+    builder.add_node("read_order", read_order)  # call 0
+    builder.add_node("propose_refund", propose_refund, retry_policy=retry)  # call 1
+    builder.add_node("create_refund", create_refund)  # call 2, write
+    builder.add_node("read_refund_total", read_refund_total)  # call 3
+    builder.add_node("review_refund", review_refund, retry_policy=retry)  # call 4
+    builder.add_node("apply_cap", apply_cap)  # workflow code
+    builder.add_node("adjust_refund", adjust_refund)  # call 5, write
     builder.add_edge(START, "read_order")
     builder.add_edge("read_order", "propose_refund")
     builder.add_edge("propose_refund", "create_refund")
@@ -195,49 +199,38 @@ def build(llm: BaseChatModel) -> StateGraph:
     return builder
 
 
-def create_schema(database_url: str) -> None:
+def create_schema(engine: Engine) -> None:
     """Create the tables and the order once. A second run keeps the refunds,
     so it shows that the workflow ID returns the recorded output."""
-    engine = create_engine(database_url)
-    try:
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    "CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY,"
-                    " customer_id TEXT NOT NULL, amount_cents INTEGER NOT NULL)"
-                )
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY,"
+                " customer_id TEXT NOT NULL, amount_cents INTEGER NOT NULL)"
             )
-            conn.execute(
-                text(
-                    "CREATE TABLE IF NOT EXISTS refunds (workflow_id TEXT PRIMARY KEY,"
-                    " customer_id TEXT NOT NULL, amount_cents INTEGER NOT NULL)"
-                )
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS refunds (workflow_id TEXT PRIMARY KEY,"
+                " customer_id TEXT NOT NULL, amount_cents INTEGER NOT NULL)"
             )
-            conn.execute(
-                text("INSERT INTO orders VALUES ('o-42', 'c-17', 40000) ON CONFLICT DO NOTHING")
-            )
-    finally:
-        engine.dispose()
+        )
+        conn.execute(
+            text("INSERT INTO orders VALUES ('o-42', 'c-17', 40000) ON CONFLICT DO NOTHING")
+        )
 
 
 if __name__ == "__main__":
     logging.basicConfig(format="%(message)s")
     logging.getLogger("dory").setLevel(LOG_LEVEL)
-    core = dory.Dory(DSN)
-    create_schema(DSN)
-    compiled = build(chat_model()).compile(checkpointer=InMemorySaver())
-    agent = dory_langgraph.graph(
-        compiled,
-        core,
-        tenant_id="shop",
-        name="refund_agent",
-        # Every compute node is retried this way unless it has a retry_policy
-        # of its own.
-        compute_retry={"max_attempts": 3, "interval_seconds": 1.0},
-    )
+    engine = create_engine(DSN)
+    create_schema(engine)
+    llm = dory_langgraph.model(chat_model())
+    compiled = build(llm, engine).compile(checkpointer=InMemorySaver())
+    agent = dory_langgraph.graph(compiled, engine, tenant_id="shop", name="refund_agent")
     result = agent.invoke(
         {"customer_id": "c-17", "order_id": "o-42"},
         {"configurable": {"thread_id": "refund-thread-1"}},
     )
     print({"amount_cents": result["amount_cents"]})
-    core.close()
+    agent.close()

@@ -24,7 +24,7 @@ import dory
 from dory import Dory, DoryError, Reason, ReasonCallError
 from dory._binding import DatabaseBinding
 from dory._errors import RetryableDbError
-from support import Calls, Db, Events, data, reason
+from support import ALGORITHM_1, Calls, Db, Events, data, reason
 
 # --- the refund -----------------------------------------------------------------
 
@@ -61,7 +61,7 @@ def test_a_changed_row_that_changes_no_request_commits_in_the_same_v(db: Db, eve
     notice's request. V commits: no model call, no second V. What it writes
     and returns comes from its own reads."""
     refund = Refund(db, more=50)
-    assert db.dory().run(refund) == {"notice": "We refund 100 dollars.", "refunded_before": 350}
+    assert db.dory(**ALGORITHM_1).run(refund) == {"notice": "We refund 100 dollars.", "refunded_before": 350}
     assert refund.model_calls == (1, 1, 1)
     assert (db.value("paid"), db.value("refunded")) == (100, 450)
     assert events.count("VALIDATE begin V") == 1 and events.count("REPAIR") == 0
@@ -73,7 +73,7 @@ def test_a_changed_request_repairs_from_there_with_vs_results(db: Db, events: Ev
     request another one. Repair goes on from the notice, call 3: the calls
     before it take V's results, the refund's read among them."""
     refund = Refund(db, more=150)
-    assert db.dory().run(refund) == {"notice": "We refund 50 dollars.", "refunded_before": 450}
+    assert db.dory(**ALGORITHM_1).run(refund) == {"notice": "We refund 50 dollars.", "refunded_before": 450}
     assert refund.model_calls == (1, 1, 2)
     assert refund.amounts == [100, 50, 50, 50]  # speculate, V, repair, V
     assert (db.value("paid"), db.value("refunded")) == (50, 500)
@@ -298,7 +298,7 @@ def test_an_exception_of_vs_run_is_the_workflows(db: Db) -> None:
         return int(n)
 
     with pytest.raises(TooMuch) as failed:
-        db.dory().run(workflow)
+        db.dory(**ALGORITHM_1).run(workflow)
     assert failed.value.args == (61,)
     assert db.value("order") == 61 and model.n == 1
 
@@ -505,6 +505,13 @@ def test_a_step_the_function_cancels(db: Db, events: Events, how: str) -> None:
 # --- early validation -----------------------------------------------------------------------------
 
 
+def test_the_papers_optimizations_are_the_defaults(db: Db) -> None:
+    """Section 5.2 and the quick optimization of Section 3.4.1; repair is
+    Algorithm 1's."""
+    config = db.dory().config
+    assert (config.early_validation, config.skip_read_only, config.repair_mode) == ("repair", True, "prefix")
+
+
 @pytest.mark.parametrize("mode, asked", [("prefix", 2), ("selective_reuse", 1)])
 def test_early_repair(db: Db, events: Events, mode: str, asked: int) -> None:
     """early_validation = "repair": the replay before the write finds the read
@@ -646,7 +653,7 @@ def test_a_conflict_in_a_compared_replay(db: Db, events: Events, monkeypatch: py
         data("write", db.write, "order", 7)
         return int(n)
 
-    d = db.dory(early_validation="repair", outside_v_lock_backoff_seconds=0.01)
+    d = db.dory(skip_read_only=False, outside_v_lock_backoff_seconds=0.01)
     run_private = d._db.run_private
 
     def failing(calls: Any, measure: Any = (), stop: Any = None) -> Any:

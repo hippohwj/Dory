@@ -18,7 +18,6 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from dory_openai_agents import db_step
-from dory_openai_agents._reduction import Reduction, accepting_variables, filled, filled_item
 
 
 class Shop:
@@ -283,26 +282,6 @@ def test_under_the_sdk_s_own_runner_the_tool_is_what_it_is(
     assert tool_results(fake.server.requests[-1]) == ["{'order_id': 3001, 'status': 'PLACED'}"]
 
 
-# --- the parts, without a database --------------------------------------------------------
-
-
-def test_reducing_results_of_every_shape() -> None:
-    reduce = Reduction({"cheap": "prices.economy < 200 && seats > 0"}, None).reduce
-    row = {"id": "a", "prices": {"economy": 174, "business": 500}, "seats": 3}
-    less = {"id": "a", "prices": {"cheap": True, "business": 500}}
-    assert reduce(row) == less
-    assert reduce([row, {"error": "gone"}, 7]) == [less, {"error": "gone"}, 7]
-    assert json.loads(reduce(json.dumps([row]))) == [less]
-    assert reduce("no JSON") == "no JSON" and reduce(None) is None and reduce("7") == "7"
-
-    class Flight(pydantic.BaseModel):
-        seats: int
-
-    assert Reduction({"seats": "seats >= 2"}, None).reduce(Flight(seats=3)) == {"seats": True}
-    with pytest.raises(ValueError, match="needs|number"):
-        Reduction({"ok": "seats >= 2"}, None).reduce({"seats": "many"})
-
-
 def test_marks_that_cannot_be() -> None:
     for wrong, error in (
         ({"predicate": {"ok": "seats >="}}, ValueError),
@@ -319,31 +298,3 @@ def test_marks_that_cannot_be() -> None:
     def tool() -> None: ...
 
     assert tool() is None
-
-
-def test_putting_values_in() -> None:
-    values = {"order_id": 3002, "name": "O'Neil", "lines": [1, 2]}
-    assert filled({"a": "$order_id", "b": ["$lines", "x$name"], "c": 1}, values) == {"a": 3002, "b": [[1, 2], "xO'Neil"], "c": 1}
-    assert filled("$other costs $5", values) == "$other costs $5"
-    assert filled("$order_id\u53f7", values) == "3002\u53f7"
-    item = {"type": "function_call", "arguments": '{"id": "$order_id", "n": "$name"}', "id": "$order_id"}
-    assert filled_item(item, values) == {"type": "function_call", "arguments": '{"id": 3002, "n": "O\'Neil"}', "id": "3002"}
-
-
-def test_parameters_that_take_variables() -> None:
-    schema = {
-        "type": "object",
-        "properties": {
-            "n": {"type": "integer", "description": "how many"},
-            "maybe": {"anyOf": [{"type": "number"}, {"type": "null"}]},
-            "text": {"type": "string"},
-            "kind": {"enum": ["a", "b"], "type": "string"},
-            "rows": {"type": "array", "items": {"$ref": "#/$defs/Row"}},
-        },
-        "$defs": {"Row": {"type": "object", "properties": {"id": {"type": "integer"}}}},
-    }
-    made = accepting_variables(schema)["properties"]
-    assert made["n"]["description"] == "how many" and [m["type"] for m in made["n"]["anyOf"]] == ["integer", "string"]
-    assert [m["type"] for m in made["maybe"]["anyOf"]] == ["number", "null", "string"]
-    assert made["text"] == {"type": "string"} and len(made["kind"]["anyOf"]) == 2
-    assert "anyOf" in accepting_variables(schema)["$defs"]["Row"]["properties"]["id"]

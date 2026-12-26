@@ -37,9 +37,9 @@ class Counted:
         return data(name, counted, *args)
 
 
-@pytest.mark.parametrize("on", [False, True], ids=["default", "writers only"])
+@pytest.mark.parametrize("on", [False, True], ids=["all of them", "writers only"])
 def test_reads_are_left_out(db: Db, on: bool) -> None:
-    """Two reads, a write, a read. With the setting only the write is
+    """Two reads, a write, a read. With skip_read_only only the write is
     executed again, before the last read, which sees its row."""
     db.put("b", 5)
     call = Counted(db)
@@ -49,8 +49,7 @@ def test_reads_are_left_out(db: Db, on: bool) -> None:
         call("insert", call.insert, 7)
         return [a, b, call("count", call.count)]
 
-    settings = {"skip_read_only": True} if on else {}
-    assert db.dory(**settings).run(workflow) == [41, 5, 1]
+    assert db.dory(early_validation="off", skip_read_only=on).run(workflow) == [41, 5, 1]
     if on:
         assert call.runs == {"read_a": 2, "read_b": 2, "insert": 3, "count": 2}
     else:
@@ -74,7 +73,7 @@ def test_a_step_that_bound_a_handle_is_executed_again(db: Db) -> None:
         reason("later", later)
         return int(call("use", lambda session: dory.bound("n_1")))
 
-    assert db.dory(skip_read_only=True).run(workflow) == 50
+    assert db.dory(early_validation="off").run(workflow) == 50
     assert call.runs == {"bind": 4, "count": 2, "use": 2}
 
 
@@ -137,7 +136,7 @@ def test_after_a_deviation_v_s_steps_are_measured_once(db: Db, events: Events) -
         call("insert", call.insert, 7)
         return [a, b, c, d]
 
-    assert db.dory(skip_read_only=True).run(workflow) == [42, 5, 0, 0]
+    assert db.dory(early_validation="off").run(workflow) == [42, 5, 0, 0]
     assert model.n == 2 and events.count("REPAIR claim") == 2
     # read_a, read_b: speculate, the first V, once in repair before count, V
     # count, again: speculate, repair, V. insert the same.
@@ -162,7 +161,7 @@ def test_a_step_that_writes_only_in_v(db: Db) -> None:
         reason("model", model, "x")
         return [wrote, call("count", call.count)]
 
-    assert db.dory(skip_read_only=True).run(workflow) == [True, 1]
+    assert db.dory(early_validation="off").run(workflow) == [True, 1]
     assert model.n == 1 and db.orders() == [1]
 
 

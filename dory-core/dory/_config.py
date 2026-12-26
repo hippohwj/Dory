@@ -49,7 +49,8 @@ class DoryConfig:
     # database_url (pool size, connect_args, ...). They override Dory's defaults.
     engine_kwargs: Mapping[str, Any] = field(default_factory=dict)
 
-    # --- optimizations, all off: without them the core is Algorithm 1 -------
+    # --- optimizations: with "prefix", "off", False and False the core is
+    # Algorithm 1 to the letter, and what commits is the same either way -----
 
     # What Repair does with a Reason call after the deviation. "prefix": it
     # calls the LLM, as Algorithm 1 does; only the calls before the deviation
@@ -61,21 +62,22 @@ class DoryConfig:
     # "repair": end the run at the first call whose result changed and repair
     # from there at once, which takes one of the K attempts as the validation
     # that would have found it does.
-    early_validation: str = "off"
+    early_validation: str = "repair"
     # Do not replay read-only Data calls (Section 3.4.1): only the earlier ones
     # that changed rows or bound a variable. Dory counts the rows each call
     # changes. What a call leaves in the transaction without changing a row
     # (SET LOCAL, a sequence's currval) does not reach the later private
     # executions; V always runs every call, and so does a replay that early
     # validation compares.
-    skip_read_only: bool = False
+    skip_read_only: bool = True
     # Validate first executes the trace's Data calls in a V without running the
     # function. When each returns what the trace has, V commits with what the
     # function returned outside V: its code is deterministic (A1), so in V it
     # would make the same requests. Otherwise that V is rolled back and Validate
     # runs the function in a new one, as Algorithm 1 has it. V is then mostly
     # open for its SQL only, not for the function's own time. What the function
-    # does in V alone goes into Dory.execute's finish.
+    # does in V alone goes into Dory.execute's finish. The paper does not have
+    # this one.
     skip_unchanged_run: bool = False
 
     # --- running parameters: when things run, not what runs -------------------

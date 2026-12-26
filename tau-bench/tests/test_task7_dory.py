@@ -9,7 +9,7 @@ on the path. The tests use their own database, TASK7_TEST_DATABASE
 (tau2_airline_dory_test), copied for each version from a template that is
 materialized from db.json once and kept.
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-langgraph:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-langgraph:../dory-core:../toolspec \\
         python -m pytest -q tests/test_task7_dory.py
 """
 

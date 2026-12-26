@@ -18,6 +18,8 @@
     handle_refs        the handle IDs a tool's result shows
     request_environment
                        handles for a request run without Dory
+    toolspec.reduction the predicates and variables of a tool's annotation,
+                       @db_step(predicate=, bind=), for the adapters
     OBSERVATION_RULES  what an agent's instructions say about them
     VOLATILE_NOTE      what a volatile field reads as in a call without observe
 

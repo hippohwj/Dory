@@ -3,8 +3,9 @@ the reference's conversation, Dory's events become the reference's metrics,
 and on PostgreSQL the three Dory methods run a small version of the
 workload, commit every workflow, pass the correctness checks and get a report.
 
-The PostgreSQL test needs dory-dbos and dory-langgraph importable too:
-PYTHONPATH=$PWD/../dory-dbos:$PWD:$PWD/../dory-langgraph (the vendored dbos first).
+The PostgreSQL test needs dory-dbos, dory-langgraph and toolspec importable too:
+PYTHONPATH=$PWD/../dory-dbos:$PWD:$PWD/../dory-langgraph:$PWD/../toolspec (the
+vendored dbos first).
 """
 
 from __future__ import annotations

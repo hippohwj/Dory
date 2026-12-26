@@ -125,7 +125,8 @@ The Section 7 runs (premise_bench.sampled_model):
                                  (<out>.model_exchanges.jsonl.gz; the call's
                                  exchanges name its lines)
     TASK8_EARLY_VALIDATION=MODE  Dory's early_validation (off, observe or
-                                 repair); unset: Dory's default
+                                 repair); unset: Dory's default,
+                                 repair
 
 and one more method, long-cache: long-ssi with its model behind a cache of
 whole requests, one cache a request (Long-OCC + Cache on SQL Server's
@@ -225,7 +226,7 @@ LOOKUP_SECONDS = float(os.environ.get("TASK8_LOOKUP_SECONDS", "0"))
 # of d and LOOKUP_SECONDS (module text); unset: d.
 SAMPLED_LATENCY = os.environ.get("TASK8_SAMPLED_LATENCY") or None
 
-# Dory's early_validation (off, observe or repair); unset: Dory's default.
+# Dory's early_validation (off, observe or repair); unset: Dory's default, repair.
 EARLY_VALIDATION = os.environ.get("TASK8_EARLY_VALIDATION") or None
 # Where a real model's exchanges go: beside the method's output when it runs as a method process (__main__).
 EXCHANGES: Path | None = None

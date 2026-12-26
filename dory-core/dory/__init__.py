@@ -28,6 +28,7 @@ What stands beside it, for adapters:
                              application's sessions outside Data calls
     Once, stable_id          a workflow ID that commits at most once, and
                              cancelling (once.py)
+    Step                     a durable framework's step, for crash recovery
     retrying, RetryPolicy    an LLM call that is tried again (_retry.py)
     register_projection      what of an object counts when calls are compared
     dory.langchain           those rules for LangChain's objects
@@ -46,7 +47,7 @@ from ._function import refuse
 from ._retry import RetryPolicy, retrying
 from ._runtime import Dory, bind, bound, current, data_call_number, variables
 from ._sessions import guarded, sql_session
-from ._types import Call, CallKind, Current
+from ._types import Call, CallKind, Current, Step
 from ._variables import VariableError
 from .once import Once, current_workflow_id, migrate, stable_id
 
@@ -74,6 +75,7 @@ __all__ = [
     "Reason",
     "ReasonCallError",
     "RetryPolicy",
+    "Step",
     "Tagged",
     "ToolCallReply",
     "VariableError",

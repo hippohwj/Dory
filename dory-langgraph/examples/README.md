@@ -1,6 +1,6 @@
 # Running the refund example on PostgreSQL
 
-`refund_agent.py` is the refund agent of design §5, the case of DBOS's reliable-refunds-langchain demo, written as a LangGraph graph that Dory runs. `../../dory-dbos/examples/` has the same agent written for DBOS; the steps, the model and the log are the same. This page runs it on PostgreSQL and shows what to look at.
+`refund_agent.py` is the refund agent of design §5, the case of DBOS's reliable-refunds-langchain demo, written as a LangGraph graph that Dory runs. `../../dory-dbos/examples/` has the same agent written for DBOS; the case and the model are the same. This page runs it on PostgreSQL and shows what to look at.
 
 ## The graph
 
@@ -13,10 +13,12 @@ Each invoke refunds an order and keeps each customer's refunds within 50000 cent
 | 2 | Data call | `create_refund` | inserts the refund under the workflow ID |
 | 3 | Data call | `read_refund_total` | sums the customer's refunds, this one included |
 | 4 | Reason call | `review_refund` | asks the model to review the amount against the 50000 cap |
-| 5 | Reason call | `apply_cap` | enforces the cap in code, whatever the model answered |
-| 6 | Data call | `adjust_refund` | writes the lower amount, only when it changed (a conditional edge) |
+| | workflow code | `apply_cap` | enforces the cap in code, whatever the model answered |
+| 5 | Data call | `adjust_refund` | writes the lower amount, only when it changed (a conditional edge) |
 
-The db nodes are marked `{"dory": "db"}` in their metadata and run their SQL through `dory_langgraph.sql_session()`; the model nodes are marked `{"dory": "compute"}` and call a chat model through LangChain's `ChatOpenAI`, and so is `apply_cap`, which computes the capped amount without a model. A compute node's input is the state it gets: Dory asks the model again only when that state changed. The compute nodes are retried as the argument `compute_retry` of `dory_langgraph.graph` says, set once for the application (3 tries): a reply in another format, or an API error such as a rate limit, fails that try. A node's own `retry_policy` would take its place. A node without a marking would be workflow code, which runs again in every run of the graph.
+The graph is LangGraph's, and `build` takes the model and the engine. Three things make an invoke a Dory workflow. The functions that use the business database are marked `@db_step`; here they are nodes, and each keeps its own `Session(engine)`. The model is wrapped once, `dory_langgraph.model(ChatOpenAI(...))`, and the nodes call it as before. And the script invokes `dory_langgraph.graph(compiled, engine)` in place of the compiled graph. Every other node, edge and routing function is workflow code, which runs again in every run of the graph.
+
+A model call's request is what the node sends to the model: Dory asks the model again only when that changed. The two model nodes have a `retry_policy` (3 tries): an API error, such as a rate limit, is tried again inside the Reason call, and a reply in another format makes the node run again.
 
 By default the script starts a fake model server in its own process, `dory.FakeLLMServer`, which answers after 0.5 to 1.5 seconds with the answers of `refund_model.py`: the order's amount as the proposal, and a review that keeps the customer's refunds within the cap. "Use a real model" below switches to a model of your own.
 
@@ -35,8 +37,8 @@ export PGHOST=db.example.com PGPORT=5432 PGUSER=dory PGPASSWORD='...'
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install -e dory-core -e dory-langgraph   # the Dory runtime and its LangGraph adapter (LangGraph 1.2)
-pip install langchain-openai            # the model client
+pip install -e dory-core -e toolspec -e dory-langgraph   # the Dory runtime and its LangGraph adapter (LangGraph 1.2)
+pip install langchain-openai                             # the model client
 ```
 
 ## 2. Create the business database
@@ -60,13 +62,13 @@ The last line is the result, `{'amount_cents': 40000}`. The script creates the t
 Dory refund-thread-1/start/05128dd305c23b16 SPECULATE run the function
 Dory refund-thread-1/start/05128dd305c23b16 SPECULATE run outside V 0:read_order: {"order":{"amount_cents":40000,"customer_id":"c-17"}}
 Dory refund-thread-1/start/05128dd305c23b16 SPECULATE execute 1:propose_refund
-Dory refund-thread-1/start/05128dd305c23b16 SPECULATE result 1:propose_refund: {"proposal":{"amount_cents":40000}}
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE result 1:propose_refund: {"generations":[{"info":{"finish_reason":"stop","logprobs":null},"message":{"$t":"obj","k":"langgraph.message","v":{"...
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE early check 2:create_refund: 1 calls match
 Dory refund-thread-1/start/05128dd305c23b16 SPECULATE run outside V 2:create_refund: {}
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE early check 3:read_refund_total: 1 calls match
 Dory refund-thread-1/start/05128dd305c23b16 SPECULATE run outside V 3:read_refund_total: {"total_cents":40000}
 Dory refund-thread-1/start/05128dd305c23b16 SPECULATE execute 4:review_refund
-Dory refund-thread-1/start/05128dd305c23b16 SPECULATE result 4:review_refund: {"decision":{"amount_cents":40000}}
-Dory refund-thread-1/start/05128dd305c23b16 SPECULATE execute 5:apply_cap
-Dory refund-thread-1/start/05128dd305c23b16 SPECULATE result 5:apply_cap: {"amount_cents":40000}
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE result 4:review_refund: {"generations":[{"info":{"finish_reason":"stop","logprobs":null},"message":{"$t":"obj","k":"langgraph.message","v":{"...
 Dory refund-thread-1/start/05128dd305c23b16 SPECULATE trace complete
 Dory refund-thread-1/start/05128dd305c23b16 VALIDATE begin V
 Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 0:read_order
@@ -74,16 +76,15 @@ Dory refund-thread-1/start/05128dd305c23b16 VALIDATE take recorded output 1:prop
 Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 2:create_refund
 Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 3:read_refund_total
 Dory refund-thread-1/start/05128dd305c23b16 VALIDATE take recorded output 4:review_refund
-Dory refund-thread-1/start/05128dd305c23b16 VALIDATE take recorded output 5:apply_cap
-Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 6:dory.complete
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 5:dory.complete
 Dory refund-thread-1/start/05128dd305c23b16 VALIDATE commit
 Dory refund-thread-1/start/05128dd305c23b16 committed in attempt 1
 ```
 
-The workflow ID is the thread, the checkpoint the run started from (`start`: the thread had none) and a digest of the input. The number before a node's name is the call's position, and a call's result is the node's state update. The two phases are:
+The workflow ID is the thread, the checkpoint the run started from (`start`: the thread had none) and a digest of the input. The number before a name is the call's position. A Data call is named after its function and a model call after its node; a model call's result is the whole response. The two phases are:
 
-- **Speculate** (`SPECULATE`) runs the graph outside V. Each db node runs in a SERIALIZABLE transaction that first runs the earlier db nodes again, so call 3 sees the refund of call 2; the transaction is then rolled back. Each model node asks the model once, and `apply_cap` computes the capped amount.
-- **Validate** (`VALIDATE`) runs the graph again in V, a single SERIALIZABLE transaction. The db nodes run in V, and the compute nodes take their recorded updates without asking the model. Every request is the same, so V commits the refund. The last call, `dory.complete`, is Dory's own: it records the workflow's output in the same transaction. Then the thread gets one checkpoint: the committed state.
+- **Speculate** (`SPECULATE`) runs the graph outside V. Each db node runs in a SERIALIZABLE transaction that first runs the earlier db nodes again, so call 3 sees the refund of call 2; the transaction is then rolled back. Dory also compares what the earlier ones return with the first time (`early check`). Each model node asks the model once.
+- **Validate** (`VALIDATE`) runs the graph again in V, a single SERIALIZABLE transaction. The db nodes run in V, and a model call whose request is the recorded one takes the recorded response without asking the model. Every request is the same, so V commits the refund. The last call, `dory.complete`, is Dory's own: it records the workflow's output in the same transaction. Then the thread gets one checkpoint: the committed state.
 
 ## 4. Look at the outcome
 
@@ -102,7 +103,7 @@ psql -d refund_demo -c "SELECT tenant_id, workflow_id, name, status FROM dory_me
  shop      | refund-thread-1/start/05128dd305c23b16 | refund_agent | SUCCESS
 ```
 
-The row in `dory_meta.completion` was written in V, so it is there exactly when the refund is. Its column `output` holds the committed state.
+The row in `dory_meta.completion` was written in V, so it is there exactly when the refund is. Its column `output` holds the committed state, in LangGraph's serialization.
 
 If you run the script again, it prints the same result and runs nothing. The script's checkpointer is in memory, so the new process again starts the thread with no checkpoint, and the same input gives the same workflow ID: Dory finds its row in `dory_meta.completion` and returns the recorded output. With a checkpointer that keeps the thread, a second invoke would start from the committed checkpoint instead, and be the thread's next turn: a new workflow.
 
@@ -124,9 +125,7 @@ The Dory lines:
 ```text
 Dory refund-thread-1/start/05128dd305c23b16 SPECULATE run outside V 3:read_refund_total: {"total_cents":40000}
 Dory refund-thread-1/start/05128dd305c23b16 SPECULATE execute 4:review_refund
-Dory refund-thread-1/start/05128dd305c23b16 SPECULATE result 4:review_refund: {"decision":{"amount_cents":40000}}
-Dory refund-thread-1/start/05128dd305c23b16 SPECULATE execute 5:apply_cap
-Dory refund-thread-1/start/05128dd305c23b16 SPECULATE result 5:apply_cap: {"amount_cents":40000}
+Dory refund-thread-1/start/05128dd305c23b16 SPECULATE result 4:review_refund: {"generations":[{"info":{"finish_reason":"stop","logprobs":null},"message":{"$t":"obj","k":"langgraph.message","v":{"...
 Dory refund-thread-1/start/05128dd305c23b16 SPECULATE trace complete
 Dory refund-thread-1/start/05128dd305c23b16 VALIDATE begin V
 Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 0:read_order
@@ -134,7 +133,7 @@ Dory refund-thread-1/start/05128dd305c23b16 VALIDATE take recorded output 1:prop
 Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 2:create_refund
 Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 3:read_refund_total
 Dory refund-thread-1/start/05128dd305c23b16 VALIDATE changed 3:read_refund_total: recorded {"total_cents":40000}, now {"total_cents":70000}
-Dory refund-thread-1/start/05128dd305c23b16 VALIDATE request changed 4:review_refund: recorded ...0000},"total_cents":40000}..., now ...0000},"total_cents":70000}...
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE request changed 4:review_refund: recorded ...unds_total_cents\": 40000}","type":"human"}],"model":{"confi..., now ...unds_total_cents\": 70000}","type":"human"}],"model":{"confi...
 Dory refund-thread-1/start/05128dd305c23b16 VALIDATE deviation at call 4: roll back V
 Dory refund-thread-1/start/05128dd305c23b16 REPAIR run the function from call 4
 Dory refund-thread-1/start/05128dd305c23b16 REPAIR claim 0:read_order
@@ -142,20 +141,21 @@ Dory refund-thread-1/start/05128dd305c23b16 REPAIR claim 1:propose_refund
 Dory refund-thread-1/start/05128dd305c23b16 REPAIR claim 2:create_refund
 Dory refund-thread-1/start/05128dd305c23b16 REPAIR claim 3:read_refund_total
 Dory refund-thread-1/start/05128dd305c23b16 REPAIR execute 4:review_refund
-Dory refund-thread-1/start/05128dd305c23b16 REPAIR result 4:review_refund: {"decision":{"amount_cents":20000}}
-Dory refund-thread-1/start/05128dd305c23b16 REPAIR execute 5:apply_cap
-Dory refund-thread-1/start/05128dd305c23b16 REPAIR result 5:apply_cap: {"amount_cents":20000}
-Dory refund-thread-1/start/05128dd305c23b16 REPAIR run outside V 6:adjust_refund: {}
+Dory refund-thread-1/start/05128dd305c23b16 REPAIR result 4:review_refund: {"generations":[{"info":{"finish_reason":"stop","logprobs":null},"message":{"$t":"obj","k":"langgraph.message","v":{"...
+Dory refund-thread-1/start/05128dd305c23b16 REPAIR early check 5:adjust_refund: 3 calls match
+Dory refund-thread-1/start/05128dd305c23b16 REPAIR run outside V 5:adjust_refund: {}
 Dory refund-thread-1/start/05128dd305c23b16 REPAIR trace complete
 Dory refund-thread-1/start/05128dd305c23b16 VALIDATE begin V
 ...
-Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 6:adjust_refund
-Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 7:dory.complete
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 5:adjust_refund
+Dory refund-thread-1/start/05128dd305c23b16 VALIDATE run in V 6:dory.complete
 Dory refund-thread-1/start/05128dd305c23b16 VALIDATE commit
 Dory refund-thread-1/start/05128dd305c23b16 committed in attempt 2
 ```
 
-In V, `read_refund_total` reads 70000 instead of 40000. That alone decides nothing: V has the current value. But `review_refund` gets the new total in its state, so its request is another one, and V is rolled back before the model is asked. Repair runs the graph again outside V: calls 0 to 3 keep the results they had in V, the review is asked with the new total and lowers the refund to 20000, `apply_cap` keeps it, the conditional edge takes the other branch and `adjust_refund` writes it. In the second V every request is the recorded one, and it commits. The customer's refunds are now 20000 and 30000, 50000 in all; the proposal was asked once, the review twice, and `apply_cap` ran twice. With `input_schema` a node receives only the state keys it reads, so a change elsewhere in the state leaves its request the same.
+In V, `read_refund_total` reads 70000 instead of 40000. That alone decides nothing: V has the current value. But the total is in the request of `review_refund`, so that request is another one, and V is rolled back before the model is asked. Repair runs the graph again outside V: calls 0 to 3 keep the results they had in V, the review is asked with the new total and lowers the refund to 20000, `apply_cap` keeps it, the conditional edge takes the other branch and `adjust_refund` writes it. In the second V every request is the recorded one, and it commits. The customer's refunds are now 20000 and 30000, 50000 in all; the proposal was asked once and the review twice.
+
+Here the review is the run's last model call and no db node follows it, so the change is found in V. When a db node follows, Dory finds the change before that node runs (`early check`) and repairs at once.
 
 ## Start over
 

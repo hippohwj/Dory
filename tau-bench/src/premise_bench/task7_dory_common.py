@@ -6,8 +6,8 @@ here.
 The workload is that of task7_isos.py and task7_dbos_cc.py: the same
 candidates, the same three reasoning pauses, the same interference
 (task7_interference, unchanged) and the same output. The tool calls run
-AirlineTools' SQL on the session Dory gives a db step; each pause is a
-compute step whose input is what the decision depends on.
+AirlineTools' SQL on the session Dory gives a Data call; each pause is a
+Reason call whose request is what the decision depends on.
 
 The airline database is the one connect_db() uses (TAU2_POSTGRES_*), here
 through SQLAlchemy and psycopg; TASK7_DORY_DATABASE_URL overrides it.
@@ -364,8 +364,8 @@ sleep = counted(time.sleep)
 def reasoning(stage: str) -> dict[str, Any]:
     """
     The model's reasoning before the next tool calls: the pause
-    the other two versions sleep. Run as a compute step whose
-    input is what the decision depends on, so a repair reuses it
+    the other two versions sleep. Run as a Reason call whose
+    request is what the decision depends on, so a repair reuses it
     while that is unchanged.
     """
 

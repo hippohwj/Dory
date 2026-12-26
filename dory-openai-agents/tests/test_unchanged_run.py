@@ -106,7 +106,9 @@ def test_what_a_db_tool_sets_in_the_context(
 
     fake, hooks, given = fake_model(script), Turns(), {"total": None}
     agent = Agent(name="a", instructions="Refund.", model=fake.model, tools=[refund, fails_with_the_total])
-    result = dory_runner(skip_unchanged_run=True).run_sync(agent, "go", context=given, hooks=hooks)
+    # Without early validation, which would find the change before V.
+    runner = dory_runner(skip_unchanged_run=True, early_validation="off")
+    result = runner.run_sync(agent, "go", context=given, hooks=hooks)
     assert result.final_output == "recorded / a total" and len(fake.server.requests) == 3
     assert (True in hooks.in_v) == change
     assert result.context_wrapper.context["total"] == (1105 if change else 105) and given == {"total": None}

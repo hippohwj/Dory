@@ -22,8 +22,8 @@ HOW = {
                  "tool call a Data call). Background: the dory package called directly.",
     "dory-dbos": "An ordinary DBOS application with Dory on: @DBOS.workflow(dory=True), model calls in "
                  "@DBOS.step(dory=True) through the OpenAI client, SQL in @ds.transaction().",
-    "dory-langgraph": "Ordinary LangGraph graphs wrapped by dory_langgraph: model nodes {\"dory\": "
-                      "\"compute\"} with ChatOpenAI, SQL nodes {\"dory\": \"db\"}; one invoke, one workflow.",
+    "dory-langgraph": "Ordinary LangGraph graphs wrapped by dory_langgraph: ChatOpenAI wrapped by "
+                      "dory_langgraph.model(), SQL nodes marked @db_step; one invoke, one workflow.",
 }
 
 

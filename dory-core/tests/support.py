@@ -23,6 +23,10 @@ from dory import Dory
 from dory._function import FunctionRun, current_run
 
 
+# Algorithm 1 to the letter: without the optimizations that are on by default.
+ALGORITHM_1: dict[str, Any] = {"early_validation": "off", "skip_read_only": False}
+
+
 @dataclass
 class Db:
     """The business database of a test: its URL, an engine of the test's own

@@ -34,7 +34,7 @@ export PGHOST=db.example.com PGPORT=5432 PGUSER=dory PGPASSWORD='...'
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install -e dory-core -e dory-openai-agents   # the Dory runtime and its adapter for the OpenAI Agents SDK
+pip install -e dory-core -e toolspec -e dory-openai-agents   # the Dory runtime and its adapter for the OpenAI Agents SDK
 ```
 
 ## 2. Create the business database
@@ -62,6 +62,7 @@ Dory refund-0001 SPECULATE run outside V 1:read_order: {"amount_cents":40000,"cu
 Dory refund-0001 SPECULATE run outside V 2:read_refund_total: 0
 Dory refund-0001 SPECULATE execute 3:model:gpt-5.4-mini
 Dory refund-0001 SPECULATE result 3:model:gpt-5.4-mini: {"output":[{"arguments":"{\"customer_id\": \"c-17\", \"amount_cents\": 40000}","call_id":"call_dadc0fb6f9c14ac885e4c1...
+Dory refund-0001 SPECULATE early check 4:create_refund: 2 calls match
 Dory refund-0001 SPECULATE run outside V 4:create_refund: {"amount_cents":40000}
 Dory refund-0001 SPECULATE execute 5:model:gpt-5.4-mini
 Dory refund-0001 SPECULATE result 5:model:gpt-5.4-mini: {"output":[{"content":[{"annotations":[],"logprobs":[],"text":"{\"amount_cents\": 40000}","type":"output_text"}],"id"...
@@ -80,7 +81,7 @@ Dory refund-0001 committed in attempt 1
 
 The workflow ID is the request's ID, which the script passes as `run_sync`'s `workflow_id`. The number before a name is the call's position. A model call's result is the model's response: its tool calls, or its message. The two phases are:
 
-- **Speculate** (`SPECULATE`) runs the SDK's run loop outside V. Each db tool runs in a SERIALIZABLE transaction that first runs the earlier db tools again; the transaction is then rolled back. Each turn asks the model once.
+- **Speculate** (`SPECULATE`) runs the SDK's run loop outside V. Each db tool runs in a SERIALIZABLE transaction that first runs the earlier db tools again; the transaction is then rolled back. After a model call Dory also compares what the earlier ones return with the first time (`early check`). Each turn asks the model once.
 - **Validate** (`VALIDATE`) runs the run loop again in V, a single SERIALIZABLE transaction. The db tools run in V, and a model call whose request is the recorded one takes the recorded response without asking the model. Every request is the same, so V commits the refund. The last call, `dory.complete`, is Dory's own: it records the run's outcome in the same transaction.
 
 ## 4. Look at the outcome
@@ -104,7 +105,7 @@ The row in `dory_meta.completion` was written in V, so it is there exactly when 
 
 If you run the script again, it prints the same result and writes nothing, and it asks no model. The same request has the same workflow ID: Dory finds its row in `dory_meta.completion` and returns the recorded outcome. On the SDK alone a second run would try to insert the refund again.
 
-## 5. A concurrent refund: a changed request, repair
+## 5. A concurrent refund: a changed read, repair
 
 The script runs one agent at a time, so nothing it read ever changes. `tests/test_example.py` runs the same agent while another workflow commits a refund of 30000 for the same customer, during the model call that decides the amount. It needs pytest and a disposable database; each test creates and drops a schema of its own there:
 
@@ -122,30 +123,26 @@ The Dory lines, from the second read on (the test's model is named `m1`):
 ```text
 Dory refund-0001 SPECULATE run outside V 2:read_refund_total: 0
 Dory refund-0001 SPECULATE execute 3:model:m1
-Dory refund-0001 SPECULATE result 3:model:m1: {"output":[{"arguments":"{\"customer_id\": \"c-17\", \"amount_cents\": 40000}","call_id":"call_8273c56faa714218a927ed...
-Dory refund-0001 SPECULATE run outside V 4:create_refund: {"amount_cents":20000}
-Dory refund-0001 SPECULATE execute 5:model:m1
-Dory refund-0001 SPECULATE result 5:model:m1: {"output":[{"content":[{"annotations":[],"logprobs":[],"text":"{\"amount_cents\": 20000}","type":"output_text"}],"id"...
-Dory refund-0001 SPECULATE trace complete
-Dory refund-0001 VALIDATE begin V
-Dory refund-0001 VALIDATE take recorded output 0:model:m1
-Dory refund-0001 VALIDATE run in V 1:read_order
-Dory refund-0001 VALIDATE run in V 2:read_refund_total
-Dory refund-0001 VALIDATE changed 2:read_refund_total: recorded 0, now 30000
-Dory refund-0001 VALIDATE request changed 3:model:m1: recorded ...826bdad0","output":"0","type":"function_call_output"}],"inst..., now ...826bdad0","output":"30000","type":"function_call_output"}],"...
-Dory refund-0001 VALIDATE deviation at call 3: roll back V
-Dory refund-0001 REPAIR run the function from call 3
+Dory refund-0001 SPECULATE result 3:model:m1: {"output":[{"arguments":"{\"customer_id\": \"c-17\", \"amount_cents\": 40000}","call_id":"call_24de7bc2b2934da9949394...
+Dory refund-0001 SPECULATE early check 4:create_refund: 1 calls match
+Dory refund-0001 SPECULATE early miss 2:read_refund_total: recorded 0, now 30000
+Dory refund-0001 SPECULATE early repair: deviation at call 2
+Dory refund-0001 REPAIR run the function from call 2
 Dory refund-0001 REPAIR claim 0:model:m1
 Dory refund-0001 REPAIR claim 1:read_order
-Dory refund-0001 REPAIR claim 2:read_refund_total
+Dory refund-0001 REPAIR run outside V 2:read_refund_total: 30000
 Dory refund-0001 REPAIR execute 3:model:m1
-Dory refund-0001 REPAIR result 3:model:m1: {"output":[{"arguments":"{\"customer_id\": \"c-17\", \"amount_cents\": 20000}","call_id":"call_19d35c3743354768a818c1...
+Dory refund-0001 REPAIR result 3:model:m1: {"output":[{"arguments":"{\"customer_id\": \"c-17\", \"amount_cents\": 20000}","call_id":"call_469c33f2ddb54cb8b93582...
+Dory refund-0001 REPAIR early check 4:create_refund: 2 calls match
 Dory refund-0001 REPAIR run outside V 4:create_refund: {"amount_cents":20000}
 Dory refund-0001 REPAIR execute 5:model:m1
 Dory refund-0001 REPAIR result 5:model:m1: {"output":[{"content":[{"annotations":[],"logprobs":[],"text":"{\"amount_cents\": 20000}","type":"output_text"}],"id"...
 Dory refund-0001 REPAIR trace complete
 Dory refund-0001 VALIDATE begin V
-...
+Dory refund-0001 VALIDATE take recorded output 0:model:m1
+Dory refund-0001 VALIDATE run in V 1:read_order
+Dory refund-0001 VALIDATE run in V 2:read_refund_total
+Dory refund-0001 VALIDATE take recorded output 3:model:m1
 Dory refund-0001 VALIDATE run in V 4:create_refund
 Dory refund-0001 VALIDATE take recorded output 5:model:m1
 Dory refund-0001 VALIDATE run in V 6:dory.complete
@@ -153,7 +150,9 @@ Dory refund-0001 VALIDATE commit
 Dory refund-0001 committed in attempt 2
 ```
 
-Outside V the model read a total of 0 and asked for 40000. The other refund committed while it decided, so `create_refund` already lowered the amount to 20000: the cap holds in code. But the model decided on a total that is no longer true, and V finds that: there `read_refund_total` reads 30000, so the model's next request is another one. V is rolled back there, before any model call. Repair runs the run loop again outside V: calls 0 to 2 keep the results they had in V, the model is asked with the new total and now asks for 20000, `create_refund` writes it, and the last request changed with it. In the second V every request is the recorded one, and it commits. The customer's refunds are now 20000 and 30000, 50000 in all; the first model call was asked once, the two others twice.
+Outside V the model read a total of 0 and asked for 40000. The other refund committed while it decided. Before `create_refund` runs, Dory runs the two earlier db tools again in its transaction and compares what they return with the first time (`early check`): `read_order` returns the same, `read_refund_total` now 30000. So this run stops there, and repair starts at call 2 at once, before `create_refund` and before any further model call. Calls 0 and 1 keep their results, the total is read again, the model is asked with the new total and now asks for 20000, and `create_refund` writes it. In V every request is the recorded one, and it commits. The customer's refunds are now 20000 and 30000, 50000 in all; the first model call and the last were made once, the one that decides the amount twice.
+
+A refund that commits later, after `create_refund` has run, is found by V instead: the request with the total is then another one, V is rolled back there, and repair starts at that request.
 
 ## Start over
 

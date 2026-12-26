@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 import dory
 from dory import DataCallError, DoryError, Reason, VariableError
-from support import Calls, Db, data, reason
+from support import ALGORITHM_1, Calls, Db, data, reason
 
 
 def allocate(d: Db, seen: list[int], *, bind: bool = True, review_at: Optional[int] = None) -> Callable[..., Any]:
@@ -68,7 +68,7 @@ def test_each_transaction_uses_the_id_it_allocated(db: Db, bind: bool) -> None:
     (57 in Speculate, 73 in V), V commits at once and the model is asked once.
     With the raw ID, the model's request in V holds 73 where it held 41:
     repair asks the model again."""
-    d = db.dory()
+    d = db.dory(**ALGORITHM_1)
     allocated: list[int] = []
     used: list[Any] = []
     model = Calls(lambda: db.add("order", 16))
@@ -243,7 +243,7 @@ def test_data_calls_are_numbered_the_same_in_every_execution(db: Db) -> None:
     """compute, db, compute, db, db: the Data calls are 1, 2 and 3 in Speculate,
     in each transaction that re-executes them, in V and in repair (the
     counter moves before V, so the request made from it changes)."""
-    d = db.dory()
+    d = db.dory(**ALGORITHM_1)
     seen: list[tuple[str, int]] = []
     later = Calls(lambda: db.add("order", 1))
 

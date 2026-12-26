@@ -381,16 +381,16 @@ def test_an_argument_computed_from_a_handle(
 def test_a_bound_value_that_is_also_observed(
     business: Business, dory_runner: Runners, events: Events, fake_model: Callable[..., FakeModel]
 ) -> None:
-    """The ID crosses the threshold the model read: a deviation, and the
-    model is asked again."""
+    """The ID crosses the threshold the model read: early validation finds it
+    before the order is created, and the model is asked again."""
 
     app = shop(business)
     fake = fake_model(order_script(app, [], observe=[{"name": "big", "expr": "order_id >= 2"}]))
     result = dory_runner().run_sync(app.agent(fake.model, "next_order", "create_order"), "An order.")
     assert result.final_output == "Order 2 created."
-    assert len(fake.server.requests) == 5  # three in speculate, the two after next_order again
+    assert len(fake.server.requests) == 4  # two before the change, the one after next_order again, the reply
     [wid] = events.workflows()
-    assert any("VALIDATE changed " in x and ":next_order" in x for x in events.of(wid)), events.of(wid)
+    assert any("early miss " in x and ":next_order" in x for x in events.of(wid)), events.of(wid)
 
 
 def test_inspect_is_a_read_like_any_other(

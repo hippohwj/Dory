@@ -152,8 +152,9 @@ def test_uncombined_the_model_reads_the_id_and_runs_again(
     assert note == "order 101 confirmed"
     assert calls["confirm"] == 2  # the model read the ID, which changed
     story = events.of(wid)
-    assert any("VALIDATE changed 0:" in e and "allocate_order_id" in e for e in story), story
-    assert sum("VALIDATE begin V" in e for e in story) == 2
+    # Found before the insert ran outside V (early validation).
+    assert any("SPECULATE early miss 0:" in e and "allocate_order_id" in e for e in story), story
+    assert sum("VALIDATE begin V" in e for e in story) == 1
     assert committed_orders(business) == {100: "coffee", 101: "tea"}
 
 

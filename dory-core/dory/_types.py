@@ -100,12 +100,12 @@ class Result:
         )
 
 
-# A durable framework's step (Once.run): (call, execute) -> the call's result as
-# JSON values (Result.to_dict). It returns what it recorded for the call in an
-# earlier execution of the workflow, or calls execute and records what that
-# returns; what execute raises is no result, and passes through it. For an async
-# Reason call execute is a coroutine function, and what the step returns is
-# awaited.
+# A durable framework's step (Section 3.5; Dory.execute's step, and the adapters'):
+# (call, execute) -> the call's result as JSON values (Result.to_dict). It
+# returns what it recorded for the call in an earlier execution of the
+# workflow, or calls execute and records what that returns; what execute raises
+# is no result, and passes through it. For an async Reason call execute is a
+# coroutine function, and what the step returns is awaited.
 Execute = Callable[[], Union[dict[str, Any], Awaitable[dict[str, Any]]]]
 Step = Callable[[Call, Execute], Any]
 

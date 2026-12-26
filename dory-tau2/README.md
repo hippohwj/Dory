@@ -68,7 +68,7 @@ Each simulation's `info["dory"]` records its workflow ID, `validates`, `repairs`
 | --- | --- |
 | `dory-tau2` | The foreground is τ²'s orchestrator on this package's adapter. The background calls Dory's interface directly. |
 | `dory-dbos` | An ordinary DBOS application with Dory on (`../dory-dbos`): `@DBOS.workflow(dory=True)`, model calls in `@DBOS.step(dory=True)` through the OpenAI client, SQL in `@ds.transaction()`. |
-| `dory-langgraph` | Ordinary LangGraph graphs wrapped by `dory_langgraph` (`../dory-langgraph`): model nodes `{"dory": "compute"}` with `ChatOpenAI`, SQL nodes `{"dory": "db"}`. |
+| `dory-langgraph` | Ordinary LangGraph graphs wrapped by `dory_langgraph` (`../dory-langgraph`): `ChatOpenAI` wrapped by `dory_langgraph.model()`, SQL nodes marked `@db_step`, the background's reasoning as `reason_call`. |
 
 The workload has 17 workflows, released together after a seeded 0–50 ms jitter:
 
@@ -82,7 +82,7 @@ Dory makes at most `--K` attempts to commit a workflow (1000 by default). Every 
 Model calls are counted and timed where they are made: the scripted `dory.FakeLLMServer` for the foreground, the reasoning function for the background. Dory's attempts, conflicts, deviation rollbacks, repairs, reuses and the times of its phases (speculate, each V, repair, backoff) come from Dory's DEBUG events (`task7/trace.py`). The checks are the reference's: receipts against commits, no lost counter updates, each committed foreground tool call repeated on τ²'s in-memory tools, and the foreground's database goals.
 
 ```bash
-PYTHONPATH=$PWD/../dory-dbos:$PWD:$PWD/../dory-langgraph \
+PYTHONPATH=$PWD/../dory-dbos:$PWD:$PWD/../dory-langgraph:$PWD/../toolspec \
     python -m dory_tau2.task7 run --database-url postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB
 python -m dory_tau2.task7 report results/task7-...           # rebuild comparison.md from the JSON
 ```
@@ -105,7 +105,7 @@ DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB PYTHONPAT
 - `test_airline.py`: the tables hold τ²'s database exactly, order included. Every task's gold actions, and 2,000 random tool calls, get τ²'s replies and leave τ²'s database. Tools write only the rows that change.
 - `test_simulation.py`: tasks 7, 8 and 11 under the oracle get τ²'s reward and messages in one attempt. Nothing is visible before the commit. In task 8, another transaction takes a seat of the searched flight while the agent reads the search: validate finds the changed request and repair keeps the calls before it. The agent is asked again twice, the user's goodbye is reused, and the booking lands on the new seat count. Other domains are refused, and after `uninstall()` τ² runs as before. What Dory did is counted also when the application raised the dory logger's level after an earlier simulation.
 - `test_cli.py`: the oracle check of two tasks, its report, and `run`'s refusal of `--workers`.
-- `test_task7.py`: the scripted model plays the reference's conversation. Dory's events become the reference's metrics: attempts, conflicts, deviation rollbacks, repairs, reuses and phase times. On PostgreSQL, the three methods run a small version of the workload: every workflow commits, every check passes and the report is written. That test needs `dory-dbos` and `dory-langgraph` on the path, as `run` does.
+- `test_task7.py`: the scripted model plays the reference's conversation. Dory's events become the reference's metrics: attempts, conflicts, deviation rollbacks, repairs, reuses and phase times. On PostgreSQL, the three methods run a small version of the workload: every workflow commits, every check passes and the report is written. That test needs `dory-dbos`, `dory-langgraph` and `toolspec` on the path, as `run` does.
 
 ## Limits
 

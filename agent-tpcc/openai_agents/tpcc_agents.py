@@ -263,6 +263,7 @@ DORY_CLOSED_LOOP = {
     "repair_mode": "selective_reuse",
     "skip_read_only": True,
     "skip_unchanged_run": True,
+    "early_validation": "off",
     "deadline_seconds": 900.0,
     "compute_retry": {"max_attempts": 3, "interval_seconds": 1.0},
 }
@@ -1940,7 +1941,7 @@ def summarize(method: str, model: str, records: list[dict[str, Any]], wall_secon
             totals.update(r.get("dory", {}))
         summary["dory"] = dict(totals)
         settings = DORY_OPEN_LOOP if summary.get("mode") == "open_loop" else DORY_CLOSED_LOOP
-        summary["early_validation"] = EARLY_VALIDATION or settings.get("early_validation", "off")
+        summary["early_validation"] = EARLY_VALIDATION or settings["early_validation"]
         summary["skip_read_only"] = settings["skip_read_only"]
         summary["skip_unchanged_run"] = settings["skip_unchanged_run"]
         summary["dory_errors"] = dict(Counter(

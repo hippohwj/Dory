@@ -25,11 +25,13 @@ import pytest
 import sqlalchemy as sa
 
 import dory
+import toolspec
 from conftest import DATABASE_URL, Business, Events, in_order
 from dory import Dory
 
 ROOT = Path(__file__).resolve().parents[1]
-CORE = Path(dory.__file__).resolve().parents[1]  # where the dory package was imported from
+# Where the dory and toolspec packages were imported from.
+CORE, TOOLSPEC = (Path(package.__file__).resolve().parents[1] for package in (dory, toolspec))
 EXAMPLES = ROOT / "examples"
 SETTINGS = ("DORY_DATABASE_URL", "DORY_LLM_BASE_URL", "DORY_LLM_API_KEY", "DORY_LLM_MODEL", "OPENAI_API_KEY")
 THREAD = {"configurable": {"thread_id": "refund-thread-1"}}
@@ -70,7 +72,7 @@ class Example:
 def example(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Example]:
     pytest.importorskip("langchain_openai")
     env = {k: v for k, v in os.environ.items() if k not in SETTINGS}  # always the fake model
-    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT), str(CORE), env.get("PYTHONPATH")]))
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT), str(CORE), str(TOOLSPEC), env.get("PYTHONPATH")]))
     env["DORY_LOG_LEVEL"] = "DEBUG"
     env["DORY_FAKE_LLM_LATENCY"] = "0.01,0.05"
     if request.param == "sqlite":
@@ -109,7 +111,7 @@ def test_refund_agent(example: Example) -> None:
     assert printed == "{'amount_cents': 40000}"
     [wid] = taken(log)
     assert wid.startswith("refund-thread-1/start/")
-    assert f'Dory {wid} SPECULATE result 1:propose_refund: {{"proposal":{{"amount_cents":40000}}}}' in log
+    assert f'Dory {wid} SPECULATE run outside V 3:read_refund_total: {{"total_cents":40000}}' in log
     assert f"Dory {wid} committed in attempt 1" in log
     assert example.query("SELECT workflow_id, amount_cents FROM refunds") == [(wid, 40000)]
     if example.backend == "postgresql":
@@ -139,15 +141,14 @@ def test_a_concurrent_refund_makes_repair_run(business: Business, events: Events
     """While the first review is asked, another workflow commits a refund of
     30000 for the same customer. V reads it in read_refund_total, so the
     review's request changed; repair claims calls 0-3 and runs from call 4 on:
-    the review lowers the refund to 20000, apply_cap keeps it, and
-    adjust_refund writes it."""
-    from dory_langgraph import graph
+    the review lowers the refund to 20000, and adjust_refund writes it."""
+    from dory_langgraph import graph, model as wrapped
     from langchain_openai import ChatOpenAI
     from langgraph.checkpoint.memory import InMemorySaver
 
     agent_module, model = refund_agent
-    agent_module.create_schema(business.scoped_url)
     engine = sa.create_engine(business.scoped_url)
+    agent_module.create_schema(engine)
     reviews: list[int] = []
 
     def answer(request: dory.ChatRequest) -> str:
@@ -160,10 +161,10 @@ def test_a_concurrent_refund_makes_repair_run(business: Business, events: Events
         return model.answer(request)
 
     server = dory.FakeLLMServer(answer, latency_seconds=(0.01, 0.02)).start()
-    core = Dory(business.scoped_url)
+    core = Dory(engine)
     try:
-        llm = ChatOpenAI(model="m1", base_url=server.base_url, api_key="fake", max_retries=0)
-        agent = graph(agent_module.build(llm).compile(checkpointer=InMemorySaver()), core,
+        llm = wrapped(ChatOpenAI(model="m1", base_url=server.base_url, api_key="fake", max_retries=0))
+        agent = graph(agent_module.build(llm, engine).compile(checkpointer=InMemorySaver()), core,
                       tenant_id=f"shop-{uuid.uuid4().hex[:8]}", name="refund_agent")
         result = agent.invoke({"customer_id": "c-17", "order_id": "o-42"}, THREAD)
     finally:
@@ -187,9 +188,8 @@ def test_a_concurrent_refund_makes_repair_run(business: Business, events: Events
             "REPAIR claim 2:create_refund",
             "REPAIR claim 3:read_refund_total",
             "REPAIR execute 4:review_refund",
-            "REPAIR execute 5:apply_cap",
-            "REPAIR run outside V 6:adjust_refund",
-            "VALIDATE run in V 6:adjust_refund",
+            "REPAIR run outside V 5:adjust_refund",
+            "VALIDATE run in V 5:adjust_refund",
             "VALIDATE commit",
             "committed in attempt 2",
         ],

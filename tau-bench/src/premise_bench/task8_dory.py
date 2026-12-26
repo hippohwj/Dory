@@ -71,7 +71,7 @@ MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS = 200
 # Dory's attempts to commit a request: its deadline ends it first.
 K = 1_000_000
 
-# Dory's early_validation (off, observe or repair); unset: Dory's default.
+# Dory's early_validation (off, observe or repair); unset: Dory's default, repair.
 EARLY_VALIDATION = os.environ.get("TASK8_EARLY_VALIDATION") or None
 
 
