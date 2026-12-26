@@ -197,7 +197,8 @@ def check(rows: list[dict]) -> None:
                                          for r in figure("e10-backends-tpcc")}),
          Counter((r["line"], float(r["oltp_per_s"])) for r in of("Dory backends TPC-C", "E10")))
     same("Dory backends TPC-C, the requests alone",
-         Counter((r["line"].replace(" (SSI)", ""), float(r["x"])) for r in figure("e3-backends-tpcc")),
+         Counter({(r["line"].replace(" (SSI)", ""), float(r["x"])): int(r["repetitions"])
+                  for r in figure("e3-backends-tpcc")}),
          Counter((r["line"], float(r["tasks_per_min"])) for r in of("Dory backends TPC-C", "E3")))
     panels = {"rate": "Figure 6 TPC-C (a)(b)", "skew": "Figure 6 TPC-C (c)(d)"}
     same("Figure 6 TPC-C", Counter((panels[r["panel"]], r["line"], float(r["x"])) for r in figure("e3-scaling-tpcc")),

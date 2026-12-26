@@ -31,7 +31,8 @@ WHAT (all by default):
                    mean over the requests
     backends-rate-tpcc
                    backends for TPC-C: Figure 6's TPC-C version (a)(b)'s
-                   requests with Dory on the three databases
+                   requests with Dory on the three databases; a point with
+                   several runs is their mean
     backends-tpcc  the same three beside TPC-C's OLTP transactions: E10's 4
                    requests a minute and 100, 200 and 300 transactions a
                    second; a point with several runs is their mean with a bar
@@ -479,25 +480,30 @@ def backends_db() -> None:
     save(fig, "backends-db")
 
 
-# Dory on each database, TPC-C's requests alone (Figure 6's TPC-C version (a)(b)): the set and Dory's method in it.
-BACKENDS_RATE_TPCC = {"Dory (SSI)": ("eval-e3-s1.5-pg-r1", "dory-c2"),
-                      "Dory (2PL)": ("eval-e3-s1.5-2pl-dory-r1", "dory-2pl"),
-                      "Dory (OCC)": ("eval-e3-s1.5-occ-dory-r1", "dory-occ")}
+# Dory on each database, TPC-C's requests alone (Figure 6's TPC-C version (a)(b)): the sets and Dory's method in them.
+BACKENDS_RATE_TPCC = {"Dory (SSI)": (["eval-e3-s1.5-pg-r1"], "dory-c2"),
+                      "Dory (2PL)": (["eval-e3-s1.5-2pl-dory-r1", "eval-e3-s1.5-2pl-dory-r1-again1",
+                                      "eval-e3-s1.5-2pl-dory-r1-again2"], "dory-2pl"),
+                      "Dory (OCC)": (["eval-e3-s1.5-occ-dory-r1"], "dory-occ")}
 
 
 def backends_rate_tpcc_points() -> list[dict]:
     rows = []
-    for name, (directory, method) in BACKENDS_RATE_TPCC.items():
-        runs = {per_minute(r["rate"]): {**r, "_dir": directory} for r in jsonl(TPCC / directory / "agents.jsonl")
-                if r["method"] == method}  # the last of a run made again
+    for name, (sets, method) in BACKENDS_RATE_TPCC.items():
+        runs: dict[int, list[dict]] = defaultdict(list)
+        for directory in sets:
+            at = {per_minute(r["rate"]): {**r, "_dir": directory} for r in jsonl(TPCC / directory / "agents.jsonl")
+                  if r["method"] == method}  # the last of a run made again
+            for rate, r in at.items():
+                runs[rate].append(r)
         for rate in E3_RATES:
             if rate not in runs:
                 print(f"backends-rate-tpcc: {name} has no run at {rate}")
                 continue
-            r = runs[rate]
-            assert (r["warehouses"], r["skewness"]) == (1, E3_SKEWNESS), (name, rate)
-            records = tpcc_records(r, method)
-            rows.append(e3_row("rate", name, rate, method, [r]) | {
+            reps = runs[rate]
+            assert all((r["warehouses"], r["skewness"]) == (1, E3_SKEWNESS) for r in reps), (name, rate)
+            records = [x for r in reps for x in tpcc_records(r, method)]
+            rows.append(e3_row("rate", name, rate, method, reps) | {
                 "conflicts_per_request": round(statistics.mean(x["dory"]["conflicts"] for x in records), 3),
                 "validates_per_request": round(statistics.mean(x["dory"]["validates"] for x in records), 3),
                 "without_model_s": round(statistics.mean(x["end_to_end_latency_s"] - sum(c["seconds"] for c in x["calls"])
