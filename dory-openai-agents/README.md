@@ -1,6 +1,16 @@
 # Dory in the OpenAI Agents SDK
 
-The OpenAI Agents SDK hosts Dory here, beside DBOS and LangGraph and not through them. The adapter is built the way DBOS's own `dbos-openai-agents` hosts DBOS: an application runs its agents with a runner of Dory's in place of the SDK's `Runner`, and marks the tools that use its business database. Everything else stays the SDK's: `Agent`, `@function_tool`, the SDK's `RunConfig` and `RunResult`, and SQLAlchemy's own sessions in the tools. One run is one Dory workflow, from its start to its final output: it commits once, like one database transaction, or not at all. The application makes no `Dory` of its own. The SDK is not changed, nothing is replaced in the process's SDK (its default runner stays), and nothing of DBOS or LangGraph is used. The adapter, `dory_openai_agents/_adapter.py`, is the only place where the SDK's data meets Dory; it calls the interface of the `dory` package in `../dory-core`.
+An agent of the OpenAI Agents SDK runs here as one database transaction: it commits once, at its end, or not at all. The application runs its agents with a runner of Dory's in place of the SDK's `Runner`, and marks the tools that use its business database. Everything else stays the SDK's: `Agent`, `@function_tool`, the SDK's `RunConfig` and `RunResult`, and SQLAlchemy's own sessions in the tools. The SDK is not changed, and nothing of another framework is used.
+
+The adapter, `dory_openai_agents/_adapter.py`, is the only place where the SDK's data meets the core (`../dory-core`), and contains no protocol logic. It has the three steps of Section 6.2 of the paper "Observational Equivalence for Agent Workflows", one for each operation of the core:
+
+| Step | In the SDK | In the core |
+| --- | --- | --- |
+| the run loop, `DoryRunner.run` | `Runner.run` on a copy of the agent and a `RunConfig` | `run` |
+| model calls, `DoryModel` | `Model.get_response`, with everything the SDK passes to the model | `reason_call` |
+| database tools, `wrap_db_tool` | `on_invoke_tool` of a tool marked `@db_step` | `data_call` |
+
+The SDK reaches every tool of a run through the agent and every model through the `RunConfig`, whose model provider returns it. So the wrappers go into these two objects: the copy of the agent has the wrapped tools, and the provider is a `DoryProvider`.
 
 ```bash
 pip install -e dory-core -e dory-openai-agents    # openai-agents 0.24 or 0.25
@@ -10,7 +20,7 @@ pip install -e dory-core -e dory-openai-agents    # openai-agents 0.24 or 0.25
 
 ## An application and its runs
 
-The package has four names: `DoryRunner` and `db_step`, and `observed` and `inspect` for tools that declare their results (Views and handles, below):
+The package has two names, `DoryRunner` and `db_step`:
 
 ```python
 from agents import Agent, function_tool
@@ -43,7 +53,7 @@ result.final_output
 | `run(..., workflow_id=...)` | The workflow's ID: the application's own request ID, say. Once a run with an ID has committed, a run with the same ID runs nothing and writes nothing: it returns what was committed. Without it, see the table below |
 | `runner.cancel(workflow_id)`, `runner.close()` | Cancels a running workflow of that database. `close()` closes the connections Dory keeps (a later run opens them again; the process's end closes them too) |
 | `@db_step` | Under `@function_tool`, on the tool's own function: marks a tool that uses the business database. Each call of it in a Dory run is a Data call. The mark is an attribute on the function and nothing else |
-| `@observed(returns, read_only=False)`, `inspect` | Under `@db_step`: the tool's result is declared, so the model can read only part of it and pass values on unread. `inspect` is a tool for expressions over those values (Views and handles, below) |
+| `@db_step(predicate=..., bind=...)` | The same, and what every call of the tool returns to the model is reduced (Observation reduction, below) |
 | the sessions of a db tool | SQLAlchemy's own (`Session(engine)`, a `sessionmaker`), with nothing changed. While a db tool runs in a Dory run they are on Dory's connection, and the application's transaction is a savepoint in Dory's: `begin` sets it, `commit` releases it, `rollback` returns to it, and what a tool leaves uncommitted is undone when the tool returns. Only Dory commits |
 
 The same program run through the SDK's own `Runner.run` is the SDK's: the marks do nothing there, and each tool commits by itself. The result of a Dory run is the SDK's `RunResult` of the run of the run loop that committed, with the application's agents in it. For a workflow ID that committed before, it is made from the outcome Dory recorded: the final output (as the agent's output type), the new items and the last agent; it has no raw responses, guardrail results or usage.
@@ -59,28 +69,48 @@ Dory's terms map onto the SDK's:
 | workflow code, run to speculate, in V and in every repair | the turn loop, handoffs, hooks, dynamic instructions |
 | the outcome | the final output, the new items and the last agent's name |
 
-## Views and handles
+## Observation reduction
 
-A db tool may declare its result with toolspec's views and handles (`../toolspec`), so that the model reads only what its decision needs: a value that changes behind an answer that stays the same then changes no request.
+A model often needs to know only whether a value meets a condition, or only has to pass a value on. A tool that declares it keeps the value itself out of the prompt, so a change of it changes no request and causes no repair (the paper's Section 5.1, `_reduction.py`):
 
 ```python
+@function_tool
+@db_step(predicate={"seats_for_2": "seats >= 2"})
+def search_direct_flight(flight: str) -> dict: ...      # {"price": 174, "seats": 10} -> {"price": 174, "seats_for_2": true}
+
+@function_tool
+@db_step(bind=["order_id"])
+def place_new_order(items: list[str]) -> dict: ...      # {"order_id": 3001, "status": "PLACED"} -> {"order_id": "$order_id", "status": "PLACED"}
+```
+
+- Both are applied inside the Data call, to every call of the tool, so the trace has the reduced result only. The result is an object or a list of objects, each reduced; a tool that returns JSON text returns JSON text. An object without the declared field, such as an error, stays as it is.
+- **`predicate`**: a name and a condition over the result's fields, in `toolspec`'s expression language (`prices.economy * 2 <= 500 && seats >= 2`). The outcome takes the place of the fields it tests.
+- **`bind`**: fields whose value stays in the transaction. The model gets a variable, `$order_id`; the next one in the same transaction is `$order_id_2`. Where the model writes the variable, its value is put in: in a later db tool's arguments, inside that Data call, and, before the commit, in the final output, the run's new items and the session's. In V that is the value V read.
+- A run in which a tool binds tells the model so: the tool's description gets a sentence, and the db tools' parameters accept a variable where they take a number. A tool that is not a db tool cannot get the value; the model is told, and the tool is not called.
+- Run by the SDK's own `Runner`, the tools return what they return without the mark.
+
+**Declared by the model, with each call.** `dory_openai_agents.observed` has the other form, in which the model itself says with a call what it needs (`toolspec`'s views and handles, `../toolspec`). The benchmarks use it.
+
+```python
+from dory_openai_agents.observed import inspect, observed
+
 @function_tool
 @db_step
 @observed(returns=FLIGHTS, read_only=True)   # JSON Schema of the result; "key" names a row's key; "volatile": true hides a field from a call without observe
 def search_direct_flight(origin: str, destination: str, date: str, flight_number: str | None = None) -> str: ...
 ```
 
-The model then calls it with two more arguments: `observe`, named expressions over a row (`prices.economy * 2 <= 500`); `bind`, fields kept unread as handles, which the result shows as `{"$ref": "fare_3_HAT271"}` (name, the Data call's number, the row's key). Any parameter of any tool so declared takes `{"$ref": ...}` or `{"$expr": "fare_3_HAT271 * 2"}` in place of a value; `inspect` evaluates expressions over handles; and `{{...}}` in the final reply is filled in from V's handles before the commit (one more Data call, made only in V when the run bound a handle). A final reply whose `{{...}}` does not parse or names a handle no tool returned to the model goes back to the model before the commit, with what is wrong, up to twice; only the reply it ends with joins the conversation, and one still wrong then fails the run with a `dory.HandleError`, nothing committed. `@observed` widens the function's signature for the SDK's schema and adds the result's shape to its description; `toolspec.OBSERVATION_RULES` is the text an agent's instructions can add. A handle's value is the one the transaction read: in V, V's own. Without Dory (the SDK's `Runner`, a long transaction) the handles live in `toolspec.request_environment()`, and `toolspec.render` fills in the reply; outside any, `observe` works and handles are refused. Which rows a list holds is the tool's: there is no filter in the call, and a model that wants one row asks the tool for it through the tool's own parameters (here `flight_number`), so that the query reads only that row and V's reads are only that row's.
+The tool then has two more arguments: `observe`, named expressions over a row, and `bind`, fields kept unread, which the result shows as `{"$ref": "fare_3_HAT271"}` (name, the Data call's number, the row's key). Any parameter of any tool so declared takes `{"$ref": ...}` or `{"$expr": "fare_3_HAT271 * 2"}` in place of a value; `inspect` is a tool that evaluates expressions over the kept values; and `{{...}}` in the final reply is filled in from V's values before the commit. A final reply whose `{{...}}` does not parse or names something no tool returned goes back to the model, with what is wrong, up to twice; one still wrong then fails the run with a `dory.VariableError`, nothing committed. `toolspec.OBSERVATION_RULES` is the text an agent's instructions can add. Without Dory the values live in `toolspec.request_environment()`, and `toolspec.render` fills in the reply.
 
 ## How a run goes
 
-`runner.run` copies the agent (and the agents it can hand off to), wraps the copy's models and tools, and starts the workflow with `Once.run_async`; the workflow function is the SDK's own `Runner.run` on that copy. The application's agents and tools are not changed. So the adapter calls Dory in three places: `run_async` for the run, `data_call` for a call of a marked tool, and `reason_call` for a model call, a call of any other function tool and a guardrail.
+`runner.run` copies the agent (and the agents it can hand off to), wraps the copy's models and tools, and starts the workflow with `Once.run`, the core's `run` with a completion record for the workflow ID; the workflow function is the SDK's own `Runner.run` on that copy. The application's agents and tools are not changed. So the adapter calls Dory in three places: `run` for the run, `data_call` for a call of a marked tool, and `reason_call` for a model call, a call of any other function tool and a guardrail.
 
 What decides whether a model is called again, and whether the run commits, is the model's request (the prompt), not what the db tools returned. Dory first runs the loop outside V (speculate): every model call and tool call executes and goes into the trace. Then it runs the loop again inside one SERIALIZABLE transaction V (validate): the db tools run in V itself, and a model call, a tool that is not a db tool and a guardrail take the recorded answer as long as their request is the same, byte for byte. When the loop reaches its final output, V commits. When the data a db tool read has changed so that a later request changed with it, V is rolled back at that request, before any model is called, and Dory repairs: it runs the loop outside V, where the calls before that request take what they had in V, and the db tools and the model calls from there on execute again. (With the setting `repair_mode="selective_reuse"` a later request that is the same as the recorded one at its place keeps its recorded answer.) Then it validates again. So an application that sends the model facts instead of raw rows (enough seats, not the seat count) pays no model call, and no repair either, when the rows change under it. The result the caller gets is the one of the run in V.
 
 No model, guardrail, MCP server or tool that is not a db tool is called while V is open, tracing is off in that run, and the models' clean-up at a run's end is left to the runs outside V.
 
-Every model call is a Reason call, with nothing said about it. Its request is all of it: the model's name, the instructions, the conversation items, the tool and handoff definitions, the output type and the model settings; so a changed prompt changes what Dory compares. A tool marked `@db_step` runs in a savepoint of V, or outside V in a transaction that is rolled back; while it runs, the sessions of its code get that transaction's connection in place of a connection of their engine (the adapter wraps `Session.get_bind` for this, the method SQLAlchemy has for choosing a session's connection, when the first `DoryRunner` is made: the one thing it sets for the process), and SQLAlchemy joins it with a savepoint. Only a db tool's sessions do. Every other function tool runs through the SDK's own invoker: on the SDK's thread for a sync function, with the SDK's handling of its errors and of its `failure_error_function`. The adapter makes it a Reason call, whose request is the arguments the model sent; so its result must be a value Dory can encode (JSON values, `Decimal`, dates, dataclasses, pydantic models), and the tool is not called again for a call it has answered. Such a tool may not use the business database: a tool that does is marked `@db_step`, since Dory runs a db tool more than once and only a db tool's SQL is undone. A tool the model's side runs (web search, file search, code interpreter, image generation, hosted MCP) is part of the model call.
+Every model call is a Reason call, with nothing said about it. Its request is all of it: the model's name, the instructions, the conversation items, the tool and handoff definitions, the output type and the model settings; so a changed prompt changes what Dory compares. A tool marked `@db_step` runs in a savepoint of V, or outside V in a transaction that is rolled back; while it runs, the sessions of its code get that transaction's connection in place of a connection of their engine (the core does this, `dory/_sessions.py`: it wraps `Session.get_bind`, the method SQLAlchemy has for choosing a session's connection, when the first `DoryRunner` is made, the one thing set for the process), and SQLAlchemy joins it with a savepoint. Only a db tool's sessions do. Every other function tool runs through the SDK's own invoker: on the SDK's thread for a sync function, with the SDK's handling of its errors and of its `failure_error_function`. The adapter makes it a Reason call, whose request is the arguments the model sent; so its result must be a value Dory can encode (JSON values, `Decimal`, dates, dataclasses, pydantic models), and the tool is not called again for a call it has answered. Such a tool may not use the business database: a tool that does is marked `@db_step`, since Dory runs a db tool more than once and only a db tool's SQL is undone. A tool the model's side runs (web search, file search, code interpreter, image generation, hosted MCP) is part of the model call.
 
 A tool that is not a db tool is not part of the transaction: it has acted before the commit, also when the run then fails, and it acts again when, after a conflict, the model asks it for something else. What must happen once, with what was committed (a message, a call to another service), is done after `run` returns.
 
@@ -134,7 +164,8 @@ DORY_TEST_MSSQL_URL='mssql+pyodbc://USER:PASSWORD@HOST:PORT/DB?driver=ODBC+Drive
 | `test_application.py` | what the application writes and what follows: the same agent run by the SDK's `Runner` and by a `DoryRunner`; what `@db_step` takes; a run without a db tool; tools without the mark, through a repair; the workflow ID, and the same ID again; the application's sessions and its transaction as a savepoint; a database conflict that passes the application's retry loop; a context with an engine in it; what such a run may not do |
 | `test_runner.py` | a run as a workflow: a commit and its calls; a concurrent write that changes a request, where the fake server's request log shows that repair asks again only from the change on; the tool calls of a turn; the session and its next turn; what a run refuses at its start; retries; a tool's error as the model gets it; handoffs; an agent run as a tool or by a guardrail; the final output as the agent's `output_type`; cancelling; the copy of the context |
 | `test_run_in_v.py` | the run in V: nothing waits for a service and nothing is traced there; guardrails of every kind; instructions that differ in every run, which fail the run; SQL in a hook, which is refused |
-| `test_observed.py` | views and handles, with the SDK's own `Runner` and in Dory runs, each with one change committed between speculate and V |
+| `test_reduction.py` | `@db_step(predicate=, bind=)`: the paper's flight booking and order programs, each with a change committed while the model thinks; variables in later calls, the reply, the session and a typed reply; what the model is told; what cannot be declared |
+| `test_observed.py` | `@observed` and `inspect`, with the SDK's own `Runner` and in Dory runs, each with one change committed between speculate and V |
 | `test_example.py` | the example script as `examples/README.md` runs it, in new processes, on SQLite and on a new PostgreSQL database (the role must be allowed to create databases), and the concurrent refund of its step 5; not on SQL Server |
 | `test_unchanged_run.py` | the setting `skip_unchanged_run`: the run loop is not run in V when nothing it read changed; the reply, the session, the context and the same ID again |
 | `test_mssql.py` | what only SQL Server shows: four runs that update one row at once, under its lock-based SERIALIZABLE and on a memory-optimized table |

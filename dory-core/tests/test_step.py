@@ -65,8 +65,8 @@ class Framework:
     def run(self) -> Any:
         self.recorded = {r["position"]: r for r in map(json.loads, self.rows)}  # the latest one
         if inspect.iscoroutinefunction(self.f):
-            return asyncio.run(self.dory.run_async(self.f, step=self.step))
-        return self.dory.run(self.f, step=self.step)
+            return asyncio.run(self.dory.execute(self.f, step=self.step))
+        return self.dory.execute(self.f, step=self.step)
 
     def crash(self) -> None:
         with pytest.raises(Crash):

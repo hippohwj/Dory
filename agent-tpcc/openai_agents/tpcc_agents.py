@@ -161,7 +161,8 @@ from agents.function_schema import function_schema
 from agents.run_config import ToolExecutionConfig
 from agents.tool import FunctionTool
 import toolspec
-from dory_openai_agents import DoryRunner, db_step, inspect, observed
+from dory_openai_agents import DoryRunner, db_step
+from dory_openai_agents.observed import inspect, observed
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine, bindparam, create_engine, text

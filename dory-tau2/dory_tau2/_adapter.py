@@ -150,6 +150,8 @@ def _run(self: Orchestrator) -> SimulationRun:
 
 # --- Reason calls: model calls ------------------------------------------------------
 
+# The Dory of the simulation that runs in this context.
+_core: contextvars.ContextVar[dory.Dory] = contextvars.ContextVar("dory_tau2_core")
 _ledger: contextvars.ContextVar[Optional[Ledger]] = contextvars.ContextVar(
     "dory_tau2_ledger", default=None
 )
@@ -162,7 +164,7 @@ def _generate(*args: Any, **kwargs: Any) -> Any:
     name = kwargs.get("call_name") or "generate"
     retry = _installed.store.compute_retry if _installed is not None else None
     request = {"args": list(args), "kwargs": kwargs}
-    return dory.reason_call(name, dory.retrying(_model_call, retry), request)
+    return _core.get().reason_call(request, dory.retrying(_model_call, retry), name=name)
 
 
 def _model_call(request: dict[str, Any]) -> Any:
@@ -187,14 +189,14 @@ class DoryEnvironment(Environment):
         self._ledger = ledger
 
     def get_response(self, message: ToolCall) -> ToolMessage:
-        return dory.data_call(message.name, self._invoke, message)
+        return _core.get().data_call(message, self._invoke, name=message.name)
 
-    def _invoke(self, session: Any, message: ToolCall) -> ToolMessage:
+    def _invoke(self, message: ToolCall) -> ToolMessage:
         """τ²'s own get_response on the controlled session. τ² turns any
         exception of a tool into an error reply; one of the database or of
         Dory is not the tool's answer, so it is raised again for Dory."""
         tools: airline.SQLAirlineTools = self.tools  # type: ignore[assignment]
-        token = _session.set(session)
+        token = _session.set(dory.sql_session())
         tools.failure = None
         try:
             reply = Environment.get_response(self, message)
@@ -252,13 +254,14 @@ class DoryTau2:
                 ledger.runs += 1
                 return _ORIGINAL_RUN(_fresh(template, environment))
 
-            token = _ledger.set(ledger)
+            token, core = _ledger.set(ledger), _core.set(slot.once.dory)
             try:
                 with _events(workflow_id) as events:
                     run = slot.once.run(
                         workflow_id, simulation, (task.id, template.seed), name="tau2.simulation"
                     )
             finally:
+                _core.reset(core)
                 _ledger.reset(token)
             matches = _matches_tau2(slot, run) if self.verify else None
         run.agent_cost = ledger.cost.get("agent_response")

@@ -180,9 +180,9 @@ def test_finish_runs_in_v_only(db: Db, skip: bool, change: int, sync: bool) -> N
 
     d = db.dory(skip_unchanged_run=skip)
     if sync:
-        output = d.run(order, finish=finish)
+        output = d.execute(order, finish=finish)
     else:
-        output = asyncio.run(d.run_async(later, finish=finish))
+        output = asyncio.run(d.execute(later, finish=finish))
     n = 41 + change
     assert output == f"order {n}" and seen == [n]
     assert db.value("order") == 100 + n and db.orders() == [n]
@@ -194,7 +194,7 @@ def test_finish_raises_and_nothing_is_committed(db: Db, skip: bool) -> None:
         raise ValueError("finish")
 
     with pytest.raises(ValueError, match="finish"):
-        db.dory(skip_unchanged_run=skip).run(Order(db), finish=finish)
+        db.dory(skip_unchanged_run=skip).execute(Order(db), finish=finish)
     assert db.orders() == [] and db.value("order") == 41
 
 

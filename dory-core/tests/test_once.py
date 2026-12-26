@@ -166,7 +166,7 @@ def test_async(db: Db) -> None:
         return str(await reason("model", llm, prompt))
 
     async def main() -> list[Any]:
-        return [await once.run_async(workflow_id, workflow, ("hi",)) for _ in range(2)]
+        return [await once.run(workflow_id, workflow, ("hi",)) for _ in range(2)]
 
     assert asyncio.run(main()) == ["hi!", "hi!"]
     assert model.n == 1 and db.orders() == [7]

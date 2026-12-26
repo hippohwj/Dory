@@ -63,7 +63,7 @@ class CoreMethod:
 
     def _db(self, name: str, fn: Callable[..., Any], *args: Any) -> Any:
         t = self.tables
-        return dory.data_call(name, lambda session, a: fn(session, t, *a), list(args))
+        return self.once.dory.data_call(args, lambda *a: fn(dory.sql_session(), t, *a), name=name)
 
     def _compute(self, name: str, fn: Callable[..., Any], *args: Any) -> Any:
-        return dory.reason_call(name, lambda a: fn(*a), list(args))
+        return self.once.dory.reason_call(args, fn, name=name)

@@ -39,40 +39,40 @@ class RetryPolicy:
         return RetryPolicy(**settings)
 
 
-def retrying(llm: Callable[..., Any], policy: Optional[RetryPolicy]) -> Callable[..., Any]:
-    """llm, tried again as the policy says: to the core that is one Reason
+def retrying(call: Callable[..., Any], policy: Optional[RetryPolicy]) -> Callable[..., Any]:
+    """A Reason call's callback, tried again as the policy says: to the core that is one Reason
     call. A DoryError is not retried."""
     if policy is None or policy.max_attempts <= 1:
-        return llm
+        return call
     delays = [policy.interval_seconds * policy.backoff_rate**n for n in range(policy.max_attempts - 1)]
 
-    if inspect.iscoroutinefunction(llm):
+    if inspect.iscoroutinefunction(call):
 
-        async def call_async(request: Any) -> Any:
+        async def again_async(*args: Any) -> Any:
             for n, delay in enumerate(delays, 1):
                 try:
-                    return await llm(request)
+                    return await call(*args)
                 except DoryError:
                     raise
                 except Exception as exc:
-                    again = policy.should_retry is None or policy.should_retry(exc)
-                    if inspect.isawaitable(again):
-                        again = await again
-                    if not again:
+                    wanted = policy.should_retry is None or policy.should_retry(exc)
+                    if inspect.isawaitable(wanted):
+                        wanted = await wanted
+                    if not wanted:
                         raise
                     _failed(n, exc)
                 await asyncio.sleep(delay)
-            return await llm(request)
+            return await call(*args)
 
-        return call_async
+        return again_async
 
     if inspect.iscoroutinefunction(policy.should_retry):
         raise TypeError("a sync LLM call with an async should_retry")
 
-    def call(request: Any) -> Any:
+    def again(*args: Any) -> Any:
         for n, delay in enumerate(delays, 1):
             try:
-                return llm(request)
+                return call(*args)
             except DoryError:
                 raise
             except Exception as exc:
@@ -80,9 +80,9 @@ def retrying(llm: Callable[..., Any], policy: Optional[RetryPolicy]) -> Callable
                     raise
                 _failed(n, exc)
             time.sleep(delay)
-        return llm(request)
+        return call(*args)
 
-    return call
+    return again
 
 
 def _failed(tries: int, exc: Exception) -> None:

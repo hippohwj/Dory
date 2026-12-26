@@ -15,12 +15,9 @@ import enum
 import hashlib
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Optional, Union
+from typing import Any, Awaitable, Callable, Optional, Union
 
 from ._errors import CanonicalError
-
-if TYPE_CHECKING:
-    from sqlalchemy.orm import Session
 
 
 class CallKind(str, enum.Enum):
@@ -30,30 +27,32 @@ class CallKind(str, enum.Enum):
     REASON = "reason"
 
 
-# A Data call's SQL: (session, input) -> its result. One statement, or several
-# with code between them, as a stored procedure has.
-Sql = Callable[["Session", Any], Any]
-
-# A Reason call's LLM: request -> response. It may be async.
-Llm = Callable[[Any], Any]
+# What performs a call: the closure the workflow function passes with it. The
+# core invokes it when and where the protocol requires, or not at all.
+Callback = Callable[..., Any]
 
 
 @dataclass(frozen=True)
 class Call:
     """One external call of the workflow function. Two calls are the same
     when position, kind, name and canonical input are; for a Reason call the
-    input is the complete request to the LLM."""
+    input is the complete request to the LLM. input is what the callback is
+    invoked with: a tuple is its arguments, anything else its one argument."""
 
     position: int
     name: str
     kind: CallKind
     input_bytes: bytes = field(repr=False)  # canonical encoding of the input
-    function: Callable[..., Any] = field(compare=False, repr=False)  # its Sql or Llm
+    callback: Callback = field(compare=False, repr=False)
     input: Any = field(compare=False, repr=False)
     # A Data call's number in its run: 1 for the first, Reason calls not
-    # counted. The same in every run that made the same calls, so handle IDs
-    # can be built from it (_handles.py). None for Reason calls.
+    # counted. The same in every run that made the same calls. None for
+    # Reason calls.
     number: Optional[int] = field(default=None, compare=False, repr=False)
+
+    def perform(self, input: Any) -> Any:
+        """Invoke the callback on input, the call's own or a copy of it."""
+        return self.callback(*input) if isinstance(input, tuple) else self.callback(input)
 
     @property
     def digest(self) -> str:
@@ -74,7 +73,7 @@ class Result:
                run that takes the result lets as many start first, so that
                the calls after it are numbered alike.
     left       a Data call's: whether it left something in its transaction that
-               a later Data call can see, rows it changed or handles it bound.
+               a later Data call can see, rows it changed or variables it bound.
                Measured with the setting skip_read_only; None where it was not
                or could not be, which counts as yes."""
 
@@ -101,7 +100,7 @@ class Result:
         )
 
 
-# A durable framework's step (Dory.run): (call, execute) -> the call's result as
+# A durable framework's step (Once.run): (call, execute) -> the call's result as
 # JSON values (Result.to_dict). It returns what it recorded for the call in an
 # earlier execution of the workflow, or calls execute and records what that
 # returns; what execute raises is no result, and passes through it. For an async

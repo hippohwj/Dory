@@ -9,11 +9,12 @@ through it: LangGraph is not changed, and nothing of DBOS is used.
         "dory_workflow_id" in configurable, or  → the workflow ID
         thread + start checkpoint + input
     a node with metadata {"dory": "db"}         → dory.data_call; its SQL goes
-                                                  through sql_session()
+                                                  through sql_session() or the
+                                                  application's own sessions
     a node with metadata {"dory": "compute"}    → dory.reason_call, with the
                                                   node's retry_policy
-    interrupt() in a node, sql_session()        → dory.refuse
-        outside a db node
+    interrupt() in a node, a session on the     → dory.refuse
+        database outside a db node
     a store, a cache, a subgraph, interrupts    → refused when the graph is
         before or after nodes, a retry_policy     wrapped
         outside compute nodes
@@ -44,7 +45,7 @@ from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
 import dory
-from dory import Dory, DoryError, Once, Reason, RetryPolicy
+from dory import Dory, DoryError, Once, Reason, RetryPolicy, guarded, sql_session
 from dory import langchain as dory_langchain
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langchain_core.runnables.config import ensure_config
@@ -56,7 +57,6 @@ from langgraph.graph.state import CompiledStateGraph
 
 if TYPE_CHECKING:
     from langgraph.types import RetryPolicy as GraphRetryPolicy
-    from sqlalchemy.orm import Session
 
 DB = "db"
 COMPUTE = "compute"
@@ -64,23 +64,6 @@ COMPUTE = "compute"
 # What of a LangChain message, model or tool counts in a node's state. An
 # application's own rules (dory.register_projection) come later, and win.
 dory_langchain.register()
-
-# The session of the db node running in this context.
-_session: contextvars.ContextVar[Optional[Session]] = contextvars.ContextVar(
-    "dory_langgraph_session", default=None
-)
-
-
-def sql_session() -> Session:
-    """The SQLAlchemy session of the running db node, which Dory controls:
-    V's, or one of a private transaction that is rolled back."""
-    session = _session.get()
-    if session is None:
-        operation = "sql_session() outside a db node of a Dory graph"
-        if dory.current() is not None:
-            dory.refuse(operation)
-        raise DoryError(Reason.UNSUPPORTED, operation)
-    return session
 
 
 def workflow_id() -> str:
@@ -154,7 +137,8 @@ class DoryGraph:
         wid = self._workflow_id(conf, base, input)
 
         def run(graph_input: Any) -> dict[str, Any]:
-            return self._run(graph_input, thread_id or wid, base, config)
+            with guarded(self.once.dory.config.database_url, '{"dory": "db"}'):
+                return self._run(graph_input, thread_id or wid, base, config)
 
         outcome = self.once.run(wid, run, (input,), name=self.name)
         if self.checkpointer is not None and outcome["checkpoint"] is not None:
@@ -257,28 +241,24 @@ class DoryGraph:
                 Reason.UNSUPPORTED,
                 f"{name}: a retry_policy on a node that is not a compute node",
             )
-        bound = node.bound
+        bound, core = node.bound, self.once.dory
         if kind == DB:
 
             def db_node(state: Any, config: RunnableConfig) -> Any:
-                def sql(session: Session, state: Any) -> Any:
-                    token = _session.set(session)
-                    try:
-                        return _refuse_interrupt(name, lambda: bound.invoke(state, config))
-                    finally:
-                        _session.reset(token)
+                def call(state: Any) -> Any:
+                    return _refuse_interrupt(name, lambda: bound.invoke(state, config))
 
-                return dory.data_call(name, sql, state)
+                return core.data_call(state, call, name=name)
 
             wrapper: Callable[..., Any] = db_node
         elif kind == COMPUTE:
             retry = _retry(name, policies) or self._retry
 
             def compute_node(state: Any, config: RunnableConfig) -> Any:
-                def llm(state: Any) -> Any:
+                def call(state: Any) -> Any:
                     return _refuse_interrupt(name, lambda: bound.invoke(state, config))
 
-                return dory.reason_call(name, dory.retrying(llm, retry), state)
+                return core.reason_call(state, dory.retrying(call, retry), name=name)
 
             wrapper = compute_node
         else:

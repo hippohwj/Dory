@@ -392,7 +392,7 @@ def run_async(d: Dory, *functions: Callable[..., Any]) -> list[Any]:
     """Run the async workflow functions together on one event loop."""
 
     async def main() -> list[Any]:
-        return await asyncio.gather(*(d.run_async(f) for f in functions))
+        return await asyncio.gather(*(d.run(f) for f in functions))
 
     return asyncio.run(asyncio.wait_for(main(), 60))
 
@@ -505,10 +505,12 @@ def test_a_step_the_function_cancels(db: Db, events: Events, how: str) -> None:
 # --- early validation -----------------------------------------------------------------------------
 
 
-def test_early_repair_keeps_unchanged_answers(db: Db, events: Events) -> None:
-    """early_validation = "repair": the check before the write finds the read
-    changed, and repair starts from the read at once. The request after it is
-    unchanged: its answer is kept. No V fails."""
+@pytest.mark.parametrize("mode, asked", [("prefix", 2), ("selective_reuse", 1)])
+def test_early_repair(db: Db, events: Events, mode: str, asked: int) -> None:
+    """early_validation = "repair": the replay before the write finds the read
+    changed, and repair starts from the read at once: this call and all later
+    ones execute again. With selective reuse the request after it, which is
+    unchanged, keeps its answer. No V fails."""
     if db.backend == "sqlite":
         pytest.skip("PostgreSQL and SQL Server only")
     model = Calls(lambda: db.add("order", 1))
@@ -519,9 +521,32 @@ def test_early_repair_keeps_unchanged_answers(db: Db, events: Events) -> None:
         data("write", db.write, "order", n + 1)
         return int(n)
 
-    assert db.dory(early_validation="repair").run(workflow) == 42
+    assert db.dory(early_validation="repair", repair_mode=mode).run(workflow) == 42
     assert events.count("SPECULATE early repair: deviation at call 0") == 1
-    assert model.n == 1 and events.count("VALIDATE begin V") == 1
+    assert model.n == asked and events.count("VALIDATE begin V") == 1
+
+
+def test_early_validation_is_part_of_the_replay(db: Db, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It takes no transaction of its own: one for each Data call outside V."""
+    model, transactions = Calls(), []
+
+    def workflow() -> int:
+        n = data("read", db.read, "order")
+        reason("model", model, n)
+        data("write", db.write, "order", n + 1)
+        reason("model", model, "done")
+        return int(data("again", db.read, "order"))
+
+    d = db.dory(early_validation="repair")
+    run_private = d._db.run_private
+
+    def counted(calls: Any, *args: Any) -> Any:
+        transactions.append([call.name for call in calls])
+        return run_private(calls, *args)
+
+    monkeypatch.setattr(d._db, "run_private", counted)
+    assert d.run(workflow) == 42
+    assert transactions == [["read"], ["read", "write"], ["read", "write", "again"]]
 
 
 def test_early_validation_and_a_random_id(db: Db, events: Events) -> None:
@@ -542,17 +567,18 @@ def test_early_validation_and_a_random_id(db: Db, events: Events) -> None:
         data("count", db.count)
         return "done"
 
-    assert db.dory(early_validation="repair").run(workflow) == "done"
+    assert db.dory(early_validation="repair", repair_mode="selective_reuse").run(workflow) == "done"
     assert db.value("order") == 7 and (first.n, second.n) == (1, 1)
     assert events.count("(SPECULATE|REPAIR) early repair") == 1
     assert events.count("REPAIR changed no request: go on 0:new_id") == 1
     assert events.count("VALIDATE begin V") == 1 and events.count("committed in attempt 2") == 1
 
 
-def test_one_check_between_two_llm_calls(db: Db, events: Events) -> None:
-    """The check comes after an LLM call, before the next call executes, a
-    Data call or a Reason call; and once: not before the second of two Data
-    calls, nor before there is a Data call to check."""
+@pytest.mark.parametrize("skip", [False, True])
+def test_when_early_validation_compares(db: Db, events: Events, skip: bool) -> None:
+    """With each new Data call that has others before it. A Reason call has no
+    replay, and none is made for it. Where read-only calls are not replayed,
+    they are once after an LLM call."""
     model = Calls()
 
     def workflow() -> str:
@@ -566,17 +592,18 @@ def test_one_check_between_two_llm_calls(db: Db, events: Events) -> None:
         data("write", db.write, "order", 7)
         return "done"
 
-    assert db.dory(early_validation="repair").run(workflow) == "done"
+    assert db.dory(early_validation="repair", skip_read_only=skip).run(workflow) == "done"
     assert [e for e in events.all() if "early" in e] == [
-        "SPECULATE early check 5:d: 2 calls match",
+        *(["SPECULATE early check 3:again: 1 calls match"] if not skip else []),
         "SPECULATE early check 6:last: 2 calls match",
+        *(["SPECULATE early check 7:write: 3 calls match"] if not skip else []),
     ]
 
 
 @pytest.mark.parametrize("asynchronous", [False, True])
-def test_a_check_before_a_model_call(db: Db, events: Events, asynchronous: bool) -> None:
-    """Between two LLM calls without a Data call the change is found too, and
-    the second one is not called for nothing."""
+def test_a_change_behind_two_model_calls(db: Db, events: Events, asynchronous: bool) -> None:
+    """The change is found with the next Data call, after both LLM calls, and
+    before any V."""
     if db.backend == "sqlite":
         pytest.skip("PostgreSQL and SQL Server only")
     first, second = Calls(lambda: db.add("order", 1)), Calls()
@@ -590,24 +617,26 @@ def test_a_check_before_a_model_call(db: Db, events: Events, asynchronous: bool)
     def plain() -> int:
         n = data("read", db.read, "order")
         reason("first", first, n)
-        return int(reason("second", second, n))
+        n = int(reason("second", second, n))
+        data("write", db.write, "order", n + 1)
+        return n
 
     async def workflow() -> int:
         n = data("read", db.read, "order")
         await reason("first", ask_first, n)
-        return int(await reason("second", ask_second, n))
+        n = int(await reason("second", ask_second, n))
+        data("write", db.write, "order", n + 1)
+        return n
 
     d = db.dory(early_validation="repair")
     assert (run_async(d, workflow)[0] if asynchronous else d.run(plain)) == 42
-    assert (first.n, second.n) == (2, 1)
+    assert (first.n, second.n) == (2, 2)
     assert events.count("SPECULATE early miss 0:read: recorded 41, now 42") == 1
     assert events.count("VALIDATE begin V") == 1
 
 
-def test_a_conflict_in_the_check_is_not_waited_for(
-    db: Db, events: Events, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The check that met it says nothing; the next call makes it."""
+def test_a_conflict_in_a_compared_replay(db: Db, events: Events, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The private transaction is run again, as any other, and compared then."""
     model, tries = Calls(), []
 
     def workflow() -> int:
@@ -617,7 +646,7 @@ def test_a_conflict_in_the_check_is_not_waited_for(
         data("write", db.write, "order", 7)
         return int(n)
 
-    d = db.dory(early_validation="repair")
+    d = db.dory(early_validation="repair", outside_v_lock_backoff_seconds=0.01)
     run_private = d._db.run_private
 
     def failing(calls: Any, measure: Any = (), stop: Any = None) -> Any:
@@ -628,20 +657,18 @@ def test_a_conflict_in_the_check_is_not_waited_for(
         return run_private(calls, measure, stop)
 
     monkeypatch.setattr(d._db, "run_private", failing)
-    assert d.run(workflow) == 41 and tries == [1, 2]
-    assert events.count("SPECULATE 40001 in the early check 2:again") == 1
-    assert events.count("SPECULATE early check 3:write: 2 calls match") == 1
-    assert events.count(".*wait ") == 0
+    assert d.run(workflow) == 41 and tries == [2, 2, 3]
+    assert events.count("SPECULATE 40001 outside V, wait .* 2:again") == 1
+    assert events.count("SPECULATE early check 2:again: 1 calls match") == 1
 
 
-@pytest.mark.parametrize("mode, calls", [("selective_reuse", (1, 2, 1)), ("prefix", (1, 2, 2))])
-def test_early_repair_begins_at_the_first_changed_request(
+@pytest.mark.parametrize("mode, calls", [("selective_reuse", (1, 2, 1)), ("prefix", (2, 2, 2))])
+def test_which_answers_early_repair_keeps(
     db: Db, events: Events, mode: str, calls: tuple[int, int, int]
 ) -> None:
-    """Early validation finds a Data call changed; the requests after it decide
-    what is asked again. The first one is unchanged and keeps its answer in
-    both modes: it belongs to the prefix that matches. From the first changed
-    one on, "prefix" asks every request again."""
+    """Early validation finds a Data call changed. "prefix" executes every
+    later call again; with "selective_reuse" the requests that are unchanged
+    keep their answers."""
     if db.backend == "sqlite":
         pytest.skip("PostgreSQL and SQL Server only")
     db.put("a", 1)
@@ -659,4 +686,4 @@ def test_early_repair_begins_at_the_first_changed_request(
     assert (first.n, second.n, third.n) == calls
     assert db.value("a") == 42
     assert events.count("VALIDATE begin V") == 1
-    assert events.count("REPAIR reuse 1:first: request unchanged") == 1
+    assert events.count("REPAIR reuse 1:first: request unchanged") == (mode == "selective_reuse")

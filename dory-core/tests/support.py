@@ -9,7 +9,6 @@ them, when no transaction of Dory's is open).
 
 from __future__ import annotations
 
-import inspect
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -21,6 +20,7 @@ from sqlalchemy.orm import Session
 
 import dory
 from dory import Dory
+from dory._function import FunctionRun, current_run
 
 
 @dataclass
@@ -81,20 +81,23 @@ class Db:
         return int(session.execute(sa.text(f"SELECT COUNT(*) FROM {self.t('orders')}")).scalar_one())
 
 
+def running(name: str) -> FunctionRun:
+    """The run of the workflow function that makes the call. The tests' functions
+    get no Dory, whose data_call and reason_call are these."""
+    run = current_run()
+    if run is None:
+        dory.refuse(name)
+    return run
+
+
 def data(name: str, fn: Callable[..., Any], *args: Any) -> Any:
-    """A Data call of fn(session, *args)."""
-    return dory.data_call(name, lambda session, input: fn(session, *input), args)
+    """A Data call of fn(session, *args), session being the call's transaction."""
+    return running(name).data_call(args, lambda *args: fn(dory.sql_session(), *args), name)
 
 
 def reason(name: str, fn: Callable[..., Any], *args: Any) -> Any:
     """A Reason call of fn(*args), whose request is args."""
-    if inspect.iscoroutinefunction(fn):
-
-        async def ask(request: Any) -> Any:
-            return await fn(*request)
-
-        return dory.reason_call(name, ask, args)
-    return dory.reason_call(name, lambda request: fn(*request), args)
+    return running(name).reason_call(args, fn, name)
 
 
 class Calls:

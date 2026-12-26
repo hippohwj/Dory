@@ -308,7 +308,7 @@ def test_the_tools_are_his(mock_model: ta.CountedModel) -> None:
         "get_latest_pending_order", "get_order_lines", "get_item_details",
         "find_alternative_warehouses", "place_new_order", "get_latest_order",
     ]
-    assert all(getattr(t.__wrapped__, "__dory_step__", None) for t in agent.tools)
+    assert all(getattr(t.__wrapped__, "__dory_db_step__", None) for t in agent.tools)
     schema = {t.name: t.params_json_schema for t in agent.tools}
     assert set(schema["find_alternative_warehouses"]["properties"]) == {"item_id", "warehouse_ids"}
     assert set(schema["place_new_order"]["properties"]) == {"items"}
@@ -366,7 +366,7 @@ def test_dory_c2_s_tools_take_observe_and_bind(mock_model: ta.CountedModel) -> N
         "get_latest_pending_order", "get_order_lines", "get_item_details",
         "find_alternative_warehouses", "place_new_order", "get_latest_order", "inspect",
     ]
-    assert all(getattr(t.__wrapped__, "__dory_step__", None) for t in agent.tools)
+    assert all(getattr(t.__wrapped__, "__dory_db_step__", None) for t in agent.tools)
     schema = {t.name: t.params_json_schema for t in agent.tools}
     assert set(schema["find_alternative_warehouses"]["properties"]) == {"item_id", "warehouse_ids", "observe", "bind"}
     assert set(schema["place_new_order"]["properties"]) == {"items", "observe", "bind"}

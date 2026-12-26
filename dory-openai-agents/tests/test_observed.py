@@ -28,7 +28,8 @@ from sqlalchemy.orm import sessionmaker
 import dory
 from conftest import Business, Events, FakeModel, Runners, tool_results
 from dory import DataCallError
-from dory_openai_agents import db_step, inspect, observed
+from dory_openai_agents import db_step
+from dory_openai_agents.observed import inspect, observed
 
 FLIGHTS = {
     "type": "array",

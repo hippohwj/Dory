@@ -107,9 +107,9 @@ def test_the_application_makes_no_dory_runtime(
         by_url.close()
 
     # What the runner takes.
-    with pytest.raises(TypeError, match="the engine, or the URL"):
+    with pytest.raises(TypeError, match="takes the engine, or the URL"):
         DoryRunner(None)
-    with pytest.raises(ValueError, match="the database is the engine's"):
+    with pytest.raises(TypeError, match="the database is the engine's"):
         DoryRunner(business.engine, database_url=business.url)
 
 
@@ -711,9 +711,9 @@ def test_what_a_run_of_the_runner_may_not_do(
 
     for tool, what in (
         (stray, "another database"),
-        (sneaky, "outside a db tool"),
+        (sneaky, "outside a Data call"),
         (waits, "waits for something"),
-        (direct, "a database connection of the tool's own"),
+        (direct, "a database connection of the function's own"),
         (ends, "a commit or rollback of the whole transaction"),
     ):
 

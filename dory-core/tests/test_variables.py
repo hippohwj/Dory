@@ -1,9 +1,9 @@
-"""Handles (dory/_handles.py): Data calls bind values in their transaction
+"""Variables (dory/_variables.py): Data calls bind values in their transaction
 and read them back.
 
 The case behind most tests is the order ID of a NewOrder: one Data call
-allocates the next ID from a counter and keeps it under a handle, an LLM call
-passes the handle on, and a later Data call inserts the order under the ID
+allocates the next ID from a counter and keeps it under a variable, an LLM call
+passes the variable on, and a later Data call inserts the order under the ID
 its own transaction holds. Other transactions commit to the counter while the
 workflow runs, so each of Dory's transactions reads another ID.
 """
@@ -17,22 +17,22 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 import dory
-from dory import DataCallError, DoryError, HandleError, Reason
+from dory import DataCallError, DoryError, Reason, VariableError
 from support import Calls, Db, data, reason
 
 
-def allocate(d: Db, seen: list[int], *, handle: bool = True, review_at: Optional[int] = None) -> Callable[..., Any]:
-    """Takes the next order ID. With handle it keeps the ID under the handle
-    order_id_<its number> and returns the handle; without, it returns the
+def allocate(d: Db, seen: list[int], *, bind: bool = True, review_at: Optional[int] = None) -> Callable[..., Any]:
+    """Takes the next order ID. With bind it keeps the ID under the variable
+    order_id_<its number> and returns the variable; without, it returns the
     ID. review_at adds a condition on the ID the model reads."""
 
     def sql(session: Session) -> Any:
         n = int(session.execute(sa.text(f"SELECT n FROM {d.t('counter')} WHERE name = 'order'")).scalar_one())
         session.execute(sa.text(f"UPDATE {d.t('counter')} SET n = n + 1 WHERE name = 'order'"))
         seen.append(n)
-        handle_id = f"order_id_{dory.data_call_number()}"
-        dory.bind(handle_id, n)
-        out: dict[str, Any] = {"order_id": {"$ref": handle_id} if handle else n}
+        name_of = f"order_id_{dory.data_call_number()}"
+        dory.bind(name_of, n)
+        out: dict[str, Any] = {"order_id": {"$ref": name_of} if bind else n}
         if review_at is not None:
             out["needs_review"] = n >= review_at
         return out
@@ -41,13 +41,13 @@ def allocate(d: Db, seen: list[int], *, handle: bool = True, review_at: Optional
 
 
 def insert(d: Db, used: list[Any]) -> Callable[..., Any]:
-    """Inserts the order under the ID it is given: a handle resolves to the
+    """Inserts the order under the ID it is given: a variable resolves to the
     value this transaction holds (what a tool wrapper does with {"$ref"})."""
 
     def sql(session: Session, ref: Any) -> Any:
         try:
             order_id = dory.bound(ref["$ref"]) if isinstance(ref, dict) else ref
-        except HandleError as exc:
+        except VariableError as exc:
             used.append(exc)
             raise
         used.append(order_id)
@@ -57,13 +57,13 @@ def insert(d: Db, used: list[Any]) -> Callable[..., Any]:
     return sql
 
 
-# --- a handle passed on -------------------------------------------------------
+# --- a variable passed on -------------------------------------------------------
 
 
-@pytest.mark.parametrize("handle", [True, False], ids=["handle", "raw"])
-def test_each_transaction_uses_the_id_it_allocated(db: Db, handle: bool) -> None:
+@pytest.mark.parametrize("bind", [True, False], ids=["bound", "raw"])
+def test_each_transaction_uses_the_id_it_allocated(db: Db, bind: bool) -> None:
     """Other orders commit after the allocation (41 -> 57) and again before
-    V (57 -> 73). With the handle, the allocation returns the same handle in
+    V (57 -> 73). With the variable, the allocation returns the same variable in
     every transaction, each transaction inserts the ID it allocated itself
     (57 in Speculate, 73 in V), V commits at once and the model is asked once.
     With the raw ID, the model's request in V holds 73 where it held 41:
@@ -75,7 +75,7 @@ def test_each_transaction_uses_the_id_it_allocated(db: Db, handle: bool) -> None
     later = Calls(lambda: db.add("order", 16))
 
     def workflow() -> str:
-        a = data("allocate", allocate(db, allocated, handle=handle))
+        a = data("allocate", allocate(db, allocated, bind=bind))
         order_id = reason("model", model, a["order_id"])
         data("insert", insert(db, used), order_id)
         reason("reply", later)
@@ -83,7 +83,7 @@ def test_each_transaction_uses_the_id_it_allocated(db: Db, handle: bool) -> None
 
     assert d.run(workflow) == "placed"
     assert db.orders() == [73] and db.value("order") == 74
-    if handle:
+    if bind:
         assert allocated == [41, 57, 73]  # speculate, the insert's transaction, V
         assert used == [57, 73]
         assert model.n == 1
@@ -94,7 +94,7 @@ def test_each_transaction_uses_the_id_it_allocated(db: Db, handle: bool) -> None
 @pytest.mark.parametrize(("review_at", "model_calls"), [(50, 2), (100, 1)])
 def test_a_condition_on_a_bound_value_is_compared(db: Db, review_at: int, model_calls: int) -> None:
     """The model reads whether the ID is at least review_at, and the ID is
-    a handle. From 41 to 73 the condition at 50 turns true: the request
+    a variable. From 41 to 73 the condition at 50 turns true: the request
     changes and repair asks the model again. At 100 it stays false: V commits at once.
     Either way the order is inserted under V's ID."""
     d = db.dory()
@@ -163,7 +163,7 @@ def test_a_failed_call_leaves_no_binding(db: Db) -> None:
                 errors.append([exc.error.category, exc.error.message])
         return errors
 
-    assert d.run(workflow) == [["ValueError", "the tool failed"], ["HandleError", "no handle order_id_1"]]
+    assert d.run(workflow) == [["ValueError", "the tool failed"], ["VariableError", "no variable order_id_1"]]
     assert db.orders() == []
 
 
@@ -197,11 +197,11 @@ def test_a_call_that_fails_after_its_function_returned_leaves_no_binding(db: Db)
 
     first, second = d.run(workflow)
     assert first[1] == "23505"  # unique_violation, found at the call's end
-    assert second == ["HandleError", None]
+    assert second == ["VariableError", None]
 
 
 def test_a_call_reads_its_own_bindings_and_binds_an_id_once(db: Db) -> None:
-    """A call sees what it bound itself, in bound and in handle_ids; a value
+    """A call sees what it bound itself, in bound and in variables; a value
     comes back as a copy, so changing it changes nothing bound; an ID bound
     once in the transaction cannot be bound again, in the same call or a
     later one."""
@@ -215,13 +215,13 @@ def test_a_call_reads_its_own_bindings_and_binds_an_id_once(db: Db) -> None:
         copy.append(3)
         try:
             dory.bind("items_1", [9])
-        except HandleError as exc:
+        except VariableError as exc:
             again = str(exc)
-        return {"items": dory.bound("items_1"), "again": again, "ids": dory.handle_ids()}
+        return {"items": dory.bound("items_1"), "again": again, "ids": dory.variables()}
 
     def second(session: Session) -> Any:
         dory.bind("other_2", 0)
-        assert dory.handle_ids() == ["items_1", "other_2"]
+        assert dory.variables() == ["items_1", "other_2"]
         dory.bind("items_1", [9])
 
     def workflow() -> list[Any]:
@@ -233,9 +233,9 @@ def test_a_call_reads_its_own_bindings_and_binds_an_id_once(db: Db) -> None:
         return [out]
 
     assert d.run(workflow) == [
-        {"items": [1], "again": "handle items_1 is bound already", "ids": ["items_1"]},
-        "HandleError",
-        "handle items_1 is bound already",
+        {"items": [1], "again": "variable items_1 is bound already", "ids": ["items_1"]},
+        "VariableError",
+        "variable items_1 is bound already",
     ]
 
 
@@ -268,8 +268,8 @@ def test_data_calls_are_numbered_the_same_in_every_execution(db: Db) -> None:
 
 
 @pytest.mark.parametrize("where", ["workflow", "compute", "no workflow"])
-def test_handles_outside_a_data_call_are_refused(db: Db, where: str) -> None:
-    """Outside a Data call there is no transaction to hold a handle: the
+def test_variables_outside_a_data_call_are_refused(db: Db, where: str) -> None:
+    """Outside a Data call there is no transaction to hold a variable: the
     call is refused, and the workflow fails even when it catches the error."""
     if where == "no workflow":
         with pytest.raises(DoryError) as outside:
@@ -300,15 +300,15 @@ def test_handles_outside_a_data_call_are_refused(db: Db, where: str) -> None:
 # --- a Data call that only V makes -------------------------------------------------
 
 
-def test_the_output_with_vs_handles(db: Db) -> None:
-    """The workflow's text names a handle, "Order {{order_id_1}} is placed.".
+def test_the_output_with_vs_variables(db: Db) -> None:
+    """The workflow's text names a variable, "Order {{order_id_1}} is placed.".
     V's ID is known in V alone, so the function puts it in there: it makes a
     last Data call that reads every bound value when current() says V. That
     is what commits and what the caller gets; no request has seen it."""
     seen: list[dict[str, Any]] = []
 
     def values(session: Session) -> dict[str, Any]:
-        seen.append({handle_id: dory.bound(handle_id) for handle_id in dory.handle_ids()})
+        seen.append({name_of: dory.bound(name_of) for name_of in dory.variables()})
         return seen[-1]
 
     def workflow() -> str:
@@ -319,8 +319,8 @@ def test_the_output_with_vs_handles(db: Db) -> None:
         text = "Order {{order_id_1}} is placed."
         now = dory.current()
         if now is not None and now.in_v:
-            for handle_id, value in data("values", values).items():
-                text = text.replace("{{" + handle_id + "}}", str(value))
+            for name_of, value in data("values", values).items():
+                text = text.replace("{{" + name_of + "}}", str(value))
         return text
 
     assert db.dory().run(workflow) == "Order 73 is placed."

@@ -448,7 +448,7 @@ def test_an_agent_the_run_loop_starts_may_not_use_a_db_tool(
     with pytest.raises(DoryError) as failed:
         dory_runner().run_sync(agent, "go")
     assert failed.value.reason is Reason.UNSUPPORTED
-    assert "a database session outside a db tool" in failed.value.message
+    assert "a database session outside a Data call" in failed.value.message
 
 
 def test_the_final_output_comes_back_as_the_agent_s_output_type(

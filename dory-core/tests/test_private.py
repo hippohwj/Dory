@@ -97,7 +97,7 @@ def test_what_counts_as_a_write(db: Db) -> None:
                 session.execute(sa.text(statement))
             return "done"
 
-        call = Call(0, "call", CallKind.DATA, b"", sql, None, 1)
+        call = Call(0, "call", CallKind.DATA, b"", lambda: sql(dory.sql_session(), None), (), 1)
         [result] = d._db.run_private([call], {0})
         ran.append(result.error is not None)
         return result.left
@@ -168,10 +168,9 @@ def test_a_step_that_writes_only_in_v(db: Db) -> None:
 
 @pytest.mark.parametrize("early", ["observe", "repair"])
 def test_with_early_validation(db: Db, events: Events, early: str) -> None:
-    """The two settings together. The insert's private transaction leaves the
-    read out; the check, a transaction of its own before it, executes the read
-    again and finds it changed. "repair" asks the model again before any V;
-    "observe" leaves it to V."""
+    """The two settings together. A replay that is compared executes the read
+    too, which another one would leave out, and finds it changed. "repair" asks
+    the model again before any V; "observe" leaves it to V."""
     if db.backend == "sqlite":
         pytest.skip("PostgreSQL and SQL Server only")
     call = Counted(db)
@@ -187,15 +186,15 @@ def test_with_early_validation(db: Db, events: Events, early: str) -> None:
     assert events.count(r"SPECULATE early miss 0:read: recorded 41, now 42") == 1
     assert model.n == 2
     if early == "repair":
-        # read: speculate, the check, repair, its check, V. insert: repair, V.
+        # read: speculate, the insert's replay, repair, its insert's replay, V.
+        # insert: repair, V.
         assert events.count("VALIDATE begin V") == 1
         assert call.runs == {"read": 5, "insert": 2}
     else:
-        # read: speculate, the check, V, the repair's check, the insert's
-        # transaction (V does not say what the read left), V. insert: speculate,
-        # repair, V: the first V ended at the model's request.
+        # read: speculate, the insert's replay, V, the replay in the repair, V.
+        # insert: speculate, repair, V: the first V ended at the model's request.
         assert events.count("VALIDATE begin V") == 2
-        assert call.runs == {"read": 6, "insert": 3}
+        assert call.runs == {"read": 5, "insert": 3}
 
 
 def test_without_counts_nothing_is_left_out(db: Db) -> None:

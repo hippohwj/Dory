@@ -44,7 +44,6 @@ from ._utils import INTERNAL_QUEUE_NAME, GlobalParams
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
-    from sqlalchemy.orm import Session
 
     from ._context import DBOSContext
     from ._dbos import DBOS
@@ -117,7 +116,7 @@ class DoryOnDBOS:
     ) -> Any:
         token = _running.set(self)
         try:
-            return await self.once.run_async(
+            return await self.once.run(
                 ctx.workflow_id, func, args, kwargs,
                 step=_Steps(self._sys_db, ctx), name=get_dbos_func_name(func),
             )
@@ -129,7 +128,7 @@ class DoryOnDBOS:
 
 
 class _Steps:
-    """Dory's step (dory.Dory.run) for one execution of a workflow: DBOS's
+    """Dory's step (dory.Dory.execute) for one execution of a workflow: DBOS's
     operation_outputs. A call that executes outside V is a step of the DBOS
     workflow, and a recovery takes the results of the calls that had completed.
 
@@ -263,14 +262,14 @@ def run_tx_step(
     if _database(engine.url) != _database(running.dory.engine.url):
         dory.refuse(f"{name}: a datasource of another database than DBOSConfig[\"dory\"]'s")
 
-    def sql(session: Session, call: dict[str, Any]) -> Any:
-        ctx.sync_ds_session = session
+    def call(input: dict[str, Any]) -> Any:
+        ctx.sync_ds_session = dory.sql_session()
         try:
-            return func(*call["args"], **call["kwargs"])
+            return func(*input["args"], **input["kwargs"])
         finally:
             ctx.sync_ds_session = None
 
-    return dory.data_call(name, sql, {"args": list(args), "kwargs": kwargs})
+    return running.dory.data_call({"args": list(args), "kwargs": kwargs}, call, name=name)
 
 
 def _database(url: Any) -> tuple[Any, ...]:
@@ -298,18 +297,18 @@ def run_step(
         "kwargs": kwargs,
         "version": version if version is not None else code_version(func),
     }
-    llm: Callable[[Any], Any]
+    call: Callable[[Any], Any]
     if inspect.iscoroutinefunction(func):
 
-        async def llm(request: Any) -> Any:
+        async def call(request: Any) -> Any:
             return await func(*request["args"], **request["kwargs"])
 
     else:
 
-        def llm(request: Any) -> Any:
+        def call(request: Any) -> Any:
             return func(*request["args"], **request["kwargs"])
 
-    return dory.reason_call(name, dory.retrying(llm, retry or running.retry), request)
+    return running.dory.reason_call(request, dory.retrying(call, retry or running.retry), name=name)
 
 
 async def run_step_async(

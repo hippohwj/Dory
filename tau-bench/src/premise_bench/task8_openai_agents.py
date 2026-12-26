@@ -185,8 +185,9 @@ from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 from sqlalchemy.orm import Session, sessionmaker
 
 import dory
-from dory_openai_agents import DoryRunner, db_step, observed
-from dory_openai_agents import inspect as inspect_tool
+from dory_openai_agents import DoryRunner, db_step
+from dory_openai_agents.observed import inspect as inspect_tool
+from dory_openai_agents.observed import observed
 from premise_bench import replay_model, sampled_model
 from premise_bench import task8_common as common
 from premise_bench import task8_tools

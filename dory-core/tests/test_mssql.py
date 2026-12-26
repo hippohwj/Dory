@@ -32,7 +32,7 @@ Step = Callable[[Session], Any]
 
 
 def call(step: Step, position: int = 0) -> Call:
-    return Call(position, "call", CallKind.DATA, b"", lambda session, _: step(session), None, position + 1)
+    return Call(position, "call", CallKind.DATA, b"", lambda: step(dory.sql_session()), (), position + 1)
 
 
 def run(binding: DatabaseBinding, tx: BusinessTx, step: Step) -> Result:

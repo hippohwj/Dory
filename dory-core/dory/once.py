@@ -1,5 +1,6 @@
 """At most once for a workflow ID, and cancelling: an optional wrapper around
-Dory.run, for an adapter whose framework names its workflows.
+Dory.run, for an adapter whose framework names its workflows or makes them
+durable (Section 3.5).
 
     once = Once(dory)
     once.run(workflow_id, f, args, kwargs)
@@ -10,7 +11,7 @@ it commits together with what the workflow wrote:
 
     before the run     a row for the workflow ID? Then the workflow is done:
                        return the recorded output, and run nothing
-    after f            in V only (Dory.run's finish), one more Data call
+    after f            in V only (Dory.execute's finish), one more Data call
                        inserts the row with f's output
     two executions     both insert the same key. One commits; the other's
                        insert fails, its V is rolled back, and it returns the
@@ -25,6 +26,7 @@ same workflow ID may run again.
 
 from __future__ import annotations
 
+import inspect
 import threading
 import uuid
 from collections.abc import Callable
@@ -37,8 +39,9 @@ from sqlalchemy.engine import Connection, Engine
 from . import _mssql as mssql
 from ._binding import business_engine
 from ._errors import DoryError, Reason
-from ._function import executing_call
-from ._runtime import Dory, current, data_call, refuse
+from ._function import executing_call, refuse
+from ._runtime import Dory, current
+from ._sessions import sql_session
 from ._types import Call, CallKind, Execute, Step
 
 SUCCESS, CANCELLED = "SUCCESS", "CANCELLED"
@@ -83,17 +86,20 @@ class Once:
         step: Optional[Step] = None,
         name: Optional[str] = None,
     ) -> Any:
-        """Dory.run, at most once for workflow_id. Returns the output as it
-        is recorded: a copy with what the canonical encoding keeps. name (f's
-        without it) and a digest of the input are recorded too: another name
-        or input under the same ID is refused with INPUT_MISMATCH."""
+        """Dory.run, at most once for workflow_id; for an async f a coroutine.
+        Returns the output as it is recorded: a copy with what the canonical
+        encoding keeps. name (f's without it) and a digest of the input are
+        recorded too: another name or input under the same ID is refused with
+        INPUT_MISMATCH. finish and step are Dory.execute's."""
         this = _Execution(self, workflow_id, f, args, kwargs or {}, finish, step, name)
+        if inspect.iscoroutinefunction(f):
+            return self._run_async(this, f, args, kwargs)
         done = this.recorded()
         if done is not None:
             return done[0]
         token = _workflow.set((self.tenant_id, workflow_id))
         try:
-            return self.dory.run(
+            return self.dory.execute(
                 f, args, kwargs, finish=this.finish, step=this.step, name=workflow_id
             )
         except Exception as exc:
@@ -101,26 +107,16 @@ class Once:
         finally:
             _workflow.reset(token)
 
-    async def run_async(
-        self,
-        workflow_id: str,
-        f: Callable[..., Any],
-        args: tuple[Any, ...] = (),
-        kwargs: Optional[dict[str, Any]] = None,
-        *,
-        finish: Optional[Callable[[Any], Any]] = None,
-        step: Optional[Step] = None,
-        name: Optional[str] = None,
+    async def _run_async(
+        self, this: _Execution, f: Callable[..., Any], args: tuple[Any, ...], kwargs: Optional[dict[str, Any]]
     ) -> Any:
-        """Dory.run_async, at most once for workflow_id."""
-        this = _Execution(self, workflow_id, f, args, kwargs or {}, finish, step, name)
         done = this.recorded()
         if done is not None:
             return done[0]
-        token = _workflow.set((self.tenant_id, workflow_id))
+        token = _workflow.set((self.tenant_id, this.workflow_id))
         try:
-            return await self.dory.run_async(
-                f, args, kwargs, finish=this.finish, step=this.step, name=workflow_id
+            return await self.dory.execute(
+                f, args, kwargs, finish=this.finish, step=this.step, name=this.workflow_id
             )
         except Exception as exc:
             return this.after(exc)
@@ -163,8 +159,9 @@ class Once:
             "output": output,
         }
 
-    def insert(self, session: Any, row: dict[str, Any]) -> None:
-        session.execute(sa.text(_INSERT[self._dialect]), row)
+    def insert(self, row: dict[str, Any]) -> None:
+        """In a Data call."""
+        sql_session().execute(sa.text(_INSERT[self._dialect]), row)
 
     def digest(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str:
         """A hex digest of a workflow's input. An adapter can make workflow
@@ -210,7 +207,7 @@ class _Execution:
         if current() is not None:
             refuse("a Dory workflow")
         self._once = once
-        self._workflow_id = workflow_id
+        self.workflow_id = workflow_id
         self._name = name or getattr(f, "__name__", type(f).__name__)
         self._digest = once.digest(args, kwargs)
         self._finish = finish
@@ -232,14 +229,14 @@ class _Execution:
             output = self._finish(output)
         canon = self._once.dory.canon
         payload = canon.result_bytes(output)
-        row = self._once.row(self._workflow_id, SUCCESS, self._name, self._digest, payload)
-        data_call("dory.complete", lambda session, _: self._once.insert(session, row))
+        row = self._once.row(self.workflow_id, SUCCESS, self._name, self._digest, payload)
+        self._once.dory.data_call((), lambda: self._once.insert(row), name="dory.complete")
         return canon.decode(payload)
 
     def step(self, call: Call, execute: Execute) -> Any:
         """The framework's step, if there is one. An LLM is not called any more
         for a workflow that was cancelled, or completed by another execution."""
-        if call.kind is CallKind.REASON and self._once.find(self._workflow_id) is not None:
+        if call.kind is CallKind.REASON and self._once.find(self.workflow_id) is not None:
             raise DoryError(Reason.CANCELLED, "the workflow was cancelled or has completed")
         return execute() if self._step is None else self._step(call, execute)
 
@@ -247,7 +244,7 @@ class _Execution:
         """The output, when the workflow has completed; None when it has not.
         Raises CANCELLED, INPUT_MISMATCH, and UNKNOWN_OUTCOME when the database
         does not answer."""
-        workflow_id = self._workflow_id
+        workflow_id = self.workflow_id
         try:
             row = self._once.find(workflow_id)
         except sa.exc.DBAPIError as exc:
@@ -266,7 +263,7 @@ class _Execution:
         another execution, or by this one whose connection was lost at
         COMMIT: then its output is returned. Otherwise the failure stands."""
         if isinstance(exc, DoryError):
-            exc.workflow_id = self._workflow_id
+            exc.workflow_id = self.workflow_id
         try:
             done = self.recorded()
         except DoryError as other:

@@ -7,7 +7,9 @@
     test_private.py     which Data calls a private execution replays
     test_waits.py       the waits after conflicts, the places for an open V,
                         the deadline
-    test_handles.py     values kept inside a transaction
+    test_variables.py   values kept inside a transaction
+    test_interface.py   the three operations, and the application's own sessions
+                        in a Data call
     test_mssql.py       what only SQL Server shows (dory/_mssql.py)
 
 They run on PostgreSQL with DORY_TEST_DATABASE_URL, the SQLAlchemy URL of a

@@ -1,5 +1,9 @@
-"""@observed and inspect: toolspec's views and handles on the tools of an
-OpenAI Agents SDK program.
+"""@observed and inspect: observation reduction that the model itself asks for,
+with each call (toolspec's views and handles), beside the two parameters of
+@db_step, which apply to every call. Importing this module turns it on; the
+benchmarks use it.
+
+    from dory_openai_agents.observed import inspect, observed
 
     @function_tool
     @db_step
@@ -21,7 +25,7 @@ function for @function_tool to read:
   reduced as the model asked.
 
 The handles are those of the transaction the call runs in: in a db tool of
-a Dory run, the core's (dory.bind, bound, handle_ids, data_call_number);
+a Dory run, the core's (dory.bind, bound, variables, data_call_number);
 elsewhere the request environment toolspec.request_environment() set up, if
 any. In neither, observe works and bind, handles and inspect are refused
 with a message. When V holds handles, the {{...}} of a final output that is
@@ -49,10 +53,10 @@ import pydantic
 import toolspec
 from agents import RunContextWrapper, function_tool
 from agents.tool_context import ToolContext
-from dory import HandleError
+from dory import Dory, VariableError
 from typing_extensions import NotRequired, TypedDict, is_typeddict
 
-from ._adapter import DB, _inside, db_step
+from ._adapter import DB, ReplyForm, _inside, db_step, reply_forms
 
 
 class Ref(pydantic.BaseModel):
@@ -211,11 +215,11 @@ class _DoryStep:
     def bound(self, handle_id: str) -> Any:
         try:
             return dory.bound(handle_id)
-        except HandleError as exc:
+        except VariableError as exc:
             raise LookupError(str(exc)) from None
 
     def ids(self) -> list[str]:
-        return dory.handle_ids()
+        return dory.variables()
 
     def step_number(self) -> int:
         return dory.data_call_number()
@@ -237,18 +241,18 @@ def environment() -> Iterator[Optional[toolspec.StepEnvironment]]:
         yield env
 
 
-def rendered(text: str) -> str:
+def rendered(core: Dory, text: str) -> str:
     """In V: a final output with its {{...}} filled in from V's handles, which
     only a Data call can read. As it is when V holds none. No request has the
     rendered text."""
     if "{{" not in text:
         return text
 
-    def render(session: Any, text: str) -> str:
-        env = {handle_id: dory.bound(handle_id) for handle_id in dory.handle_ids()}
+    def render(text: str) -> str:
+        env = {handle_id: dory.bound(handle_id) for handle_id in dory.variables()}
         return toolspec.render(text, env) if env else text
 
-    return str(dory.data_call("dory.render", render, text))
+    return str(core.data_call(text, render, name="dory.render"))
 
 
 # How often the model is asked again for a final reply whose {{...}} cannot
@@ -292,6 +296,9 @@ def correction(input: Any, output: list[Any]) -> Optional[dict[str, Any]]:
                 "inside {{...}} name only handles that the tools returned to you.",
             }
     return None
+
+
+reply_forms.append(ReplyForm(correction, REPLY_RETRIES, rendered))
 
 
 # --- inspect -------------------------------------------------------------------

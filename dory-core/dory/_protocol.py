@@ -32,10 +32,10 @@ What the settings add, all off by default:
                             a Reason call after the deviation whose request is
                             the one recorded at its position takes the
                             recorded result (RunWorkflow._recorded)
-    early_validation        between two LLM calls the run's Data calls are
-                            executed again and compared with the trace, and a
-                            changed one ends the run: repair starts there,
-                            without V (RunWorkflow._check_early)
+    early_validation        the replay before a new Data call is compared with
+                            the trace, and a changed result ends the run:
+                            repair starts there, without V
+                            (RunWorkflow._exec_private)
     skip_read_only          the replay leaves out Data calls that changed
                             nothing (RunWorkflow._exec_private)
     skip_unchanged_run      a V that executes the trace's Data calls without
@@ -64,7 +64,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NoReturn, Optional
 
-from ._binding import CONNECTION_LOST, DEADLOCK, BusinessTx, DatabaseBinding
+from ._binding import BusinessTx, DatabaseBinding
 from ._codec import Canonicalizer
 from ._config import DoryConfig
 from ._errors import (
@@ -79,6 +79,7 @@ from ._errors import (
 )
 from ._function import FunctionRun, _run, executing
 from ._retry import growing_wait
+from ._sqlstate import CONNECTION_LOST, DEADLOCK
 from ._trace import Entry, Trace
 from ._types import Call, CallKind, Result, Step
 
@@ -106,10 +107,10 @@ class Workflow:
     config: DoryConfig
     places: Optional[threading.BoundedSemaphore]  # max_concurrent_validates
     ends_at: float  # the deadline, by time.monotonic()
-    finish: Optional[Callable[[Any], Any]] = None  # Dory.run's
+    finish: Optional[Callable[[Any], Any]] = None  # Dory.execute's
     private_waits: int = 0  # how often a private execution has waited (_wait)
     # Early validation: Data calls whose changed result changed no request in
-    # the repair for it. Not compared again until V has had its turn.
+    # the repair for it (RunWorkflow._no_matter).
     unseen: set[Call] = field(default_factory=set)
 
     def check_deadline(self, why: str = "") -> None:
@@ -209,15 +210,14 @@ class RunWorkflow(FunctionRun):
         self.phase = phase
         self._old = old
         self._d = d
-        # An early repair starts at a Data call that changed, before any request
-        # did. Up to the first one that does, V would give the function the
-        # trace's results, and so does this run.
-        self._unchanged = early
+        # Early validation: whether an LLM call has returned since the results of
+        # this run's Data calls were read, or compared.
+        self._check_due = False
+        # In an early repair: the Data call it is for, and whether every request
+        # so far is the one recorded at its position (_no_matter).
         first = old.at(d) if early else None
         self._early_for = None if first is None else first.call
-        # Early validation: whether time has passed since the results of this
-        # run's Data calls were read, or checked.
-        self._check_due = False
+        self._same_requests = early
 
     def _recorded(self, call: Call) -> Optional[Entry]:
         entry = self._old.at(call.position)
@@ -233,13 +233,12 @@ class RunWorkflow(FunctionRun):
             self._d = call.position
         if call.kind is CallKind.DATA:
             return None
-        if entry is not None and entry.holds(call) and entry.result.error is None:  # type: ignore[union-attr]
-            selective = self.workflow.config.repair_mode == "selective_reuse"
-            if self._unchanged or selective:
+        if entry is not None and not same:  # past the trace's end there is none to differ from
+            self._same_requests = False
+        if self.workflow.config.repair_mode == "selective_reuse" and entry is not None:
+            if entry.holds(call) and entry.result.error is None:  # type: ignore[union-attr]
                 self.event("reuse", call, "request unchanged")
                 return dataclasses.replace(entry, call=call)
-        if entry is not None:  # past the trace's end there was none to change
-            self._unchanged = False
         return None
 
     # --- executing a call: lines 14 and 15 --------------------------------------
@@ -297,11 +296,10 @@ class RunWorkflow(FunctionRun):
         before its Data call returns. A DoryError is not the LLM's error; it
         ends the workflow."""
         self.workflow.check_deadline()
-        self._check_early(call)
         self.event("execute", call)
         try:
             with executing(call):
-                value = call.function(call.input)
+                value = call.perform(call.input)
         except DoryError:
             raise
         except Exception as exc:
@@ -310,11 +308,10 @@ class RunWorkflow(FunctionRun):
 
     async def _call_llm_async(self, call: Call) -> Result:
         self.workflow.check_deadline()
-        self._check_early(call)
         self.event("execute", call)
         try:
             with executing(call):
-                value = await call.function(call.input)
+                value = await call.perform(call.input)
         except DoryError:
             raise
         except Exception as exc:
@@ -336,20 +333,37 @@ class RunWorkflow(FunctionRun):
 
         With skip_read_only the Data calls known to have left nothing
         in their transaction are not replayed; one of which that is not
-        known, as after V gave its result, is replayed and measured."""
+        known, as after V gave its result, is replayed and measured.
+
+        Early validation (Section 5.2) is part of the replay: what each Data
+        call returns there is compared with the trace. In repair mode the run
+        ends at the first one that changed, and repair starts at it; observe
+        only logs. The first Data call after an LLM call replays the read-only
+        calls too: theirs are the results that go stale while the LLM thinks."""
         w = self.workflow
         entries = self.trace.data_calls()
+        early = w.config.early_validation != "off"
         measure: set[int] = set()
         if w.config.skip_read_only:
-            entries = [e for e in entries if e.result is None or e.result.left is not False]
+            if not (early and self._check_due):
+                entries = [e for e in entries if e.result is None or e.result.left is not False]
             measure = {e.call.position for e in entries if e.result is None or e.result.left is None}
             measure.add(call.position)
-        why = ""
+        check, why = early and bool(entries), ""
         while True:
             w.check_deadline(why)
-            self._check_early(call)
+            changed: list[tuple[Entry, Result]] = []
+
+            def stop(n: int, now: Result) -> bool:
+                if n == len(entries) or now == entries[n].result or entries[n].call in w.unseen:
+                    return False
+                changed.append((entries[n], now))
+                return w.config.early_validation == "repair" and not self._no_matter(entries[n].call)
+
             try:
-                results = w.db.run_private([*(e.call for e in entries), call], measure)
+                results = w.db.run_private(
+                    [*(e.call for e in entries), call], measure, stop if check else None
+                )
                 break
             except RetryableDbError as exc:
                 why = f"{call} outside V: {exc}"
@@ -360,7 +374,33 @@ class RunWorkflow(FunctionRun):
                 self.trace.change(
                     entry.call.position, result=dataclasses.replace(entry.result, left=now.left)
                 )
+        self._check_due = False
+        if check:
+            self._checked(call, min(len(results), len(entries)), changed)
         return results[-1]
+
+    def _checked(self, call: Call, replayed: int, changed: list[tuple[Entry, Result]]) -> None:
+        """What early validation found in the replay before call."""
+        w = self.workflow
+        self.event("early check", call, f"{replayed - len(changed)} calls match")
+        for entry, now in changed:
+            was = "" if entry.result is None else _show(entry.result)
+            self.event("early miss", entry.call, f"recorded {was}, now {_show(now)}")
+        if w.config.early_validation != "repair":
+            return
+        for entry, _ in changed:
+            if not self._no_matter(entry.call):
+                raise DeviatedEarly(entry.call.position)
+            self.event("changed no request: go on", entry.call)
+            w.unseen.add(entry.call)
+
+    def _no_matter(self, changed: Call) -> bool:
+        """Whether this run is the repair for that call and every request in
+        it was the recorded one all the same: the change does not reach the
+        LLM (a new ID, a count the code keeps to itself), and a repair would
+        only find it changed again, until the K attempts are used up. The
+        call is then not compared any more until V has had its turn."""
+        return self._same_requests and changed == self._early_for
 
     def _wait(self, call: Call, sqlstate: str) -> None:
         """After a private execution met a conflict or a timing error. What
@@ -386,57 +426,6 @@ class RunWorkflow(FunctionRun):
         self.event(f"{sqlstate} outside V, wait {delay * 1000:.0f} ms", call)
         time.sleep(min(delay, max(w.ends_at - time.monotonic(), 0.0)))
         self._check_due = True
-
-    def _check_early(self, call: Call) -> None:
-        """Early validation, before call executes: when an LLM call, or
-        another wait, has passed since the last check, execute this run's Data
-        calls again, all of them, in a private transaction of their own, and
-        compare what they return with the trace. In repair mode the run ends
-        at the first one that changed; observe only logs the changes.
-
-        Not when this run is the repair for that call and no request in it
-        differed from the recorded one: the change does not reach the LLM (a
-        new ID, a count the code keeps to itself), and starting again would
-        only find it changed again. The call is then not compared any more
-        until V has had its turn.
-
-        A check that meets a conflict says nothing and is not waited for: the
-        next call makes it."""
-        w = self.workflow
-        entries = self.trace.data_calls()
-        if not entries:
-            self._check_due = False
-        if w.config.early_validation == "off" or not self._check_due:
-            return
-        repair = w.config.early_validation == "repair"
-        misses: list[tuple[Entry, Result]] = []
-
-        def no_matter(missed: Call) -> bool:
-            return self._unchanged and missed == self._early_for
-
-        def stop(n: int, now: Result) -> bool:
-            if now == entries[n].result or entries[n].call in w.unseen:
-                return False
-            misses.append((entries[n], now))
-            return repair and not no_matter(entries[n].call)
-
-        try:
-            replayed = w.db.run_private([e.call for e in entries], stop=stop)
-        except RetryableDbError as exc:
-            self.event(f"{exc.sqlstate} in the early check", call)
-            return
-        self._check_due = False
-        self.event("early check", call, f"{len(replayed) - len(misses)} calls match")
-        for entry, now in misses:
-            was = "" if entry.result is None else _show(entry.result)
-            self.event("early miss", entry.call, f"recorded {was}, now {_show(now)}")
-        if not repair:
-            return
-        for entry, _ in misses:
-            if not no_matter(entry.call):
-                raise DeviatedEarly(entry.call.position)
-            self.event("changed no request: go on", entry.call)
-            w.unseen.add(entry.call)
 
 
 # --- Validate(f, x, T) ----------------------------------------------------------

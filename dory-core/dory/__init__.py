@@ -4,23 +4,31 @@ Equivalence for Agent Workflows": the workflow runs speculatively, then again
 inside a short transaction, which commits when the LLM would have been asked
 the same.
 
-The core is the paper's Section 3 and nothing else:
+The core is the paper's Section 3, and its interface the three operations of
+Section 6.1:
 
-    Dory, data_call, reason_call, current, refuse    the interface (_runtime.py)
-    run, RunWorkflow, Validate                       Algorithm 1 (_protocol.py)
+    Dory(engine)                  one business database (_runtime.py)
+      .run(f, *args)              the workflow as a whole
+      .data_call(args, call)      one Data call
+      .reason_call(request, call) one Reason call
+    run, RunWorkflow, Validate    Algorithm 1 (_protocol.py)
+    DatabaseBinding               the transactions (_binding.py), and the
+                                  sessions in them (_sessions.py)
 
-It imports no agent framework. Each framework has an adapter of its own,
-which turns the framework's steps, nodes or tool calls into the two calls
-(DBOS: dbos/_dory_adapter.py in dory-dbos; LangGraph: dory_langgraph; the
-OpenAI Agents SDK: dory_openai_agents).
+It imports no agent framework. An adapter integrates one framework: it wraps
+the framework's run loop, model calls and database tools into the three
+operations (the OpenAI Agents SDK: dory_openai_agents; LangGraph:
+dory_langgraph; DBOS: dbos/_dory_adapter.py in dory-dbos).
 
-Beside the core, for those who need it:
+What stands beside it, for adapters:
 
+    current, refuse          where f runs, and refusing what Dory cannot run
+    bind, bound, variables   values kept inside a transaction (_variables.py)
+    sql_session, guarded     a Data call's transaction as a session, and the
+                             application's sessions outside Data calls
     Once, stable_id          a workflow ID that commits at most once, and
                              cancelling (once.py)
     retrying, RetryPolicy    an LLM call that is tried again (_retry.py)
-    bind, bound, handle_ids, data_call_number
-                             values kept inside a transaction (_handles.py)
     register_projection      what of an object counts when calls are compared
     dory.langchain           those rules for LangChain's objects
     FakeLLMServer            a fake OpenAI-compatible server, for tests
@@ -34,20 +42,12 @@ from ._codec import Tagged, projector
 from ._config import DorySettings
 from ._errors import CanonicalError, DataCallError, DoryError, Reason, ReasonCallError
 from ._fake_llm import ChatReply, ChatRequest, FakeLLMServer, ToolCallReply
-from ._handles import HandleError
+from ._function import refuse
 from ._retry import RetryPolicy, retrying
-from ._runtime import (
-    Dory,
-    bind,
-    bound,
-    current,
-    data_call,
-    data_call_number,
-    handle_ids,
-    reason_call,
-    refuse,
-)
+from ._runtime import Dory, bind, bound, current, data_call_number, variables
+from ._sessions import guarded, sql_session
 from ._types import Call, CallKind, Current
+from ._variables import VariableError
 from .once import Once, current_workflow_id, migrate, stable_id
 
 
@@ -70,24 +70,24 @@ __all__ = [
     "DoryError",
     "DorySettings",
     "FakeLLMServer",
-    "HandleError",
     "Once",
     "Reason",
     "ReasonCallError",
     "RetryPolicy",
     "Tagged",
     "ToolCallReply",
+    "VariableError",
     "bind",
     "bound",
     "current",
     "current_workflow_id",
-    "data_call",
     "data_call_number",
-    "handle_ids",
+    "guarded",
     "migrate",
-    "reason_call",
     "refuse",
     "register_projection",
     "retrying",
+    "sql_session",
     "stable_id",
+    "variables",
 ]

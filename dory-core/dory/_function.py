@@ -11,7 +11,7 @@ the framework's step. That ends it even when the function catches it: every
 later call of the run raises it again, and run() raises it at the end.
 
 Async functions. Outside V an async function runs on its caller's event loop,
-while the execution waits for it in a thread of its own (Dory.run_async). In
+while the execution waits for it in a thread of its own (Dory.run). In
 V it runs on an event loop of its own in the execution's thread, where V's
 SQL runs: a statement that waits for a lock holds up no other workflow, such
 as the one that has the lock.
@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, Optional
 
 from ._errors import DataCallError, DoryError, Reason, ReasonCallError
 from ._trace import Entry, Trace
-from ._types import Call, CallKind, Llm, Result, Sql
+from ._types import Call, Callback, CallKind, Result
 
 if TYPE_CHECKING:
     from ._protocol import Workflow
@@ -52,7 +52,7 @@ SETTLE_SECONDS = 0.1
 # The run of the workflow function in this context.
 _run: ContextVar[Optional[FunctionRun]] = ContextVar("dory_run", default=None)
 
-# The call whose SQL or LLM function runs in this context.
+# The call whose callback runs in this context.
 _executing: ContextVar[Optional[Call]] = ContextVar("dory_executing", default=None)
 
 
@@ -64,9 +64,18 @@ def executing_call() -> Optional[Call]:
     return _executing.get()
 
 
+def refuse(what: str) -> NoReturn:
+    """Raise DoryError UNSUPPORTED. In a Dory workflow that ends it, also
+    when the function catches the error."""
+    run = _run.get()
+    if run is None:
+        raise DoryError(Reason.UNSUPPORTED, f"{what} outside a Dory workflow")
+    run.refuse(what)
+
+
 @contextmanager
 def executing(call: Call) -> Iterator[None]:
-    """Around a call's SQL or LLM function."""
+    """Around a call's callback."""
     token = _executing.set(call)
     try:
         yield
@@ -107,18 +116,18 @@ class FunctionRun:
 
     # --- the calls the function makes ------------------------------------------
 
-    def data_call(self, name: str, sql: Sql, input: Any) -> Any:
-        return self._call(CallKind.DATA, name, sql, input)
+    def data_call(self, args: Any, call: Callback, name: str) -> Any:
+        return self._call(CallKind.DATA, name, call, args)
 
-    def reason_call(self, name: str, llm: Llm, request: Any) -> Any:
-        """The response, or for an async llm a coroutine that returns it."""
-        if inspect.iscoroutinefunction(llm):
-            return self._call_async(name, llm, request)
-        return self._call(CallKind.REASON, name, llm, request)
+    def reason_call(self, request: Any, call: Callback, name: str) -> Any:
+        """The response, or for an async callback a coroutine that returns it."""
+        if inspect.iscoroutinefunction(call):
+            return self._call_async(name, call, request)
+        return self._call(CallKind.REASON, name, call, request)
 
-    def _call(self, kind: CallKind, name: str, function: Any, input: Any) -> Any:
+    def _call(self, kind: CallKind, name: str, callback: Callback, input: Any) -> Any:
         with self._ends_run():
-            call = self._arrive(kind, name, function, input)
+            call = self._arrive(kind, name, callback, input)
             entry = self._recorded(call)
             if entry is None:
                 entry = Entry(call, self._execute(call))
@@ -128,9 +137,9 @@ class FunctionRun:
         assert entry.result is not None
         return self._hand(call, entry.result)
 
-    async def _call_async(self, name: str, llm: Llm, request: Any) -> Any:
+    async def _call_async(self, name: str, callback: Callback, request: Any) -> Any:
         with self._ends_run():
-            call = self._arrive(CallKind.REASON, name, llm, request)
+            call = self._arrive(CallKind.REASON, name, callback, request)
             i = call.position
             entry = self._recorded(call)
             self.trace.add(entry or Entry(call, None))
@@ -176,7 +185,7 @@ class FunctionRun:
             if self._started != started:
                 started, since = self._started, time.monotonic()
 
-    def _arrive(self, kind: CallKind, name: str, function: Any, input: Any) -> Call:
+    def _arrive(self, kind: CallKind, name: str, callback: Callback, input: Any) -> Call:
         """The function makes a call: check that it may, and number it."""
         inside = _executing.get()
         if inside is not None:
@@ -191,11 +200,11 @@ class FunctionRun:
         input_bytes = self.workflow.canon.input_bytes(input)
         position, self._started = self._started, self._started + 1
         if kind is CallKind.REASON:
-            return Call(position, name, kind, input_bytes, function, input)
+            return Call(position, name, kind, input_bytes, callback, input)
         self._data_calls += 1
         # A Data call is executed again later: keep a copy of its input.
         own = copy.deepcopy(input)
-        return Call(position, name, kind, input_bytes, function, own, self._data_calls)
+        return Call(position, name, kind, input_bytes, callback, own, self._data_calls)
 
     def _hand(self, call: Call, result: Result) -> Any:
         """What the call returns to the function: a new copy of the canonical
@@ -245,7 +254,7 @@ class FunctionRun:
         return body(), None
 
     def _finish(self, output: Any) -> Any:
-        """The end of the function in V (Dory.run's finish)."""
+        """The end of the function in V (Dory.execute's finish)."""
         finish = self.workflow.finish
         return output if finish is None or not self.in_v else finish(output)
 

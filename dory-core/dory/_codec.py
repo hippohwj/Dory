@@ -107,7 +107,9 @@ class TaggedJsonCodec:
             body = {k: self._to_json(x) for k, x in v.items()}
             return {_TAG: "dict", "v": body} if _TAG in v else body
         raise DoryError(
-            Reason.UNSUPPORTED, f"cannot canonically encode {type(v).__qualname__}"
+            Reason.UNSUPPORTED,
+            f"cannot canonically encode {type(v).__qualname__}"
+            " (dory.register_projection says what of such an object counts)",
         )
 
     def _from_json(self, v: Any, revive: Optional[Reviver]) -> Any:

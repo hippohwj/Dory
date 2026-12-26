@@ -1,53 +1,71 @@
-"""Dory's interface.
+"""Dory's interface: the paper's three operations (Section 6.1).
 
-    dory = Dory(database_url, K=100)
-    dory.run(f, args, kwargs)       Algorithm 1's Run(f, x, K); run_async for
-                                    an async function
+    dory = Dory(engine, K=100)
+    dory.run(f, *args)              the workflow as a whole: Run(f, x, K) of
+                                    Algorithm 1. For an async f it is awaited
+    dory.data_call(args, call)      one Data call
+    dory.reason_call(request, call) one Reason call. For an async call it is
+                                    awaited
 
-    data_call(name, sql, input)     the two calls f makes to what is outside
-    reason_call(name, llm, request) it: the business database, and an LLM
+Each takes a callback, the closure that does the actual work. The core
+invokes it when and where the protocol requires, or returns a recorded result
+without invoking it. So every decision of the protocol is the core's, and it
+opens all transactions. An adapter wraps a framework's run loop, model calls
+and database tools into the three; an agent written without a framework calls
+them directly.
+
+f is run several times, outside V and in it, and must be what the paper
+assumes: its code is deterministic given what the calls return (A1), it reads
+and writes shared state only through data_call (A2), and an LLM's response
+depends on the request alone (A3).
+
+Beside them, for adapters:
 
     current()                       None outside a Dory workflow; .in_v says
                                     whether f runs in V
     refuse(what)                    f did what it cannot do under Dory: the
                                     workflow fails
 
-These hold for any agent, whether its code fixes the order of the calls (a
-workflow) or the model chooses them (a ReAct loop): Dory sees only the calls.
-f is run several times, outside V and inside it, and must be what the paper
-assumes: its code is deterministic given what the calls return, it reads and
-writes shared state only through data_call, and an LLM's response depends on
-the request alone.
+and inside a Data call:
 
-Inside a Data call's SQL function, a value can be kept for the later Data
-calls of the same transaction without being returned (_handles.py): bind,
-bound, handle_ids, and data_call_number to build handle IDs from.
+    bind, bound, variables          values kept in the transaction for its
+                                    later Data calls, not returned
+                                    (_variables.py); data_call_number
+    sql_session()                   the transaction as a SQLAlchemy session
+                                    (_sessions.py)
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextvars
+import inspect
 import threading
 import time
 from collections.abc import Callable
-from typing import Any, NoReturn, Optional
+from typing import Any, Optional
 
-from . import _handles as handles
+import sqlalchemy as sa
+
+from . import _variables
 from ._binding import DatabaseBinding, business_engine
 from ._codec import Canonicalizer, TaggedJsonCodec, projector
 from ._config import DoryConfig
 from ._errors import DoryError, Reason
-from ._function import FunctionRun, current_run
+from ._function import FunctionRun, current_run, refuse
 from ._protocol import Workflow, logger, run
-from ._types import Current, Llm, Sql, Step
+from ._types import Callback, Current, Step
 
 
 class Dory:
-    """Dory on one business database. The settings are DoryConfig's
-    (_config.py); its tables, if any, are the application's: Dory has none."""
+    """Dory on one business database: engine is the application's engine for
+    it, or its URL. Dory makes connections of its own from that URL. The
+    settings are DoryConfig's (_config.py). Dory has no tables of its own."""
 
-    def __init__(self, database_url: str, **settings: Any) -> None:
+    def __init__(self, engine: Any, **settings: Any) -> None:
+        if "database_url" in settings:
+            raise TypeError("Dory(engine, database_url=...): the database is the engine's")
+        database_url = _database_url(engine)
         self.config = DoryConfig.from_settings({**settings, "database_url": database_url})
         self.canon = Canonicalizer(
             TaggedJsonCodec(),
@@ -60,7 +78,49 @@ class Dory:
         places = self.config.max_concurrent_validates
         self._places = None if places is None else threading.BoundedSemaphore(places)
 
-    def run(
+    def run(self, f: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        """Run f(*args, **kwargs) as one Dory workflow and return what it
+        returned in the V that committed; for an async f a coroutine that
+        returns it. An exception f raises in V rolls V back and is raised
+        here; DoryError says that Dory ended the workflow (Reason). Either way
+        nothing f wrote was published."""
+        return self.execute(f, args, kwargs)
+
+    def data_call(self, args: Any, call: Callback, *, name: Optional[str] = None) -> Any:
+        """Data(args): invoke call on args and return its result. call is the
+        application's function, or a closure around it: the SQLAlchemy
+        sessions it opens on Dory's database run in the transaction the
+        protocol chose, a private one or V, where its own commit and rollback
+        only end a savepoint. args is the call's input: a tuple is the
+        callback's arguments, anything else its one argument. call runs more
+        than once: it touches nothing but the database, and given the database
+        and args it does the same. Raises DataCallError when the database, or
+        call itself, raised an error.
+
+        name says which call this is, in the log and beside args when two
+        calls are compared; without it the callback's name."""
+        return self._current(name or _name(call)).data_call(args, call, name or _name(call))
+
+    def reason_call(self, request: Any, call: Callback, *, name: Optional[str] = None) -> Any:
+        """Reason(request): invoke call on request and return its response,
+        or, in V, return the response recorded for this request. request is
+        the complete request to the model: what is not in it, V does not
+        check. It is passed as data_call passes args. For an async call this
+        returns a coroutine; an async f may make such calls in parallel.
+        Raises ReasonCallError when call raised an error; to try such a call
+        again, wrap it with dory.retrying."""
+        return self._current(name or _name(call)).reason_call(request, call, name or _name(call))
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> Dory:
+        """Every run of f gets its own copy of the arguments; what in them
+        holds this Dory, such as an adapter's object, goes on holding it."""
+        return self
+
+    def close(self) -> None:
+        """Close Dory's connections to the business database."""
+        self._db.dispose()
+
+    def execute(
         self,
         f: Callable[..., Any],
         args: tuple[Any, ...] = (),
@@ -70,34 +130,31 @@ class Dory:
         step: Optional[Step] = None,
         name: Optional[str] = None,
     ) -> Any:
-        """Run f(*args, **kwargs) as one Dory workflow and return what it
-        returned in the V that committed. An exception f raises in V rolls V
-        back and is raised here; DoryError says that Dory ended the workflow
-        (Reason). Either way nothing f wrote was published.
+        """run, with what Once and the frameworks behind it add:
 
         finish f's last part, for V only: called with what f returned, before
                V commits, and what it returns is the workflow's output. It may
                make Data calls. It runs again in every V and must leave its
-               argument as it is
+               argument as it is. It is sync
         step   a durable framework's step (_types.Step): every call that
                executes outside V goes through it, so that an execution after
                a crash gets the results of the calls that had completed
         name   what the log calls this run; f's name without it"""
+        if inspect.iscoroutinefunction(f):
+            return self._run_async(f, args, kwargs, finish, step, name)
         return self._run(f, args, kwargs, finish, step, name, None)
 
-    async def run_async(
+    async def _run_async(
         self,
         f: Callable[..., Any],
-        args: tuple[Any, ...] = (),
-        kwargs: Optional[dict[str, Any]] = None,
-        *,
-        finish: Optional[Callable[[Any], Any]] = None,
-        step: Optional[Step] = None,
-        name: Optional[str] = None,
+        args: tuple[Any, ...],
+        kwargs: Optional[dict[str, Any]],
+        finish: Optional[Callable[[Any], Any]],
+        step: Optional[Step],
+        name: Optional[str],
     ) -> Any:
-        """run for an async f, which may make async Reason calls in parallel;
-        finish is sync. Outside V f runs on this event loop; what blocks, the database and V,
-        runs in a thread of its own (_function.py)."""
+        """Outside V f runs on this event loop; what blocks, the database and
+        V, runs in a thread of its own (_function.py)."""
         loop = asyncio.get_running_loop()
         done: asyncio.Future[Any] = loop.create_future()
 
@@ -148,32 +205,26 @@ class Dory:
             logger.debug(f"Dory {name} fails: {type(exc).__name__}: {exc}")
             raise
 
-    def close(self) -> None:
-        """Close Dory's connections to the business database."""
-        self._db.dispose()
+    def _current(self, what: str) -> FunctionRun:
+        run = current_run()
+        if run is None:
+            raise DoryError(Reason.UNSUPPORTED, f"{what} outside a Dory workflow")
+        if run.workflow.db is not self._db:
+            run.refuse(f"{what}: a call of another Dory")
+        return run
 
 
-# --- in the workflow function -------------------------------------------------
+def _name(call: Callback) -> str:
+    return str(getattr(call, "__name__", type(call).__name__))
 
 
-def data_call(name: str, sql: Sql, input: Any = None) -> Any:
-    """Data(name, input): run sql(session, input) on the business database
-    and return its result. session is a SQLAlchemy session that Dory
-    controls: V's, or one of a private transaction that is rolled back. sql
-    is SQL with the code between its statements, like a stored procedure:
-    given the database and input it returns the same, and it touches nothing
-    else. It runs more than once. Raises DataCallError when the database, or
-    sql itself, raised an error."""
-    return _current(name).data_call(name, sql, input)
-
-
-def reason_call(name: str, llm: Llm, request: Any) -> Any:
-    """Reason(request): return llm(request), or, in V, the response recorded
-    for this request. request is the complete request to the model: what is
-    not in it, V does not check. For an async llm this returns a coroutine.
-    Raises ReasonCallError when llm raised an error; to try such a call
-    again, wrap llm with dory.retrying."""
-    return _current(name).reason_call(name, llm, request)
+def _database_url(engine: Any) -> str:
+    """The URL of the application's database, password and all: Dory makes
+    its own connections to it."""
+    url = getattr(engine, "url", engine)
+    if not isinstance(url, (str, sa.engine.URL)):
+        raise TypeError("Dory(engine) takes the engine, or the URL, of the business database")
+    return sa.make_url(url).render_as_string(hide_password=False)
 
 
 def current() -> Optional[Current]:
@@ -181,51 +232,38 @@ def current() -> Optional[Current]:
     return None if run is None else Current(run.in_v)
 
 
-def refuse(what: str) -> NoReturn:
-    """Raise DoryError UNSUPPORTED. In a Dory workflow that ends it, also
-    when the function catches the error."""
-    _current(what).refuse(what)
+# --- in a Data call -----------------------------------------------------------
 
 
-def _current(what: str) -> FunctionRun:
-    run = current_run()
-    if run is None:
-        raise DoryError(Reason.UNSUPPORTED, f"{what} outside a Dory workflow")
-    return run
-
-
-# --- in a Data call's SQL function --------------------------------------------
-
-
-def bind(handle_id: str, value: Any) -> None:
-    """Keep value under handle_id in the call's transaction, for its later
+def bind(name: str, value: Any) -> None:
+    """Keep value under this name in the call's transaction, for its later
     Data calls. It takes effect when the call ends with a result and is
-    dropped when the call fails. An ID that is bound already raises
-    HandleError, the call's error."""
-    _scope("bind").bind(handle_id, value)
+    dropped when the call fails. A name that is bound already raises
+    VariableError, the call's error."""
+    _scope("bind").bind(name, value)
 
 
-def bound(handle_id: str) -> Any:
+def bound(name: str) -> Any:
     """The value an earlier Data call of this transaction, or this call, bound
-    under handle_id. An ID that is not bound raises HandleError."""
-    return _scope("bound").bound(handle_id)
+    under name. A name that is not bound raises VariableError."""
+    return _scope("bound").bound(name)
 
 
-def handle_ids() -> list[str]:
-    """The IDs that are bound now, sorted."""
-    return _scope("handle_ids").ids()
+def variables() -> list[str]:
+    """The names that are bound now, sorted."""
+    return _scope("variables").names()
 
 
 def data_call_number() -> int:
     """This call's number in the run: 1 for the first Data call, Reason calls
-    not counted. The same in every run, and so a handle ID built from it."""
+    not counted. The same in every run."""
     number = _scope("data_call_number").number
     assert number is not None
     return number
 
 
-def _scope(what: str) -> handles.CallScope:
-    scope = handles.current()
+def _scope(what: str) -> _variables.CallScope:
+    scope = _variables.current()
     if scope is None:
         refuse(f"{what} outside a Data call")
     return scope

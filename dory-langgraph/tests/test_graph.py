@@ -21,6 +21,7 @@ from typing import Annotated, Any, TypedDict
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 import dory
 import dory_langgraph
@@ -174,6 +175,45 @@ def test_a_chat_model_through_a_repair(business: Business, core: Dory, events: E
     ), events.of(wid)
 
 
+def test_a_db_node_with_the_applications_own_sessions(business: Business, core: Dory, tenant: str) -> None:
+    """Session(engine) in a db node runs in the transaction Dory chose, and its
+    own commit does not end it: a concurrent write before V makes repair run."""
+    table = f"{business.prefix}counters"
+    doubles: list[int] = []
+    counter_graph(business, [])  # creates the table
+
+    def read(state: Counter) -> Counter:
+        with Session(business.engine) as session:
+            return {"value": session.execute(text(f"SELECT value FROM {table} WHERE key = 'a'")).scalar_one()}
+
+    def double(state: Counter) -> Counter:
+        doubles.append(state["value"])
+        if len(doubles) == 1:
+            with business.engine.connect() as conn:
+                conn.exec_driver_sql(f"UPDATE {table} SET value = 5 WHERE key = 'a'")
+                conn.commit()
+        return {"doubled": state["value"] * 2}
+
+    def write(state: Counter) -> Counter:
+        with Session(business.engine) as session, session.begin():
+            session.execute(text(f"UPDATE {table} SET value = :v WHERE key = 'a'"), {"v": state["doubled"]})
+        return {}
+
+    builder = StateGraph(Counter)
+    builder.add_node("read", read, metadata={"dory": "db"})
+    builder.add_node("double", double, metadata={"dory": "compute"})
+    builder.add_node("write", write, metadata={"dory": "db"})
+    builder.add_edge(START, "read")
+    builder.add_edge("read", "double")
+    builder.add_edge("double", "write")
+    builder.add_edge("write", END)
+    agent = dory_langgraph.graph(builder.compile(), core, tenant_id=tenant)
+    assert agent.invoke({"key": "a"})["doubled"] == 10
+    assert doubles == [1, 5]
+    with business.engine.connect() as conn:
+        assert conn.exec_driver_sql(f"SELECT value FROM {table} WHERE key = 'a'").scalar_one() == 10
+
+
 def test_an_invoke_tried_again_gets_the_committed_output(
     business: Business, core: Dory, events: Events, monkeypatch: pytest.MonkeyPatch, tenant: str
 ) -> None:
@@ -279,9 +319,14 @@ def test_what_a_dory_graph_refuses(business: Business, core: Dory, tenant: str) 
         sql_session()
         return {}
 
+    def opens(state: Counter) -> Counter:
+        with Session(business.engine) as session:
+            session.execute(text("SELECT 1"))
+        return {}
+
     # While the graph runs: interrupt() waits for the outside world, and only
-    # a db node has a session.
-    for function in (asks, reads):
+    # a db node may use the database, also through a session of its own.
+    for function in (asks, reads, opens):
         agent = dory_langgraph.graph(graph_with("node", function).compile(), core, tenant_id=tenant)
         with pytest.raises(DoryError) as failed:
             agent.invoke({"key": "a"})

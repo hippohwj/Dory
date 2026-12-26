@@ -14,7 +14,7 @@ A Dory graph is an ordinary LangGraph graph with three changes:
 
 | Change | Code |
 | --- | --- |
-| Mark the nodes that use the database | `add_node("read_order", read_order, metadata={"dory": "db"})`; their SQL goes through `dory_langgraph.sql_session()` |
+| Mark the nodes that use the database | `add_node("read_order", read_order, metadata={"dory": "db"})`; their SQL goes through `dory_langgraph.sql_session()`, or through the application's own SQLAlchemy sessions on that database |
 | Mark the nodes that call a model | `add_node("propose", propose, metadata={"dory": "compute"})` |
 | Wrap the compiled graph | `agent = dory_langgraph.graph(builder.compile(checkpointer=...), dory.Dory(DSN), tenant_id="shop")` |
 
@@ -45,7 +45,7 @@ Dory's terms map onto LangGraph's:
 | Reason call | one run of a compute node; its request is the node's name and the state it gets |
 | workflow code, run to speculate, in V and in every repair | the other nodes, the edges, the routing functions and the reducers |
 
-A db node runs in a savepoint of Dory's single SERIALIZABLE transaction V, or outside V in a transaction that is rolled back; `sql_session()` is Dory's controlled session, the same that DBOS's `ds.sql_session()` returns in a Dory workflow, and only a db node has one. A compute node may not use the database. Its answer must depend only on the state it gets and its own code. A compute node's `retry_policy` becomes the retry policy of the call (`max_interval` and `jitter` have no counterpart), and LangGraph never runs the node again on top. A compute node without one is retried as the argument `compute_retry` of `graph` says (`{"max_attempts": 3, "interval_seconds": 1.0}`), if it is given. A node without a marking is workflow code: Dory runs it in every run of the graph, in V too, so it must give the same result for the same state and must not wait for a service.
+A db node runs in a savepoint of Dory's single SERIALIZABLE transaction V, or outside V in a transaction that is rolled back; `sql_session()` is Dory's controlled session, and only a db node has one. A node may as well keep its own `Session(engine)`: Dory puts it on that transaction, and its own commit and rollback end only a savepoint. A compute node may not use the database. Its answer must depend only on the state it gets and its own code. A compute node's `retry_policy` becomes the retry policy of the call (`max_interval` and `jitter` have no counterpart), and LangGraph never runs the node again on top. A compute node without one is retried as the argument `compute_retry` of `graph` says (`{"max_attempts": 3, "interval_seconds": 1.0}`), if it is given. A node without a marking is workflow code: Dory runs it in every run of the graph, in V too, so it must give the same result for the same state and must not wait for a service.
 
 A compute node's input is the state it is given: the whole state, or only the keys of its `input_schema`. Validate runs the graph again inside V, where the db nodes run in V itself and a compute node takes its recorded update as long as its input is the same, byte for byte. At the first compute node whose input is another one V is rolled back, and repair runs the graph outside V: the nodes before that one take what they had in V, and the nodes from it on run again. With Dory's setting `repair_mode = "selective_reuse"` a later compute node whose input is the recorded one keeps its update. So a compute node that is given less of the state is asked again less often: `input_schema` narrows it to the keys the node reads.
 
@@ -61,7 +61,7 @@ A Dory graph called from a node of another graph gets its workflow ID from that 
 
 ## What a Dory graph refuses
 
-While it runs: `interrupt()` (it waits for the outside world, which a transaction cannot) and `sql_session()` outside a db node. When it is wrapped: a store (its writes would not commit with the workflow), a cache or `cache_policy`, `interrupt_before` and `interrupt_after`, a subgraph as a node, a `retry_policy` on a node that is not a compute node or on the whole graph, and node metadata `"dory"` other than `"db"` and `"compute"`. Each fails with `DoryError` `UNSUPPORTED`.
+While it runs: `interrupt()` (it waits for the outside world, which a transaction cannot) and `sql_session()` or a SQLAlchemy session on the business database outside a db node. When it is wrapped: a store (its writes would not commit with the workflow), a cache or `cache_policy`, `interrupt_before` and `interrupt_after`, a subgraph as a node, a `retry_policy` on a node that is not a compute node or on the whole graph, and node metadata `"dory"` other than `"db"` and `"compute"`. Each fails with `DoryError` `UNSUPPORTED`.
 
 Only `invoke` is supported: not `ainvoke` or `stream`, and the thread's checkpointer must be a sync one. `DoryGraph.cancel(workflow_id)` cancels a running workflow; LangGraph keeps no status of its own, so a workflow that has not started is not affected.
 
