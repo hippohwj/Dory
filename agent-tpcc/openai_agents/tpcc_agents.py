@@ -280,12 +280,6 @@ DORY_OPEN_LOOP = {
 
 # On SQL Server, as task 8's Dory: how long a transaction outside V waits for a lock.
 MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS = 200
-# On its disk-based tables, one V at a time. Two Vs that read the end of one
-# district's orders and then insert there deadlock, and V waits for a lock
-# without limit: they hold the district row until SQL Server looks for
-# deadlocks, which it does every 5 seconds. A V and a transaction outside V
-# do not get that far: the latter gives up its lock wait.
-MSSQL_DISK_CONCURRENT_VALIDATES = 1
 
 # Task 8's limit (task8_openai_agents.dory_settings), so high that only the deadline ends a request.
 DORY_TO_DEADLINE = {"K": 1_000_000}
@@ -1472,8 +1466,6 @@ def make_method(name: str, model: Model, open_loop: bool,
                 settings.update(DORY_TO_DEADLINE)
         if MSSQL:  # as task 8's Dory on SQL Server
             settings["outside_v_lock_timeout_ms"] = MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS
-            if not MEMORY_OPTIMIZED:
-                settings["max_concurrent_validates"] = MSSQL_DISK_CONCURRENT_VALIDATES
         if "engine_kwargs" in settings:
             settings["engine_kwargs"] = {**settings["engine_kwargs"], "pool_size": max(128, POOL_SIZE)}
         runner = DoryRunner(engine, **settings)

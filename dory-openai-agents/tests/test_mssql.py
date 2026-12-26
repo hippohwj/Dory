@@ -79,7 +79,8 @@ def test_runs_that_update_one_row_at_once_all_commit(
     barrier = threading.Barrier(workers)
     results: list[Any] = []
 
-    runner = dory_runner()  # the application's one runner, for every thread
+    # The application's one runner, for every thread; its Vs may be open together.
+    runner = dory_runner(max_concurrent_validates=workers)
 
     def run(who: int) -> None:
         # Each thread makes its own agent, on a model client of its own.
@@ -179,7 +180,7 @@ def test_a_conflict_in_a_tool_s_own_transaction_goes_to_dory_without_savepoints(
     workers = 4
     barrier = threading.Barrier(workers)
     results: list[Any] = []
-    runner = DoryRunner(occ, tenant_id=f"tenant-{uuid.uuid4().hex[:8]}", K=1000)
+    runner = DoryRunner(occ, tenant_id=f"tenant-{uuid.uuid4().hex[:8]}", K=1000, max_concurrent_validates=workers)
 
     def run(who: int) -> None:
         agent = Agent(name="add", instructions="Add one.", model=model_on(server), tools=[read, write])

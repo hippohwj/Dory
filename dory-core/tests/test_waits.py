@@ -12,7 +12,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Optional
+from typing import Any
 
 import pytest
 import sqlalchemy as sa
@@ -146,11 +146,13 @@ def test_the_deadline() -> None:
     assert model.n == 1 and binding.vs == 0
 
 
-@pytest.mark.parametrize("limit, most", [(2, 2), (None, 8)])
-def test_the_places_for_an_open_v(limit: Optional[int], most: int) -> None:
-    """Eight workflows want to validate at once. A workflow gives its place
-    back when its V ends, also by a conflict: while it waits to validate
-    again, others have the place."""
+@pytest.mark.parametrize(
+    "settings, most", [({}, 1), ({"max_concurrent_validates": 2}, 2), ({"max_concurrent_validates": None}, 8)]
+)
+def test_the_places_for_an_open_v(settings: dict[str, Any], most: int) -> None:
+    """Eight workflows want to validate at once; by default one V is open at a
+    time. A workflow gives its place back when its V ends, also by a conflict:
+    while it waits to validate again, others have the place."""
     here = threading.Lock()
     now = highest = 0
     all_in = threading.Barrier(most)
@@ -173,7 +175,7 @@ def test_the_places_for_an_open_v(limit: Optional[int], most: int) -> None:
                 now -= 1
 
     binding = StandIn(v)
-    d = standing_in(binding, max_concurrent_validates=limit, conflict_backoff_seconds=0.01)
+    d = standing_in(binding, conflict_backoff_seconds=0.01, **settings)
     threads = [threading.Thread(target=d.run, args=(lambda: "done",)) for _ in range(8)]
     for t in threads:
         t.start()

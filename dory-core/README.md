@@ -62,7 +62,7 @@ All are off by default, and none changes what commits. The first three are the p
 | `skip_read_only = True` | a private execution leaves out the earlier Data calls that changed no row and bound no handle. Early validation's check still runs all of them |
 | `skip_unchanged_run = True` | validate first executes the trace's Data calls in V, in their order, without running `f`. When each returns what the trace has, V commits with what `f` returned outside V. Otherwise that V is rolled back and `f` runs in a new one, as above. It relies on `f` being deterministic: a run in V would make the same requests. What `f` does only when `current().in_v` belongs in `finish` |
 
-The other settings are waits, timeouts and sizes. A V that the database aborted, and a private transaction that met a conflict or a lock timeout, wait before they run again, longer each time; at most `max_concurrent_validates` (4) workflows of a process have a V open at once.
+The other settings are waits, timeouts and sizes. A V that the database aborted, and a private transaction that met a conflict or a lock timeout, wait before they run again, longer each time; at most `max_concurrent_validates` (1) workflows of a process have a V open at once, so its Vs do not conflict with each other.
 
 ## Beside the core
 

@@ -329,7 +329,8 @@ def occ(occ_url: str, dories: Dories) -> Iterator[tuple[Dory, sa.Engine]]:
         conn.exec_driver_sql("DELETE FROM dbo.counters_m")
         conn.exec_driver_sql("INSERT INTO dbo.counters_m VALUES (N'a', 1), (N'b', 5)")
     try:
-        yield dories(occ_url, K=1000), own
+        # Several Vs at once, so that they conflict with each other too.
+        yield dories(occ_url, K=1000, max_concurrent_validates=4), own
     finally:
         own.dispose()
 

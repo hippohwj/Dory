@@ -82,10 +82,10 @@ class DoryConfig:
     # --- running parameters: when things run, not what runs -------------------
 
     # How many workflows of this process may have a V open at once; the others
-    # wait for their turn. A process's workflows are threads that share one
-    # Python interpreter: with many Vs open each is slow, stays open longer and
-    # meets more conflicts. None for no limit.
-    max_concurrent_validates: Optional[int] = 4
+    # wait for their turn. With one, the process's Vs never conflict or
+    # deadlock with each other. More can pay off when Vs are long, or many, and
+    # touch different rows. None for no limit.
+    max_concurrent_validates: Optional[int] = 1
     # The wait before a V that the DBMS aborted is run again: this long after
     # the first, twice as long after each further one, up to the maximum, at a
     # random time in the second half of that. 0 for no wait.

@@ -413,7 +413,8 @@ def test_two_workflows_of_one_loop_that_want_one_row(db: Db) -> None:
         data("write", db.write, "order", n + 1)
         return int(n)
 
-    assert sorted(run_async(db.dory(), *[workflow] * 4)) == [41, 42, 43, 44]
+    d = db.dory(max_concurrent_validates=4)  # their Vs open together
+    assert sorted(run_async(d, *[workflow] * 4)) == [41, 42, 43, 44]
     assert db.value("order") == 45
 
 

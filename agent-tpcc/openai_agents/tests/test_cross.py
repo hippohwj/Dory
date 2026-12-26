@@ -235,17 +235,9 @@ def test_dory_s_limits_with_retry_to_deadline(monkeypatch: pytest.MonkeyPatch) -
         conn.exec_driver_sql("ATTACH ':memory:' AS sys")
         conn.exec_driver_sql("CREATE TABLE sys.tables (is_memory_optimized INTEGER)")
     monkeypatch.setattr(ta, "MSSQL", True)
-    monkeypatch.setattr(ta, "MEMORY_OPTIMIZED", False)  # make_method sets it
     ta.make_method("dory-c2", model, True, 100.0)
     assert made[-1]["outside_v_lock_timeout_ms"] == 200
     assert "outside_v_lock_timeout_ms" not in after
-    # On its disk-based tables one V at a time; its memory-optimized ones and PostgreSQL keep dory-core's limit.
-    assert made[-1]["max_concurrent_validates"] == 1
-    assert "max_concurrent_validates" not in after
-    with engine.begin() as conn:
-        conn.exec_driver_sql("INSERT INTO sys.tables VALUES (1)")
-    ta.make_method("dory-c2", model, True, 100.0)
-    assert "max_concurrent_validates" not in made[-1]
 
 
 def test_a_baseline_without_a_deadline_keeps_its_retries() -> None:
