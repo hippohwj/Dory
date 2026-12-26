@@ -9,7 +9,7 @@ figures and tables under `figures/`; `config/runs.csv` has the settings of every
 
 | Item | Record |
 | --- | --- |
-| Commit | 5776965 holds the code of the runs of every method but Dory, with two exceptions. Figure 6 (c)(d)'s TPC-C version ran with 144f133, which has the LLM replay's rules for more than one warehouse; at one warehouse the replay gives the same answers with them and without. E10's runs on PostgreSQL with OLTP transactions used the code of 5776965 with go-tpc at SERIALIZABLE and up to 3 retries (`Postgres.run_options` in `agent-tpcc/openai_agents/cross.py`, commit 925b0e8). Dory's runs all used 16b4851 (next section). |
+| Commit | 5776965 holds the code of the runs of every method but Dory, with two exceptions. Figure 6 (c)(d)'s TPC-C version ran with 144f133, which has the LLM replay's rules for more than one warehouse; at one warehouse the replay gives the same answers with them and without. E10's runs on PostgreSQL with OLTP transactions used the code of 5776965 with go-tpc at SERIALIZABLE and up to 3 retries (`Postgres.run_options` in `agent-tpcc/openai_agents/cross.py`, commit 925b0e8). Dory's runs used 16b4851, eighteen of them 31edb44 or 1ca8968 (next section). |
 | Program | Every method is an OpenAI Agents SDK program (openai-agents 0.24.0, Python 3.12); Dory is `DoryRunner` with views and handles (dory-c2) and early validation (repair); in task 8 every line calls the same tools (dory-c2's), but for the first three configurations of E7; in TPC-C only Dory uses dory-c2's tools, the other lines the original ones. |
 | Model | The LLM replay (`tau-bench/src/premise_bench/replay_model.py`): each call takes one recorded real call of its kind, its answer with the request's own values put in and its latency. The recorded calls: GPT-4o on Azure OpenAI (deployment gpt-4o, served model gpt-4o-2024-11-20, temperature 0), made on 2026-12-19 (TPC-C's with views and handles 2026-12-21); task 8 replays 500 of them (`tau-bench/results/eval-calibration-gpt-4o/task8-replay.json`), TPC-C 1,011 (`agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json`). No real model call was made in the experiments. How to use it: [LLM_REPLAY.md](LLM_REPLAY.md). Token cost: the tokens of the real calls replayed, at GPT-4o's list price of 2026-12-19 ($2.50, $1.25 cached, $10 a million input, cached input and output tokens). |
 | Machine A | Azure Standard_D8s_v4, Intel Xeon Platinum 8272CL, 8 vCPU, 32 GB; the client and the databases on the same machine, the databases in containers. |
@@ -20,17 +20,17 @@ figures and tables under `figures/`; `config/runs.csv` has the settings of every
 | Latency | A task's latency counts from its arrival and includes waits and retries; a request that timed out counts as its deadline in TPC-C, and with the time until it really ended in task 8. |
 | Metrics | Each point's throughput, mean, P95 and P99 latency and success rate are in the result set's lines and in the CSVs under `figures/`; E1 and E3's CSVs add model calls, tokens and dollars per succeeded task and the inference / other split. |
 
-## Dory's runs of 2026-12-25
+## Dory's runs of 2026-12-25 and 26
 
-Every run of Dory in `data/` is of this day, E7's whole set with it, but E3's on SQL Server's disk-based tables (2026-12-26, see E3). The other methods' runs are the earlier ones.
+Every run of Dory in `data/` is of these two days, E7's whole set with it; the other methods' runs are the earlier ones. The table is about the runs of 2026-12-25. Eighteen runs are of 2026-12-26, with later commits: E3's on SQL Server's disk-based tables (8 runs, 31edb44), and with 1ca8968 E5's seven, E3's at 128 a minute on PostgreSQL and on the memory-optimized tables, and E3's at s = 2.5 with 8 warehouses (10 runs).
 
 | Item | Record |
 | --- | --- |
 | Commit | 16b4851: `dory-core` and `dory-openai-agents` rebuilt on Algorithm 1 of the paper, with `skip_unchanged_run` (`dory-core/README.md`) |
 | Settings | K = 1,000,000, `repair_mode` selective_reuse, `early_validation` repair, `skip_read_only` and `skip_unchanged_run` on; E7's first configurations as in its table |
 | Commands | The experiments' own, below, with Dory's method alone; E5 and E6 a second time with method `dory` (Dory-Full-History: neither views nor handles, so each call sees the whole history and the tools' whole results), into `eval-e5-pg-full` and `eval-e6-pg-full` |
-| Machines and dates (UTC) | Machine B: E1 09:31 to 10:43, E3 10:43 to 11:13, E7 11:13 to 14:32, and on SQL Server E1 at h = 1, 17:34 to 17:39, and E3 on the memory-optimized tables, 17:54 to 18:09. Machine A: E5 and E6 09:41 to 09:52, Dory-Full-History 09:52 to 11:13, E8 11:13 to 12:26, E10 12:26 to 14:11 |
-| Runs | 193, all valid: E1 28, E3 18, E5 7, E6 4, Dory-Full-History 11, E7 67, E8 22, E10 36. E10's points beside the OLTP transactions were run three times each, with the same seed: go-tpc draws its hot items and customers anew at each start, and a request that needs one of them repairs far more often. One run at a time on each machine |
+| Machines and dates (UTC) | Machine B: E1 09:31 to 10:43, E3 10:43 to 11:13, E7 11:13 to 14:32, and on SQL Server E1 at h = 1, 17:34 to 17:39, and E3 on the memory-optimized tables, 17:54 to 18:09. Machine A: E6 09:48 to 09:52, Dory-Full-History 09:52 to 11:13, E8 11:13 to 12:26, E10 12:26 to 14:11 |
+| Runs | 183, all valid: E1 28, E3 15, E6 4, Dory-Full-History 11, E7 67, E8 22, E10 36. E10's points beside the OLTP transactions were run three times each, with the same seed: go-tpc draws its hot items and customers anew at each start, and a request that needs one of them repairs far more often. One run at a time on each machine |
 | Replaced | Dory's runs before these are in commit d3299aa, in the sets of the same names under `final-report/data` |
 
 ## E1: Figure 6 and Table 3, task 8
@@ -63,20 +63,20 @@ Every run of Dory in `data/` is of this day, E7's whole set with it, but E3's on
 
 | Item | Record |
 | --- | --- |
-| Date | (a)(b): 2026-12-21, 13:03 to 14:45 (64 and 128 a minute without Dory, and Long-SSI's at 32) and 2026-12-22, 03:19 to 04:01 (the others). (c)(d): 2026-12-24, 16:26 to 17:31. Dory 2026-12-25, on the disk-based tables 2026-12-26, 04:52 to 05:13. Machine B |
+| Date | (a)(b): 2026-12-21, 13:03 to 14:45 (64 and 128 a minute without Dory, and Long-SSI's at 32) and 2026-12-22, 03:19 to 04:01 (the others). (c)(d): 2026-12-24, 16:26 to 17:31. Dory 2026-12-25; 2026-12-26, 04:52 to 05:13 on the disk-based tables, and 05:31 to 05:41 at 128 a minute on PostgreSQL and on the memory-optimized tables and at s = 2.5 with 8 warehouses. Machine B |
 | Command | `eval-tpcc-run.sh SET e3`; `SKEWNESS=S E3_W_RATE=64/min eval-tpcc-run.sh SET e3-w8` (S = 0, 0.5, 1, 1.5, 2, 2.5; at 0 with `OUT=.../eval-e3-w8-s0-SET-r1`); Dory on SQL Server: `METHODS=dory-SET OUT=.../eval-e3-s1.5-SET-dory-r1 eval-tpcc-run.sh SET e3` (SET 2pl and occ), on 2pl 128 a minute twice more with `OUT` naming the directory |
 | Model | The LLM replay of the TPC-C agent's calls |
 | Hardware limits | The database containers' CPUs not limited (8), 16 GB each; PostgreSQL's `max_connections` 600 |
 | Databases | PostgreSQL (Plain, Long-SSI, Dory); SQL Server disk-based (Long-2PL) and memory-optimized (Long-OCC, Long-OCC + Cache); for the Dory backends figure, (a)(b)'s points with Dory (2PL) on Long-2PL's tables and Dory (OCC) on Long-OCC's; commits that do not wait for the log's flush on the run database (synchronous_commit off, DELAYED_DURABILITY FORCED); on PostgreSQL also enable_seqscan off and jit off, for every method (the ten rows of the district table are otherwise read by a sequential scan, for which SSI takes a read lock on the whole table); the database is restored from a template before every run |
-| Parameters | Open loop, up to 512 requests in flight (256 in the points of 2026-12-21), more than any of the points had, so none waits its turn. A request's district and customer follow a Zipf distribution of skewness s over the districts of all warehouses, ten each, in one list, and over the district's customers. (a)(b): one warehouse, s = 1.5, where the hottest district gets half of the requests; 4, 8, 16, 32, 64 and 128 requests a minute. (c)(d): 8 warehouses, 64 a minute; s = 0, 0.5, 1, 1.5, 2 and 2.5: the hottest district gets 1.3%, 6%, 20%, 42%, 61% and 75% of the requests on average. A point's requests arrive for 2 minutes, at least 10. A request is tried until its deadline, 100 s from the arrival, under every method. Seed 42, one run a point, but three for Dory (2PL) at 128 a minute. Dory (2PL) ran commit 31edb44. The runs up to 64 a minute, (c)(d)'s too: PostgreSQL's beside SQL Server's; Dory's on their own; the points of 2026-12-21 beside runs of task 8 or of the other database. Every planned request was sent and every model call replayed. |
-| Raw results | `eval-e3-s1.5-{pg,2pl,occ}-r1` (36 runs), `eval-e3-w8-s{0,0.5,1,1.5,2,2.5}-{pg,2pl,occ}-r1` (36), `eval-e3-s1.5-{2pl,occ}-dory-r1` (12), `eval-e3-s1.5-2pl-dory-r1-again{1,2}` (2). No request of Dory's on SQL Server timed out; Dory (2PL)'s three runs at 128 a minute have mean latencies of 16.0, 15.7 and 15.9 s. Plain's and Long-SSI's points of 2026-12-21 ran with jit on, which none of their statements costs enough to use. |
+| Parameters | Open loop, up to 512 requests in flight (256 in the points of 2026-12-21), more than any of the points had, so none waits its turn. A request's district and customer follow a Zipf distribution of skewness s over the districts of all warehouses, ten each, in one list, and over the district's customers. (a)(b): one warehouse, s = 1.5, where the hottest district gets half of the requests; 4, 8, 16, 32, 64 and 128 requests a minute. (c)(d): 8 warehouses, 64 a minute; s = 0, 0.5, 1, 1.5, 2 and 2.5: the hottest district gets 1.3%, 6%, 20%, 42%, 61% and 75% of the requests on average. A point's requests arrive for 2 minutes, at least 10. A request is tried until its deadline, 100 s from the arrival, under every method. Seed 42, one run a point, but three for Dory (2PL) at 128 a minute. Dory (2PL) ran commit 31edb44, Dory's other points of 2026-12-26 1ca8968. The runs up to 64 a minute, (c)(d)'s too: PostgreSQL's beside SQL Server's; Dory's on their own; the points of 2026-12-21 beside runs of task 8 or of the other database. Every planned request was sent and every model call replayed. |
+| Raw results | `eval-e3-s1.5-{pg,2pl,occ}-r1` (36 runs), `eval-e3-w8-s{0,0.5,1,1.5,2,2.5}-{pg,2pl,occ}-r1` (36), `eval-e3-s1.5-{2pl,occ}-dory-r1` (12), `eval-e3-s1.5-2pl-dory-r1-again{1,2}` (2). Of Dory's 256 requests at 128 a minute 2 timed out on PostgreSQL and 1 on the memory-optimized tables, none on the disk-based ones and none at a lower rate; Dory (2PL)'s three runs at 128 a minute have mean latencies of 16.0, 15.7 and 15.9 s. Plain's and Long-SSI's points of 2026-12-21 ran with jit on, which none of their statements costs enough to use. |
 | Deliverables | `scaling-tpcc.pdf`, `table3-tpcc-cost.tex`, `e3-scaling-tpcc.csv`, `table3-tpcc-cost.csv`; `backends-rate-tpcc.pdf`, `e3-backends-tpcc.csv` |
 
 ## E5: Figure 7a
 
 | Item | Record |
 | --- | --- |
-| Date | 2026-12-19, started 20:08 (pg), 20:31 (2pl), 21:34 (occ); Dory 2026-12-25; machine A |
+| Date | 2026-12-19, started 20:08 (pg), 20:31 (2pl), 21:34 (occ); Dory 2026-12-26, 05:31 to 05:38, commit 1ca8968; Dory-Full-History 2026-12-25; machine A |
 | Command | `eval-task8-run.sh SET e5`, with 3 requests a worker (`--requests-per-worker 3`; the script now asks for 1) |
 | Model | No replay: every call takes a fixed delay d and gets task 8's scripted answer |
 | Hardware limits | As E1 |
@@ -179,7 +179,7 @@ under `final-report/data` and `final-report/machine-comparison`:
 
 Dory's runs from before 2026-12-25 are in commit d3299aa, nine of their points as first run in commit e58b301, and E10's runs on PostgreSQL
 with its OLTP transactions at READ COMMITTED, without retries, are in commit cea32da, both in the sets of the same names
-under `final-report/data`.
+under `final-report/data`. The first runs (2026-12-25, 16b4851) of the points run again on 2026-12-26 are there in commit 4be0700.
 
 So are, in commit 5c905d7, 47 valid runs of E1 and E3 that no figure or table uses: task 8 at 2 a minute without Dory
 (5) and the long transactions' points with at most 48 requests in flight that `eval-e1-wide-*` has with 256 (20); TPC-C
