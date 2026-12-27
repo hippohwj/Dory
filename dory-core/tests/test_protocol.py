@@ -56,16 +56,18 @@ class Refund:
         return self.l0.n, self.l1.n, self.l2.n
 
 
-def test_a_changed_row_that_changes_no_request_commits_in_the_same_v(db: Db, events: Events) -> None:
+def test_a_changed_row_that_changes_no_request_commits_without_a_model_call(db: Db, events: Events) -> None:
     """Others refund 50: V reads 350, the amount stays 100 and so does the
-    notice's request. V commits: no model call, no second V. What it writes
-    and returns comes from its own reads."""
+    notice's request. V begins again at the read, to run the glue code with
+    it, and commits without a model call. What it writes and returns comes
+    from its own reads."""
     refund = Refund(db, more=50)
     assert db.dory(**ALGORITHM_1).run(refund) == {"notice": "We refund 100 dollars.", "refunded_before": 350}
     assert refund.model_calls == (1, 1, 1)
     assert (db.value("paid"), db.value("refunded")) == (100, 450)
-    assert events.count("VALIDATE begin V") == 1 and events.count("REPAIR") == 0
-    assert events.count(r"VALIDATE changed 1:read_refunded: recorded 300, now 350") == 1
+    assert refund.amounts == [100, 100]  # speculate, V
+    assert events.count("VALIDATE begin V") == 2 and events.count("REPAIR") == 0
+    assert events.count(r"VALIDATE changed 1:read_refunded: recorded 300, now 350") == 2
 
 
 def test_a_changed_request_repairs_from_there_with_vs_results(db: Db, events: Events) -> None:
@@ -75,9 +77,9 @@ def test_a_changed_request_repairs_from_there_with_vs_results(db: Db, events: Ev
     refund = Refund(db, more=150)
     assert db.dory(**ALGORITHM_1).run(refund) == {"notice": "We refund 50 dollars.", "refunded_before": 450}
     assert refund.model_calls == (1, 1, 2)
-    assert refund.amounts == [100, 50, 50, 50]  # speculate, V, repair, V
+    assert refund.amounts == [100, 50, 50]  # speculate, V, repair; the last V needs no glue code
     assert (db.value("paid"), db.value("refunded")) == (50, 500)
-    assert events.count("VALIDATE begin V") == 2
+    assert events.count("VALIDATE begin V") == 3  # the first began again at the read
     assert events.count("VALIDATE deviation at call 3: roll back V") == 1
     assert events.count(r"REPAIR run the function from call 3") == 1
     assert [e for e in events.all() if e.startswith("REPAIR claim")] == [
@@ -165,20 +167,41 @@ def test_a_run_that_catches_everything_still_ends(db: Db) -> None:
 
 
 def test_a_request_that_changes_by_itself_uses_up_k(db: Db, events: Events) -> None:
-    """The request holds the time, so every V finds another one. Dory assumes
-    that this does not happen and does not look for it: K ends it. The third
-    failure is the last: there is no repair after it."""
+    """The request holds an ID that is new in every transaction, so every V
+    finds another one. Dory assumes that this does not happen and does not
+    look for it: K ends it. The third failure is the last: there is no repair
+    after it."""
     model = Calls()
 
+    def new_id(session: Session) -> str:
+        session.execute(sa.text("SELECT 1"))
+        return uuid.uuid4().hex
+
     def workflow() -> None:
+        made = data("new_id", new_id)
+        reason("model", model, made)
         data("write", db.write, "order", 0)
-        reason("model", model, f"at {time.time_ns()}")
 
     with pytest.raises(DoryError) as failed:
-        db.dory(K=3).run(workflow)
+        db.dory(**ALGORITHM_1, K=3).run(workflow)
     assert failed.value.reason is Reason.ATTEMPTS_EXHAUSTED
     assert model.n == 3 and db.value("order") == 41
-    assert events.count("VALIDATE begin V") == 3 and events.count("REPAIR run the function") == 2
+    assert events.count("VALIDATE deviation at call 1") == 3 and events.count("REPAIR run the function") == 2
+
+
+def test_a_time_in_the_request_stands(db: Db, events: Events) -> None:
+    """The glue code puts the time into the request. No Data call returns
+    something else in V, so V does not run the glue code: what commits is the
+    run outside V, with the time it saw and the answer to it."""
+    model = Calls()
+
+    def workflow() -> str:
+        data("write", db.write, "order", 0)
+        return str(reason("model", model, f"at {time.time_ns()}"))
+
+    assert db.dory(K=1).run(workflow).startswith("at ")
+    assert model.n == 1 and db.value("order") == 0
+    assert events.count("VALIDATE begin V") == 1
 
 
 def test_conflicts_and_deviations_count_together(db: Db, events: Events, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -214,7 +237,8 @@ def test_conflicts_and_deviations_count_together(db: Db, events: Events, monkeyp
 
 def test_a_data_call_that_changes_by_itself(db: Db) -> None:
     """A Data call returns a new random ID each time. An LLM that does not see
-    it is asked the same: V commits, with V's ID."""
+    it is asked the same: V commits, with the ID of the V that commits, which
+    is the second: the first ended at the new ID."""
     ids: list[str] = []
 
     def new_id(session: Session) -> str:
@@ -229,8 +253,8 @@ def test_a_data_call_that_changes_by_itself(db: Db) -> None:
         reason("model", unseen, "hello")
         return str(made)
 
-    assert db.dory().run(workflow) == ids[1]
-    assert len(ids) == 2 and unseen.n == 1
+    assert db.dory().run(workflow) == ids[2]
+    assert len(ids) == 3 and unseen.n == 1
 
 
 # --- errors ----------------------------------------------------------------------------
@@ -373,16 +397,21 @@ def test_calls_outside_a_workflow() -> None:
             call()
 
 
-def test_current(db: Db) -> None:
+@pytest.mark.parametrize("changed", [False, True])
+def test_current(db: Db, changed: bool) -> None:
+    """V runs the function when what it read has changed."""
     seen: list[bool] = []
+    model = Calls(lambda: db.add("order", 1) if changed else None)
 
     def workflow() -> None:
         now = dory.current()
         assert now is not None
         seen.append(now.in_v)
+        data("read", db.read, "order")
+        reason("model", model, "x")
 
     db.dory().run(workflow)
-    assert seen == [False, True] and dory.current() is None
+    assert seen == [False] + [True] * changed and dory.current() is None
 
 
 # --- async workflow functions --------------------------------------------------------------------
@@ -462,13 +491,16 @@ def test_parallel_branches_keep_their_order_in_v(db: Db, events: Events) -> None
     assert events.count("VALIDATE commit") == 1 and events.count("VALIDATE begin V") == 1
 
 
+@pytest.mark.parametrize("changed", [False, True])
 @pytest.mark.parametrize("how", ["a failing member", "a timeout"])
-def test_a_step_the_function_cancels(db: Db, events: Events, how: str) -> None:
+def test_a_step_the_function_cancels(db: Db, events: Events, how: str, changed: bool) -> None:
     """One member of a group fails, which cancels the other while its model
-    runs. In V the failure is there at once, and the other call waits for
-    the cancel as it did. A call cancelled by a timeout is not cancelled
-    again in V in time: it has no answer, and repair asks again."""
-    asked = Calls()
+    runs. When what V reads has not changed, the cancelled call stays without
+    an answer, as the function left it. When it has, V runs the function: the
+    failure is there at once, and the other call waits for the cancel as it
+    did. A call cancelled by a timeout is not cancelled again in V in time:
+    it has no answer, and repair asks again."""
+    asked = Calls(lambda: db.add("order", 1) if changed else None)
 
     async def slow(prompt: str) -> str:
         asked()
@@ -494,10 +526,10 @@ def test_a_step_the_function_cancels(db: Db, events: Events, how: str) -> None:
         data("write", db.write, "order", n + 1)
         return "went on"
 
-    result = run_async(db.dory(), workflow)
-    if how == "a failing member":
-        assert result == ["went on"] and asked.n == 1 and db.value("order") == 42
-        assert events.count("VALIDATE begin V") == 1
+    result = run_async(db.dory(**ALGORITHM_1), workflow)
+    if how == "a failing member" or not changed:
+        assert result == ["went on"] and asked.n == 1 and db.value("order") == 42 + changed
+        assert events.count("VALIDATE begin V") == 1 + changed and events.count("REPAIR") == 0
     else:
         assert result == ["x"] and asked.n == 2
 
@@ -559,7 +591,7 @@ def test_early_validation_is_part_of_the_replay(db: Db, monkeypatch: pytest.Monk
 def test_early_validation_and_a_random_id(db: Db, events: Events) -> None:
     """A Data call that gives a new ID each time, which no request holds: the
     run starts again once, sees that no request changed, and goes on, past the
-    next check too. V commits."""
+    next check too. V finds another ID, runs the function and commits."""
     first, second = Calls(), Calls()
 
     def new_id(session: Session) -> str:
@@ -578,7 +610,7 @@ def test_early_validation_and_a_random_id(db: Db, events: Events) -> None:
     assert db.value("order") == 7 and (first.n, second.n) == (1, 1)
     assert events.count("(SPECULATE|REPAIR) early repair") == 1
     assert events.count("REPAIR changed no request: go on 0:new_id") == 1
-    assert events.count("VALIDATE begin V") == 1 and events.count("committed in attempt 2") == 1
+    assert events.count("VALIDATE begin V") == 2 and events.count("committed in attempt 2") == 1
 
 
 @pytest.mark.parametrize("skip", [False, True])

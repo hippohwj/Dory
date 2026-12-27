@@ -129,6 +129,17 @@ def dory_runner(business: Business) -> Iterator[Runners]:
             runner.close()  # the connections Dory kept
 
 
+@pytest.fixture
+def glue_code_in_v(monkeypatch: pytest.MonkeyPatch) -> None:
+    """V runs the SDK's run loop, as when a Data call returned something else there; it
+    skips it otherwise. For the tests of what happens there."""
+
+    def another_result(self: Validate) -> Any:
+        raise _AnotherResult
+
+    monkeypatch.setattr(Validate, "run_calls", another_result)
+
+
 # --- Dory's DEBUG events --------------------------------------------------------
 
 
@@ -178,6 +189,7 @@ from agents import OpenAIChatCompletionsModel  # noqa: E402
 from openai import AsyncOpenAI  # noqa: E402
 
 import dory  # noqa: E402
+from dory._protocol import Validate, _AnotherResult  # noqa: E402
 
 agents.set_tracing_disabled(True)  # no trace export from the tests
 

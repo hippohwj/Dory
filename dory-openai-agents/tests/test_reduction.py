@@ -132,14 +132,15 @@ def test_a_predicate_stands_in_place_of_the_field_it_tests(
     plain: bool, left: int, seen: str, repaired: bool,
 ) -> None:
     """While the model thinks, others take seats. The prompt changes only when
-    the outcome does; without the predicate it changes in any case."""
+    the outcome does; without the predicate it changes in any case. V begins
+    again at the changed result, to run the glue code, and that finds the request."""
     app = Shop(business)
     take = lambda: app.change(f"UPDATE {app.flights} SET seats = {left}")  # noqa: E731
     fake = fake_model(turns(SEARCH, "Booked.", before={1: take}))
     assert dory_runner().run_sync(app.agent(fake, plain), "Two seats?").final_output == "Booked."
     assert tool_results(fake.server.requests[-1]) == [seen]
     assert len(fake.server.requests) == (3 if repaired else 2)
-    assert validations(events) == ((2, True) if repaired else (1, False))
+    assert validations(events) == ((3, True) if repaired else (1, False))
 
 
 def test_early_validation_compares_the_outcome(
@@ -162,19 +163,22 @@ ORDER = ("place_new_order", {"items": "a"})
 NOTE = ("add_note", {"order_id": "$order_id", "note": "for $order_id"})
 
 
-@pytest.mark.parametrize("skip", [False, True])
+@pytest.mark.parametrize("glue", [False, True])
 def test_a_variable_is_v_s_value(
-    business: Business, dory_runner: Runners, events: Events, fake_model: Callable[..., FakeModel], skip: bool
+    business: Business, dory_runner: Runners, events: Events, fake_model: Callable[..., FakeModel],
+    request: pytest.FixtureRequest, glue: bool,
 ) -> None:
     """Another order takes 3001 while the model thinks, so V's is 3002. The
     model saw the variable only: nothing is repaired, and V's value is in the
-    later tool call, the reply, and the session."""
+    later tool call, the reply, and the session, also when V runs the run loop."""
+    if glue:
+        request.getfixturevalue("glue_code_in_v")
     app, session = Shop(business), SQLiteSession("s1")
     fake = fake_model(turns(ORDER, NOTE, "Order $order_id is placed ($order_id).", before={1: app.another_order}))
-    result = dory_runner(skip_unchanged_run=skip).run_sync(app.agent(fake), "Order a.", session=session)
+    result = dory_runner().run_sync(app.agent(fake), "Order a.", session=session)
     assert result.final_output == "Order 3002 is placed (3002)."
     assert app.rows() == [(3002, "a", "for 3002")]
-    assert validations(events) == (1, False) and len(fake.server.requests) == 3
+    assert validations(events) == (1 + glue, False) and len(fake.server.requests) == 3
     assert tool_results(fake.server.requests[-1])[0] == "{'order_id': '$order_id', 'status': 'PLACED'}"
     assert not any("300" in json.dumps(request.messages) for request in fake.server.requests)
     # What a later run reads has the values.
@@ -201,7 +205,7 @@ def test_without_bind_the_id_is_in_the_prompt(
     app = Shop(business)
     fake = fake_model(turns(ORDER, "Placed.", before={1: app.another_order}))
     dory_runner().run_sync(app.agent(fake, plain=True), "Order a.")
-    assert validations(events) == (2, True) and app.rows() == [(3002, "a", "-")]
+    assert validations(events) == (3, True) and app.rows() == [(3002, "a", "-")]
 
 
 def test_each_binding_of_a_field_has_its_own_variable(

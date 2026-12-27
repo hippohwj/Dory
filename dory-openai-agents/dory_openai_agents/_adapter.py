@@ -69,8 +69,9 @@ once, like one database transaction, or not at all.
                                                   workflow ID, or session and
                                                   input
 
-Safe re-execution. The core executes the run loop at least twice, once of them
-in V, the committing transaction. The adapter keeps it deterministic between
+Safe re-execution. The core executes the run loop again in every repair, and in
+V, the committing transaction, when a db tool returned something else there: the
+loop is glue code between the calls, which V skips otherwise. The adapter keeps it deterministic between
 calls (A1) and free of effects outside the database: the tool calls of a turn
 run one at a time, in the order the model gave them; every execution starts
 from the same framework state, with a copy of its own of the session and of
@@ -694,8 +695,9 @@ class _Call:
     def finish(self, outcome: _Outcome) -> dict[str, Any]:
         """The end of the workflow in V, before the commit: V's values are put
         in for the variables of the reply and of the new items. The outcome is
-        V's own run's, or, when nothing changed, that of the run before V
-        (skip_unchanged_run), and the next V may get it again: it stays as it is."""
+        V's own run's, or, when V skipped the run loop since nothing changed,
+        that of the run before V, and the next V may get it again: it stays as
+        it is."""
         result, finished = outcome.result, dict(outcome)
         if outcome.shown:
             values = self.dory.data_call(

@@ -114,4 +114,8 @@ Step = Callable[[Call, Execute], Any]
 class Current:
     """The Dory run in the calling context (dory.current())."""
 
-    in_v: bool  # the function is running in V, the transaction that commits
+    # The code runs in V, the transaction that commits. V skips the function's
+    # glue code while the Data calls return the same, so what is to happen in V
+    # alone does not go behind this in the function, but into finish
+    # (Dory.execute).
+    in_v: bool

@@ -1175,7 +1175,6 @@ def dory_settings(deadline: float) -> dict[str, Any]:
         "K": K,
         "repair_mode": "selective_reuse",
         "skip_read_only": True,
-        "skip_unchanged_run": True,
         **({"early_validation": EARLY_VALIDATION} if EARLY_VALIDATION else {}),
         **({"outside_v_lock_timeout_ms": MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS} if common.MSSQL else {}),
         **common.DORY_EXTRA,  # an installed experiment's settings; none otherwise

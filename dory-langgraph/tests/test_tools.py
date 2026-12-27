@@ -312,6 +312,7 @@ def test_injected_arguments_and_commands(business: Business, core: Dory, events:
     assert shop.sql(f"SELECT item, note FROM {shop.orders}") == [("ann", "x")]
 
 
+@pytest.mark.usefixtures("glue_code_in_v")
 def test_a_tool_that_reads_the_state_has_it_in_its_request(
     business: Business, core: Dory, tenant: str
 ) -> None:

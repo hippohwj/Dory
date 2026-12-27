@@ -17,12 +17,13 @@ them directly.
 f is run several times, outside V and in it, and must be what the paper
 assumes: its code is deterministic given what the calls return (A1), it reads
 and writes shared state only through data_call (A2), and an LLM's response
-depends on the request alone (A3).
+depends on the request alone (A3). In V its own code, the glue between the
+calls, runs only when a Data call returned something else than outside V.
 
 Beside them, for adapters:
 
     current()                       None outside a Dory workflow; .in_v says
-                                    whether f runs in V
+                                    whether the code runs in V
     refuse(what)                    f did what it cannot do under Dory: the
                                     workflow fails
 
@@ -134,8 +135,8 @@ class Dory:
 
         finish f's last part, for V only: called with what f returned, before
                V commits, and what it returns is the workflow's output. It may
-               make Data calls. It runs again in every V and must leave its
-               argument as it is. It is sync
+               make Data calls. It runs in every V, also in one that skips f's
+               glue code, and must leave its argument as it is. It is sync
         step   a durable framework's step (_types.Step): every call that
                executes outside V goes through it, so that an execution after
                a crash gets the results of the calls that had completed

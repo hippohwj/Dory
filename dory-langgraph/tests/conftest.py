@@ -29,6 +29,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 
 from dory import Call, Dory
+from dory._protocol import Validate, _AnotherResult
 
 DATABASE_URL = os.environ.get("DORY_TEST_DATABASE_URL")
 
@@ -84,6 +85,17 @@ def core(business: Business) -> Iterator[Dory]:
 @pytest.fixture
 def tenant() -> str:
     return f"tenant-{uuid.uuid4().hex[:8]}"
+
+
+@pytest.fixture
+def glue_code_in_v(monkeypatch: pytest.MonkeyPatch) -> None:
+    """V runs the graph, as when a Data call returned something else there; it
+    skips it otherwise. For the tests of what happens there."""
+
+    def another_result(self: Validate) -> Any:
+        raise _AnotherResult
+
+    monkeypatch.setattr(Validate, "run_calls", another_result)
 
 
 # --- Dory's DEBUG events --------------------------------------------------------

@@ -1,6 +1,6 @@
-"""The core's setting skip_unchanged_run under the adapter: when nothing the
-graph read has changed, the graph is not run in V. The output and the thread's
-checkpoint are those of the run before V, with V's values for the variables."""
+"""V skips the glue code, here the graph with its nodes' own code, when nothing
+it read has changed. The output and the thread's checkpoint are those of the
+run before V, with V's values for the variables."""
 
 from __future__ import annotations
 
@@ -26,13 +26,12 @@ Graphs = Callable[..., DoryGraph]
 
 @pytest.fixture
 def graphs(business: Business, tenant: str) -> Iterator[Graphs]:
-    """dory_langgraph.graph with the setting. No early validation, which would
-    find a change before V."""
+    """dory_langgraph.graph without early validation, which would find a change
+    before V."""
     made: list[DoryGraph] = []
 
     def make(compiled: Any) -> DoryGraph:
-        settings = {"skip_unchanged_run": True, "early_validation": "off"}
-        made.append(dory_langgraph.graph(compiled, business.engine, tenant_id=tenant, **settings))
+        made.append(dory_langgraph.graph(compiled, business.engine, tenant_id=tenant, early_validation="off"))
         return made[-1]
 
     try:

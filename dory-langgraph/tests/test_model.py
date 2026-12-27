@@ -35,8 +35,9 @@ Invoke = Callable[..., Any]
 
 
 @pytest.fixture
-def invoke(core: Dory, tenant: str) -> Invoke:
-    """Invoke a Dory graph of one node, which answers a question."""
+def invoke(core: Dory, tenant: str, glue_code_in_v: None) -> Invoke:
+    """Invoke a Dory graph of one node, which answers a question. V runs the
+    node too."""
 
     def invoke(answer: Callable[[str], Any], config: Any = None, plain: bool = False) -> Any:
         builder = StateGraph(State)
@@ -170,6 +171,7 @@ def test_a_cached_response_is_not_used(business: Business, invoke: Invoke) -> No
         set_llm_cache(None)
 
 
+@pytest.mark.usefixtures("glue_code_in_v")
 @pytest.mark.parametrize(
     ("changed", "asked"),
     [
@@ -201,6 +203,7 @@ def test_what_of_a_message_is_the_request(
     assert len(fake.asked) == asked
 
 
+@pytest.mark.usefixtures("glue_code_in_v")
 @pytest.mark.parametrize("changed", ["model", "stop", "tools", "temperature"])
 def test_every_argument_is_the_request(business: Business, core: Dory, tenant: str, changed: str) -> None:
     langchain_openai = pytest.importorskip("langchain_openai")

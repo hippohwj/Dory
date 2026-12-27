@@ -85,11 +85,11 @@ Dory's terms map onto LangGraph's:
 | workflow ID | `dory_workflow_id` in `configurable`, if given; otherwise, with a checkpointer, the thread, the checkpoint the run starts from and a digest of the input (`<thread_id>/<checkpoint id or start>/<digest>`); in a node of another graph, that graph's thread and task; without any of these, none: Dory writes no record for the invoke, which cannot be cancelled or asked for again |
 | Reason call | one call of a model from `model()`, named after the node; one call of a `ToolNode`'s tool that is not marked `@db_step` |
 | Data call | one call of a function marked `@db_step`: a `ToolNode`'s tool, a function a node calls, or a node |
-| workflow code, run to speculate, in V and in every repair | the rest of the nodes, the edges, the routing functions and the reducers |
+| workflow code, run to speculate, in every repair, and in V when a db step returned something else there | the rest of the nodes, the edges, the routing functions and the reducers |
 
 ## How an invoke goes
 
-Dory first runs the graph outside V (speculate): every model call and tool call executes and goes into the trace. Then it runs the graph again inside one SERIALIZABLE transaction V (validate): the db steps run in V itself, and a model call takes the recorded response as long as its request is the same, byte for byte. When the graph ends, V commits. At the first request that is another one V is rolled back, before the model is asked, and repair runs the graph outside V: the calls before that one take what they had in V, those from it on execute. Then it validates again. Outside V, Dory also runs the earlier db steps again before each new one and compares what they return, so a change is often found, and repaired, before the graph has ended (`early_validation`).
+Dory first runs the graph outside V (speculate): every model call and tool call executes and goes into the trace. Then it runs the graph again inside one SERIALIZABLE transaction V (validate): the db steps run in V itself, and a model call takes the recorded response as long as its request is the same, byte for byte. When the graph ends, V commits. V skips the graph's own code as long as every db step returns what it returned outside V: the graph would then only ask the same and end in the same state again. V still executes every db step and takes every recorded response, and it begins again, running the graph, at the first db step that returns something else. At the first request that is another one V is rolled back, before the model is asked, and repair runs the graph outside V: the calls before that one take what they had in V, those from it on execute. Then it validates again. Outside V, Dory also runs the earlier db steps again before each new one and compares what they return, so a change is often found, and repaired, before the graph has ended (`early_validation`).
 
 **The request** of a model call is everything the model is passed: its configuration, the messages (without their IDs, usage and response metadata, which a model does not read), the tools, the stop words and the other arguments. A streamed response reaches the node whole.
 
@@ -97,7 +97,7 @@ Dory first runs the graph outside V (speculate): every model call and tool call 
 
 **Any other tool** of a `ToolNode` runs outside V only, and V takes its recorded result. Its request is the tool's name, the arguments the model sent and, for a tool that reads the state, the state. It may not use the business database. It has acted before the commit, also when the workflow then fails. A function that a node calls, that waits for a service and is neither a model nor a tool, can be a Reason call by itself: `core.reason_call(request, function)`, with the `Dory` given to `graph`.
 
-**Workflow code** runs in every run of the graph, in V too. So it gives the same result for the same input, does not wait for a service and does not touch the database.
+**Workflow code** runs in every run of the graph, which may be one in V. So it gives the same result for the same input, does not wait for a service and does not touch the database.
 
 **One at a time.** The nodes of one super-step, parallel branches and `Send` targets alike, and the tool calls of one turn run one after the other, in LangGraph's order, on the thread that invoked the graph, so every run numbers the calls the same way.
 
@@ -105,7 +105,7 @@ Dory first runs the graph outside V (speculate): every model call and tool call 
 
 **Errors.** A tool's error is handled by its `ToolNode` as in LangGraph, and what the tool had written is undone. A conflict or a timing error of the database passes the application's handlers and goes to Dory.
 
-**Callbacks** see the runs outside V, not the one in V.
+**Callbacks** see the runs outside V, not one in V.
 
 ## The thread's checkpoints
 
@@ -162,6 +162,6 @@ DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB python -m
 | `test_projection.py` | what of LangChain's messages, models, tools and bindings counts when calls are compared (`dory_langgraph/langchain.py`) |
 | `test_tools.py` | `@db_step`: a ReAct agent, and one whose read changes; a turn's calls one at a time; errors, and what the `ToolNode` makes of them; `interrupt()` in a tool; injected arguments and `Command`; a tool that reads the state; predicates and variables |
 | `test_recovery.py` | an invoke that goes on after a crash with a framework's `step`; one that had committed; a recorded read that is out of date |
-| `test_unchanged_run.py` | the setting `skip_unchanged_run`: the graph is not run in V when nothing it read changed; the output, the thread's checkpoint and the variables in them |
+| `test_unchanged_run.py` | V skips the graph when nothing it read changed; the output, the thread's checkpoint and the variables in them |
 | `test_example.py` | the example script as `examples/README.md` runs it, in new processes, on SQLite and on a new PostgreSQL database (the role must be allowed to create databases), and the concurrent refund of its step 5 |
 | `test_mssql.py` | SQL Server (`DORY_TEST_MSSQL_URL`) |

@@ -614,9 +614,11 @@ def test_each_run_of_the_run_loop_gets_a_copy_of_the_context(
     result = dory_runner().run_sync(agent, "go", context=context)
     assert result.final_output == "40000"
     # The caller's context is untouched. Every run of the loop started from a
-    # copy of it: speculate, V, and V again after the repair, which took others
-    # from V's run. The result has the copy of the run that committed.
-    assert context == [] and seen == [[], [], []], seen
+    # copy of it: speculate, V, and the repair, which took others from V's run.
+    # A V that skips the glue code executes the tool with the copy of the run
+    # before it: the first one, which found the change (10000 is speculate's),
+    # and the last. The result has the copy of the run that committed.
+    assert context == [] and seen == [[], [10000], [], []], seen
     assert result.context_wrapper.context is not context and result.context_wrapper.context[0] == 40000
 
 

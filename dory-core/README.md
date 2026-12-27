@@ -46,7 +46,7 @@ An adapter also uses:
 
 | | |
 | --- | --- |
-| `current()` | `None` outside a Dory workflow; `current().in_v` says whether `f` runs in V, where an adapter turns off what waits for a service |
+| `current()` | `None` outside a Dory workflow; `current().in_v` says whether the code runs in V, where an adapter turns off what waits for a service |
 | `refuse(what)` | `f` did what it cannot do under Dory; the workflow fails with `UNSUPPORTED` |
 | `execute(f, args, kwargs, *, finish, step, name)` | `run` with a last part for V only (`finish(output)`, before the commit, for what the adapter writes with the workflow, as a session's items), a durable framework's `step`, and a name for the log |
 | `sql_session()` | in a Data call: its transaction as a session, for a framework that hands its functions one |
@@ -57,15 +57,19 @@ An adapter also uses:
 The names are Algorithm 1's (`dory/_protocol.py` follows it line by line; Algorithm 1 alone is `early_validation="off"` and `skip_read_only=False`).
 
 1. **Speculate.** `f` runs outside any lasting transaction. A Reason call calls the model. A Data call runs in a private SERIALIZABLE transaction that first runs the run's earlier Data calls again and is then rolled back, so it reads the run's own writes and leaves nothing behind. The trace keeps each call's request and result, in memory.
-2. **Validate.** `f` runs again inside V, one SERIALIZABLE transaction. Data calls execute in V. A Reason call takes the recorded response at its position when its request is the same, byte for byte. When `f` returns, V commits its writes. What the Data calls returned is not compared: it is current, and it matters only when it reaches a request.
+2. **Validate.** `f` runs again inside V, one SERIALIZABLE transaction. Data calls execute in V. A Reason call takes the recorded response at its position when its request is the same, byte for byte. When `f` returns, V commits its writes. What the Data calls returned is current, and it causes a repair only when it reaches a request.
+
+   Between its calls `f` has only glue code: it builds the requests, reads the answers, and works out what to return. V goes through all the calls, but it skips the glue code as long as every Data call returns what the trace has: from the same results the glue code would make the same calls and return the same again. At the first Data call that returns something else the glue code has to carry the new value on, so V is rolled back, which is no failed attempt, and begins again, running `f`. V is then usually open for its SQL only, and not for the time `f` itself takes.
 3. **Repair.** At the first Reason call whose request is another one, the deviation, V is rolled back before the model is called. `f` runs outside V again: the calls before the deviation keep their results, those from it on execute. Then validate runs again.
 
 When the database aborts V (40001, 40P01), validate runs again on the same trace. After `K` failed validations, of either kind, the workflow fails with `ATTEMPTS_EXHAUSTED`; past `deadline_seconds` it fails with `DEADLINE_EXCEEDED`.
 
 What this asks of `f`:
 
-- Its code is deterministic given what the calls return. A time, a random value or a global that reaches a request makes every validation find a deviation, until `K` ends the workflow; the DEBUG log shows where the two requests differ.
-- It touches shared state only through `data_call`, and it does not wait for a service outside the calls, since it runs in V too.
+- Its code is deterministic given what the calls return. When V skips the glue code, a time or a random value that it chose outside V stands. When V runs it, such a value in a request is a deviation, and until `K` ends the workflow if this happens in every V; the DEBUG log shows where the two requests differ.
+- It touches shared state only through `data_call`: what it reads elsewhere is not checked. It does not wait for a service outside the calls, since it may run in V too.
+- What is to happen in V alone goes into `finish` (`execute`), not behind `current().in_v` in `f`, which V may skip.
+- The function of a Data call touches only the database. Every transaction executes it again, so what it adds to an object in memory is added more than once.
 - An exception that `f` raises in V rolls V back and reaches the caller as it is. An error recorded for a Reason call is a result like any other: V takes it.
 
 `DoryError` is Dory's own failure, with a `Reason`. It ends the run also when `f` catches it. `UNKNOWN_OUTCOME` means that the connection was lost at V's commit and Dory could not find out whether it committed.
@@ -79,7 +83,6 @@ None changes what commits.
 | `early_validation` | `"repair"` | Section 5.2: before each new Data call, what the replayed Data calls return is compared with the trace. At the first one whose result changed, speculation stops and repair begins there: this call and all later calls execute again. It takes one of the `K` attempts. When that changed no request, the call is not compared again before the next V, or a new ID in every execution would use up the attempts. The check is stricter than validate: a result may change without changing any request, and the later Reason calls then execute again all the same. `"observe"` only logs, `"off"` leaves it all to validate |
 | `skip_read_only` | `True` | Section 3.4.1: the replay leaves out the earlier Data calls that changed no row and bound no variable. Where early validation compares after a model call, it replays them all, once |
 | `repair_mode` | `"prefix"` | `"prefix"` executes every call from the deviation on, as Algorithm 1 does; with `"selective_reuse"` a Reason call after it whose request is the one recorded at its position keeps its response |
-| `skip_unchanged_run` | `False` | not in Algorithm 1; it is the validation of Section 11.1. With `True`, validate first executes the trace's Data calls in V, in their order, without running `f`. When each returns what the trace has, V commits with what `f` returned outside V. Otherwise that V is rolled back, which is no failed attempt, and `f` runs in a new one, as above. V is then open for its SQL only, not for the time `f` itself takes, so it meets fewer conflicts. The requests are not compared then: the same results give the same requests, and what `f` chose by itself outside V, a time or a random value, stands. Shared state that `f` reads outside its Data calls is not checked. What `f` does only when `current().in_v` belongs in `finish` |
 
 The other settings are waits, timeouts and sizes. A V that the database aborted, and a private transaction that met a conflict or a lock timeout, wait before they run again, longer each time; at most `max_concurrent_validates` (1) workflows of a process have a V open at once, so its Vs do not conflict with each other.
 
@@ -147,4 +150,4 @@ Dory order-7 committed in attempt 2
 DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB PYTHONPATH=$PWD python -m pytest -q tests
 ```
 
-The database must be disposable, and one test process uses it at a time. `DORY_TEST_MSSQL_URL` adds SQL Server. `test_interface.py` has the three operations and the application's sessions; `test_protocol.py` follows Algorithm 1; `test_private.py` has the private transactions and `skip_read_only`; `test_unchanged_run.py` `skip_unchanged_run`; `test_codec.py` the form in which requests and results are kept; `test_step.py` a durable framework's step and crashes; `test_once.py` the workflow ID and cancelling; `test_variables.py` variables; `test_waits.py` the waits and `max_concurrent_validates`; `test_mssql.py` what only SQL Server shows. The adapters have tests of their own.
+The database must be disposable, and one test process uses it at a time. `DORY_TEST_MSSQL_URL` adds SQL Server. `test_interface.py` has the three operations and the application's sessions; `test_protocol.py` follows Algorithm 1; `test_private.py` has the private transactions and `skip_read_only`; `test_unchanged_run.py` a V that skips the glue code, and when it does not; `test_codec.py` the form in which requests and results are kept; `test_step.py` a durable framework's step and crashes; `test_once.py` the workflow ID and cancelling; `test_variables.py` variables; `test_waits.py` the waits and `max_concurrent_validates`; `test_mssql.py` what only SQL Server shows. The adapters have tests of their own.

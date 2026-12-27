@@ -15,11 +15,19 @@
     RunWorkflow._exec_private       lines 18 to 23: a Data call in a
                                     transaction that first replays the run's
                                     Data calls before it, then rolls back
-    Validate                        lines 24 to 33: one run in V. Data calls
+    Validate                        lines 24 to 34: one run in V. Data calls
                                     execute in V; a Reason call takes the
                                     trace's result if its request is the same
                                     byte for byte, else V is rolled back and
                                     this is the deviation
+
+V goes through every call of the workflow. Between its calls the function has
+only glue code: it builds the requests, reads the answers and works out what to
+return. While every Data call returns in V what the trace has, the glue code
+would make the same calls and return the same again, so V skips it and nothing
+else (Validate.run_calls). At a result that differs, the glue code has to carry
+the new value into the later calls: V begins again and runs the function
+(Validate.run).
 
 V, one SERIALIZABLE transaction, holds everything the workflow writes. What
 its Data calls return is not compared with the trace: it is current, and it
@@ -38,9 +46,6 @@ What the settings add, the first two on by default:
                             a Reason call after the deviation whose request is
                             the one recorded at its position takes the
                             recorded result (RunWorkflow._recorded)
-    skip_unchanged_run      a V that executes the trace's Data calls without
-                            the function commits when each returned the same;
-                            otherwise Validate begins as ever (Validate.run_sql)
 
 What the algorithm leaves open: the waits after a conflict, the deadline, and
 how many workflows of a process have a V open at once.
@@ -432,14 +437,18 @@ class RunWorkflow(FunctionRun):
 
 
 def validate(w: Workflow, trace: Trace) -> Any:
-    """Lines 24 to 33. Returns what the function returned, V committed;
+    """Lines 24 to 34. Returns what the function returned, V committed;
     raises VAborted or Deviated, V rolled back. An exception the function
     raises in V is the workflow's own: V is rolled back, and the caller gets
-    the exception."""
+    the exception.
+
+    V first goes through the trace's calls and skips only the glue code
+    between them. When a Data call returns something else, or when the
+    function raised outside V, the glue code counts, and V runs the function."""
     with w.place_for_v():
-        if w.config.skip_unchanged_run and trace.returned is not None:
+        if trace.returned is not None:
             try:
-                return _in_v(w, trace, Validate.run_sql)
+                return _in_v(w, trace, Validate.run_calls)
             except _AnotherResult:
                 w.event(VALIDATE, "another result: roll back V")
         return _in_v(w, trace, Validate.run)
@@ -501,28 +510,33 @@ class Validate(FunctionRun):
         self._old = trace
         self._v = v
 
-    def run_sql(self) -> tuple[Any, Optional[BaseException]]:
-        """skip_unchanged_run: execute the trace's Data calls, in their order,
-        without the function. When each returns what the trace has, the
-        function, which is deterministic (A1), would make the trace's calls
-        again and return what it returned there. At the first that returns
-        something else this raises _AnotherResult."""
+    def run_calls(self) -> tuple[Any, Optional[BaseException]]:
+        """Lines 26 to 33 without the glue code. V's own work is all done here:
+        every Data call is executed in V, in order, every Reason call takes its
+        recorded result, and V commits. What is skipped is only the function's
+        code between the calls. It is deterministic (A1), so as long as each
+        Data call returns what the trace has, it would make the very calls the
+        trace has, with the same requests, and return what it returned outside
+        V. At the first Data call that returns something else this raises
+        _AnotherResult: the glue code has to run."""
         returned = self._old.returned
         assert returned is not None
         token = _run.set(self)
         try:
             for i in range(len(self._old)):
                 entry = self._old[i]
-                if entry.call.kind is CallKind.DATA:
+                if entry.call.kind is CallKind.DATA:  # line 31
                     entry = Entry(entry.call, self._execute(entry.call))
                     self._data_calls += 1
                     if entry.result != self._old[i].result:
                         raise _AnotherResult
+                else:  # line 28: the same results so far, so the same request
+                    self.event("take recorded output", entry.call)
                 self.trace.add(entry)
         finally:
             _run.reset(token)
         self._started = len(self.trace)
-        self.event("every Data call returned the same: the function is not run")
+        self.event("every Data call returned the same, the glue code is skipped")
         return self._ended(lambda: self._here(lambda: self._finish(returned[0])))
 
     def _recorded(self, call: Call) -> Optional[Entry]:

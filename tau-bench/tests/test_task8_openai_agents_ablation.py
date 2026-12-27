@@ -136,7 +136,7 @@ def test_install_and_uninstall():
     assert agents.STAGES == ab.stages(8) and agents.MAX_TURNS == 16
     settings = agents.dory_settings(300.0)
     assert (settings["repair_mode"], settings["early_validation"]) == ("selective_reuse", "repair")
-    assert settings["skip_read_only"] is True and settings["skip_unchanged_run"] is True
+    assert settings["skip_read_only"] is True
     with pytest.raises(RuntimeError):
         ab.install(config)
     with pytest.raises(ValueError):

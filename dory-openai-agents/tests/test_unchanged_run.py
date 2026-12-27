@@ -1,6 +1,6 @@
-"""The core's setting skip_unchanged_run under the adapter: when nothing the
-run read has changed, the SDK's run loop is not run in V, and the result is the
-one the run before V had, with V's values in the reply."""
+"""V skips the glue code, here the SDK's run loop, when nothing the run read has
+changed: the result is the one the run before V had, with V's values in the
+reply."""
 
 from __future__ import annotations
 
@@ -30,11 +30,11 @@ class Turns(RunHooks[Any]):
 def test_the_loop_does_not_run_in_v(
     business: Business, dory_runner: Runners, events: Events, fake_model: Callable[..., FakeModel]
 ) -> None:
-    """The same result as without the setting: the output, the items, the
-    session, the caller's agent, and the recorded outcome of the same ID."""
+    """The result is whole all the same: the output, the items, the session,
+    the caller's agent, and the recorded outcome of the same ID."""
     app, fake, hooks = counters(business), fake_model(counter_script), Turns()
     agent, session = app.agent(fake.model), SQLiteSession("s")
-    runner = dory_runner(skip_unchanged_run=True)
+    runner = dory_runner()
     result = runner.run_sync(agent, "a", hooks=hooks, session=session, workflow_id="w")
     assert result.final_output == "a is now 2" and app.value("a") == 2
     assert hooks.in_v == [False] * 3 and len(fake.server.requests) == 3
@@ -56,10 +56,10 @@ def test_the_reply_has_v_s_value(
     app = shop(business)
     fake, hooks = fake_model(order_script(app, [])), Turns()
     agent = app.agent(fake.model, "next_order", "create_order")
-    result = dory_runner(skip_unchanged_run=True).run_sync(agent, "An order.", hooks=hooks, workflow_id="o")
+    result = dory_runner().run_sync(agent, "An order.", hooks=hooks, workflow_id="o")
     assert result.final_output == "Order 2 created." and True not in hooks.in_v
     assert app.rows("SELECT order_id FROM {orders}") == [(2,)]
-    again = dory_runner(skip_unchanged_run=True).run_sync(agent, "An order.", workflow_id="o")
+    again = dory_runner().run_sync(agent, "An order.", workflow_id="o")
     assert again.final_output == "Order 2 created." and len(fake.server.requests) == 3
 
 
@@ -107,7 +107,7 @@ def test_what_a_db_tool_sets_in_the_context(
     fake, hooks, given = fake_model(script), Turns(), {"total": None}
     agent = Agent(name="a", instructions="Refund.", model=fake.model, tools=[refund, fails_with_the_total])
     # Without early validation, which would find the change before V.
-    runner = dory_runner(skip_unchanged_run=True, early_validation="off")
+    runner = dory_runner(early_validation="off")
     result = runner.run_sync(agent, "go", context=given, hooks=hooks)
     assert result.final_output == "recorded / a total" and len(fake.server.requests) == 3
     assert (True in hooks.in_v) == change

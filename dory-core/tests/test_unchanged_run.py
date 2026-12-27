@@ -1,6 +1,7 @@
-"""skip_unchanged_run: a V executes the trace's Data calls without the function,
-and commits when each returned what the trace has; otherwise Validate begins as
-in Algorithm 1. The outcome is the one Algorithm 1 has.
+"""V skips the glue code, the function's own code between its calls, while every
+Data call returns what the trace has: it executes the Data calls, takes the
+Reason calls' recorded results, and commits. At another result V begins again
+and runs the function. The outcome is the one Algorithm 1 has.
 """
 
 from __future__ import annotations
@@ -18,12 +19,10 @@ from dory._binding import DatabaseBinding
 from dory._errors import RetryableDbError
 from support import ALGORITHM_1, Calls, Db, Events, data, reason
 
-BOTH = pytest.mark.parametrize("skip", [False, True])
 
-
-def skipping(db: Db, skip: bool = True, **settings: Any) -> dory.Dory:
-    """The setting alone: early validation would find a change before V."""
-    return db.dory(**ALGORITHM_1, skip_unchanged_run=skip, **settings)
+def made(db: Db, **settings: Any) -> dory.Dory:
+    """Without early validation, which would find a change before V."""
+    return db.dory(**ALGORITHM_1, **settings)
 
 
 class Order:
@@ -46,43 +45,44 @@ class Order:
         return n
 
 
-def test_nothing_changed_and_v_runs_only_the_sql(db: Db, events: Events) -> None:
+@pytest.mark.parametrize("settings", [{}, ALGORITHM_1])
+def test_nothing_changed_and_v_skips_the_glue_code(db: Db, events: Events, settings: dict[str, Any]) -> None:
+    """V still goes through every call: the SQL runs, the LLM's answer is taken."""
     order = Order(db)
-    assert skipping(db).run(order) == 41
+    assert db.dory(**settings).run(order) == 41
     assert order.runs == [False] and order.llm.n == 1
     assert db.orders() == [41] and db.value("order") == 42
     assert events.count("VALIDATE begin V") == 1
-    assert [e for e in events.all() if e.startswith("VALIDATE run in V")] == [
-        "VALIDATE run in V 0:read", "VALIDATE run in V 2:insert", "VALIDATE run in V 3:next",
+    assert [e for e in events.all() if e.startswith("VALIDATE")] == [
+        "VALIDATE begin V",
+        "VALIDATE run in V 0:read",
+        "VALIDATE take recorded output 1:llm",
+        "VALIDATE run in V 2:insert",
+        "VALIDATE run in V 3:next",
+        "VALIDATE every Data call returned the same, the glue code is skipped",
+        "VALIDATE commit",
     ]
 
 
-def test_it_is_off_by_default(db: Db) -> None:
-    order = Order(db)
-    assert db.dory().run(order) == 41 and order.runs == [False, True]
-
-
-@BOTH
-def test_another_result_and_the_function_runs_in_v(db: Db, events: Events, skip: bool) -> None:
+def test_another_result_and_the_function_runs_in_v(db: Db, events: Events) -> None:
     """The read returns 51 in V, and no request changes: the function runs in
     a V of its own, which commits. The V before it is no failed attempt."""
     order = Order(db, lambda: db.add("order", 10))
-    assert skipping(db, skip, K=1).run(order) == 51
+    assert made(db, K=1).run(order) == 51
     assert order.runs == [False, True] and order.llm.n == 1
     assert db.orders() == [51] and db.value("order") == 52
-    assert events.count("VALIDATE begin V") == 1 + skip and events.count("REPAIR") == 0
-    assert events.count("VALIDATE another result: roll back V") == skip
+    assert events.count("VALIDATE begin V") == 2 and events.count("REPAIR") == 0
+    assert events.count("VALIDATE another result: roll back V") == 1
     assert events.count("committed in attempt 1") == 1
 
 
-@BOTH
-def test_a_changed_request_repairs(db: Db, events: Events, skip: bool) -> None:
+def test_a_changed_request_repairs(db: Db, events: Events) -> None:
     order = Order(db, lambda: db.add("order", 10), asks=True)
-    assert skipping(db, skip).run(order) == 51
+    assert made(db).run(order) == 51
     assert order.llm.n == 2 and db.orders() == [51] and db.value("order") == 52
     assert events.count("VALIDATE deviation at call 1: roll back V") == 1
-    # Speculate, V up to the request, repair, and V: with the setting its SQL only.
-    assert order.runs == [False, True, False] + ([] if skip else [True])
+    # Speculate, V up to the request, repair. The last V skips the glue code.
+    assert order.runs == [False, True, False]
 
 
 def test_a_conflict_in_v_and_v_again(db: Db, events: Events, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -96,7 +96,7 @@ def test_a_conflict_in_v_and_v_again(db: Db, events: Events, monkeypatch: pytest
 
     monkeypatch.setattr(DatabaseBinding, "run_in_savepoint", run)
     order = Order(db)
-    assert skipping(db).run(order) == 41
+    assert made(db).run(order) == 41
     assert failed and events.count("VALIDATE begin V") == 2
     assert order.runs == [False] and db.orders() == [41]
 
@@ -114,7 +114,7 @@ def test_an_error_that_stays_the_same_is_no_change(db: Db) -> None:
             return "taken"
         return "placed"
 
-    assert skipping(db).run(workflow) == "taken"
+    assert made(db).run(workflow) == "taken"
     assert runs == [1] and db.orders() == [7, 8]
 
 
@@ -129,20 +129,20 @@ def test_the_function_raised_outside_v_and_v_runs_it(db: Db) -> None:
             raise ValueError("no order 41")
         return n
 
-    assert skipping(db).run(workflow) == 42
+    assert made(db).run(workflow) == 42
 
     def always() -> None:
         data("insert", db.insert, 1)
         raise ValueError("always")
 
     with pytest.raises(ValueError, match="always"):
-        skipping(db).run(always)
+        made(db).run(always)
     assert db.orders() == []
 
 
 def test_what_v_wrote_before_the_difference_is_undone(db: Db) -> None:
-    """The insert comes before the read that changed: the V without the
-    function has executed it, and the function's V does it once."""
+    """The insert comes before the read that changed: the V that
+    skipped the glue code has executed it, and the V that commits does it once."""
     llm, runs = Calls(lambda: db.add("order", 1)), []
 
     def workflow() -> int:
@@ -152,7 +152,7 @@ def test_what_v_wrote_before_the_difference_is_undone(db: Db) -> None:
         reason("llm", llm, "the same")
         return n
 
-    assert skipping(db).run(workflow) == 42
+    assert made(db).run(workflow) == 42
     assert len(runs) == 2 and db.orders() == [7]
 
 
@@ -176,7 +176,7 @@ def test_finish_gets_what_the_function_returned(db: Db, change: int, sync: bool)
         data("log", db.write, "order", 100 + n)
         return f"order {n}"
 
-    d = skipping(db)
+    d = made(db)
     output = d.execute(order, finish=finish) if sync else asyncio.run(d.execute(later, finish=finish))
     n = 41 + change
     assert output == f"order {n}" and seen == [n]
@@ -189,7 +189,7 @@ def test_finish_raises_and_nothing_is_committed(db: Db) -> None:
         raise ValueError("finish")
 
     with pytest.raises(ValueError, match="finish"):
-        skipping(db).execute(Order(db), finish=finish)
+        made(db).execute(Order(db), finish=finish)
     assert db.orders() == [] and db.value("order") == 41
 
 
@@ -208,11 +208,11 @@ def test_what_a_step_recorded_is_checked_in_v(db: Db, change: int) -> None:
 
     order, crash = Order(db), True
     with pytest.raises(KeyboardInterrupt):
-        skipping(db).execute(order, step=step)
+        made(db).execute(order, step=step)
     assert sorted(records) == [0, 1] and db.orders() == []
     db.add("order", change)
     crash = False
-    assert skipping(db).execute(order, step=step) == 41 + change
+    assert made(db).execute(order, step=step) == 41 + change
     assert order.runs == [False, False] + ([True] if change else []) and order.llm.n == 1
     assert db.orders() == [41 + change]
 
@@ -238,12 +238,12 @@ def test_a_variable_is_vs_own(db: Db) -> None:
         runs.append(1)
         return workflow()
 
-    assert skipping(db).run(counted) == "placed"
+    assert made(db).run(counted) == "placed"
     assert runs == [1] and db.orders() == [51]
 
 
 def test_once_records_the_completion(db: Db) -> None:
-    once = Once(skipping(db))
+    once = Once(made(db))
     order, wid = Order(db), f"wf-{uuid.uuid4().hex[:10]}"
     assert once.run(wid, order) == 41 and order.runs == [False]
     assert once.run(wid, order) == 41 and order.runs == [False]

@@ -407,6 +407,7 @@ def test_a_nodes_retry_policy(business: Business, core: Dory, events: Events, te
     assert in_order(story, ["SPECULATE execute 0:ask", "SPECULATE result 0:ask", "committed in attempt"]), story
 
 
+@pytest.mark.usefixtures("glue_code_in_v")
 def test_a_node_whose_own_code_fails_runs_again(
     business: Business, core: Dory, events: Events, tenant: str
 ) -> None:

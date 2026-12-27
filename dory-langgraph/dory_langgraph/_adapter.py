@@ -65,8 +65,9 @@ difference: a node, an edge, a routing function and a reducer are workflow code.
                                                   invokes again later with the
                                                   same thread and input
 
-Safe re-execution. The core executes the graph at least twice, once of them in
-V, the committing transaction. Every execution starts from the thread's latest
+Safe re-execution. The core executes the graph again in every repair, and in V,
+the committing transaction, when a db step returned something else there: the
+graph is glue code between the calls, which V skips otherwise. Every execution starts from the thread's latest
 checkpoint, on a checkpointer of its own that nothing else sees. The nodes of a
 super-step, and the tool calls of a turn, run one at a time, in LangGraph's
 order, on the thread that invoked the graph, so every execution numbers the
@@ -554,9 +555,9 @@ class DoryGraph:
     def _finish(self, outcome: _Outcome) -> dict[str, Any]:
         """The end of the workflow in V, before the commit: the state the graph
         ended with, V's values put in for the variables in it, in LangGraph's own
-        serialization. The outcome is V's own run's, or, when nothing changed,
-        that of the run before V (skip_unchanged_run), and the next V may get it
-        again: it stays as it is."""
+        serialization. The outcome is V's own run's, or, when V skipped the
+        graph since nothing changed, that of the run before V, and the next V
+        may get it again: it stays as it is."""
         output, checkpoint = outcome.output, outcome.checkpoint
         if outcome.shown:
 

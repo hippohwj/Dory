@@ -23,7 +23,7 @@ from dory import Dory
 from dory._function import FunctionRun, current_run
 
 
-# Algorithm 1 to the letter: without the optimizations that are on by default.
+# Algorithm 1 without the optimizations that are on by default.
 ALGORITHM_1: dict[str, Any] = {"early_validation": "off", "skip_read_only": False}
 
 

@@ -32,8 +32,8 @@ class Trace:
     """One run's trace. When the run ended at a deviation, `rest` holds what
     the trace it was checked against had from there on: only the optimizations
     look at that (selective reuse and early repair). `returned` holds what the
-    function returned at the end of the trace, for skip_unchanged_run; None
-    when it raised, or the run ended before."""
+    function returned at the end of the trace, for a V that skips the glue
+    code (Validate.run_calls); None when it raised, or the run ended before."""
 
     def __init__(self, entries: tuple[Entry, ...] = (), rest: tuple[Entry, ...] = ()) -> None:
         self._entries = list(entries)

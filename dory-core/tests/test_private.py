@@ -138,9 +138,10 @@ def test_after_a_deviation_v_s_steps_are_measured_once(db: Db, events: Events) -
 
     assert db.dory(early_validation="off").run(workflow) == [42, 5, 0, 0]
     assert model.n == 2 and events.count("REPAIR claim") == 2
-    # read_a, read_b: speculate, the first V, once in repair before count, V
+    # read_b: speculate, the first V, once in repair before count, V. read_a
+    # once more: the first V begins again there, since it changed.
     # count, again: speculate, repair, V. insert the same.
-    assert call.runs == {"read_a": 4, "read_b": 4, "count": 3, "again": 3, "insert": 3}
+    assert call.runs == {"read_a": 5, "read_b": 4, "count": 3, "again": 3, "insert": 3}
 
 
 def test_a_step_that_writes_only_in_v(db: Db) -> None:
@@ -190,10 +191,11 @@ def test_with_early_validation(db: Db, events: Events, early: str) -> None:
         assert events.count("VALIDATE begin V") == 1
         assert call.runs == {"read": 5, "insert": 2}
     else:
-        # read: speculate, the insert's replay, V, the replay in the repair, V.
-        # insert: speculate, repair, V: the first V ended at the model's request.
-        assert events.count("VALIDATE begin V") == 2
-        assert call.runs == {"read": 5, "insert": 3}
+        # read: speculate, the insert's replay, V, V again since it changed, the
+        # replay in the repair, V. insert: speculate, repair, V: the first V
+        # ended at the model's request.
+        assert events.count("VALIDATE begin V") == 3
+        assert call.runs == {"read": 6, "insert": 3}
 
 
 def test_without_counts_nothing_is_left_out(db: Db) -> None:

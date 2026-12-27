@@ -21,7 +21,6 @@ class DorySettings(TypedDict, total=False):
     repair_mode: Literal["prefix", "selective_reuse"]
     early_validation: Literal["off", "observe", "repair"]
     skip_read_only: bool
-    skip_unchanged_run: bool
     max_concurrent_validates: Optional[int]
     conflict_backoff_seconds: float
     conflict_backoff_max_seconds: float
@@ -49,7 +48,7 @@ class DoryConfig:
     # database_url (pool size, connect_args, ...). They override Dory's defaults.
     engine_kwargs: Mapping[str, Any] = field(default_factory=dict)
 
-    # --- optimizations: with "prefix", "off", False and False the core is
+    # --- optimizations: with "prefix", "off" and False the core is
     # Algorithm 1 to the letter, and what commits is the same either way -----
 
     # What Repair does with a Reason call after the deviation. "prefix": it
@@ -70,16 +69,6 @@ class DoryConfig:
     # executions; V always runs every call, and so does a replay that early
     # validation compares.
     skip_read_only: bool = True
-    # Validate first executes the trace's Data calls in a V without running the
-    # function. When each returns what the trace has, V commits with what the
-    # function returned outside V: from the same results it makes the same
-    # requests, and what it chose by itself there (a time, a random value)
-    # stands. Otherwise that V is rolled back and Validate
-    # runs the function in a new one, as Algorithm 1 has it. V is then mostly
-    # open for its SQL only, not for the function's own time. What the function
-    # does in V alone goes into Dory.execute's finish. Not in Algorithm 1: it is
-    # the validation of the paper's Section 11.1.
-    skip_unchanged_run: bool = False
 
     # --- running parameters: when things run, not what runs -------------------
 

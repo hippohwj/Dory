@@ -54,12 +54,12 @@ A call of a step or transaction function returns its result as DBOS would. The t
 ## How a Dory workflow runs
 
 1. **Speculate** runs the workflow function outside V. Each transaction function runs in a new SERIALIZABLE database transaction that first runs the workflow's earlier ones again, so it sees the workflow's own writes, and is then rolled back; model steps execute with no database transaction open.
-2. **Validate** runs the function again inside V, a SERIALIZABLE transaction: the transaction functions execute in V, and a model step takes its recorded output as long as its request (its name, version and arguments) is the same, byte for byte. When the function returns, V commits its writes together with a row that says the workflow is complete. What the transactions returned is not compared.
+2. **Validate** runs the function again inside V, a SERIALIZABLE transaction: the transaction functions execute in V, and a model step takes its recorded output as long as its request (its name, version and arguments) is the same, byte for byte. When the function returns, V commits its writes together with a row that says the workflow is complete. V skips the function's own code as long as every transaction function returns what it returned outside V, since the function would only make the same calls again. At the first one that returns something else V begins again and runs the function.
 3. At the first model step whose request is another one, V is rolled back, before the step executes, and **repair** runs the function again outside V: the calls before that step keep their results, the ones from it on execute. Then validate runs again.
 
 A V that PostgreSQL aborts (40001, 40P01) runs again on the same trace, after a wait that grows. After `K` failed validations (100) the workflow fails with `ATTEMPTS_EXHAUSTED`, and past `deadline_seconds` with `DEADLINE_EXCEEDED`.
 
-The function runs at least twice for every commit, and in V too, so its code outside the steps must make the same calls when the steps give the same results, and must not wait for a service.
+The function runs again in every repair, and in V when what it read has changed, so its code outside the steps must make the same calls when the steps give the same results, and must not wait for a service.
 
 ## What Dory changes in DBOS
 

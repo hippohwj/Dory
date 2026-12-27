@@ -71,7 +71,7 @@ def test_nothing_outside_the_database_is_called_while_v_is_open(
     business: Business, dory_runner: Runners, events: Events, fake_model: Callable[..., FakeModel]
 ) -> None:
     """A run with a guardrail of every kind, an MCP server, a tool that is
-    not a db tool and a concurrent write, so the loop runs in V twice: every
+    not a db tool and a concurrent write, so the loop runs in V: every
     call that leaves the process or is the application's own service was
     made outside V, and each once for what it was asked."""
     app = counters(business)
@@ -144,7 +144,7 @@ def test_nothing_outside_the_database_is_called_while_v_is_open(
     assert result.final_output == "a is 7" and len(fake.server.requests) == 3
     [wid] = events.workflows()
     story = events.of(wid)
-    assert sum("VALIDATE begin V" in x for x in story) == 2, story
+    assert sum("VALIDATE begin V" in x for x in story) == 3, story
     assert server.listed == [False] and server.asked == [False] and noted == [False]
     # An output guardrail saw two outputs ("a is 1", "a is 7"), the others one thing each.
     assert sorted(checks) == [
@@ -196,6 +196,7 @@ def test_a_tripwire_or_a_broken_guardrail_ends_the_run(
     assert fake.server.requests == [] and app.value("a") == 1
 
 
+@pytest.mark.usefixtures("glue_code_in_v")
 def test_the_run_in_v_is_not_traced(
     business: Business, dory_runner: Runners, fake_model: Callable[..., FakeModel]
 ) -> None:
@@ -232,11 +233,13 @@ def test_the_run_in_v_is_not_traced(
     assert started and not any(started)
 
 
+@pytest.mark.usefixtures("glue_code_in_v")
 def test_a_context_that_a_compute_tool_writes_is_found_out(
     business: Business, dory_runner: Runners, events: Events, fake_model: Callable[..., FakeModel]
 ) -> None:
     """What a tool leaves in the context is not part of its recorded result:
-    in V the tool is not run, so instructions made from the context differ.
+    when V runs the run loop, the tool is not run there, so instructions made
+    from the context differ.
     The DEBUG events show where the two requests differ. The repair takes the
     tool's result too, so the model is asked without what the tool left, and
     V asks the same."""
@@ -288,6 +291,7 @@ def test_sql_in_a_hook_is_refused(
     assert failed.value.reason is Reason.UNSUPPORTED
 
 
+@pytest.mark.usefixtures("glue_code_in_v")
 def test_guardrails_that_share_a_name_and_one_with_any_object(
     business: Business, dory_runner: Runners, fake_model: Callable[..., FakeModel]
 ) -> None:
@@ -311,6 +315,7 @@ def test_guardrails_that_share_a_name_and_one_with_any_object(
     assert [r.output.output_info for r in result.input_guardrail_results] == ["first", marker]
 
 
+@pytest.mark.usefixtures("glue_code_in_v")
 def test_a_guardrail_s_answers_to_one_question_are_kept_apart(
     business: Business, dory_runner: Runners, fake_model: Callable[..., FakeModel]
 ) -> None:

@@ -4,7 +4,7 @@
 
 | τ² | Dory |
 | --- | --- |
-| one simulation, `Orchestrator.run` | `dory.Once.run`. Every run of the workflow function (to speculate, in V, each repair) is a new orchestrator on the same agent, user and task, starting the conversation from the beginning |
+| one simulation, `Orchestrator.run` | `dory.Once.run`. Every run of the workflow function (to speculate, each repair, and in V when a tool call returned something else there) is a new orchestrator on the same agent, user and task, starting the conversation from the beginning |
 | `tau2/<domain>/<task>/<simulation ID>` | workflow ID |
 | `generate()` of the agent and of the user simulator | Reason calls, named by `call_name` (`agent_response`, `user_simulator_response`) |
 | `Environment.get_response`, one tool call | a Data call, named by the tool: τ²'s own tool on SQL tables |

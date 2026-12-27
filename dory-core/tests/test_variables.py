@@ -264,7 +264,7 @@ def test_data_calls_are_numbered_the_same_in_every_execution(db: Db) -> None:
 
     assert d.run(workflow) == "done"
     assert set(seen) == {("a", 1), ("b", 2), ("c", 3)}
-    assert len(seen) == 15  # speculate 1 + 2 + 3, V 1, repair 2 + 3, V again 3
+    assert len(seen) == 16  # speculate 1 + 2 + 3, V 1 and, since it changed, 1 again, repair 2 + 3, V 3
 
 
 @pytest.mark.parametrize("where", ["workflow", "compute", "no workflow"])
@@ -302,9 +302,9 @@ def test_variables_outside_a_data_call_are_refused(db: Db, where: str) -> None:
 
 def test_the_output_with_vs_variables(db: Db) -> None:
     """The workflow's text names a variable, "Order {{order_id_1}} is placed.".
-    V's ID is known in V alone, so the function puts it in there: it makes a
-    last Data call that reads every bound value when current() says V. That
-    is what commits and what the caller gets; no request has seen it."""
+    V's ID is known in V alone, so finish puts it in there: it makes a last
+    Data call that reads every bound value. That is what the caller gets; no
+    request has seen it."""
     seen: list[dict[str, Any]] = []
 
     def values(session: Session) -> dict[str, Any]:
@@ -316,12 +316,12 @@ def test_the_output_with_vs_variables(db: Db) -> None:
         order_id = reason("model", Calls(lambda: db.add("order", 16)), a["order_id"])
         data("insert", insert(db, []), order_id)
         reason("reply", Calls(lambda: db.add("order", 16)))
-        text = "Order {{order_id_1}} is placed."
-        now = dory.current()
-        if now is not None and now.in_v:
-            for name_of, value in data("values", values).items():
-                text = text.replace("{{" + name_of + "}}", str(value))
+        return "Order {{order_id_1}} is placed."
+
+    def finish(text: str) -> str:
+        for name_of, value in data("values", values).items():
+            text = text.replace("{{" + name_of + "}}", str(value))
         return text
 
-    assert db.dory().run(workflow) == "Order 73 is placed."
+    assert db.dory().execute(workflow, finish=finish) == "Order 73 is placed."
     assert seen == [{"order_id_1": 73}] and db.orders() == [73]
