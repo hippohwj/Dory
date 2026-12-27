@@ -66,8 +66,8 @@ class DoryConfig:
     # that changed rows or bound a variable. Dory counts the rows each call
     # changes. What a call leaves in the transaction without changing a row
     # (SET LOCAL, a sequence's currval) does not reach the later private
-    # executions; V always runs every call, and so does a replay that early
-    # validation compares.
+    # executions; V always runs every call, and so does the replay in which
+    # early validation compares them, until they are compared.
     skip_read_only: bool = True
 
     # --- running parameters: when things run, not what runs -------------------

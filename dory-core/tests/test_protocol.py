@@ -701,6 +701,85 @@ def test_a_conflict_in_a_compared_replay(db: Db, events: Events, monkeypatch: py
     assert events.count("SPECULATE early check 2:again: 1 calls match") == 1
 
 
+def conflicts_at(d: Dory, name: str, times: int, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """The first private transactions whose new call is this one meet a conflict
+    there, after their replay. Returns the calls of every private transaction."""
+    transactions: list[list[str]] = []
+    run_private = d._db.run_private
+
+    def conflicting(calls: Any, measure: Any = (), stop: Any = None) -> Any:
+        transactions.append([call.name for call in calls])
+        results = run_private(calls, measure, stop)
+        if sum(t[-1] == name for t in transactions) <= times and calls[-1].name == name:
+            raise RetryableDbError("40001")
+        return results
+
+    monkeypatch.setattr(d._db, "run_private", conflicting)
+    return transactions
+
+
+def test_a_conflict_after_the_comparison(db: Db, events: Events, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The read-only calls are compared once. A transaction that conflicts at
+    the new call itself is run again without them, and with the ones that
+    wrote. Time has passed in the wait, so the next Data call compares all."""
+    if db.backend == "sqlite":
+        pytest.skip("PostgreSQL and SQL Server only")
+    model = Calls()
+
+    def workflow() -> int:
+        n = int(data("read", db.read, "order"))
+        data("mark", db.insert, 1)
+        reason("model", model, n)
+        data("write", db.write, "order", 7)
+        return n + int(data("again", db.read, "order"))
+
+    d = db.dory(outside_v_lock_backoff_seconds=0.01)
+    transactions = conflicts_at(d, "write", 2, monkeypatch)
+    assert run(d, workflow) == 48 and model.n == 1
+    assert transactions == [
+        ["read"],
+        ["mark"],
+        ["read", "mark", "write"],
+        ["mark", "write"],
+        ["mark", "write"],
+        ["read", "mark", "write", "again"],
+    ]
+    assert events.count("SPECULATE early check 3:write: 2 calls match") == 1
+    assert events.count("SPECULATE early check 4:again: 3 calls match") == 1
+
+
+def test_a_conflict_after_the_comparison_in_a_repair(
+    db: Db, events: Events, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """V does not say which calls only read. The first replay finds it out,
+    also when its transaction meets a conflict at the new call."""
+    if db.backend == "sqlite":
+        pytest.skip("PostgreSQL and SQL Server only")
+    db.put("b", 5)
+    asked = []
+
+    def model(n: int) -> str:
+        asked.append(n)
+        if n == 41:
+            db.add("order", 1)
+            return "wait"
+        return "book"
+
+    def workflow() -> str:
+        n = data("read", db.read, "order")
+        data("other", db.read, "b")
+        answer = str(reason("model", model, n))
+        if answer == "book":
+            data("write", db.write, "order", 7)
+        return answer
+
+    d = db.dory(outside_v_lock_backoff_seconds=0.01)
+    transactions = conflicts_at(d, "write", 1, monkeypatch)
+    assert run(d, workflow) == "book" and asked == [41, 42] and db.value("order") == 7
+    assert events.count("REPAIR 40001 outside V, wait .* 3:write") == 1
+    assert transactions == [["read"], ["other"], ["read", "other", "write"], ["write"]]
+
+
 @pytest.mark.parametrize("mode, calls", [("selective_reuse", (1, 2, 1)), ("prefix", (2, 2, 2))])
 def test_which_answers_early_repair_keeps(
     db: Db, events: Events, mode: str, calls: tuple[int, int, int]

@@ -350,44 +350,63 @@ class RunWorkflow(FunctionRun):
         call returns there is compared with the trace. In repair mode the run
         ends at the first one that changed, and repair starts at it; observe
         only logs. The first Data call after an LLM call replays the read-only
-        calls too: theirs are the results that go stale while the LLM thinks."""
+        calls too: theirs are the results that go stale while the LLM thinks.
+        It does so until they are compared. A transaction that meets a conflict
+        after that, at the call itself, is run again without them: with them it
+        would be as long each time, and the longer it is the likelier it meets
+        the next conflict."""
         w = self.workflow
-        entries = self.trace.data_calls()
-        early = w.config.early_validation != "off"
-        measure: set[int] = set()
-        if w.config.skip_read_only:
-            if not (early and self._check_due):
-                entries = [e for e in entries if e.result is None or e.result.left is not False]
-            measure = {e.call.position for e in entries if e.result is None or e.result.left is None}
-            measure.add(call.position)
-        check, why = early and bool(entries), ""
+        early, skip = w.config.early_validation != "off", w.config.skip_read_only
+        read_only = not skip or (early and self._check_due)  # whether they are replayed
+        why = ""
         while True:
             w.check_deadline(why)
+            entries = self.trace.data_calls()
+            measure: set[int] = set()
+            if skip:
+                if not read_only:
+                    entries = [e for e in entries if e.result is None or e.result.left is not False]
+                measure = {
+                    e.call.position for e in entries if e.result is None or e.result.left is None
+                }
+                measure.add(call.position)
+            replayed: list[Result] = []
             changed: list[tuple[Entry, Result]] = []
 
             def stop(n: int, now: Result) -> bool:
-                if n == len(entries) or now == entries[n].result or entries[n].call in w.unseen:
+                if n == len(entries):
+                    return False
+                replayed.append(now)
+                if not early or now == entries[n].result or entries[n].call in w.unseen:
                     return False
                 changed.append((entries[n], now))
                 return w.config.early_validation == "repair" and not self._no_matter(entries[n].call)
 
+            conflict: Optional[RetryableDbError] = None
             try:
                 results = w.db.run_private(
-                    [*(e.call for e in entries), call], measure, stop if check else None
+                    [*(e.call for e in entries), call], measure, stop if entries else None
                 )
-                break
             except RetryableDbError as exc:
-                why = f"{call} outside V: {exc}"
-                self._wait(call, exc.sqlstate)
-        for entry, now in zip(entries, results):
-            if entry.call.position in measure and entry.result is not None:
-                # What it left, measured now, goes into the trace.
-                self.trace.change(
-                    entry.call.position, result=dataclasses.replace(entry.result, left=now.left)
-                )
-        self._check_due = False
-        if check:
-            self._checked(call, min(len(results), len(entries)), changed)
+                conflict = exc
+            for entry, now in zip(entries, replayed):
+                if entry.call.position in measure and entry.result is not None:
+                    # What it left, measured now, goes into the trace.
+                    self.trace.change(
+                        entry.call.position, result=dataclasses.replace(entry.result, left=now.left)
+                    )
+            if conflict is None:
+                break
+            if skip and read_only and len(replayed) == len(entries):
+                if entries:
+                    self._checked(call, len(replayed), changed)
+                read_only = False
+            why = f"{call} outside V: {conflict}"
+            self._wait(call, conflict.sqlstate)
+        if read_only:
+            self._check_due = False
+        if early and entries:
+            self._checked(call, len(replayed), changed)
         return results[-1]
 
     def _checked(self, call: Call, replayed: int, changed: list[tuple[Entry, Result]]) -> None:
