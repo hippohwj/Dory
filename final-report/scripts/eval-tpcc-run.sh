@@ -51,6 +51,13 @@
 #                requests a minute beside 100, 200 and 300 OLTP transactions
 #                a second, T1, T3, T4, T5 and T6 2, 6, 8, 12 and 16 a
 #                minute beside 200
+#   e10-T7, e10-T8
+#                beside Figure 9: the T-line at 32 and 64 requests a minute (2
+#                minutes), at most 512 in flight as in E3, so that none waits
+#                its turn; in a set of their own,
+#                results/eval-e10-high-s<SKEWNESS>-<set>-r<REP>. Run with
+#                Plain (METHODS=nocc), Long-2PL and Dory on pg
+#                (METHODS=dory-c2) and 2pl (METHODS=dory-2pl)
 #   e10-agents   the requests alone at E10's 2, 4 and 6 a minute, E3's window
 #   e10-oltp     go-tpc's transactions alone at 100, 200, 300 and 400 a
 #                second, 150 s each (the A-line's window)
@@ -116,6 +123,8 @@ case "$POINT" in
   e10-T4) EXPERIMENT=e10; RATES=("8/min" 200) ;;
   e10-T5) EXPERIMENT=e10; RATES=("12/min" 200) ;;
   e10-T6) EXPERIMENT=e10; RATES=("16/min" 200) ;;
+  e10-T7) EXPERIMENT=e10-high; RATES=("32/min" 200); E10+=(--max-inflight 512) ;;
+  e10-T8) EXPERIMENT=e10-high; RATES=("64/min" 200); E10+=(--max-inflight 512) ;;
   e10-agents) EXPERIMENT=e10-agents ;;
   e10-oltp) EXPERIMENT=e10-oltp ;;
   e10-oltp-limit) EXPERIMENT=e10-oltp-limit ;;
@@ -156,7 +165,7 @@ case "$EXPERIMENT" in
           --out "$OUT" || exit 1
       done
     done ;;
-  e10)
+  e10 | e10-high)
     # Both loads for E3's window of the agent's rate.
     # shellcheck disable=SC2086
     $PY "$HERE/cross.py" point "${RATES[@]}" $METHODS --seconds "$(seconds_of "${RATES[0]}")" "${COMMON[@]}" "${E10[@]}" \

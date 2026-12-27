@@ -86,6 +86,14 @@
 #               4 a minute, 15 at 6, 20 at 8 and 10, 25 at 12: 300, 150, 150,
 #               150, 120 and 125 seconds), the OLTP transactions arriving for
 #               the same time, all measured
+#   e8-T7, e8-T8
+#               beside Figure 9: the T-line at 32 and 64 requests a minute
+#               (65 and 130 requests, 121.9 s), on 2pl up to 256 in flight
+#               (TASK8_MAX_WORKERS) so that none waits its turn; on pg the
+#               usual 48, more than Plain and Dory have there. In a set of
+#               their own, results/eval-e8-high-<set>. Run with Plain
+#               (METHODS=plain), Long-2PL and Dory on pg and 2pl
+#               (METHODS=dory-c2)
 #   e8-agents-R the requests alone at E8's settings, R = 2, 4 or 6 a minute,
 #               E1's window
 #   e8-oltp     the OLTP transactions alone at 500, 700 and 900 a second,
@@ -122,6 +130,7 @@ case "$POINT" in
   e1-wide-*) export TASK8_MAX_WORKERS=256 ;;
   e1-dory-256) ;;
   e1-dory-*) export TASK8_MAX_WORKERS=256 ;;
+  e8-T7 | e8-T8) if [ "$SET" != pg ]; then export TASK8_MAX_WORKERS=256; fi ;;
   e8-agents-16 | e8-agents-32 | e8-agents-64 | e8-agents-128) export TASK8_MAX_WORKERS=256 ;;
 esac
 case "$POINT" in
@@ -227,7 +236,7 @@ case "$POINT" in
     EVAL=(-m premise_bench.task8_openai_agents_history_compare)
     SAMPLED=(--sampled-latency "${HISTORY_CALIBRATION:-results/eval-calibration-gpt-4o/history-from-task8.json}")
     ARGS=(--stage eval-complexity --requests-per-worker 1) ;;
-  e8-A1 | e8-A2 | e8-A3 | e8-T1 | e8-T3 | e8-T4 | e8-T5 | e8-T6)
+  e8-A1 | e8-A2 | e8-A3 | e8-T1 | e8-T3 | e8-T4 | e8-T5 | e8-T6 | e8-T7 | e8-T8)
     EXPERIMENT=e8
     case "$POINT" in
       e8-A1) R=4; STREAMS=50 ;;
@@ -238,6 +247,8 @@ case "$POINT" in
       e8-T4) R=8; STREAMS=70 ;;
       e8-T5) R=10; STREAMS=70 ;;
       e8-T6) R=12; STREAMS=70 ;;
+      e8-T7) R=32; STREAMS=70; EXPERIMENT=e8-high ;;
+      e8-T8) R=64; STREAMS=70; EXPERIMENT=e8-high ;;
     esac
     # E1's window; the OLTP transactions arrive for as long as the requests do.
     WINDOW=$(window "$R") || exit 1
