@@ -9,6 +9,8 @@
                         a V without the function when nothing changed
     test_waits.py       the waits after conflicts, the places for an open V,
                         the deadline
+    test_lost_connection.py
+                        V's connection goes before its COMMIT
     test_variables.py   values kept inside a transaction
     test_interface.py   the three operations, and the application's own sessions
                         in a Data call

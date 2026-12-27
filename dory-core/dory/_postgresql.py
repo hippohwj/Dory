@@ -11,9 +11,10 @@ Deferred constraints are checked at the end of every Data call, inside its
 savepoint, so that a violation is that call's result, as it would be in a
 transaction of its own.
 
-A V whose connection was lost can be found out about: the binding remembers
-its session on the server and its transaction ID, ends the session, and asks
-for the transaction's status.
+A V whose connection was lost may stay open on the server and hold its locks.
+The binding remembers V's session there and its transaction ID: it ends the
+session before anything else runs, and after a COMMIT it asks for the
+transaction's status.
 """
 
 from __future__ import annotations
@@ -36,9 +37,9 @@ class PostgreSQLTx(BusinessTx):
     # Constraints declared INITIALLY DEFERRED, read once per transaction:
     # each Data call puts them back in that mode after its check.
     initially_deferred: Optional[list[str]] = None
-    # V only: its session on the server (pid, backend_start) and its
-    # transaction ID, to find out what became of V when the connection is lost
-    # at COMMIT (has_committed).
+    # V only: its session on the server (pid, backend_start), to end it when
+    # the connection is lost, and its transaction ID, to find out what became
+    # of V when that happens at COMMIT (has_committed).
     backend: Optional[tuple[int, Any]] = None
     xid: Optional[str] = None
 

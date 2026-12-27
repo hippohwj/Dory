@@ -156,8 +156,15 @@ def test_one_worker_books_every_request(agents, variant):
         assert r["reply"].startswith("Your one-way economy reservation")
         tools = {tool: r["tool_attempts"][tool] for tool in t8.TOOLS}
         if variant == "dory":
-            # Once outside V, where no later db step runs a read-only one again, and once in V.
-            assert tools == {tool: 2 for tool in t8.TOOLS}
+            # Once outside V, once in V, and once more for each db tool after it:
+            # each of them follows a model call, so early validation reads
+            # everything before it again.
+            assert tools == {
+                "get_user_details": 5,
+                "get_reservation_details": 4,
+                "search_direct_flight": 3,
+                "book_reservation": 2,
+            }
             assert (r["dory"]["validates"], r["dory"]["repairs"], r["dory"]["reasoning_runs"]) == (1, 0, 5)
             assert r["dory"]["status"] == "SUCCESS"
         else:
@@ -207,9 +214,10 @@ def test_a_booking_after_the_search(agents, variant):
     request's search. plain books from the 398 seats left, on a search
     that saw 400, and reruns nothing. long-ssi's booking meets the
     serialization failure, and the whole run starts again: the four model
-    calls before the booking. Dory's validate finds the search changed and
-    repair runs it again, and with it the two model calls after the search,
-    since their inputs hold the exact seats."""
+    calls before the booking. Dory finds the search changed before the
+    booking (early validation), and repair runs it again, and with it
+    confirm_booking, whose input holds the exact seats. The reply is
+    written once."""
 
     if MSSQL and variant == "long-ssi":
         pytest.skip("under SQL Server's locks the other booking waits for the long transaction")
@@ -240,8 +248,8 @@ def test_a_booking_after_the_search(agents, variant):
         assert record["reasoning"] == {**{stage: 2 for stage in agents.STAGES}, "final_response": 1}
         assert record["serialization_failures"]["total"] == 1
     if variant == "dory":
-        assert record["dory"]["deviations"] >= 1 and record["dory"]["repairs"] >= 1
-        assert record["reasoning"] == {**once, "confirm_booking": 2, "final_response": 2}
+        assert record["dory"]["repairs"] >= 1
+        assert record["reasoning"] == {**once, "confirm_booking": 2}
     assert t8.business_check(
         t8.TASK8_DATABASE,
         {"requests": manifest["requests"] + [extra]},
@@ -275,11 +283,8 @@ def test_a_contended_run(agents, monkeypatch, variant):
             # The calls before the search are never redone.
             first = [r["reasoning"][s] for s in ("lookup_user", "pick_history", "search_params")]
             assert first == [1, 1, 1], r["reasoning"]
-            if MSSQL:
-                # A run that gives up a lock wait at the booking ends there, before the reply.
-                assert r["reasoning"]["confirm_booking"] >= r["reasoning"]["final_response"] >= 1
-            else:
-                assert r["reasoning"]["confirm_booking"] == r["reasoning"]["final_response"] >= 1
+            # A run that finds the search changed at the booking ends there, before the reply.
+            assert r["reasoning"]["confirm_booking"] >= r["reasoning"]["final_response"] >= 1
 
 
 @pytest.mark.parametrize("variant", VARIANTS)
@@ -515,8 +520,8 @@ def test_a_booking_after_the_search_costs_views_nothing(agents, variant):
 @pytest.mark.parametrize("variant", OBSERVED_VARIANTS)
 def test_a_fare_change_after_the_search(agents, variant):
     """The fare goes from $174 to $180 right after the search; two fares
-    still fit the budget. c2a read the fare: V misses, and repair makes
-    the two model calls after the search again. c2 read only the
+    still fit the budget. c2a read the fare: Dory finds it changed before
+    the booking, and repair makes confirm_booking again. c2 read only the
     conditions, which still hold: one validate commits, the charge (an
     expression on the fare's handle) is V's $360, and so is the reply."""
 
@@ -535,8 +540,8 @@ def test_a_fare_change_after_the_search(agents, variant):
     assert done
     assert record["outcome"] == "booked", record
     if variant == "dory-c2a":
-        assert record["dory"]["deviations"] >= 1 and record["dory"]["repairs"] >= 1
-        assert record["reasoning"] == {**once_each(agents), "confirm_booking": 2, "final_response": 2}
+        assert record["dory"]["repairs"] >= 1
+        assert record["reasoning"] == {**once_each(agents), "confirm_booking": 2}
         assert record["search_facts"] == read_facts(variant, t8.TARGET_PRICE + 6)
     else:
         assert (record["dory"]["validates"], record["dory"]["deviations"], record["dory"]["repairs"]) == (1, 0, 0)

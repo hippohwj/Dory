@@ -129,8 +129,9 @@ def test_nothing_is_visible_before_the_commit(model: Model, database: dict[str, 
 
 def test_a_change_during_the_simulation_is_repaired(model: Model, database: dict[str, Any]) -> None:
     """Task 8 searches flights, then books one. While the agent reads the
-    search, another transaction takes an economy seat of that flight."""
-    store = installed(database, isolation="shared")
+    search, another transaction takes an economy seat of that flight. V finds
+    it; early validation, which would find it before V, is off."""
+    store = installed(database, isolation="shared", settings={"early_validation": "off"})
     engine, t = template_engine(store)
     book = next(a for a in TASKS["8"].evaluation_criteria.actions if a.name == "book_reservation")
     [leg] = book.arguments["flights"]
@@ -153,7 +154,9 @@ def test_a_change_during_the_simulation_is_repaired(model: Model, database: dict
     run = run_single_task(model.config(), TASKS["8"], seed=3)
     assert run.reward_info.reward == 1.0
     report = run.info["dory"]
-    assert (report["validates"], report["repairs"]) == (2, 1)
+    # A V in which the search returns something else, one that runs the
+    # simulation up to the changed request, and the one that commits.
+    assert (report["validates"], report["repairs"]) == (3, 1)
     assert report["deviations"] == 1  # the agent's request after the search
     # Repair claimed the seven calls before that request, the search among
     # them. The agent sends the whole conversation each time, so its two calls

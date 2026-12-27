@@ -30,7 +30,7 @@ from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 from dbos._utils import GlobalParams
 from dory._binding import DatabaseBinding
 
-from conftest import DATABASE_URL, Business, Events, in_order
+from conftest import DATABASE_URL, Business, Events, in_order, start_dbos
 from test_parallel import run as on_a_loop
 
 
@@ -162,13 +162,17 @@ def test_a_recovery_goes_on_from_the_recorded_steps(
     assert run(app.place, wid) == 41 and app.calls["second"] == 2  # finished
 
 
-def test_a_stale_record_and_a_crash_in_repair(dbos: None, business: Business) -> None:
+def test_a_stale_record_and_a_crash_in_repair(
+    dbos: None, business: Business, tenant: str, tmp_path: Path
+) -> None:
     """V finds the counter moved; the process ends in the repair, once the
     first model call has been made for the new number. Then the counter moves
     again while the workflow is down. The recovery takes the read's record,
     41, for which there is no answer any more, asks for both, and V finds the
     counter changed: the model is asked for what it holds now. One order,
-    under that number."""
+    under that number. Early validation would find the counter moved before V
+    does, so it is off."""
+    start_dbos(business, tenant, tmp_path, early_validation="off")
     app = App(business)
     DBOS.launch()
 

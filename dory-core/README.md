@@ -73,7 +73,7 @@ What this asks of `f`:
 - The function of a Data call touches only the database. Every transaction executes it again, so what it adds to an object in memory is added more than once.
 - An exception that `f` raises in V rolls V back and reaches the caller as it is. An error recorded for a Reason call is a result like any other: V takes it.
 
-`DoryError` is Dory's own failure, with a `Reason`. It ends the run also when `f` catches it. `UNKNOWN_OUTCOME` means that the connection was lost at V's commit and Dory could not find out whether it committed.
+`DoryError` is Dory's own failure, with a `Reason`. It ends the run also when `f` catches it. `UNKNOWN_OUTCOME` means that V's connection was lost and Dory could not find out what became of V: whether it committed, or, before a repair, whether the server has rolled it back.
 
 ## Optimizations
 
@@ -154,4 +154,4 @@ Dory order-7 committed in attempt 2
 DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB PYTHONPATH=$PWD python -m pytest -q tests
 ```
 
-The database must be disposable, and one test process uses it at a time. `DORY_TEST_MSSQL_URL` adds SQL Server. `test_interface.py` has the three operations and the application's sessions; `test_protocol.py` follows Algorithm 1; `test_private.py` has the private transactions and `skip_read_only`; `test_unchanged_run.py` a V that skips the glue code, and when it does not; `test_codec.py` the form in which requests and results are kept; `test_step.py` a durable framework's step and crashes; `test_once.py` the workflow ID and cancelling; `test_variables.py` variables; `test_waits.py` the waits and `max_concurrent_validates`; `test_mssql.py` what only SQL Server shows. The adapters have tests of their own.
+The database must be disposable, and one test process uses it at a time. `DORY_TEST_MSSQL_URL` adds SQL Server. `test_interface.py` has the three operations and the application's sessions; `test_protocol.py` follows Algorithm 1; `test_private.py` has the private transactions and `skip_read_only`; `test_unchanged_run.py` a V that skips the glue code, and when it does not; `test_codec.py` the form in which requests and results are kept; `test_step.py` a durable framework's step and crashes; `test_once.py` the workflow ID and cancelling; `test_variables.py` variables; `test_waits.py` the waits and `max_concurrent_validates`; `test_lost_connection.py` a V whose connection goes before its COMMIT; `test_mssql.py` what only SQL Server shows. The adapters have tests of their own.

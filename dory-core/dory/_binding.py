@@ -380,35 +380,37 @@ class DatabaseBinding(Generic[Tx]):
             raise
 
     def rollback(self, tx: Tx) -> None:
-        """Best effort: a private transaction, or an abandoned V."""
-        if not tx.active:
-            return
-        tx.active = False
-        tx.env.clear()
-        try:
-            if tx.transaction.is_active:  # not after a COMMIT whose answer was lost
-                tx.transaction.rollback()
-        except Exception:
-            tx.connection.invalidate()
-        finally:
-            tx.connection.close()
+        """Best effort: a private transaction, or an abandoned V. When V's
+        connection is lost, its session may stay open on the server, with all
+        its locks, and the next V would wait for them: end that session first.
+        Whether that works or not, V never ran COMMIT and cannot commit, so
+        the next one may begin."""
+        if tx.active and not self._roll_back(tx):
+            self._end_session(tx)
 
     def rollback_confirmed(self, v: Tx) -> None:
         """Roll V back before repair may call an LLM. When the connection is
         lost, end V's session on the server: V never ran COMMIT, so that
         rolls it back. Raise UNKNOWN_OUTCOME when neither can be confirmed."""
-        if not v.active:
-            return
-        v.active = False
-        v.env.clear()
+        if v.active and not self._roll_back(v) and not self._end_session(v):
+            raise DoryError(Reason.UNKNOWN_OUTCOME, "rollback of V not confirmed")
+
+    def _roll_back(self, tx: Tx) -> bool:
+        """Roll back and give the connection back. False when the connection
+        was lost, now or before: the server may still have the transaction
+        open. SQLAlchemy's rollback says nothing about one lost before."""
+        tx.active = False
+        tx.env.clear()
+        lost = bool(tx.connection.invalidated)
         try:
-            v.transaction.rollback()
-        except Exception as exc:
-            v.connection.invalidate()
-            if not self._end_session(v):
-                raise DoryError(Reason.UNKNOWN_OUTCOME, "rollback of V not confirmed") from exc
+            if tx.transaction.is_active:  # not after a COMMIT whose answer was lost
+                tx.transaction.rollback()
+        except Exception:
+            lost = True
+            tx.connection.invalidate()
         finally:
-            v.connection.close()
+            tx.connection.close()
+        return not lost
 
     def commit(self, v: Tx) -> None:
         """COMMIT V; when that fails it is rolled back. Raises VAborted for a
@@ -424,12 +426,14 @@ class DatabaseBinding(Generic[Tx]):
             self.rollback(v)
             raise
         except Exception as exc:
-            self.rollback(v)
             sqlstate = sqlstate_of(exc)
             if sqlstate in CONFLICT:
+                self.rollback(v)
                 raise VAborted(str(sqlstate)) from exc
             if isinstance(exc, sa.exc.DBAPIError) and exc.connection_invalidated:
+                self._roll_back(v)  # has_committed ends its session
                 raise CommitOutcomeUnknown(str(exc)) from exc
+            self.rollback(v)
             raise DoryError(Reason.COMMIT_FAILED, str(exc), sqlstate=sqlstate) from exc
         v.active = False
         v.env.clear()

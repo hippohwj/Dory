@@ -122,8 +122,8 @@ def dbos_on_postgres(database_url: str, tmp_path: Path) -> Iterator[str]:
         DBOS.destroy(destroy_registry=True)
 
 
-def lose_first_v(monkeypatch: pytest.MonkeyPatch, wrap: Any) -> list[BusinessTx]:
-    """Make wrap(tx) the transaction of the first V; return every V begun."""
+def lose_v(monkeypatch: pytest.MonkeyPatch, wrap: Any, nth: int = 1) -> list[BusinessTx]:
+    """Make wrap(tx) the transaction of the nth V; return every V begun."""
     vs: list[BusinessTx] = []
     real_begin = DatabaseBinding.begin
 
@@ -131,7 +131,7 @@ def lose_first_v(monkeypatch: pytest.MonkeyPatch, wrap: Any) -> list[BusinessTx]
         tx = real_begin(self, private=private)
         if not private:
             vs.append(tx)
-            if len(vs) == 1:
+            if len(vs) == nth:
                 tx.transaction = wrap(tx)
         return tx
 
@@ -207,7 +207,7 @@ def test_a_lost_commit_acknowledgement_is_resolved(
     server_commits: bool,
 ) -> None:
     refunds = refunds_table(engine, schema)
-    vs = lose_first_v(monkeypatch, lambda tx: LostAcknowledgement(tx.transaction, server_commits))
+    vs = lose_v(monkeypatch, lambda tx: LostAcknowledgement(tx.transaction, server_commits))
     refund, decisions = define_refund(database_url, refunds)
     DBOS.launch()
     wid = f"refund-{uuid.uuid4().hex[:8]}"
@@ -233,7 +233,7 @@ def test_a_lost_v_still_open_on_the_server_is_ended(
     ends that session."""
     refunds = refunds_table(engine, schema)
     lost_sessions: list[Any] = []
-    vs = lose_first_v(monkeypatch, lambda tx: LostNetwork(tx, at, lost_sessions))
+    vs = lose_v(monkeypatch, lambda tx: LostNetwork(tx, at, lost_sessions))
     refund, decisions = define_refund(database_url, refunds)
     DBOS.launch()
     wid = f"refund-{uuid.uuid4().hex[:8]}"
@@ -251,20 +251,27 @@ def test_a_lost_v_still_open_on_the_server_is_ended(
     check_committed_once(engine, refunds, dbos_on_postgres, wid)
 
 
+@pytest.mark.parametrize("nth", [1, 2])
 def test_an_unconfirmed_rollback_of_v_is_ended_on_the_server(
     dbos_on_postgres: str,
     database_url: str,
     engine: sa.Engine,
     schema: str,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    nth: int,
 ) -> None:
-    """A request changed, and the network goes while V rolls back. Ending V's
-    session confirms the rollback (V never ran COMMIT), so repair runs."""
+    """The network goes while V rolls back: the first V, in which the total
+    is another one, or the second, which runs the function and finds the
+    request changed. Dory ends V's session, which confirms the rollback (V
+    never ran COMMIT), before the next V, or repair, begins. Early validation,
+    which would find the total changed before V, is off."""
+    start_on_postgres(database_url, tmp_path, early_validation="off")
     refunds = refunds_table(engine, schema)
     with engine.begin() as conn:
         conn.exec_driver_sql(f"INSERT INTO {refunds} VALUES ('earlier', 10000)")
     lost_sessions: list[Any] = []
-    vs = lose_first_v(monkeypatch, lambda tx: LostNetwork(tx, "ROLLBACK", lost_sessions))
+    vs = lose_v(monkeypatch, lambda tx: LostNetwork(tx, "ROLLBACK", lost_sessions), nth)
     ds = SQLAlchemyDatasource.create(database_url)
     totals: list[int] = []
 
@@ -297,12 +304,13 @@ def test_an_unconfirmed_rollback_of_v_is_ended_on_the_server(
     try:
         with SetWorkflowID(wid):
             assert refund() == 30000
-        assert session_count(engine, vs[0].backend) == 0  # ended, though the client kept it
+        assert len(lost_sessions) == 1
+        assert session_count(engine, vs[nth - 1].backend) == 0  # ended, though the client kept it
     finally:
         for conn in lost_sessions:
             conn.invalidate()
     assert totals == [10000, 20000]  # before V, then in the repair
-    assert len(vs) == 2
+    assert len(vs) == 3
 
 
 @pytest.mark.parametrize("server_commits", [True, False])
@@ -322,7 +330,7 @@ def test_an_unknown_outcome_leaves_the_workflow_pending_and_runs_it_again(
     tenant = start_on_postgres(database_url, tmp_path, recovery_delay_seconds=0.2)
     try:
         refunds = refunds_table(engine, schema)
-        lose_first_v(monkeypatch, lambda tx: LostAcknowledgement(tx.transaction, server_commits))
+        lose_v(monkeypatch, lambda tx: LostAcknowledgement(tx.transaction, server_commits))
         resolutions: list[int] = []
 
         def unreachable(self: PostgreSQLBinding, v: BusinessTx) -> None:

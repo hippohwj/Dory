@@ -28,8 +28,10 @@ error Dory does not retry fails the workflow with UNSUPPORTED; on PostgreSQL
 such an error is the call's result, because the savepoint contains it.
 There is no commit guard, since SQL Server has no deferred constraints: a
 COMMIT in a call's SQL is noticed afterwards, not prevented. A V whose
-connection was lost is not ended from another session either; when its
-rollback cannot be confirmed the workflow ends with UNKNOWN_OUTCOME.
+connection was lost is not ended from another session either: the V after it
+may wait for its locks until the server notices, and when repair is next,
+which must not call an LLM while a V may be open, the workflow ends with
+UNKNOWN_OUTCOME.
 
 Session settings. LOCK_TIMEOUT belongs to the session and outlives the
 transaction: on SQLAlchemy's pooled connections, and with pyodbc's own
