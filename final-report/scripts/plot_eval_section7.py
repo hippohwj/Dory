@@ -102,9 +102,9 @@ LINES = [
 HYBRID_NAMES = {"Dory": "Dory (PG)"}
 HYBRID_LINES = [(HYBRID_NAMES.get(line[0], line[0]), *line[1:])
                 for line in LINES if line[0] != "Plain"]  # Figure 9 has no Plain line
-# Figure 9 (task 8) also has Dory on SQL Server with the seat rows read under update locks: dory-c2 in the 2pl
-# database, its runs in eval-e8-2pl-dory (no TPC-C run of it).
-E8_EXTRA = [("Dory (2PL)", paper.COLOR["dory"], "X", "2pl-dory", "dory-c2", None)]
+# Figure 9 also has Dory on SQL Server's disk-based tables: in task 8 with the seat rows read under update locks, dory-c2
+# in the 2pl database, its runs in eval-e8-2pl-dory; in TPC-C dory-2pl, its runs in eval-e10-s1.5-2pl-dory-r1*.
+HYBRID_EXTRA = [("Dory (2PL)", paper.COLOR["dory"], "X", "2pl-dory", "dory-c2", "dory-2pl")]
 # Figure 7 (a)(c) also has Dory whose calls see the whole history and the tools' whole results: method dory, its runs in
 # eval-{e5,e6}-pg-full.
 FULL_HISTORY = ("Dory-Full-History", paper.COLOR["dory"], paper.MARKER["dory"], "pg-full", "dory", None)
@@ -780,12 +780,13 @@ def sensitivity() -> None:
 
 E8_POINTS = {"A1": (4, 500), "A2": (4, 700), "A3": (4, 900), "T1": (2, 700), "T3": (6, 700), "T4": (8, 700),
              "T5": (10, 700), "T6": (12, 700)}
-E10_POINTS = {"A1": (4, 100), "A2": (4, 200), "A3": (4, 300), "T1": (2, 200), "T3": (6, 200)}
+E10_POINTS = {"A1": (4, 100), "A2": (4, 200), "A3": (4, 300), "T1": (2, 200), "T3": (6, 200), "T4": (8, 200),
+              "T5": (12, 200), "T6": (16, 200)}
 
 
 def e8_points() -> list[dict]:
     rows = []
-    for name, _, _, set_name, method, _ in [*LINES, *E8_EXTRA]:
+    for name, _, _, set_name, method, _ in [*LINES, *HYBRID_EXTRA]:
         for r in task8_runs("e8", set_name, method):
             h = r["hybrid_ol"]
             agents = per_minute(h["rate"])
@@ -821,7 +822,7 @@ def e10_points() -> list[dict]:
     eval-e10-s<S>-<set>-r<REP>-again<N>; the row holds their mean."""
 
     rows = []
-    for name, _, _, set_name, _, method in LINES:
+    for name, _, _, set_name, _, method in [*LINES, *HYBRID_EXTRA]:
         by_point: dict[str, list[dict]] = defaultdict(list)
         for rep, lines in tpcc_lines("e10", E10_SKEWNESS, set_name, "cross.jsonl").items():
             again = sorted(TPCC.glob(f"eval-e10-s{E10_SKEWNESS:g}-{set_name}-r{rep}-again*/cross.jsonl"))
@@ -910,15 +911,15 @@ def hybrid_panels(rows: list[dict], points: dict, name: str, oltp_ticks: list[in
 def hybrid() -> None:
     rows = e8_points()
     write_csv("e8-hybrid", rows)
-    # Dory (2PL) where its runs exist.
-    lines = HYBRID_LINES + [x for x in E8_EXTRA if any(r["line"] == x[0] for r in rows)]
-    hybrid_panels(rows, E8_POINTS, "hybrid-panels", [0, 200, 400, 600, 700, 900], "Bookings/min", lines, key_above=True)
+    hybrid_panels(rows, E8_POINTS, "hybrid-panels", [0, 200, 400, 600, 700, 900], "Bookings/min",
+                  HYBRID_LINES + HYBRID_EXTRA, key_above=True)
 
 
 def hybrid_tpcc() -> None:
     rows = e10_points()
     write_csv("e10-hybrid-tpcc", rows)
-    hybrid_panels(rows, E10_POINTS, "hybrid-panels-tpcc", [0, 100, 200, 300], "Orders/min")
+    hybrid_panels(rows, E10_POINTS, "hybrid-panels-tpcc", [0, 50, 100, 150, 200], "Orders/min",
+                  HYBRID_LINES + HYBRID_EXTRA, key_above=True)
 
 
 # ============================================================

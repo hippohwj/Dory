@@ -152,6 +152,7 @@
   TPC-C mix, which $s$ does not skew. Each LLM call replays a recorded GPT-4o call. Panel (b) shows mean OLTP
   latency on a log scale. In (d), the solid A-line varies the OLTP arrival rate as in (a), and the dashed
   T-line varies the agent arrival rate as in (b,c). Filled markers indicate the shared setting of 4 tasks/min
-  and 200 transactions/s. Every point of \sys is the mean of three runs.}}
+  and 200 transactions/s. \sys runs on PostgreSQL; \sys~(2PL) runs on SQL Server's disk-based tables, as
+  Long-2PL does. Every point of \sys and of \sys~(2PL) is the mean of three runs.}}
   \label{fig:evalnew:fixed-tpcc}
 \end{figure*}

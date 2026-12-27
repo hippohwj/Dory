@@ -35,14 +35,14 @@ handles.
 | Dory on SSI, 2PL and OCC, beside TPC-C | `backends-tpcc` | OLTP 100, 200, 300 a second at 4 tasks/min | `eval-e10-s1.5-pg-r1`, `eval-e10-s1.5-{2pl,occ}-dory-r1`; and beside each its `-again1` and `-again2` | `eval-tpcc-run.sh SET e10-P` (P = A1, A2, A3) with `METHODS=dory-2pl` (`2pl`) or `METHODS=dory-occ` (`occ`) |
 | Figure 8 (E7) | `ablation` | a = 2, 4, 6, 8 calls after the search | `eval-ablation-pg` | `eval-ablation-run.sh sweep` |
 | Figure 9, task 8 (E8) | `hybrid-panels` | OLTP 500, 700, 900 a second at 4 tasks/min; 2, 4, 6, 8, 10, 12 tasks/min at 700 | `eval-e8-SET`, `eval-e8-2pl-dory`; alone: `eval-e8-agents-*`, `eval-e8-oltp-SET`; alone, up to the limit: `eval-e8-agents-limit-SET`, `eval-e8-oltp-limit-SET` | `eval-task8-run.sh SET e8-P` (P = A1, A2, A3, T1, T3, T4, T5, T6), `... e8-agents-R` (R = 2, 4, 6), `... e8-oltp`; `... e8-agents-R` (R = 16, 32, 64, 128), `... e8-oltp-limit`; Dory (2PL): the same on `2pl` with `METHODS=dory-c2 OUT=results/eval-e8-2pl-dory` (alone: `OUT=results/eval-e8-agents-2pl-dory`) |
-| Figure 9, TPC-C (E10) | `hybrid-panels-tpcc` | OLTP 100, 200, 300 a second at 4 tasks/min; 2, 4, 6 tasks/min at 200 | `eval-e10-s1.5-SET-r1`, for Dory also `eval-e10-s1.5-pg-r1-again{1,2}`; alone: `eval-e10-agents-s1.5-SET-r1`, `eval-e10-oltp-SET-r1`; alone, up to the limit: `eval-e10-oltp-limit-SET-r1` | `eval-tpcc-run.sh SET e10-P`, `... e10-agents`, `... e10-oltp`, `... e10-oltp-limit` |
+| Figure 9, TPC-C (E10) | `hybrid-panels-tpcc` | OLTP 100, 200, 300 a second at 4 tasks/min; 2, 4, 6, 8, 12, 16 tasks/min at 200 | `eval-e10-s1.5-SET-r1`, for Dory also `eval-e10-s1.5-pg-r1-again{1,2}`; Dory (2PL): `eval-e10-s1.5-2pl-dory-r1` and its `-again{1,2}`; Long-2PL at skewness 0 and 2.5: `eval-e10-s{0,2.5}-2pl-r1`; alone: `eval-e10-agents-s1.5-SET-r1`, `eval-e10-oltp-SET-r1`; alone, up to the limit: `eval-e10-oltp-limit-SET-r1` | `eval-tpcc-run.sh SET e10-P` (P = A1, A2, A3, T1, T3, T4, T5, T6), `... e10-agents`, `... e10-oltp`, `... e10-oltp-limit` |
 
 `eval-e1-wide-*` are the long transactions' points at 64 and 128 a minute with up to 256 requests in flight; they
 are not in `eval-e1-rate-*` and `eval-e1-skew-64-*`, which allow 48.
 
-`used_in` in `config/runs.csv` says where each run is used. Three kinds are in no figure: Figure 9's runs of each load
-alone and Plain's beside the OLTP load, which are in the report's tables, and E7's three controls, whose results are in
-`RUN_RECORDS.md`. The runs that nothing uses are in the repository's history (`RUN_RECORDS.md`, last section).
+`used_in` in `config/runs.csv` says where each run is used. Four kinds are in no figure: Figure 9's runs of each load
+alone and Plain's beside the OLTP load, which are in the report's tables, and E7's three controls and Figure 9's
+skewness check, whose results are in `RUN_RECORDS.md`. The runs that nothing uses are in the repository's history (`RUN_RECORDS.md`, last section).
 
 ## Draw the figures again
 

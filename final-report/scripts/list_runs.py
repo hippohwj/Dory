@@ -119,9 +119,11 @@ def tpcc(directory: Path, database: str, experiment: str) -> list[dict]:
         if together:
             row |= {"line": "Dory (PG)" if line == "Dory" else line, "oltp_per_s": number(r["oltp_rate"]),
                     "used_in": "Figure 9 TPC-C, Plain in its table only" if line == "Plain" else "Figure 9 TPC-C"}
-            if line in ("Dory (2PL)", "Dory (OCC)"):
+            if s != 1.5:
+                row["used_in"] = "skewness check (Figure 9 TPC-C)"
+            elif line == "Dory (OCC)":
                 row["used_in"] = "Dory backends TPC-C"
-            elif line == "Dory" and rate == 4:
+            elif line in ("Dory", "Dory (2PL)") and rate == 4:
                 row["used_in"] += "; Dory backends TPC-C"
         elif experiment == "e10-agents":
             row |= {"line": "Dory (PG)" if line == "Dory" else line, "used_in": "each load alone (Figure 9 TPC-C)"}

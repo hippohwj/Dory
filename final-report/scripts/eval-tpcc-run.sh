@@ -42,14 +42,15 @@
 #                its ten districts at skewness 0 too. Needs N warehouses'
 #                templates (CROSS_WAREHOUSES=N python openai_agents/cross.py
 #                template --database SET)
-#   e10-A1, e10-A2, e10-A3, e10-T1, e10-T3
+#   e10-A1, e10-A2, e10-A3, e10-T1, e10-T3, e10-T4, e10-T5, e10-T6
 #                E10 (Figure 9): the requests and go-tpc's transactions
 #                (its standard mix) together, both open loop, for E3's
 #                window of the agent's rate (2.5 minutes at 4 a minute, 5 at
-#                2, 2 at 6), each request tried until its deadline as in E3
+#                2, 2 from 6 on), each request tried until its deadline as in E3
 #                (at most 48 in flight, more than arrive in 100 s): A1-A3 4
 #                requests a minute beside 100, 200 and 300 OLTP transactions
-#                a second, T1 and T3 2 and 6 a minute beside 200
+#                a second, T1, T3, T4, T5 and T6 2, 6, 8, 12 and 16 a
+#                minute beside 200
 #   e10-agents   the requests alone at E10's 2, 4 and 6 a minute, E3's window
 #   e10-oltp     go-tpc's transactions alone at 100, 200, 300 and 400 a
 #                second, 150 s each (the A-line's window)
@@ -96,7 +97,7 @@ COMMON=(--skewness "$SKEWNESS" --deadline 100 --max-inflight 48 --seed "$SEED"
         --sampled-latency "$CALIBRATION" --skip-done)
 # E3's own: task 8's rule for its requests (until the deadline) and no wait for a turn in the client.
 E3=(--max-inflight 512 --clients "${E3_CLIENTS:-1}" --retry-to-deadline)
-# E10's: the same rule; its 6 a minute never have 48 in flight.
+# E10's: the same rule; its 16 a minute never have 48 in flight (at most 27 arrive in 100 s).
 E10=(--retry-to-deadline)
 # E3's window at N a minute: max(2N, 10) requests, so 2 minutes but at least 10 requests (2026-12-20).
 seconds_of() { local n=${1%/min} r; r=$(( 2 * n > 10 ? 2 * n : 10 )); echo $(( r * 60 / n )); }
@@ -112,6 +113,9 @@ case "$POINT" in
   e10-A3) EXPERIMENT=e10; RATES=("4/min" 300) ;;
   e10-T1) EXPERIMENT=e10; RATES=("2/min" 200) ;;
   e10-T3) EXPERIMENT=e10; RATES=("6/min" 200) ;;
+  e10-T4) EXPERIMENT=e10; RATES=("8/min" 200) ;;
+  e10-T5) EXPERIMENT=e10; RATES=("12/min" 200) ;;
+  e10-T6) EXPERIMENT=e10; RATES=("16/min" 200) ;;
   e10-agents) EXPERIMENT=e10-agents ;;
   e10-oltp) EXPERIMENT=e10-oltp ;;
   e10-oltp-limit) EXPERIMENT=e10-oltp-limit ;;
