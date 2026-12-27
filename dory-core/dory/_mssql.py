@@ -71,6 +71,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -82,6 +83,7 @@ from ._codec import Canonicalizer
 from ._config import DoryConfig
 from ._errors import CanonicalError, DoryError, Reason
 from ._sqlstate import CONNECTION_LOST, Driver, is_retryable_sqlstate, register_driver
+from ._types import Call
 
 
 @dataclass(eq=False)
@@ -147,11 +149,11 @@ class SQLServerBinding(DatabaseBinding[SQLServerTx]):
 
     # --- a transaction --------------------------------------------------------------
 
-    def begin(self, *, private: bool = False) -> SQLServerTx:
+    def begin(self, *, private: bool = False, calls: Sequence[Call] = ()) -> SQLServerTx:
         self.optimistic  # asked before the transaction has a connection
-        return super().begin(private=private)
+        return super().begin(private=private, calls=calls)
 
-    def _open(self, conn: Connection, private: bool) -> SQLServerTx:
+    def _open(self, conn: Connection, private: bool, calls: Sequence[Call]) -> SQLServerTx:
         """The first statement sets the session's timeouts for this
         transaction, and reads the transaction's ID."""
         if not self.optimistic:

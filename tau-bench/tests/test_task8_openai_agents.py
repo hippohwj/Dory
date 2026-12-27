@@ -11,6 +11,8 @@ The program is written as dory-openai-agents' example is (build, dory_runner).
   call, long-ssi the four before the booking, dory the two after the search;
 - a small contended run, 4 workers x 2 requests, h = 1: every request
   completes, the protected methods are consistent and plain is not;
+- a row that other transactions write all the time (PostgreSQL): plain and
+  dory book, each locking the row at its transaction's beginning;
 - capacity, 3 seats and 4 two-passenger requests on group 0: exactly one
   booking per method;
 - the deadline ends requests cleanly;
@@ -40,6 +42,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -285,6 +288,51 @@ def test_a_contended_run(agents, monkeypatch, variant):
             assert first == [1, 1, 1], r["reasoning"]
             # A run that finds the search changed at the booking ends there, before the reply.
             assert r["reasoning"]["confirm_booking"] >= r["reasoning"]["final_response"] >= 1
+
+
+@pytest.mark.skipif(MSSQL, reason="SQL Server's transactions need no lock of their own here")
+@pytest.mark.parametrize("variant", ("plain", "dory"))
+def test_a_row_that_other_transactions_write_all_the_time(agents, variant):
+    """Short transactions change a column of the request's row that no
+    request reads, one after another. The booking locks the row at the
+    beginning of its transaction, plain's own and Dory's, so
+    it books; without that Dory's transactions, which run the calls before
+    the booking first, find the row changed every time."""
+
+    manifest = t8.make_manifest(1, "private", seed=0, requests_per_worker=1)
+    [request] = manifest["requests"]
+    done = threading.Event()
+
+    def write() -> int:
+        engine = sa.create_engine(t8.database_url(t8.TASK8_DATABASE), isolation_level="SERIALIZABLE")
+        writes = 0
+        statement = sa.text(
+            "UPDATE flight_dates SET estimated_departure_time_est = :v WHERE flight_number = :f AND date = :d"
+        )
+        try:
+            while not done.is_set():
+                try:
+                    with engine.begin() as conn:
+                        conn.execute(statement, {"v": str(writes), "f": t8.TARGET_FLIGHT, "d": request["date"]})
+                    writes += 1
+                except sa.exc.DBAPIError:  # a conflict, or the database is not there yet
+                    pass
+                done.wait(0.001)
+        finally:
+            engine.dispose()
+        return writes
+
+    with ThreadPoolExecutor(max_workers=1) as other:
+        writer = other.submit(write)
+        try:
+            outcome = agents.run(manifest, run_id(), deadline=20, variant=variant)
+        finally:
+            done.set()
+        assert writer.result() > 100
+    assert [r["outcome"] for r in outcome["records"]] == ["booked"], outcome["records"]
+    assert outcome["records"][0]["reasoning"] == once_each(agents)
+    assert t8.business_check(t8.TASK8_DATABASE, manifest, outcome["records"]) == []
+    assert t8.consistency_check(t8.TASK8_DATABASE, outcome["records"]) == []
 
 
 @pytest.mark.parametrize("variant", VARIANTS)

@@ -53,8 +53,8 @@ def network(db: Db, monkeypatch: pytest.MonkeyPatch) -> Iterator[Network]:
         pytest.skip("cuts libpq's socket")
     this, begin = Network(), DatabaseBinding.begin
 
-    def begins(self: DatabaseBinding, *, private: bool = False) -> Any:
-        tx = begin(self, private=private)
+    def begins(self: DatabaseBinding, *, private: bool = False, calls: Any = ()) -> Any:
+        tx = begin(self, private=private, calls=calls)
         if not private:
             this.vs.append(tx)
         return tx

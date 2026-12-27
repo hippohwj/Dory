@@ -5,6 +5,7 @@
     test_step.py        a durable framework's step, and going on after a crash
     test_once.py        a workflow ID that commits at most once, and cancel
     test_private.py     which Data calls a private execution replays
+    test_row_locks.py   on PostgreSQL, the rows a Data call locks, locked first
     test_unchanged_run.py
                         a V without the function when nothing changed
     test_waits.py       the waits after conflicts, the places for an open V,

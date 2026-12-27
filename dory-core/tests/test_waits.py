@@ -38,7 +38,7 @@ class StandIn:
         self.vs = self.privates = 0
         self._lock = threading.Lock()
 
-    def begin(self) -> str:
+    def begin(self, *, calls: Any = ()) -> str:
         with self._lock:
             self.vs += 1
             n = self.vs
@@ -224,9 +224,9 @@ def test_workflows_that_update_one_row_at_once(db: Db, monkeypatch: pytest.Monke
     begin, rollback = DatabaseBinding.begin, DatabaseBinding.rollback
     open_vs: set[int] = set()
 
-    def begins(self: DatabaseBinding, *, private: bool = False) -> Any:
+    def begins(self: DatabaseBinding, *, private: bool = False, calls: Any = ()) -> Any:
         nonlocal highest
-        tx = begin(self, private=private)
+        tx = begin(self, private=private, calls=calls)
         if not private:
             with here:
                 open_vs.add(id(tx))

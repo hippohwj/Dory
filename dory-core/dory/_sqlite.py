@@ -6,6 +6,7 @@ call commits), and "database is locked" stands in for a lock timeout."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, Optional
 
 import sqlalchemy as sa
@@ -13,6 +14,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from ._binding import BusinessTx, DatabaseBinding
 from ._sqlstate import CONNECTION_LOST, LOCK_TIMEOUT, Driver, register_driver
+from ._types import Call
 
 
 class SQLiteBinding(DatabaseBinding[BusinessTx]):
@@ -23,7 +25,7 @@ class SQLiteBinding(DatabaseBinding[BusinessTx]):
     def _engine(self, url: sa.engine.URL, kwargs: dict[str, Any]) -> Engine:
         return sa.create_engine(url, **kwargs)
 
-    def _open(self, conn: Connection, private: bool) -> BusinessTx:
+    def _open(self, conn: Connection, private: bool, calls: Sequence[Call]) -> BusinessTx:
         tx = BusinessTx(conn, conn.begin())
         conn.exec_driver_sql("BEGIN" if private else "BEGIN IMMEDIATE")
         return tx

@@ -15,18 +15,39 @@ A V whose connection was lost may stay open on the server and hold its locks.
 The binding remembers V's session there and its transaction ID: it ends the
 session before anything else runs, and after a COMMIT it asks for the
 transaction's status.
+
+A row that a Data call locks (SELECT ... FOR UPDATE) is locked at the very
+beginning of a transaction that executes the call. A SERIALIZABLE transaction
+reads as of its first statement, and a row that has changed since can be neither
+locked nor updated (40001). An application that puts the lock first in its own
+transaction is safe from that, but Dory's transactions execute the calls
+before that one first: when others write the row more often than that takes,
+none would get through. So the binding remembers with each call the row locks
+it took (_note_row_lock), and the next transaction for that call, V or a
+private one, begins with them (_take_row_locks). The first one that meets such
+a conflict is thus the last. The locks are the application's own statements,
+only earlier, so what commits is what would have; they end with the
+transaction, and none is held while a model is called.
 """
 
 from __future__ import annotations
 
+import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from ._binding import BusinessTx, DatabaseBinding
+from ._codec import Canonicalizer
+from ._config import DoryConfig
+from ._function import executing_call
+from ._sqlstate import is_retryable_sqlstate, sqlstate_of
+from ._types import Call
 
 # The defaults of the connection; a parameter in the URL overrides its own.
 _CONNECT: dict[str, Any] = {"application_name": "dory", "connect_timeout": 10}
@@ -60,6 +81,10 @@ class PostgreSQLBinding(DatabaseBinding[PostgreSQLTx]):
     _no_savepoint = frozenset({"3B001", "25P01"})
     _completed_at = "now()"
 
+    def __init__(self, config: DoryConfig, canon: Canonicalizer) -> None:
+        super().__init__(config, canon)
+        sa.event.listen(self.engine, "before_cursor_execute", self._note_row_lock)
+
     def _engine(self, url: sa.engine.URL, kwargs: dict[str, Any]) -> Engine:
         connect = {k: v for k, v in _CONNECT.items() if k not in url.query}
         kwargs["connect_args"] = {**connect, **kwargs.get("connect_args", {})}
@@ -67,24 +92,62 @@ class PostgreSQLBinding(DatabaseBinding[PostgreSQLTx]):
 
     # --- a transaction ----------------------------------------------------------
 
-    def _open(self, conn: Connection, private: bool) -> PostgreSQLTx:
+    def _open(self, conn: Connection, private: bool, calls: Sequence[Call]) -> PostgreSQLTx:
         if not conn.info.get(_GUARD_CREATED):  # once per physical connection
             conn.exec_driver_sql(_CREATE_GUARD)
             conn.commit()
             conn.info[_GUARD_CREATED] = True
         conn.execution_options(isolation_level="SERIALIZABLE")
         tx = PostgreSQLTx(conn, conn.begin())
-        conn.exec_driver_sql(_ARM_GUARD)
+        conn.info[_ROW_LOCKS] = {}
         if private:
             config = self._config
             conn.exec_driver_sql(f"SET LOCAL lock_timeout = {int(config.outside_v_lock_timeout_ms)}")
             conn.exec_driver_sql(
                 f"SET LOCAL statement_timeout = {int(config.outside_v_statement_timeout_ms)}"
             )
-        else:
+        # Only SET came before: the snapshot is the first lock's.
+        if not self._take_row_locks(tx, calls):
+            return self._open(conn, private, calls)
+        conn.exec_driver_sql(_ARM_GUARD)
+        if not private:
             pid, started, tx.xid = conn.execute(sa.text(_V)).one()
             tx.backend = (pid, started)
         return tx
+
+    def _take_row_locks(self, tx: PostgreSQLTx, calls: Sequence[Call]) -> bool:
+        """A conflict or a timing error raises, and the transaction is begun
+        again as after any other. When a statement fails otherwise (the table
+        is gone, say), the locks are forgotten and the transaction is rolled
+        back, to be begun without them: returns False. The error is then the
+        call's, if it still is one."""
+        try:
+            for call in calls:
+                for statement, parameters in call.row_locks:
+                    tx.connection.exec_driver_sql(statement, parameters).close()
+        except sa.exc.DBAPIError as exc:
+            sqlstate = sqlstate_of(exc)
+            if exc.connection_invalidated or (sqlstate is not None and is_retryable_sqlstate(sqlstate)):
+                raise
+            tx.transaction.rollback()
+            for call in calls:
+                call.row_locks.clear()
+            return False
+        return True
+
+    def _note_row_lock(
+        self, conn: Connection, cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool
+    ) -> None:
+        """before_cursor_execute: when a Data call locks rows, keep the
+        statement with the call, also when it then fails with a conflict.
+        What the call locked in an earlier transaction is replaced at its
+        first lock in this one."""
+        call = executing_call()
+        if call is None or executemany or not _locks_rows(statement):
+            return
+        taken = conn.info[_ROW_LOCKS].setdefault(call.position, [])
+        taken.append((statement, parameters))
+        call.row_locks[:] = taken
 
     def in_transaction(self, conn: Connection) -> Optional[bool]:
         try:
@@ -165,6 +228,30 @@ class PostgreSQLBinding(DatabaseBinding[PostgreSQLTx]):
                 conn.exec_driver_sql("SELECT pg_advisory_xact_lock(hashtext('dory_meta'))")
                 conn.exec_driver_sql(_CREATE_COMPLETION)
 
+
+_ROW_LOCKS = "dory_row_locks"  # in Connection.info: the current transaction's, by the call's position
+
+
+@lru_cache(maxsize=1024)
+def _locks_rows(statement: str) -> bool:
+    """Whether it is a SELECT ... FOR UPDATE that may be executed once more:
+    one statement that calls no function, since a function might write. Told
+    by the text; one that is not recognized is executed in its call only."""
+    text = _PLACEHOLDER.sub("?", statement)
+    return _FOR_UPDATE.fullmatch(text) is not None and _FUNCTION.search(text) is None
+
+
+_PLACEHOLDER = re.compile(r"%\(\w+\)s")
+_FOR_UPDATE = re.compile(
+    r"\s*SELECT\b[^;]*\bFOR\s+(NO\s+KEY\s+)?UPDATE(\s+OF\s+[\w\s,.\"]+)?(\s+(NOWAIT|SKIP\s+LOCKED))?\s*;?\s*",
+    re.IGNORECASE,
+)
+# A name before a parenthesis that is no keyword, and SELECT ... INTO.
+_FUNCTION = re.compile(
+    r"\"\s*\(|\bINTO\b|\b(?!(?:ALL|AND|ANY|BY|CAST|ELSE|EXISTS|FROM|IN|JOIN|LATERAL"
+    r"|NOT|ON|OR|SELECT|THEN|VALUES|WHEN|WHERE)\b)\w+\s*\(",
+    re.IGNORECASE,
+)
 
 # V's session on the server, and its transaction ID.
 _V = (

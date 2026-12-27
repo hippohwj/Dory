@@ -364,6 +364,25 @@ def retried(function: _F) -> _F:
     return tool  # type: ignore[return-value]
 
 
+def lock_flights(session: Any, flights: list[Flight]) -> None:
+    """
+    On PostgreSQL, lock the rows a booking is going to update. It has to be
+    the transaction's first statement: a SERIALIZABLE transaction reads as of
+    that one, and the booking's UPDATE fails (40001) when the row has changed
+    since, which the hot date's row does hundreds of times a second in the
+    hybrid runs. Locked first, it does not change until the transaction ends.
+    SQL Server needs none: its searches read under update locks, or its
+    tables have no locks.
+    """
+    if common.MSSQL:
+        return
+    for flight in flights:
+        session.execute(
+            sa.text("SELECT 1 FROM flight_dates WHERE flight_number = :flight_number AND date = :date FOR UPDATE"),
+            {"flight_number": flight["flight_number"], "date": flight["date"]},
+        )
+
+
 def build(model: Model, engine: sa.Engine, observing: str | None = None) -> Agent[dict[str, Any]]:
     """
     The agent: the model reads, searches and books with four tools, each a
@@ -447,6 +466,7 @@ def build(model: Model, engine: sa.Engine, observing: str | None = None) -> Agen
         }
         try:
             with Session.begin() as session:
+                lock_flights(session, flights)
                 return dump(common.TOOLS["book_reservation"](
                     session, args=args,
                     request_id=request.context["request_id"], booking_id=request.context["new_booking_id"],

@@ -209,10 +209,10 @@ def test_conflicts_and_deviations_count_together(db: Db, events: Events, monkeyp
     which repairs, and a commit. With K = 2 the workflow fails."""
     begin, tries = DatabaseBinding.begin, Calls()
 
-    def begins(self: DatabaseBinding, *, private: bool = False) -> Any:
+    def begins(self: DatabaseBinding, *, private: bool = False, calls: Any = ()) -> Any:
         if not private and tries() is None and tries.n == 1:
             raise RetryableDbError("40001")
-        return begin(self, private=private)
+        return begin(self, private=private, calls=calls)
 
     monkeypatch.setattr(DatabaseBinding, "begin", begins)
 

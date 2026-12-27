@@ -112,10 +112,11 @@ class DatabaseBinding(Generic[Tx]):
         setting engine_kwargs, and win over a binding's own."""
         return sa.create_engine(url, **{**({} if "poolclass" in kwargs else POOL), **kwargs})
 
-    def _open(self, conn: Connection, private: bool) -> Tx:
+    def _open(self, conn: Connection, private: bool, calls: Sequence[Call]) -> Tx:
         """Begin a SERIALIZABLE transaction on the connection. A private one
         also gets the settings' short lock and statement timeouts, since it
-        holds real locks while it runs."""
+        holds real locks while it runs. calls are the Data calls that are to
+        be executed in it, for a DBMS where that matters at the begin."""
         raise NotImplementedError
 
     @property
@@ -193,13 +194,13 @@ class DatabaseBinding(Generic[Tx]):
 
     # --- shared: transactions ----------------------------------------------------
 
-    def begin(self, *, private: bool = False) -> Tx:
-        """Open a SERIALIZABLE business transaction, V or a private one. A
-        conflict, a timing error or a lost connection raises
-        RetryableDbError."""
+    def begin(self, *, private: bool = False, calls: Sequence[Call] = ()) -> Tx:
+        """Open a SERIALIZABLE business transaction, V or a private one, for
+        these Data calls. A conflict, a timing error or a lost connection
+        raises RetryableDbError."""
         conn = self.engine.connect()
         try:
-            return self._open(conn, private)
+            return self._open(conn, private, calls)
         except Exception as exc:
             conn.close()
             _raise_retryable(exc)
@@ -222,7 +223,7 @@ class DatabaseBinding(Generic[Tx]):
         if measure:
             self.counts_writes()  # tried once, before the transaction is open
         results: list[Result] = []
-        tx = self.begin(private=True)
+        tx = self.begin(private=True, calls=calls)
         try:
             for n, call in enumerate(calls):
                 results.append(self.run_in_savepoint(tx, call, measure=call.position in measure))

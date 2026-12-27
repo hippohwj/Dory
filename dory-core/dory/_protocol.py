@@ -486,7 +486,7 @@ def _in_v(
     w.event(VALIDATE, "begin V")
     w.unseen.clear()
     try:
-        v = w.db.begin()
+        v = w.db.begin(calls=[entry.call for entry in trace.data_calls()])
     except RetryableDbError as exc:
         raise VAborted(exc.sqlstate) from exc
     this = Validate(w, trace, v)

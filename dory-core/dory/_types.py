@@ -48,6 +48,9 @@ class Call:
     # counted. The same in every run that made the same calls. None for
     # Reason calls.
     number: Optional[int] = field(default=None, compare=False, repr=False)
+    # The row locks a Data call took when it was last executed, each a statement
+    # with its parameters. Only PostgreSQL's binding keeps and uses them.
+    row_locks: list[tuple[str, Any]] = field(default_factory=list, compare=False, repr=False)
 
     @property
     def digest(self) -> str:
