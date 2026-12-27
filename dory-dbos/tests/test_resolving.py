@@ -20,6 +20,7 @@ import sqlalchemy as sa
 from dbos import DBOS, SetWorkflowID, SQLAlchemyDatasource
 from dory import Once
 from dory._binding import BusinessTx, DatabaseBinding
+from dory._postgresql import PostgreSQLBinding
 
 from conftest import system_database
 
@@ -324,10 +325,10 @@ def test_an_unknown_outcome_leaves_the_workflow_pending_and_runs_it_again(
         lose_first_v(monkeypatch, lambda tx: LostAcknowledgement(tx.transaction, server_commits))
         resolutions: list[int] = []
 
-        def unreachable(self: DatabaseBinding, v: BusinessTx) -> None:
+        def unreachable(self: PostgreSQLBinding, v: BusinessTx) -> None:
             resolutions.append(1)
 
-        monkeypatch.setattr(DatabaseBinding, "has_committed", unreachable)
+        monkeypatch.setattr(PostgreSQLBinding, "has_committed", unreachable)
         # What asks the database whether the workflow has completed fails too,
         # until the workflow runs again.
         find = Once.find

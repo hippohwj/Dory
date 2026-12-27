@@ -23,6 +23,11 @@ class Entry:
     result: Optional[Result]  # None: an async Reason call that has not returned yet
     cancelled: bool = False  # an async Reason call the function cancelled
 
+    @property
+    def awaited(self) -> bool:
+        """Whether it is an async call's: its caller gets a coroutine."""
+        return self.result is None or self.result.awaited
+
     def holds(self, call: Call) -> bool:
         """Whether this is the entry of the same call, with its result."""
         return self.result is not None and self.call == call

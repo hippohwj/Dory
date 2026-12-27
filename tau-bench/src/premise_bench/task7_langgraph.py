@@ -130,7 +130,7 @@ def build_graph(core: dory.Dory) -> StateGraph:
     def reasoning(name: str, stage: str, facts: list[Any]) -> dict[str, Any]:
         return core.reason_call(
             (stage, facts),
-            lambda stage, facts: common.reasoning(stage),
+            lambda: common.reasoning(stage),
             name=name,
         )
 

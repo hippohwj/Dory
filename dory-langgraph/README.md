@@ -95,7 +95,7 @@ Dory first runs the graph outside V (speculate): every model call and tool call 
 
 **A db step** runs in a savepoint of V, or outside V in a transaction that is rolled back. Its own `Session(engine)` is put on that transaction, and the session's commit and rollback end only a savepoint. What a marked function calls runs in its Data call. Its input is its arguments, without what LangGraph injects (the config, the runtime, the stream writer).
 
-**Any other tool** of a `ToolNode` runs outside V only, and V takes its recorded result. Its request is the tool's name, the arguments the model sent and, for a tool that reads the state, the state. It may not use the business database. It has acted before the commit, also when the workflow then fails. A function that a node calls, that waits for a service and is neither a model nor a tool, can be a Reason call by itself: `core.reason_call(request, function)`, with the `Dory` given to `graph`.
+**Any other tool** of a `ToolNode` runs outside V only, and V takes its recorded result. Its request is the tool's name, the arguments the model sent and, for a tool that reads the state, the state. It may not use the business database. It has acted before the commit, also when the workflow then fails. A function that a node calls, that waits for a service and is neither a model nor a tool, can be a Reason call by itself: `core.reason_call(request, lambda: function(request))`, with the `Dory` given to `graph`.
 
 **Workflow code** runs in every run of the graph, which may be one in V. So it gives the same result for the same input, does not wait for a service and does not touch the database.
 

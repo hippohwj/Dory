@@ -3,7 +3,7 @@ Dory.run, for an adapter whose framework names its workflows or makes them
 durable (Section 3.5).
 
     once = Once(dory)
-    once.run(workflow_id, f, args, kwargs)
+    once.run(workflow_id, input, call)
 
 Dory itself keeps nothing in the database. This module keeps one row for each
 workflow that has completed, dory_meta.completion, which is written in V, so
@@ -11,8 +11,8 @@ it commits together with what the workflow wrote:
 
     before the run     a row for the workflow ID? Then the workflow is done:
                        return the recorded output, and run nothing
-    after f            in V only (Dory.execute's finish), one more Data call
-                       inserts the row with f's output
+    after call         in V only (Dory.run's finish), one more Data call
+                       inserts the row with the workflow's output
     two executions     both insert the same key. One commits; the other's
                        insert fails, its V is rolled back, and it returns the
                        output the first one recorded
@@ -34,10 +34,8 @@ from contextvars import ContextVar
 from typing import Any, Optional
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection
 
-from . import _mssql as mssql
-from ._binding import business_engine
 from ._errors import DoryError, Reason
 from ._function import executing_call, refuse
 from ._runtime import Dory, current
@@ -71,52 +69,53 @@ class Once:
     def __init__(self, dory: Dory, tenant_id: str = "default") -> None:
         self.dory = dory
         self.tenant_id = tenant_id
-        self._dialect = dory.engine.dialect.name
+        self._db = dory._db  # the table's SQL is the binding's
         self._ready = False  # the table exists
         self._lock = threading.Lock()
 
     def run(
         self,
         workflow_id: str,
-        f: Callable[..., Any],
-        args: tuple[Any, ...] = (),
-        kwargs: Optional[dict[str, Any]] = None,
+        input: Any,
+        call: Callable[[Any], Any],
         *,
         finish: Optional[Callable[[Any], Any]] = None,
         step: Optional[Step] = None,
         name: Optional[str] = None,
     ) -> Any:
-        """Dory.run, at most once for workflow_id; for an async f a coroutine.
+        """Dory.run, at most once for workflow_id. An async call has to be a
+        coroutine function here: for a workflow that has completed it is not
+        invoked, and nothing else would say that this is to be awaited.
         Returns the output as it is recorded: a copy with what the canonical
-        encoding keeps. name (f's without it) and a digest of the input are
-        recorded too: another name or input under the same ID is refused with
-        INPUT_MISMATCH. finish and step are Dory.execute's."""
-        this = _Execution(self, workflow_id, f, args, kwargs or {}, finish, step, name)
-        if inspect.iscoroutinefunction(f):
-            return self._run_async(this, f, args, kwargs)
+        encoding keeps. name (the callback's without it) and a digest of the
+        input are recorded too: another name or input under the same ID is
+        refused with INPUT_MISMATCH. finish and step are Dory.run's."""
+        this = _Execution(self, workflow_id, input, call, finish, step, name)
+        if inspect.iscoroutinefunction(call):
+            return self._run_async(this, input, call)
         done = this.recorded()
         if done is not None:
             return done[0]
         token = _workflow.set((self.tenant_id, workflow_id))
         try:
-            return self.dory.execute(
-                f, args, kwargs, finish=this.finish, step=this.step, name=workflow_id
-            )
+            output = self.dory.run(input, call, finish=this.finish, step=this.step, name=workflow_id)
+            if inspect.iscoroutine(output):
+                output.close()
+                raise TypeError("Once.run: an async workflow function is given as an async def")
+            return output
         except Exception as exc:
             return this.after(exc)
         finally:
             _workflow.reset(token)
 
-    async def _run_async(
-        self, this: _Execution, f: Callable[..., Any], args: tuple[Any, ...], kwargs: Optional[dict[str, Any]]
-    ) -> Any:
+    async def _run_async(self, this: _Execution, input: Any, call: Callable[[Any], Any]) -> Any:
         done = this.recorded()
         if done is not None:
             return done[0]
         token = _workflow.set((self.tenant_id, this.workflow_id))
         try:
-            return await self.dory.execute(
-                f, args, kwargs, finish=this.finish, step=this.step, name=this.workflow_id
+            return await self.dory.run(
+                input, call, finish=this.finish, step=this.step, name=this.workflow_id
             )
         except Exception as exc:
             return this.after(exc)
@@ -128,7 +127,7 @@ class Once:
         or SUCCESS when it had committed before: that stays."""
         try:
             with self._connect() as conn:
-                conn.execute(sa.text(_INSERT[self._dialect]), self.row(workflow_id, CANCELLED))
+                conn.execute(self._db.insert_completion, self.row(workflow_id, CANCELLED))
                 conn.commit()
         except sa.exc.IntegrityError:
             pass  # it has a row
@@ -140,7 +139,7 @@ class Once:
         On SQL Server this waits for a V that has inserted it and not ended."""
         with self._connect() as conn:
             row = conn.execute(
-                sa.text(_FIND[self._dialect]), {"tenant": self.tenant_id, "workflow": workflow_id}
+                self._db.find_completion, {"tenant": self.tenant_id, "workflow": workflow_id}
             ).one_or_none()
             conn.rollback()
         return row
@@ -148,7 +147,7 @@ class Once:
     def row(
         self, workflow_id: str, status: str, name: str = "", digest: str = "", output: bytes = b""
     ) -> dict[str, Any]:
-        """What _INSERT writes."""
+        """The row's values, for the binding's insert_completion."""
         return {
             "tenant": self.tenant_id,
             "workflow": workflow_id,
@@ -161,32 +160,25 @@ class Once:
 
     def insert(self, row: dict[str, Any]) -> None:
         """In a Data call."""
-        sql_session().execute(sa.text(_INSERT[self._dialect]), row)
+        sql_session().execute(self._db.insert_completion, row)
 
-    def digest(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> str:
+    def digest(self, input: Any) -> str:
         """A hex digest of a workflow's input. An adapter can make workflow
         IDs from it."""
         canon = self.dory.canon
-        return canon.digest(canon.input_bytes({"args": list(args), "kwargs": kwargs})).hex()
+        return canon.digest(canon.input_bytes(input)).hex()
 
     def migrate(self) -> None:
         """Create the table if it does not exist. The first use does it too."""
         with self._lock:
             if not self._ready:
-                _create_table(self.dory.engine)
+                self._db.create_completion_table()
                 self._ready = True
 
     def _connect(self) -> Connection:
         if not self._ready:
             self.migrate()
-        conn = self.dory.engine.connect()
-        if self._dialect != "sqlite":
-            conn.execution_options(isolation_level="READ COMMITTED")
-        if self._dialect == mssql.NAME:  # both stay on the session: set them each time
-            mssql.set_statement_timeout(conn, None)
-            wait = int(self.dory.config.resolve_timeout_seconds * 1000)
-            conn.exec_driver_sql(f"SET LOCK_TIMEOUT {mssql.lock_wait(wait)}")
-        return conn
+        return self._db.connect()
 
 
 class _Execution:
@@ -197,9 +189,8 @@ class _Execution:
         self,
         once: Once,
         workflow_id: str,
-        f: Callable[..., Any],
-        args: tuple[Any, ...],
-        kwargs: dict[str, Any],
+        input: Any,
+        call: Callable[[Any], Any],
         finish: Optional[Callable[[Any], Any]],
         step: Optional[Step],
         name: Optional[str],
@@ -208,18 +199,11 @@ class _Execution:
             refuse("a Dory workflow")
         self._once = once
         self.workflow_id = workflow_id
-        self._name = name or getattr(f, "__name__", type(f).__name__)
-        self._digest = once.digest(args, kwargs)
+        self._name = name or getattr(call, "__name__", type(call).__name__)
+        self._digest = once.digest(input)
         self._finish = finish
         self._step = step
-        if once.dory.engine.dialect.name == mssql.NAME:
-            for what, value, limit in (
-                ("workflow ID", workflow_id, _MAX_WORKFLOW_ID),
-                ("tenant ID", once.tenant_id, _MAX_TENANT_ID),
-            ):
-                if len(value) > limit:
-                    message = f"a {what} of {len(value)} characters; on SQL Server at most {limit}"
-                    raise DoryError(Reason.UNSUPPORTED, message, workflow_id=workflow_id)
+        once._db.check_key(once.tenant_id, workflow_id)
 
     def finish(self, output: Any) -> Any:
         """Record the completion in V, with the output as the caller's finish
@@ -275,99 +259,11 @@ class _Execution:
         return done[0]
 
 
-# --- the table ------------------------------------------------------------------
-
-_MAX_TENANT_ID, _MAX_WORKFLOW_ID = 128, 255  # SQL Server: an index's keys are bounded
-_COLUMNS = "(tenant_id, workflow_id, name, input_digest, status, codec, output, completed_at)"
-_TABLE = "dory_meta.completion"
-_SQLITE_TABLE = "dory_meta_completion"
-
-_INSERT = {
-    dialect: f"INSERT INTO {table} {_COLUMNS} VALUES"
-    f" (:tenant, :workflow, :name, :digest, :status, :codec, :output, {now})"
-    for dialect, table, now in (
-        ("postgresql", _TABLE, "now()"),
-        (mssql.NAME, _TABLE, "SYSDATETIMEOFFSET()"),
-        ("sqlite", _SQLITE_TABLE, "CURRENT_TIMESTAMP"),
-    )
-}
-_FIND = {
-    dialect: f"SELECT name, input_digest, status, output FROM {table}"
-    " WHERE tenant_id = :tenant AND workflow_id = :workflow"
-    for dialect, table in (
-        ("postgresql", _TABLE),
-        (mssql.NAME, f"{_TABLE} WITH (READCOMMITTEDLOCK)"),
-        ("sqlite", _SQLITE_TABLE),
-    )
-}
-
-_CREATE = f"""
-CREATE SCHEMA IF NOT EXISTS dory_meta;
-CREATE TABLE IF NOT EXISTS {_TABLE} (
-  tenant_id text NOT NULL,
-  workflow_id text NOT NULL,
-  name text NOT NULL,
-  input_digest text NOT NULL,
-  status text NOT NULL CHECK (status IN ('SUCCESS', 'CANCELLED')),
-  codec text NOT NULL,
-  output bytea NOT NULL,
-  completed_at timestamptz NOT NULL,
-  PRIMARY KEY (tenant_id, workflow_id)
-)
-"""
-_SQLITE_CREATE = f"""
-CREATE TABLE IF NOT EXISTS {_SQLITE_TABLE} (
-  tenant_id text NOT NULL, workflow_id text NOT NULL, name text NOT NULL,
-  input_digest text NOT NULL, status text NOT NULL, codec text NOT NULL,
-  output blob NOT NULL, completed_at text NOT NULL,
-  PRIMARY KEY (tenant_id, workflow_id)
-)
-"""
-_EXACT = "COLLATE Latin1_General_100_BIN2"
-_MSSQL_CREATE = (
-    # Only one process creates it.
-    """
-DECLARE @taken int;
-EXEC @taken = sp_getapplock @Resource = N'dory_meta', @LockMode = N'Exclusive',
-    @LockOwner = N'Transaction', @LockTimeout = 60000;
-IF @taken < 0 THROW 50000, N'dory_meta: another migration holds the lock', 1;
-""",
-    "IF SCHEMA_ID(N'dory_meta') IS NULL EXEC(N'CREATE SCHEMA dory_meta')",
-    f"""
-IF OBJECT_ID(N'{_TABLE}', N'U') IS NULL
-CREATE TABLE {_TABLE} (
-  tenant_id NVARCHAR({_MAX_TENANT_ID}) {_EXACT} NOT NULL,
-  workflow_id NVARCHAR({_MAX_WORKFLOW_ID}) {_EXACT} NOT NULL,
-  name NVARCHAR(MAX) NOT NULL,
-  input_digest NVARCHAR(64) NOT NULL,
-  status NVARCHAR(16) NOT NULL CHECK (status IN (N'SUCCESS', N'CANCELLED')),
-  codec NVARCHAR(64) NOT NULL,
-  output VARBINARY(MAX) NOT NULL,
-  completed_at DATETIMEOFFSET NOT NULL,
-  PRIMARY KEY (tenant_id, workflow_id)
-)
-""",
-)
-
-
 def migrate(database_url: str, engine_kwargs: Optional[dict[str, Any]] = None) -> None:
     """Create the table on this business database, at deployment, where the
     application's own role may not."""
-    engine = business_engine(database_url, engine_kwargs or {})
+    dory = Dory(database_url, engine_kwargs=engine_kwargs or {})
     try:
-        _create_table(engine)
+        Once(dory).migrate()
     finally:
-        engine.dispose()
-
-
-def _create_table(engine: Engine) -> None:
-    dialect = engine.dialect.name
-    with engine.begin() as conn:
-        if dialect == "sqlite":
-            conn.exec_driver_sql(_SQLITE_CREATE)
-        elif dialect == mssql.NAME:
-            for statement in _MSSQL_CREATE:
-                conn.exec_driver_sql(statement)
-        elif conn.exec_driver_sql(f"SELECT to_regclass('{_TABLE}')").scalar() is None:
-            conn.exec_driver_sql("SELECT pg_advisory_xact_lock(hashtext('dory_meta'))")
-            conn.exec_driver_sql(_CREATE)
+        dory.close()

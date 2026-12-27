@@ -1,14 +1,16 @@
 """What the tests of the core share: the business database of a test (Db) on
-each backend, the two calls with plain functions (data, reason), and Dory's
-DEBUG events.
+each backend, the three operations with plain functions (run, data, reason),
+and Dory's DEBUG events.
 
-Workflows are plain functions given to Dory.run. Reason calls stand for an
+Workflows are plain functions given to run. Reason calls stand for an
 LLM and are counted; other transactions commit while they run (from inside
 them, when no transaction of Dory's is open).
 """
 
 from __future__ import annotations
 
+import functools
+import inspect
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -85,6 +87,26 @@ class Db:
         return int(session.execute(sa.text(f"SELECT COUNT(*) FROM {self.t('orders')}")).scalar_one())
 
 
+def run(on: Any, f: Callable[..., Any], *args: Any, **extra: Any) -> Any:
+    """Run f(*args) as a workflow on a Dory; for an async f a coroutine."""
+    return on.run(args, taking(f), **extra)
+
+
+def run_once(once: dory.Once, workflow_id: str, f: Callable[..., Any], *args: Any, **extra: Any) -> Any:
+    return once.run(workflow_id, args, taking(f), **{"name": getattr(f, "__name__", "f"), **extra})
+
+
+def taking(f: Callable[..., Any]) -> Callable[[Any], Any]:
+    """f as a workflow function: its one input is the tuple of its arguments."""
+    if inspect.iscoroutinefunction(f):
+
+        async def call_async(args: tuple[Any, ...]) -> Any:
+            return await f(*args)
+
+        return call_async
+    return lambda args: f(*args)
+
+
 def running(name: str) -> FunctionRun:
     """The run of the workflow function that makes the call. The tests' functions
     get no Dory, whose data_call and reason_call are these."""
@@ -96,12 +118,12 @@ def running(name: str) -> FunctionRun:
 
 def data(name: str, fn: Callable[..., Any], *args: Any) -> Any:
     """A Data call of fn(session, *args), session being the call's transaction."""
-    return running(name).data_call(args, lambda *args: fn(dory.sql_session(), *args), name)
+    return running(name).data_call(args, lambda: fn(dory.sql_session(), *args), name)
 
 
 def reason(name: str, fn: Callable[..., Any], *args: Any) -> Any:
     """A Reason call of fn(*args), whose request is args."""
-    return running(name).reason_call(args, fn, name)
+    return running(name).reason_call(args, functools.partial(fn, *args), name)
 
 
 class Calls:

@@ -39,7 +39,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, NoReturn, Optional
 
-from ._errors import DataCallError, DoryError, Reason, ReasonCallError
+from ._errors import DataCallError, DoryError, Reason, ReasonCallError, ReturnedAwaitable
 from ._trace import Entry, Trace
 from ._types import Call, Callback, CallKind, Result
 
@@ -95,6 +95,8 @@ class FunctionRun:
         self._open = False  # the function is running: calls are accepted
         self._thread: Optional[int] = None  # the thread the function runs on
         self._in_flight: set[asyncio.Future[None]] = set()  # async calls not finished
+        # By position: what a callback returned that turned out to be async.
+        self._awaiting: dict[int, Any] = {}
         self._ending: Optional[BaseException] = None  # what ends the run (module text)
 
     # --- where a call's result comes from: the subclasses decide -------------
@@ -126,30 +128,46 @@ class FunctionRun:
         return self._call(CallKind.REASON, name, call, request)
 
     def _call(self, kind: CallKind, name: str, callback: Callback, input: Any) -> Any:
+        """A call whose callback is no coroutine function. It may be async all
+        the same, as a lambda around an async call is: it shows when the
+        callback is invoked, and the trace remembers it for the runs that take
+        the result."""
         with self._ends_run():
             call = self._arrive(kind, name, callback, input)
             entry = self._recorded(call)
+            waits = entry is not None and entry.awaited
             if entry is None:
-                entry = Entry(call, self._execute(call))
-            elif entry.result is None:
-                self._no_result(call.position)
-            self.trace.add(entry)
-        assert entry.result is not None
+                try:
+                    entry = Entry(call, self._execute(call))
+                    waits = entry.awaited  # as a framework's step recorded it
+                except ReturnedAwaitable as found:
+                    self._awaiting[call.position], waits = found.value, True
+            self.trace.add(entry or Entry(call, None))
+        if waits:
+            return self._answer(call, entry)
+        assert entry is not None and entry.result is not None
         return self._hand(call, entry.result)
 
     async def _call_async(self, name: str, callback: Callback, request: Any) -> Any:
         with self._ends_run():
             call = self._arrive(CallKind.REASON, name, callback, request)
-            i = call.position
             entry = self._recorded(call)
             self.trace.add(entry or Entry(call, None))
+        return await self._answer(call, entry)
+
+    async def _answer(self, call: Call, entry: Optional[Entry]) -> Any:
+        """The response of an async call that is in the trace: entry's, or,
+        without one, the one its callback returns now."""
+        i = call.position
+        with self._ends_run():
             finished: asyncio.Future[None] = asyncio.get_running_loop().create_future()
             self._in_flight.add(finished)
             try:
                 if entry is None:
                     result = await self._execute_async(call)
                     overtaken = self._started - i - 1
-                    self.trace.change(i, result=dataclasses.replace(result, overtaken=overtaken))
+                    result = dataclasses.replace(result, awaited=True, overtaken=overtaken)
+                    self.trace.change(i, result=result)
                 else:
                     await self._in_turn(i, entry.result)
                     assert entry.result is not None
@@ -200,11 +218,9 @@ class FunctionRun:
         input_bytes = self.workflow.canon.input_bytes(input)
         position, self._started = self._started, self._started + 1
         if kind is CallKind.REASON:
-            return Call(position, name, kind, input_bytes, callback, input)
+            return Call(position, name, kind, input_bytes, callback)
         self._data_calls += 1
-        # A Data call is executed again later: keep a copy of its input.
-        own = copy.deepcopy(input)
-        return Call(position, name, kind, input_bytes, callback, own, self._data_calls)
+        return Call(position, name, kind, input_bytes, callback, self._data_calls)
 
     def _hand(self, call: Call, result: Result) -> Any:
         """What the call returns to the function: a new copy of the canonical
@@ -238,15 +254,17 @@ class FunctionRun:
     # --- running the function ---------------------------------------------------
 
     def run(self) -> tuple[Any, Optional[BaseException]]:
-        """Run the function on fresh copies of its input, and in V finish on
+        """Run the function on a fresh copy of its input, and in V finish on
         what it returned. Returns the output, or the exception that was
         raised. What ended the run is raised, whatever the function made of
-        it, and so is a DoryError."""
+        it, and so is a DoryError. An async function has the workflow's event
+        loop; one that turns out to be async only now raises
+        ReturnedAwaitable."""
         w = self.workflow
-        args, kwargs = copy.deepcopy((w.args, w.kwargs))
-        if inspect.iscoroutinefunction(w.function):
-            return self._ended(lambda: self._wait_for(args, kwargs))
-        return self._ended(lambda: self._here(lambda: self._finish(w.function(*args, **kwargs))))
+        input = copy.deepcopy(w.input)
+        if w.loop is not None:
+            return self._ended(lambda: self._wait_for(input))
+        return self._ended(lambda: self._here(lambda: self._finish(_plain(w.function(input)))))
 
     def _here(self, body: Callable[[], Any]) -> tuple[Any, Optional[BaseException]]:
         """body on this thread, as the workflow function."""
@@ -254,7 +272,7 @@ class FunctionRun:
         return body(), None
 
     def _finish(self, output: Any) -> Any:
-        """The end of the function in V (Dory.execute's finish)."""
+        """The end of the function in V (Dory.run's finish)."""
         finish = self.workflow.finish
         return output if finish is None or not self.in_v else finish(output)
 
@@ -280,15 +298,14 @@ class FunctionRun:
             raise error
         return output, error
 
-    def _wait_for(
-        self, args: tuple[Any, ...], kwargs: dict[str, Any]
-    ) -> tuple[Any, Optional[BaseException]]:
+    def _wait_for(self, input: Any) -> tuple[Any, Optional[BaseException]]:
         """Run an async function and wait for it here: outside V on its
         caller's event loop, in V on one of its own in this thread. Its task
         copies this thread's context, with this run as the current one."""
         loop = self.workflow.loop
-        coro = self._on_loop(args, kwargs)
-        if loop is None or self.in_v:
+        assert loop is not None
+        coro = self._on_loop(input)
+        if self.in_v:
             return asyncio.run(coro)
         future = asyncio.run_coroutine_threadsafe(coro, loop)
         while True:
@@ -298,13 +315,11 @@ class FunctionRun:
                 if loop.is_closed():  # the run can no longer end
                     raise RuntimeError("the event loop of the workflow function closed") from None
 
-    async def _on_loop(
-        self, args: tuple[Any, ...], kwargs: dict[str, Any]
-    ) -> tuple[Any, Optional[BaseException]]:
+    async def _on_loop(self, input: Any) -> tuple[Any, Optional[BaseException]]:
         self._thread, self._open = threading.get_ident(), True
         try:
             try:
-                return self._finish(await self.workflow.function(*args, **kwargs)), None
+                return self._finish(await self.workflow.function(input)), None
             finally:
                 # Calls may still be running, as those that asyncio.gather
                 # left when it raised.
@@ -316,3 +331,10 @@ class FunctionRun:
 
     def event(self, action: str, call: Optional[Call] = None, detail: str = "") -> None:
         self.workflow.event(self.phase, action, call, detail)
+
+
+def _plain(output: Any) -> Any:
+    """What a function that was called as a sync one returned."""
+    if inspect.isawaitable(output):
+        raise ReturnedAwaitable(output)
+    return output

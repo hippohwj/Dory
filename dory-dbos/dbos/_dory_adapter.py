@@ -4,8 +4,8 @@ package, which imports nothing from DBOS.
     DBOSConfig["dory"]                                  → DoryOnDBOS: a
                                                           dory.Dory and a
                                                           dory.Once
-    the function of an @DBOS.workflow(dory=True)        → Once.run or run_async,
-        workflow                                          under DBOS's workflow ID
+    the function of an @DBOS.workflow(dory=True)        → Once.run, under DBOS's
+        workflow                                          workflow ID
     an @ds.transaction() function                       → dory.data_call, with
                                                           ds.sql_session() bound
                                                           to Dory's session
@@ -27,6 +27,8 @@ are the same.
 from __future__ import annotations
 
 import asyncio
+import copy
+import functools
 import inspect
 import logging
 import threading
@@ -98,10 +100,14 @@ class DoryOnDBOS:
         kwargs: dict[str, Any],
     ) -> Any:
         """Run the function of a Dory workflow."""
+
+        def call(input: dict[str, Any]) -> Any:
+            return func(*input["args"], **input["kwargs"])
+
         token = _running.set(self)
         try:
             return self.once.run(
-                ctx.workflow_id, func, args, kwargs,
+                ctx.workflow_id, {"args": list(args), "kwargs": kwargs}, call,
                 step=_Steps(self._sys_db, ctx), name=get_dbos_func_name(func),
             )
         finally:
@@ -114,10 +120,13 @@ class DoryOnDBOS:
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
     ) -> Any:
+        async def call(input: dict[str, Any]) -> Any:
+            return await func(*input["args"], **input["kwargs"])
+
         token = _running.set(self)
         try:
             return await self.once.run(
-                ctx.workflow_id, func, args, kwargs,
+                ctx.workflow_id, {"args": list(args), "kwargs": kwargs}, call,
                 step=_Steps(self._sys_db, ctx), name=get_dbos_func_name(func),
             )
         finally:
@@ -128,7 +137,7 @@ class DoryOnDBOS:
 
 
 class _Steps:
-    """Dory's step (dory.Dory.execute) for one execution of a workflow: DBOS's
+    """Dory's step (dory.Dory.run) for one execution of a workflow: DBOS's
     operation_outputs. A call that executes outside V is a step of the DBOS
     workflow, and a recovery takes the results of the calls that had completed.
 
@@ -262,14 +271,19 @@ def run_tx_step(
     if _database(engine.url) != _database(running.dory.engine.url):
         dory.refuse(f"{name}: a datasource of another database than DBOSConfig[\"dory\"]'s")
 
-    def call(input: dict[str, Any]) -> Any:
+    # As it is now, and a new one each time: the workflow and the function may
+    # change what they hold.
+    input = copy.deepcopy({"args": list(args), "kwargs": kwargs})
+
+    def call() -> Any:
+        own = copy.deepcopy(input)
         ctx.sync_ds_session = dory.sql_session()
         try:
-            return func(*input["args"], **input["kwargs"])
+            return func(*own["args"], **own["kwargs"])
         finally:
             ctx.sync_ds_session = None
 
-    return running.dory.data_call({"args": list(args), "kwargs": kwargs}, call, name=name)
+    return running.dory.data_call(input, call, name=name)
 
 
 def _database(url: Any) -> tuple[Any, ...]:
@@ -297,17 +311,7 @@ def run_step(
         "kwargs": kwargs,
         "version": version if version is not None else code_version(func),
     }
-    call: Callable[[Any], Any]
-    if inspect.iscoroutinefunction(func):
-
-        async def call(request: Any) -> Any:
-            return await func(*request["args"], **request["kwargs"])
-
-    else:
-
-        def call(request: Any) -> Any:
-            return func(*request["args"], **request["kwargs"])
-
+    call = functools.partial(func, *args, **kwargs)
     return running.dory.reason_call(request, dory.retrying(call, retry or running.retry), name=name)
 
 

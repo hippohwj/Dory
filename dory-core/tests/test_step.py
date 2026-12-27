@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 import dory
 from dory import Call, DoryError, Reason, ReasonCallError
-from support import ALGORITHM_1, Db, Events, reason
+from support import ALGORITHM_1, Db, Events, reason, run
 from test_private import Counted
 
 
@@ -65,8 +65,8 @@ class Framework:
     def run(self) -> Any:
         self.recorded = {r["position"]: r for r in map(json.loads, self.rows)}  # the latest one
         if inspect.iscoroutinefunction(self.f):
-            return asyncio.run(self.dory.execute(self.f, step=self.step))
-        return self.dory.execute(self.f, step=self.step)
+            return asyncio.run(run(self.dory, self.f, step=self.step))
+        return run(self.dory, self.f, step=self.step)
 
     def crash(self) -> None:
         with pytest.raises(Crash):
@@ -265,9 +265,10 @@ def test_with_skip_read_only_a_recorded_write_is_there(db: Db) -> None:
     assert call.runs == {"read": 2, "insert": 3, "count": 2, "again": 2}
 
 
-def test_parallel_calls(db: Db) -> None:
+@pytest.mark.parametrize("form", ["async def", "lambda"])
+def test_parallel_calls(db: Db, form: str) -> None:
     """Two Reason calls at once; one has returned when the process ends. It
-    alone is not made again."""
+    alone is not made again, and its record says that it is awaited."""
     calls: Counter[str] = Counter()
 
     async def ask(name: str) -> str:
@@ -279,7 +280,8 @@ def test_parallel_calls(db: Db) -> None:
         return name
 
     async def workflow() -> list[str]:
-        return list(await asyncio.gather(*(reason("ask", ask, name) for name in ("slow", "fast"))))
+        call = ask if form == "async def" else lambda name: ask(name)
+        return list(await asyncio.gather(*(reason("ask", call, name) for name in ("slow", "fast"))))
 
     framework = Framework(db.dory(), workflow)
     framework.crash()

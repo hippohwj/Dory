@@ -139,7 +139,8 @@ def _background(run: Run, core: Any) -> Any:
     t = run.tables
 
     def reason(name: str, state: Update, facts: dict[str, Any]) -> dict[str, Any]:
-        return core.reason_call((state["worker"], state["delay"], facts), workload.reason, name=name)
+        request = (state["worker"], state["delay"], facts)
+        return core.reason_call(request, lambda: workload.reason(*request), name=name)
 
     @db_step
     def read_flight(state: Update) -> Update:

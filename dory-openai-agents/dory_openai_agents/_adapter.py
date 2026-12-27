@@ -542,7 +542,7 @@ class DoryRunner:
             # The same for a run tried again (after a crash, a lost reply or
             # UNKNOWN_OUTCOME) as long as the session has not moved on:
             # until the committed outcome is written to it.
-            wid = f"{session.session_id}/{len(base)}/{self._once.digest((input,), {})[:16]}"
+            wid = f"{session.session_id}/{len(base)}/{self._once.digest(input)[:16]}"
         if wid is None and step is not None:
             _refuse("a step without a workflow_id or a session")
 
@@ -553,10 +553,10 @@ class DoryRunner:
 
         if wid is None:
             # Nothing of the run is kept. The log needs a name for it.
-            outcome = await self.dory.execute(one_run, (input,), finish=call.finish, name=uuid.uuid4().hex)
+            outcome = await self.dory.run(input, one_run, finish=call.finish, name=uuid.uuid4().hex)
         else:
             outcome = await self._once.run(
-                wid, one_run, (input,), finish=call.finish, step=call.through(step),
+                wid, input, one_run, finish=call.finish, step=call.through(step),
                 name=call.name or starting_agent.name,
             )
         if session is not None:
@@ -701,7 +701,7 @@ class _Call:
         result, finished = outcome.result, dict(outcome)
         if outcome.shown:
             values = self.dory.data_call(
-                (), lambda: {name: bound(name) for name in variables() if name in outcome.shown}, name="variables"
+                None, lambda: {name: bound(name) for name in variables() if name in outcome.shown}, name="variables"
             )
             result, finished = _with_values(outcome, values)
         for form in reply_forms:
@@ -872,7 +872,7 @@ class _Call:
         the exception ask raised, which the SDK is to handle, is kept here,
         and the call's response says which one it is."""
 
-        async def llm(_: Any) -> dict[str, Any]:
+        async def llm() -> dict[str, Any]:
             token = _inside.set(REASON)
             try:
                 answer = await _awaited(ask())
@@ -929,12 +929,13 @@ def wrap_db_tool(dory: Dory, tool: FunctionTool, mark: _Mark) -> Callable[..., A
             invalid = ModelBehaviorError(f"Invalid JSON input for tool {name}: {exc}")
             return await _failed(mark, context, invalid)
 
-        def call(arguments: dict[str, Any]) -> Any:
+        def call() -> Any:
+            own = copy.deepcopy(arguments)  # the function may change what it gets
             if named:
-                arguments = filled(arguments, {name: bound(name) for name in variables() if name in named})
+                own = filled(own, {name: bound(name) for name in variables() if name in named})
             token = _inside.set(DB)
             try:
-                value = _call_function(mark, context, arguments, hide=bool(named))
+                value = _call_function(mark, context, own, hide=bool(named))
                 result = _finish(name, value) if inspect.iscoroutine(value) else value
                 return reduction.reduce(jsonable(result), dory_package) if reduction.declared else result
             finally:
@@ -968,7 +969,7 @@ def _wrap_other_tool(dory: Dory, tool: FunctionTool) -> Callable[..., Any]:
                 f" ({', '.join('$' + variable for variable in named)})."
             )
 
-        async def call(_: str) -> Any:
+        async def call() -> Any:
             token = _inside.set(REASON)
             try:
                 return await original(context, arguments_json)
@@ -1166,7 +1167,7 @@ class DoryModel(Model):
                 kwargs.get("prompt"),
             )
 
-            async def call(_: dict[str, Any]) -> dict[str, Any]:
+            async def call() -> dict[str, Any]:
                 token = _inside.set(REASON)
                 try:
                     response = await self.inner.get_response(

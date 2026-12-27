@@ -187,7 +187,7 @@ def _respond(
     kwargs = _told(kwargs, run)
     request = {"model": llm, "messages": [_sent(message) for message in messages], "stop": stop, "kwargs": kwargs}
 
-    def call(_: Any) -> dict[str, Any]:
+    def call() -> dict[str, Any]:
         with inside(REASON):
             return _response(asked(kwargs))
 

@@ -41,9 +41,9 @@ def versions(monkeypatch: pytest.MonkeyPatch) -> dict[str, Optional[str]]:
     seen: dict[str, Optional[str]] = {}
     reason_call = FunctionRun.reason_call
 
-    def spy(self: FunctionRun, name: str, llm: Any, request: Any) -> Any:
+    def spy(self: FunctionRun, request: Any, call: Any, name: str) -> Any:
         seen[name.rsplit(".", 1)[-1]] = request["version"]
-        return reason_call(self, name, llm, request)
+        return reason_call(self, request, call, name)
 
     monkeypatch.setattr(FunctionRun, "reason_call", spy)
     return seen

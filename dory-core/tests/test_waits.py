@@ -24,7 +24,7 @@ from dory._config import DoryConfig
 from dory._errors import RetryableDbError
 from dory._retry import growing_wait
 from dory._types import Call, Result
-from support import Calls, Db, data, reason
+from support import Calls, Db, data, reason, run
 
 
 class StandIn:
@@ -98,14 +98,14 @@ def test_the_wait_doubles_up_to_the_longest() -> None:
 
 def test_after_conflicts_in_v(slept: list[float]) -> None:
     binding = StandIn(v=conflicts(8))
-    assert standing_in(binding).run(lambda: "done") == "done"
+    assert run(standing_in(binding), lambda: "done") == "done"
     assert binding.vs == 8 and grows(slept, 0.05, 0.1, 0.2, 0.4, 0.8, 1.0, 1.0)
 
 
 def test_k_validations_and_no_wait_after_the_last(slept: list[float]) -> None:
     binding = StandIn(v=conflicts(100))
     with pytest.raises(DoryError) as failed:
-        standing_in(binding, K=3).run(lambda: "done")
+        run(standing_in(binding, K=3), lambda: "done")
     assert failed.value.reason is Reason.ATTEMPTS_EXHAUSTED
     assert binding.vs == 3 and grows(slept, 0.05, 0.1)
 
@@ -119,13 +119,13 @@ def test_outside_v(slept: list[float], sqlstate: str) -> None:
     def workflow() -> int:
         return int(data("a", lambda session: 1) + data("b", lambda session: 1))
 
-    assert standing_in(binding).run(workflow) == 2
+    assert run(standing_in(binding), workflow) == 2
     assert binding.privates == 6 and grows(slept, 0.2, 0.4, 0.8, 1.6)
 
 
 def test_a_deadlocks_victim_does_not_wait(slept: list[float]) -> None:
     binding = StandIn(private=conflicts(3, "40P01"))
-    assert standing_in(binding).run(lambda: data("a", lambda session: 1)) == 1
+    assert run(standing_in(binding), lambda: data("a", lambda session: 1)) == 1
     assert binding.privates == 3 and slept == []
 
 
@@ -134,14 +134,13 @@ def test_the_deadline() -> None:
     is checked before V and before an LLM call."""
     settings = {"deadline_seconds": 0.3, "outside_v_lock_backoff_seconds": 0.02}
     with pytest.raises(DoryError, match="0:a outside V: 55P03") as failed:
-        standing_in(StandIn(private=conflicts(10**6, "55P03")), **settings).run(
-            lambda: data("a", lambda session: 1)
-        )
+        d = standing_in(StandIn(private=conflicts(10**6, "55P03")), **settings)
+        run(d, lambda: data("a", lambda session: 1))
     assert failed.value.reason is Reason.DEADLINE_EXCEEDED
 
     binding, model = StandIn(), Calls(lambda: time.sleep(0.35))
     with pytest.raises(DoryError) as failed:
-        standing_in(binding, **settings).run(lambda: [reason("m", model), reason("m", model)])
+        run(standing_in(binding, **settings), lambda: [reason("m", model), reason("m", model)])
     assert failed.value.reason is Reason.DEADLINE_EXCEEDED
     assert model.n == 1 and binding.vs == 0
 
@@ -176,7 +175,7 @@ def test_the_places_for_an_open_v(settings: dict[str, Any], most: int) -> None:
 
     binding = StandIn(v)
     d = standing_in(binding, conflict_backoff_seconds=0.01, **settings)
-    threads = [threading.Thread(target=d.run, args=(lambda: "done",)) for _ in range(8)]
+    threads = [threading.Thread(target=run, args=(d, lambda: "done")) for _ in range(8)]
     for t in threads:
         t.start()
     for t in threads:
@@ -197,14 +196,14 @@ def test_the_deadline_passes_while_waiting_for_a_place() -> None:
     binding = StandIn(hold)
     d = standing_in(binding, max_concurrent_validates=1, deadline_seconds=1.0)
     with ThreadPoolExecutor(1) as pool:
-        first = pool.submit(d.run, lambda: "first")
+        first = pool.submit(run, d, lambda: "first")
         assert started.wait(5)
         with pytest.raises(DoryError) as failed:
-            d.run(lambda: "late")
+            run(d, lambda: "late")
         assert failed.value.reason is Reason.DEADLINE_EXCEEDED and binding.vs == 1
         end.set()
         assert first.result(5) == "first"
-    assert d.run(lambda: "next") == "next"
+    assert run(d, lambda: "next") == "next"
 
 
 @pytest.mark.parametrize("settings", [{"max_concurrent_validates": 0}, {"K": 0}, {"repair_mode": "x"}, {"nonsense": 1}])
@@ -250,7 +249,7 @@ def test_workflows_that_update_one_row_at_once(db: Db, monkeypatch: pytest.Monke
 
     def one(_: int) -> int:
         together.wait(10)
-        return int(d.run(lambda: data("add", add)))
+        return int(run(d, lambda: data("add", add)))
 
     with ThreadPoolExecutor(16) as pool:
         numbers = sorted(pool.map(one, range(16)))

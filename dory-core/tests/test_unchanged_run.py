@@ -17,7 +17,7 @@ import dory
 from dory import Once
 from dory._binding import DatabaseBinding
 from dory._errors import RetryableDbError
-from support import ALGORITHM_1, Calls, Db, Events, data, reason
+from support import ALGORITHM_1, Calls, Db, Events, data, reason, run, run_once
 
 
 def made(db: Db, **settings: Any) -> dory.Dory:
@@ -49,7 +49,7 @@ class Order:
 def test_nothing_changed_and_v_skips_the_glue_code(db: Db, events: Events, settings: dict[str, Any]) -> None:
     """V still goes through every call: the SQL runs, the LLM's answer is taken."""
     order = Order(db)
-    assert db.dory(**settings).run(order) == 41
+    assert run(db.dory(**settings), order) == 41
     assert order.runs == [False] and order.llm.n == 1
     assert db.orders() == [41] and db.value("order") == 42
     assert events.count("VALIDATE begin V") == 1
@@ -68,7 +68,7 @@ def test_another_result_and_the_function_runs_in_v(db: Db, events: Events) -> No
     """The read returns 51 in V, and no request changes: the function runs in
     a V of its own, which commits. The V before it is no failed attempt."""
     order = Order(db, lambda: db.add("order", 10))
-    assert made(db, K=1).run(order) == 51
+    assert run(made(db, K=1), order) == 51
     assert order.runs == [False, True] and order.llm.n == 1
     assert db.orders() == [51] and db.value("order") == 52
     assert events.count("VALIDATE begin V") == 2 and events.count("REPAIR") == 0
@@ -78,7 +78,7 @@ def test_another_result_and_the_function_runs_in_v(db: Db, events: Events) -> No
 
 def test_a_changed_request_repairs(db: Db, events: Events) -> None:
     order = Order(db, lambda: db.add("order", 10), asks=True)
-    assert made(db).run(order) == 51
+    assert run(made(db), order) == 51
     assert order.llm.n == 2 and db.orders() == [51] and db.value("order") == 52
     assert events.count("VALIDATE deviation at call 1: roll back V") == 1
     # Speculate, V up to the request, repair. The last V skips the glue code.
@@ -88,15 +88,15 @@ def test_a_changed_request_repairs(db: Db, events: Events) -> None:
 def test_a_conflict_in_v_and_v_again(db: Db, events: Events, monkeypatch: pytest.MonkeyPatch) -> None:
     real, failed = DatabaseBinding.run_in_savepoint, []
 
-    def run(self: Any, tx: Any, call: Any, **kwargs: Any) -> Any:
+    def conflicts_once(self: Any, tx: Any, call: Any, **kwargs: Any) -> Any:
         if call.name == "next" and not kwargs and not failed and events.count("VALIDATE begin V"):
             failed.append(call)
             raise RetryableDbError("40001", "injected")
         return real(self, tx, call, **kwargs)
 
-    monkeypatch.setattr(DatabaseBinding, "run_in_savepoint", run)
+    monkeypatch.setattr(DatabaseBinding, "run_in_savepoint", conflicts_once)
     order = Order(db)
-    assert made(db).run(order) == 41
+    assert run(made(db), order) == 41
     assert failed and events.count("VALIDATE begin V") == 2
     assert order.runs == [False] and db.orders() == [41]
 
@@ -114,7 +114,7 @@ def test_an_error_that_stays_the_same_is_no_change(db: Db) -> None:
             return "taken"
         return "placed"
 
-    assert made(db).run(workflow) == "taken"
+    assert run(made(db), workflow) == "taken"
     assert runs == [1] and db.orders() == [7, 8]
 
 
@@ -129,14 +129,14 @@ def test_the_function_raised_outside_v_and_v_runs_it(db: Db) -> None:
             raise ValueError("no order 41")
         return n
 
-    assert made(db).run(workflow) == 42
+    assert run(made(db), workflow) == 42
 
     def always() -> None:
         data("insert", db.insert, 1)
         raise ValueError("always")
 
     with pytest.raises(ValueError, match="always"):
-        made(db).run(always)
+        run(made(db), always)
     assert db.orders() == []
 
 
@@ -152,7 +152,7 @@ def test_what_v_wrote_before_the_difference_is_undone(db: Db) -> None:
         reason("llm", llm, "the same")
         return n
 
-    assert made(db).run(workflow) == 42
+    assert run(made(db), workflow) == 42
     assert len(runs) == 2 and db.orders() == [7]
 
 
@@ -177,7 +177,7 @@ def test_finish_gets_what_the_function_returned(db: Db, change: int, sync: bool)
         return f"order {n}"
 
     d = made(db)
-    output = d.execute(order, finish=finish) if sync else asyncio.run(d.execute(later, finish=finish))
+    output = run(d, order, finish=finish) if sync else asyncio.run(run(d, later, finish=finish))
     n = 41 + change
     assert output == f"order {n}" and seen == [n]
     assert order.runs == [False] + ([True] if change else [])
@@ -189,7 +189,7 @@ def test_finish_raises_and_nothing_is_committed(db: Db) -> None:
         raise ValueError("finish")
 
     with pytest.raises(ValueError, match="finish"):
-        made(db).execute(Order(db), finish=finish)
+        run(made(db), Order(db), finish=finish)
     assert db.orders() == [] and db.value("order") == 41
 
 
@@ -208,11 +208,11 @@ def test_what_a_step_recorded_is_checked_in_v(db: Db, change: int) -> None:
 
     order, crash = Order(db), True
     with pytest.raises(KeyboardInterrupt):
-        made(db).execute(order, step=step)
+        run(made(db), order, step=step)
     assert sorted(records) == [0, 1] and db.orders() == []
     db.add("order", change)
     crash = False
-    assert made(db).execute(order, step=step) == 41 + change
+    assert run(made(db), order, step=step) == 41 + change
     assert order.runs == [False, False] + ([True] if change else []) and order.llm.n == 1
     assert db.orders() == [41 + change]
 
@@ -238,14 +238,14 @@ def test_a_variable_is_vs_own(db: Db) -> None:
         runs.append(1)
         return workflow()
 
-    assert made(db).run(counted) == "placed"
+    assert run(made(db), counted) == "placed"
     assert runs == [1] and db.orders() == [51]
 
 
 def test_once_records_the_completion(db: Db) -> None:
     once = Once(made(db))
     order, wid = Order(db), f"wf-{uuid.uuid4().hex[:10]}"
-    assert once.run(wid, order) == 41 and order.runs == [False]
-    assert once.run(wid, order) == 41 and order.runs == [False]
+    assert run_once(once, wid, order) == 41 and order.runs == [False]
+    assert run_once(once, wid, order) == 41 and order.runs == [False]
     assert db.orders() == [41]
     assert once.cancel(wid) == "SUCCESS"

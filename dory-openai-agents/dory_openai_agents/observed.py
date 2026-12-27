@@ -248,7 +248,7 @@ def rendered(core: Dory, text: str) -> str:
     if "{{" not in text:
         return text
 
-    def render(text: str) -> str:
+    def render() -> str:
         env = {handle_id: dory.bound(handle_id) for handle_id in dory.variables()}
         return toolspec.render(text, env) if env else text
 

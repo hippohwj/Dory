@@ -8,11 +8,12 @@ The core is the paper's Section 3, and its interface the three operations of
 Section 6.1:
 
     Dory(engine)                  one business database (_runtime.py)
-      .run(f, *args)              the workflow as a whole
+      .run(input, call)           the workflow as a whole
       .data_call(args, call)      one Data call
       .reason_call(request, call) one Reason call
     run, RunWorkflow, Validate    Algorithm 1 (_protocol.py)
-    DatabaseBinding               the transactions (_binding.py), and the
+    DatabaseBinding               the transactions (_binding.py), one binding
+                                  for each DBMS (_databases.py), and the
                                   sessions in them (_sessions.py)
 
 It imports no agent framework. An adapter integrates one framework: it wraps

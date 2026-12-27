@@ -1,7 +1,8 @@
 """The database's errors as Dory reads them: which are a conflict, a timing
 error or a lost connection, after which a transaction is run again, and which
-are the result of a Data call. PostgreSQL's SQLSTATEs; SQL Server's error
-numbers come as these (_mssql.py)."""
+are the result of a Data call. They are PostgreSQL's SQLSTATEs; a binding whose
+driver reports errors in another way says how they come as these
+(register_driver)."""
 
 from __future__ import annotations
 
@@ -9,7 +10,6 @@ from typing import Optional
 
 import sqlalchemy as sa
 
-from . import _mssql as mssql
 from ._errors import CanonicalError
 
 DEADLOCK = "40P01"
@@ -34,40 +34,52 @@ def is_retryable_sqlstate(sqlstate: str) -> bool:
     )
 
 
+class Driver:
+    """How a driver's errors are read. This one reads an exception that has its
+    SQLSTATE, as psycopg's have, and any other exception."""
+
+    def sqlstate(self, orig: BaseException, invalidated: bool) -> Optional[str]:
+        """invalidated: SQLAlchemy took the error for a lost connection."""
+        code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+        if code:
+            return str(code)
+        return CONNECTION_LOST if invalidated else None
+
+    def canonical_error(self, orig: BaseException, sqlstate: Optional[str]) -> CanonicalError:
+        """Only stable fields; no pids, timestamps or driver objects."""
+        diag = getattr(orig, "diag", None)
+        text = str(orig).strip()
+        message = getattr(diag, "message_primary", None) or (
+            text.splitlines()[0] if text else type(orig).__name__
+        )
+        return CanonicalError(
+            category=type(orig).__name__,
+            sqlstate=sqlstate,
+            constraint=getattr(diag, "constraint_name", None),
+            object_name=getattr(diag, "table_name", None),
+            message=message,
+        )
+
+
+_ANY = Driver()
+_drivers: dict[str, Driver] = {}
+
+
+def register_driver(module: str, driver: Driver) -> None:
+    """The errors whose class is of this Python package are read by driver."""
+    _drivers[module] = driver
+
+
+def _driver_of(orig: BaseException) -> Driver:
+    return _drivers.get(type(orig).__module__.partition(".")[0], _ANY)
+
+
 def sqlstate_of(exc: BaseException) -> Optional[str]:
-    orig = getattr(exc, "orig", None) or exc  # SQLAlchemy wraps the driver error
-    if mssql.is_driver_error(orig):
-        # SQL Server: by its error number, under the SQLSTATEs used here.
-        code = mssql.sqlstate(orig)
-        if isinstance(exc, sa.exc.DBAPIError) and exc.connection_invalidated:
-            if not (code and is_retryable_sqlstate(code)):
-                return CONNECTION_LOST
-        return code
-    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-    if code:
-        return str(code)
-    if isinstance(exc, sa.exc.DBAPIError) and exc.connection_invalidated:
-        return CONNECTION_LOST
-    if "database is locked" in str(orig):  # FAKE: SQLite stand-in for 55P03
-        return LOCK_TIMEOUT
-    return None
+    orig = getattr(exc, "orig", None) or exc  # SQLAlchemy wraps the driver's error
+    invalidated = isinstance(exc, sa.exc.DBAPIError) and exc.connection_invalidated
+    return _driver_of(orig).sqlstate(orig, invalidated)
 
 
 def canonical_error(exc: BaseException, sqlstate: Optional[str]) -> CanonicalError:
-    """Only stable PostgreSQL error fields; no pids, timestamps or driver objects.
-    From SQL Server, the server's message with its error number."""
     orig = getattr(exc, "orig", None) or exc
-    if mssql.is_driver_error(orig):
-        return mssql.canonical_error(orig, sqlstate)
-    diag = getattr(orig, "diag", None)
-    text = str(orig).strip()
-    message = getattr(diag, "message_primary", None) or (
-        text.splitlines()[0] if text else type(orig).__name__
-    )
-    return CanonicalError(
-        category=type(orig).__name__,
-        sqlstate=sqlstate,
-        constraint=getattr(diag, "constraint_name", None),
-        object_name=getattr(diag, "table_name", None),
-        message=message,
-    )
+    return _driver_of(orig).canonical_error(orig, sqlstate)

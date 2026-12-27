@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import inspect
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -15,7 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 import dory
 from dory import DataCallError, Dory, DoryError, Reason
-from support import Calls, Db, Events, data, reason
+from support import Calls, Db, Events, data, reason, run
 
 
 class Refund:
@@ -47,9 +48,10 @@ class Refund:
         return int(self.model(min(request["left"], request["most"])))
 
     def workflow(self, name: str, most: int = 200) -> dict[str, int]:
-        left = 500 - self.dory.data_call((name,), self.read)
-        amount = self.dory.reason_call({"left": left, "most": most}, self.ask)
-        paid: dict[str, int] = self.dory.data_call((name, amount), self.pay)
+        left = 500 - self.dory.data_call((name,), lambda: self.read(name), name="read")
+        request = {"left": left, "most": most}
+        amount = self.dory.reason_call(request, lambda: self.ask(request), name="ask")
+        paid: dict[str, int] = self.dory.data_call((name, amount), lambda: self.pay(name, amount), name="pay")
         return paid
 
 
@@ -63,19 +65,57 @@ def test_a_program_that_calls_the_three_operations(
     """When others refund in between, the model is asked again with the new
     request, and the two together stay within the limit."""
     refund = Refund(db, more)
-    assert refund.dory.run(refund.workflow, "refunded") == {"paid": paid}
+    assert run(refund.dory, refund.workflow, "refunded") == {"paid": paid}
     assert db.value("refunded") == 500
     assert refund.model.n == asked
     assert events.count("VALIDATE commit") == 1
-    assert events.count("SPECULATE execute 1:ask") == 1  # named after the callback
+    assert events.count("SPECULATE execute 1:ask") == 1
 
 
-def test_the_functions_arguments(db: Db) -> None:
-    refund = Refund(db)
-    assert refund.dory.run(refund.workflow, "refunded", most=20) == {"paid": 20}
+@pytest.mark.parametrize("retried", [False, True])
+@pytest.mark.parametrize("changed", [False, True])
+def test_lambdas_around_async_calls(db: Db, events: Events, changed: bool, retried: bool) -> None:
+    """Two at once, one of which fails its first try when there is a retry
+    policy. Outside V each callback is invoked once a try; in V, which runs
+    the function when a result has changed, none is, and what the function gets
+    is to be awaited all the same."""
+    d, asked = db.dory(early_validation="off"), []
+    policy = dory.RetryPolicy(max_attempts=2, interval_seconds=0.0) if retried else None
+
+    async def ask(prompt: str) -> str:
+        asked.append(prompt)
+        await asyncio.sleep(0.01)
+        if retried and asked.count("b") == 1 and prompt == "b":
+            raise ValueError("busy")
+        if prompt == "a" and changed:
+            db.add("order", 1)
+        return prompt + "!"
+
+    def reason_about(prompt: str) -> Any:
+        return d.reason_call(prompt, dory.retrying(lambda: ask(prompt), policy))
+
+    async def workflow(_: None) -> list[Any]:
+        n = d.data_call(None, lambda: db.read(dory.sql_session(), "order"))
+        return [n, *await asyncio.gather(reason_about("a"), reason_about("b")), await reason_about("c")]
+
+    assert asyncio.run(d.run(None, lambda x: workflow(x))) == [41 + changed, "a!", "b!", "c!"]
+    assert sorted(asked) == ["a", "b"] + ["b"] * retried + ["c"]
+    assert events.count("VALIDATE begin V") == 1 + changed and events.count("REPAIR") == 0
 
 
-def test_an_async_workflow(db: Db) -> None:
+def test_a_sync_callback_in_an_async_workflow(db: Db) -> None:
+    """It returns its value, not something to await."""
+    d = db.dory()
+
+    async def workflow(_: None) -> int:
+        n: int = d.reason_call("x", lambda: 7)
+        return n
+
+    assert asyncio.run(d.run(None, workflow)) == 7
+
+
+@pytest.mark.parametrize("form", ["async def", "lambda"])
+def test_an_async_workflow(db: Db, form: str) -> None:
     refund = Refund(db, 150)
 
     async def ask(request: dict[str, int]) -> int:
@@ -83,36 +123,47 @@ def test_an_async_workflow(db: Db) -> None:
         return refund.ask(request)
 
     async def workflow(name: str) -> Any:
-        left = 500 - refund.dory.data_call((name,), refund.read)
-        amount = await refund.dory.reason_call({"left": left, "most": 200}, ask)
-        return refund.dory.data_call((name, amount), refund.pay)
+        left = 500 - refund.dory.data_call((name,), lambda: refund.read(name))
+        request = {"left": left, "most": 200}
+        amount = await refund.dory.reason_call(request, lambda: ask(request))
+        return refund.dory.data_call((name, amount), lambda: refund.pay(name, amount))
 
-    assert asyncio.run(refund.dory.run(workflow, "refunded")) == {"paid": 50}
+    # An async def, or anything that returns a coroutine.
+    started = refund.dory.run("refunded", workflow if form == "async def" else lambda name: workflow(name))
+    assert inspect.iscoroutine(started) and asyncio.run(started) == {"paid": 50}
     assert (db.value("refunded"), refund.model.n) == (500, 2)
 
 
-def test_a_callback_gets_its_input(db: Db) -> None:
-    """A tuple is its arguments, anything else its one argument."""
-    d, got = db.dory(), {}
+def test_what_a_callback_gets(db: Db, events: Events) -> None:
+    """run's gets the input, a new copy each time; the other two get nothing.
+    A call is named after its callback, or as it says; a lambda has no name."""
+    d, seen = db.dory(early_validation="off"), []
+    model = Calls(lambda: db.add("order", 1))
 
-    def workflow() -> None:
-        for n, args in enumerate([(), ("a", [1]), ["a", 1], {"a": 1}]):
-            for operation in (d.data_call, d.reason_call):
-                name = f"{operation.__name__} {n}"
-                operation(args, lambda *args, name=name: got.update({name: args}), name=name)
-        d.reason_call((1,), functools.partial(lambda *args: got.update(partial=args)))
+    def read() -> int:
+        return int(db.read(dory.sql_session(), "order"))
 
-    d.run(workflow)
-    for operation in ("data_call", "reason_call"):
-        assert [got[f"{operation} {n}"] for n in range(4)] == [(), ("a", [1]), (["a", 1],), ({"a": 1},)]
-    assert got["partial"] == (1,)
+    def workflow(input: dict[str, list[int]]) -> int:
+        seen.append(list(input["orders"]))
+        input["orders"].append(0)  # the run's own
+        n: int = d.data_call(input, read)
+        d.reason_call(None, functools.partial(model, n))
+        d.reason_call(None, lambda: n, name="last")
+        d.reason_call(None, lambda: None)
+        return n
+
+    mine = {"orders": [7]}
+    assert d.run(mine, workflow) == 42 and mine == {"orders": [7]}
+    assert seen == [[7], [7]]
+    for call in ("run outside V 0:read", "execute 1:Calls", "execute 2:last", "execute 3:reason_call"):
+        assert events.count(f"SPECULATE {call}") == 1
 
 
 def test_dory_takes_the_engine_or_its_url(db: Db) -> None:
     for business in (db.engine, db.engine.url, db.url):
         d = Dory(business)
         try:
-            assert d.run(lambda: d.data_call((), lambda: 1, name="one")) == 1
+            assert run(d, lambda: d.data_call((), lambda: 1)) == 1
         finally:
             d.close()
     with pytest.raises(TypeError, match="takes the engine"):
@@ -122,18 +173,18 @@ def test_dory_takes_the_engine_or_its_url(db: Db) -> None:
 def test_calls_outside_their_own_workflow_are_refused(db: Db) -> None:
     refund, other = Refund(db), db.dory()
     for call in (refund.dory.data_call, refund.dory.reason_call):
-        with pytest.raises(DoryError, match="read outside a Dory workflow") as failed:
-            call(("refunded",), refund.read)
+        with pytest.raises(DoryError, match="outside a Dory workflow") as failed:
+            call("refunded", lambda: refund.read("refunded"))
         assert failed.value.reason is Reason.UNSUPPORTED
         with pytest.raises(DoryError, match="a call of another Dory"):
-            other.run(lambda: call(("refunded",), refund.read))
+            run(other, lambda: call("refunded", lambda: refund.read("refunded")))
 
 
 def test_workflows_at_the_same_time_keep_the_limit(db: Db) -> None:
     """Eight refunds of 100 at once, of which two fit."""
     refund = Refund(db, engine_kwargs={} if db.backend == "sqlite" else {"pool_size": 10})
     with ThreadPoolExecutor(8) as pool:
-        started = [pool.submit(refund.dory.run, refund.workflow, "refunded", 100) for _ in range(8)]
+        started = [pool.submit(run, refund.dory, refund.workflow, "refunded", 100) for _ in range(8)]
         paid = [workflow.result()["paid"] for workflow in started]
     assert sorted(paid) == [0] * 6 + [100, 100]
     assert db.value("refunded") == 500
@@ -174,9 +225,9 @@ def test_a_functions_transaction_is_a_savepoint(db: Db) -> None:
             d.data_call((), fails)
         except DataCallError as exc:
             error = str(exc)
-        return first, error, d.data_call(("refunded",), refund.read)
+        return first, error, d.data_call("refunded", lambda: refund.read("refunded"))
 
-    first, error, value = d.run(workflow)
+    first, error, value = run(d, workflow)
     assert (first, value) == ("kept the first", 301) and "over the limit" in error
     assert db.value("refunded") == 301
 
@@ -188,7 +239,7 @@ def test_the_sessions_of_a_call_and_sql_session_are_one_transaction(db: Db) -> N
         refund.add(dory.sql_session(), "refunded", 5)
         return refund.read("refunded")
 
-    assert refund.dory.run(refund.dory.data_call, (), both) == 305
+    assert refund.dory.run((), lambda args: refund.dory.data_call(args, both)) == 305
     with pytest.raises(DoryError, match="outside a Data call"):
         dory.sql_session()
 
@@ -210,7 +261,7 @@ def test_what_a_function_may_not_do(db: Db) -> None:
 
     for function, what in ((connects, "connection of the function's own"), (elsewhere, "on another database")):
         with pytest.raises(DoryError, match=what) as failed:
-            d.run(d.data_call, (), function)
+            d.run((), lambda args: d.data_call(args, function))
         assert failed.value.reason is Reason.UNSUPPORTED
 
 
@@ -237,7 +288,7 @@ def test_a_retry_loop_of_the_application_does_not_see_a_conflict(db: Db, events:
                 tries.append("the loop")
         return "gave up"
 
-    assert d.run(d.data_call, (), pay) == "paid"
+    assert d.run((), lambda args: d.data_call(args, pay)) == "paid"
     assert tries == [1] and db.value("refunded") == 310
     assert events.count("VALIDATE begin V") == 2
 
@@ -252,7 +303,7 @@ def test_guarded_refuses_sessions_outside_data_calls(db: Db, how: str) -> None:
 
     def workflow() -> int:
         with dory.guarded(d.config.database_url, "@db_step"):
-            before: int = d.data_call(("refunded",), refund.read)
+            before: int = d.data_call("refunded", lambda: refund.read("refunded"))
             try:
                 if how == "session":
                     with Session(db.engine) as session, session.begin():
@@ -264,7 +315,7 @@ def test_guarded_refuses_sessions_outside_data_calls(db: Db, how: str) -> None:
             return before
 
     with pytest.raises(DoryError, match="outside a Data call .what uses the database is marked @db_step") as failed:
-        d.run(workflow)
+        run(d, workflow)
     assert failed.value.reason is Reason.UNSUPPORTED
     assert db.value("refunded") == 300
 
@@ -275,7 +326,7 @@ def test_outside_a_workflow_a_session_is_what_it_was(db: Db) -> None:
     assert db.value("refunded") == 400
 
 
-# --- finish: execute's last part, for V only --------------------------------------------
+# --- finish: the workflow's last part, for V only --------------------------------------------
 
 
 class Order:
@@ -312,7 +363,7 @@ def test_finish_runs_in_v_only(db: Db, more: int, sync: bool) -> None:
         return f"order {n}"
 
     d = db.dory(early_validation="off")
-    output = d.execute(order, finish=finish) if sync else asyncio.run(d.execute(later, finish=finish))
+    output = run(d, order, finish=finish) if sync else asyncio.run(run(d, later, finish=finish))
     n = 41 + more
     assert output == f"order {n}" and seen == [n]
     assert db.value("order") == 100 + n and db.orders() == [n]
@@ -323,5 +374,5 @@ def test_finish_raises_and_nothing_is_committed(db: Db) -> None:
         raise ValueError("finish")
 
     with pytest.raises(ValueError, match="finish"):
-        db.dory().execute(Order(db), finish=finish)
+        run(db.dory(), Order(db), finish=finish)
     assert db.orders() == [] and db.value("order") == 41

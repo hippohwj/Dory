@@ -23,23 +23,24 @@ from sqlalchemy.orm import Session
 import dory
 from conftest import Dories
 from dory import Dory, DoryError, Once, Reason
-from dory._binding import BusinessTx, DatabaseBinding
 from dory._errors import RetryableDbError, VAborted
+from dory._mssql import SQLServerBinding, SQLServerTx
 from dory._types import Call, CallKind, Result
-from support import data, reason
+from support import data, reason, run_once
+from support import run as run_workflow
 
 Step = Callable[[Session], Any]
 
 
 def call(step: Step, position: int = 0) -> Call:
-    return Call(position, "call", CallKind.DATA, b"", lambda: step(dory.sql_session()), (), position + 1)
+    return Call(position, "call", CallKind.DATA, b"", lambda: step(dory.sql_session()), position + 1)
 
 
-def run(binding: DatabaseBinding, tx: BusinessTx, step: Step) -> Result:
+def run(binding: SQLServerBinding, tx: SQLServerTx, step: Step) -> Result:
     return binding.run_in_savepoint(tx, call(step))
 
 
-def run_private(binding: DatabaseBinding, step: Step, *earlier: Step) -> Result:
+def run_private(binding: SQLServerBinding, step: Step, *earlier: Step) -> Result:
     return binding.run_private([call(s, n) for n, s in enumerate((*earlier, step))])[-1]
 
 
@@ -255,7 +256,7 @@ def test_a_deadlock_victim_is_a_conflict(d: Dory, engine: sa.Engine, counters: s
     run(binding, first, read), run(binding, second, read)
     outcome: dict[str, Any] = {}
 
-    def update(name: str, tx: BusinessTx) -> None:
+    def update(name: str, tx: SQLServerTx) -> None:
         try:
             outcome[name] = run(binding, tx, write)
         except BaseException as exc:
@@ -357,11 +358,15 @@ def test_v_commits_there_with_the_completion(occ: tuple[Dory, sa.Engine]) -> Non
 
     def workflow() -> str:
         data("write", sql(f"UPDATE {COUNTERS} SET n = n + 1 WHERE name = 'a'"))
-        seen.append(n_of(own, COUNTERS, "a"))
         return "done"
 
-    assert once.run(workflow_id, workflow) == "done" == once.run(workflow_id, workflow)
-    assert seen == [1, 1] and n_of(own, COUNTERS, "a") == 2
+    def look(output: str) -> str:  # in V, after its write
+        seen.append(n_of(own, COUNTERS, "a"))
+        return output
+
+    for _ in range(2):
+        assert run_once(once, workflow_id, workflow, finish=look) == "done"
+    assert seen == [1] and n_of(own, COUNTERS, "a") == 2
 
 
 def test_outside_v_nothing_is_committed_there(occ: tuple[Dory, sa.Engine]) -> None:
@@ -459,7 +464,7 @@ def test_a_handle_there_takes_effect_when_its_call_returns(occ: tuple[Dory, sa.E
         data("write", write, reason("model", model, a["a"]))
         return "done"
 
-    assert d.run(workflow) == "done"
+    assert run_workflow(d, workflow) == "done"
     assert seen == [1, 11, 11]  # speculate, the write's private transaction, V
     assert n_of(own, COUNTERS, "b") == 11
 
@@ -484,7 +489,7 @@ def test_workflows_that_contend_there_lose_no_update(occ: tuple[Dory, sa.Engine]
 
     def one() -> None:
         try:
-            results.append(d.run(bump))
+            results.append(run_workflow(d, bump))
         except BaseException as exc:  # shown by the assertion below
             results.append(exc)
 

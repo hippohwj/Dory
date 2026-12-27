@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 import dory
 from dory import DataCallError, DoryError, Reason, VariableError
-from support import ALGORITHM_1, Calls, Db, data, reason
+from support import ALGORITHM_1, Calls, Db, data, reason, run
 
 
 def allocate(d: Db, seen: list[int], *, bind: bool = True, review_at: Optional[int] = None) -> Callable[..., Any]:
@@ -81,7 +81,7 @@ def test_each_transaction_uses_the_id_it_allocated(db: Db, bind: bool) -> None:
         reason("reply", later)
         return "placed"
 
-    assert d.run(workflow) == "placed"
+    assert run(d, workflow) == "placed"
     assert db.orders() == [73] and db.value("order") == 74
     if bind:
         assert allocated == [41, 57, 73]  # speculate, the insert's transaction, V
@@ -108,7 +108,7 @@ def test_a_condition_on_a_bound_value_is_compared(db: Db, review_at: int, model_
         reason("reply", later)
         return "placed"
 
-    assert d.run(workflow) == "placed"
+    assert run(d, workflow) == "placed"
     assert model.n == model_calls
     assert db.orders() == [73]
 
@@ -131,7 +131,7 @@ def test_the_function_goes_another_way_in_v(db: Db) -> None:
         reason("reply", later)
         return "placed"
 
-    assert d.run(workflow) == "no counter"
+    assert run(d, workflow) == "no counter"
     assert used == [41]  # speculate only: in V the function did not come to it
     assert later.n == 1
     assert db.orders() == []
@@ -163,7 +163,7 @@ def test_a_failed_call_leaves_no_binding(db: Db) -> None:
                 errors.append([exc.error.category, exc.error.message])
         return errors
 
-    assert d.run(workflow) == [["ValueError", "the tool failed"], ["VariableError", "no variable order_id_1"]]
+    assert run(d, workflow) == [["ValueError", "the tool failed"], ["VariableError", "no variable order_id_1"]]
     assert db.orders() == []
 
 
@@ -195,7 +195,7 @@ def test_a_call_that_fails_after_its_function_returned_leaves_no_binding(db: Db)
                 errors.append([exc.error.category, exc.error.sqlstate])
         return errors
 
-    first, second = d.run(workflow)
+    first, second = run(d, workflow)
     assert first[1] == "23505"  # unique_violation, found at the call's end
     assert second == ["VariableError", None]
 
@@ -232,7 +232,7 @@ def test_a_call_reads_its_own_bindings_and_binds_an_id_once(db: Db) -> None:
             return [out, exc.error.category, exc.error.message]
         return [out]
 
-    assert d.run(workflow) == [
+    assert run(d, workflow) == [
         {"items": [1], "again": "variable items_1 is bound already", "ids": ["items_1"]},
         "VariableError",
         "variable items_1 is bound already",
@@ -262,7 +262,7 @@ def test_data_calls_are_numbered_the_same_in_every_execution(db: Db) -> None:
         data("c", numbered("c"))
         return "done"
 
-    assert d.run(workflow) == "done"
+    assert run(d, workflow) == "done"
     assert set(seen) == {("a", 1), ("b", 2), ("c", 3)}
     assert len(seen) == 16  # speculate 1 + 2 + 3, V 1 and, since it changed, 1 again, repair 2 + 3, V 3
 
@@ -292,7 +292,7 @@ def test_variables_outside_a_data_call_are_refused(db: Db, where: str) -> None:
         return "done"
 
     with pytest.raises(DoryError) as refused:
-        d.run(workflow)
+        run(d, workflow)
     assert refused.value.reason is Reason.UNSUPPORTED
     assert "bind outside a Data call" in str(refused.value)
 
@@ -323,5 +323,5 @@ def test_the_output_with_vs_variables(db: Db) -> None:
             text = text.replace("{{" + name_of + "}}", str(value))
         return text
 
-    assert db.dory().execute(workflow, finish=finish) == "Order 73 is placed."
+    assert run(db.dory(), workflow, finish=finish) == "Order 73 is placed."
     assert seen == [{"order_id_1": 73}] and db.orders() == [73]

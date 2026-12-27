@@ -103,6 +103,16 @@ class DorySignal(BaseException):
     """Ends the running run of the workflow function."""
 
 
+class ReturnedAwaitable(DorySignal):
+    """A callback that is no coroutine function, such as a lambda around an
+    async call, returned an awaitable: it is async all the same. Raised where
+    the callback was invoked as a sync one; value is the awaitable."""
+
+    def __init__(self, value: Any) -> None:
+        super().__init__("the callback is async")
+        self.value = value
+
+
 class VAborted(DorySignal):
     """The DBMS aborted V: a serialization failure, a deadlock, a timing error
     or a lost connection. Validate runs again on the same trace."""

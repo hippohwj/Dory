@@ -24,7 +24,7 @@ import dory
 from dory import Dory, DoryError, Reason, ReasonCallError
 from dory._binding import DatabaseBinding
 from dory._errors import RetryableDbError
-from support import ALGORITHM_1, Calls, Db, Events, data, reason
+from support import ALGORITHM_1, Calls, Db, Events, data, reason, run
 
 # --- the refund -----------------------------------------------------------------
 
@@ -62,7 +62,7 @@ def test_a_changed_row_that_changes_no_request_commits_without_a_model_call(db: 
     it, and commits without a model call. What it writes and returns comes
     from its own reads."""
     refund = Refund(db, more=50)
-    assert db.dory(**ALGORITHM_1).run(refund) == {"notice": "We refund 100 dollars.", "refunded_before": 350}
+    assert run(db.dory(**ALGORITHM_1), refund) == {"notice": "We refund 100 dollars.", "refunded_before": 350}
     assert refund.model_calls == (1, 1, 1)
     assert (db.value("paid"), db.value("refunded")) == (100, 450)
     assert refund.amounts == [100, 100]  # speculate, V
@@ -75,7 +75,7 @@ def test_a_changed_request_repairs_from_there_with_vs_results(db: Db, events: Ev
     request another one. Repair goes on from the notice, call 3: the calls
     before it take V's results, the refund's read among them."""
     refund = Refund(db, more=150)
-    assert db.dory(**ALGORITHM_1).run(refund) == {"notice": "We refund 50 dollars.", "refunded_before": 450}
+    assert run(db.dory(**ALGORITHM_1), refund) == {"notice": "We refund 50 dollars.", "refunded_before": 450}
     assert refund.model_calls == (1, 1, 2)
     assert refund.amounts == [100, 50, 50]  # speculate, V, repair; the last V needs no glue code
     assert (db.value("paid"), db.value("refunded")) == (50, 500)
@@ -101,7 +101,7 @@ def test_repair_mode(db: Db, mode: str, calls: tuple[int, int, int]) -> None:
         reason("third", third, "the same")
         return int(n)
 
-    assert db.dory(repair_mode=mode).run(workflow) == 42
+    assert run(db.dory(repair_mode=mode), workflow) == 42
     assert (first.n, second.n, third.n) == calls
 
 
@@ -134,7 +134,7 @@ def test_the_code_branches_on_what_the_llm_does_not_see(db: Db, way: str) -> Non
         reason("last", last, "z")
         return f"long {n}"
 
-    result = db.dory(repair_mode="selective_reuse").run(workflow)
+    result = run(db.dory(repair_mode="selective_reuse"), workflow)
     if way == "fewer":
         assert (result, last.n) == ("short 61", 1)
     elif way == "more":
@@ -159,7 +159,7 @@ def test_a_run_that_catches_everything_still_ends(db: Db) -> None:
         data("write", db.write, "order", n + 100)
         return int(n)
 
-    assert db.dory().run(workflow) == 42
+    assert run(db.dory(), workflow) == 42
     assert model.n == 2 and db.value("order") == 142
 
 
@@ -183,7 +183,7 @@ def test_a_request_that_changes_by_itself_uses_up_k(db: Db, events: Events) -> N
         data("write", db.write, "order", 0)
 
     with pytest.raises(DoryError) as failed:
-        db.dory(**ALGORITHM_1, K=3).run(workflow)
+        run(db.dory(**ALGORITHM_1, K=3), workflow)
     assert failed.value.reason is Reason.ATTEMPTS_EXHAUSTED
     assert model.n == 3 and db.value("order") == 41
     assert events.count("VALIDATE deviation at call 1") == 3 and events.count("REPAIR run the function") == 2
@@ -199,7 +199,7 @@ def test_a_time_in_the_request_stands(db: Db, events: Events) -> None:
         data("write", db.write, "order", 0)
         return str(reason("model", model, f"at {time.time_ns()}"))
 
-    assert db.dory(K=1).run(workflow).startswith("at ")
+    assert run(db.dory(K=1), workflow).startswith("at ")
     assert model.n == 1 and db.value("order") == 0
     assert events.count("VALIDATE begin V") == 1
 
@@ -225,7 +225,7 @@ def test_conflicts_and_deviations_count_together(db: Db, events: Events, monkeyp
             reason("model", model, n)
             return int(n)
 
-        return int(db.dory(K=k, conflict_backoff_seconds=0.0).run(workflow))
+        return int(run(db.dory(K=k, conflict_backoff_seconds=0.0), workflow))
 
     assert execution(3) == 42
     assert events.count("VALIDATE 40001: validate again") == 1
@@ -253,7 +253,7 @@ def test_a_data_call_that_changes_by_itself(db: Db) -> None:
         reason("model", unseen, "hello")
         return str(made)
 
-    assert db.dory().run(workflow) == ids[2]
+    assert run(db.dory(), workflow) == ids[2]
     assert len(ids) == 3 and unseen.n == 1
 
 
@@ -278,7 +278,7 @@ def test_a_recorded_error_is_an_answer_too(db: Db) -> None:
             return f"{exc.error.category}: {exc.error.message}"
         return "answered"
 
-    assert db.dory().run(workflow) == "ValueError: no answer"
+    assert run(db.dory(), workflow) == "ValueError: no answer"
     assert calls.n == 1 and db.value("order") == 42
 
 
@@ -300,7 +300,7 @@ def test_repair_asks_again_where_the_model_failed(db: Db) -> None:
         except ReasonCallError:
             return "gave up"
 
-    assert db.dory().run(workflow) == "fine"
+    assert run(db.dory(), workflow) == "fine"
     assert (first.n, tries.n) == (2, 2)
 
 
@@ -322,7 +322,7 @@ def test_an_exception_of_vs_run_is_the_workflows(db: Db) -> None:
         return int(n)
 
     with pytest.raises(TooMuch) as failed:
-        db.dory(**ALGORITHM_1).run(workflow)
+        run(db.dory(**ALGORITHM_1), workflow)
     assert failed.value.args == (61,)
     assert db.value("order") == 61 and model.n == 1
 
@@ -343,7 +343,7 @@ def test_an_exception_outside_v_is_not_final(db: Db, events: Events) -> None:
         reason("model", model, n)
         return int(n)
 
-    assert db.dory().run(workflow) == 61
+    assert run(db.dory(), workflow) == 61
     assert events.count("SPECULATE the function raised: ValueError: 41") == 1
     assert events.count("REPAIR run the function from call 1") == 1 and model.n == 1
 
@@ -363,7 +363,7 @@ def test_refused(db: Db, what: str) -> None:
             elif what == "a call in a call":
                 reason("outer", lambda: data("inner", db.read, "order"))
             elif what == "a workflow in a workflow":
-                d.run(lambda: 1)
+                run(d, lambda: 1)
             else:
                 import contextvars
                 import threading
@@ -386,7 +386,7 @@ def test_refused(db: Db, what: str) -> None:
         return "done"
 
     with pytest.raises(DoryError) as failed:
-        d.run(workflow)
+        run(d, workflow)
     assert failed.value.reason is Reason.UNSUPPORTED
 
 
@@ -410,7 +410,7 @@ def test_current(db: Db, changed: bool) -> None:
         data("read", db.read, "order")
         reason("model", model, "x")
 
-    db.dory().run(workflow)
+    run(db.dory(), workflow)
     assert seen == [False] + [True] * changed and dory.current() is None
 
 
@@ -421,7 +421,7 @@ def run_async(d: Dory, *functions: Callable[..., Any]) -> list[Any]:
     """Run the async workflow functions together on one event loop."""
 
     async def main() -> list[Any]:
-        return await asyncio.gather(*(d.run(f) for f in functions))
+        return await asyncio.gather(*(run(d, f) for f in functions))
 
     return asyncio.run(asyncio.wait_for(main(), 60))
 
@@ -560,7 +560,7 @@ def test_early_repair(db: Db, events: Events, mode: str, asked: int) -> None:
         data("write", db.write, "order", n + 1)
         return int(n)
 
-    assert db.dory(early_validation="repair", repair_mode=mode).run(workflow) == 42
+    assert run(db.dory(early_validation="repair", repair_mode=mode), workflow) == 42
     assert events.count("SPECULATE early repair: deviation at call 0") == 1
     assert model.n == asked and events.count("VALIDATE begin V") == 1
 
@@ -584,7 +584,7 @@ def test_early_validation_is_part_of_the_replay(db: Db, monkeypatch: pytest.Monk
         return run_private(calls, *args)
 
     monkeypatch.setattr(d._db, "run_private", counted)
-    assert d.run(workflow) == 42
+    assert run(d, workflow) == 42
     assert transactions == [["read"], ["read", "write"], ["read", "write", "again"]]
 
 
@@ -606,7 +606,7 @@ def test_early_validation_and_a_random_id(db: Db, events: Events) -> None:
         data("count", db.count)
         return "done"
 
-    assert db.dory(early_validation="repair", repair_mode="selective_reuse").run(workflow) == "done"
+    assert run(db.dory(early_validation="repair", repair_mode="selective_reuse"), workflow) == "done"
     assert db.value("order") == 7 and (first.n, second.n) == (1, 1)
     assert events.count("(SPECULATE|REPAIR) early repair") == 1
     assert events.count("REPAIR changed no request: go on 0:new_id") == 1
@@ -631,7 +631,7 @@ def test_when_early_validation_compares(db: Db, events: Events, skip: bool) -> N
         data("write", db.write, "order", 7)
         return "done"
 
-    assert db.dory(early_validation="repair", skip_read_only=skip).run(workflow) == "done"
+    assert run(db.dory(early_validation="repair", skip_read_only=skip), workflow) == "done"
     assert [e for e in events.all() if "early" in e] == [
         *(["SPECULATE early check 3:again: 1 calls match"] if not skip else []),
         "SPECULATE early check 6:last: 2 calls match",
@@ -668,7 +668,7 @@ def test_a_change_behind_two_model_calls(db: Db, events: Events, asynchronous: b
         return n
 
     d = db.dory(early_validation="repair")
-    assert (run_async(d, workflow)[0] if asynchronous else d.run(plain)) == 42
+    assert (run_async(d, workflow)[0] if asynchronous else run(d, plain)) == 42
     assert (first.n, second.n) == (2, 2)
     assert events.count("SPECULATE early miss 0:read: recorded 41, now 42") == 1
     assert events.count("VALIDATE begin V") == 1
@@ -696,7 +696,7 @@ def test_a_conflict_in_a_compared_replay(db: Db, events: Events, monkeypatch: py
         return run_private(calls, measure, stop)
 
     monkeypatch.setattr(d._db, "run_private", failing)
-    assert d.run(workflow) == 41 and tries == [2, 2, 3]
+    assert run(d, workflow) == 41 and tries == [2, 2, 3]
     assert events.count("SPECULATE 40001 outside V, wait .* 2:again") == 1
     assert events.count("SPECULATE early check 2:again: 1 calls match") == 1
 
@@ -721,7 +721,7 @@ def test_which_answers_early_repair_keeps(
         data("write", db.write, "a", seen + 40)
         return seen
 
-    assert db.dory(early_validation="repair", repair_mode=mode).run(workflow) == 2
+    assert run(db.dory(early_validation="repair", repair_mode=mode), workflow) == 2
     assert (first.n, second.n, third.n) == calls
     assert db.value("a") == 42
     assert events.count("VALIDATE begin V") == 1

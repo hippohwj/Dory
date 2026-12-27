@@ -61,6 +61,7 @@ adds to the function (once.py).
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import logging
 import threading
 import time
@@ -80,6 +81,7 @@ from ._errors import (
     DoryError,
     Reason,
     RetryableDbError,
+    ReturnedAwaitable,
     VAborted,
 )
 from ._function import FunctionRun, _run, executing
@@ -102,17 +104,17 @@ class Workflow:
     run needs beside them."""
 
     name: str  # for the log
-    function: Callable[..., Any]
-    args: tuple[Any, ...]
-    kwargs: dict[str, Any]
+    input: Any
+    function: Callable[[Any], Any]
     step: Optional[Step]  # a durable framework's
-    loop: Optional[asyncio.AbstractEventLoop]  # where an async function runs outside V
-    db: DatabaseBinding
+    # Where an async function runs outside V; None for a sync one.
+    loop: Optional[asyncio.AbstractEventLoop]
+    db: DatabaseBinding[Any]
     canon: Canonicalizer
     config: DoryConfig
     places: Optional[threading.BoundedSemaphore]  # max_concurrent_validates
     ends_at: float  # the deadline, by time.monotonic()
-    finish: Optional[Callable[[Any], Any]] = None  # Dory.execute's
+    finish: Optional[Callable[[Any], Any]] = None  # Dory.run's
     private_waits: int = 0  # how often a private execution has waited (_wait)
     # Early validation: Data calls whose changed result changed no request in
     # the repair for it (RunWorkflow._no_matter).
@@ -273,7 +275,7 @@ class RunWorkflow(FunctionRun):
         async def execute() -> dict[str, Any]:
             result = await self._call_llm_async(call)
             overtaken = self._started - call.position - 1
-            own.append(dataclasses.replace(result, overtaken=overtaken))
+            own.append(dataclasses.replace(result, awaited=True, overtaken=overtaken))
             return own[0].to_dict()
 
         recorded = await step(call, execute)
@@ -304,19 +306,23 @@ class RunWorkflow(FunctionRun):
         self.event("execute", call)
         try:
             with executing(call):
-                value = call.perform(call.input)
+                value = call.callback()
         except DoryError:
             raise
         except Exception as exc:
             return self._called(call, Result(error=_llm_error(exc)))
+        if inspect.isawaitable(value):
+            raise ReturnedAwaitable(value)
         return self._called(call, Result(self.workflow.canon.result_bytes(value)))
 
     async def _call_llm_async(self, call: Call) -> Result:
-        self.workflow.check_deadline()
-        self.event("execute", call)
+        started = self._awaiting.pop(call.position, None)  # the callback was invoked already
+        if started is None:
+            self.workflow.check_deadline()
+            self.event("execute", call)
         try:
             with executing(call):
-                value = await call.perform(call.input)
+                value = await (call.callback() if started is None else started)
         except DoryError:
             raise
         except Exception as exc:

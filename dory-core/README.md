@@ -8,7 +8,7 @@ pip install -e dory-core       # imports as dory
 
 ## The interface
 
-The core sees a workflow only through three operations. `run` stands for the workflow as a whole, `data_call` for one Data call, and `reason_call` for one Reason call. Each takes a callback, a closure that does the actual work: the core invokes it when and where the protocol requires, or returns a recorded result without invoking it. Whether the workflow's code fixes the order of the calls or a model chooses them (a ReAct loop) makes no difference.
+The core sees a workflow only through three operations. `run` stands for the workflow as a whole, `data_call` for one Data call, and `reason_call` for one Reason call. Each takes its input together with a callback, a closure that does the actual work: the core invokes it when and where the protocol requires, or returns a recorded result without invoking it. Whether the workflow's code fixes the order of the calls or a model chooses them (a ReAct loop) makes no difference.
 
 ```python
 from dory import Dory
@@ -23,22 +23,23 @@ def book(trip):
     with Session(engine) as session, session.begin(): ...
 
 def workflow(day):
-    trips = dory.data_call((day,), search)
-    trip = dory.reason_call({"trips": trips}, ask)      # ask(request) calls the model
-    dory.data_call((trip,), book)
+    trips = dory.data_call(day, lambda: search(day))
+    request = {"trips": trips}
+    trip = dory.reason_call(request, lambda: ask(request))   # ask calls the model
+    dory.data_call(trip, lambda: book(trip))
     return trip
 
-dory.run(workflow, "2026-12-27")                        # commits once, or not at all
+dory.run("2026-12-27", workflow)                        # commits once, or not at all
 ```
 
 | Operation | What it does |
 | --- | --- |
 | `Dory(engine, K=100, **settings)` | Dory on one business database; `close()` closes its connections. The settings, all optional, are the fields of `DoryConfig` in `dory/_config.py`, with what each does |
-| `run(f, *args, **kwargs)` | run `f` as one Dory workflow and return what it returned in the transaction that committed. For an async `f` it is awaited, and `f` may make async Reason calls in parallel |
-| `data_call(args, call, *, name=None)` | a Data call: `call(*args)`, with the SQLAlchemy sessions it opens bound to the transaction the core chose. An error of the database or of `call` is a `DataCallError` in `f` |
-| `reason_call(request, call, *, name=None)` | a Reason call: `call(request)`. `request` is the complete request: what is not in it is not checked. An error is a `ReasonCallError` in `f`. For an async `call` it is awaited |
+| `run(input, call)` | run `call(input)`, the workflow function `f` with its input, as one Dory workflow, and return what it returned in the transaction that committed. Every execution gets a new copy of the input |
+| `data_call(args, call, *, name=None)` | a Data call: `call()`, with the SQLAlchemy sessions it opens bound to the transaction the core chose. An error of the database or of `call` is a `DataCallError` in `f` |
+| `reason_call(request, call, *, name=None)` | a Reason call: `call()`. `request` is the complete request: what is not in it is not checked. An error is a `ReasonCallError` in `f` |
 
-`args` and `request` are what the trace keeps and compares. A tuple is the callback's arguments, anything else its one argument. `name` (the callback's without it) says in the log which call it is.
+`args` and `request` are what the trace keeps and compares; the callback closes over what it needs of them. A Data call's callback is invoked again in later transactions, so what it closes over must stay as it is. `run` and `reason_call` are awaited when their callback is async: an `async def`, or a lambda around an async call, as in `reason_call(request, lambda: model.get_response(request))`. An async workflow may make Reason calls in parallel. `name` (without it the callback's own; a lambda has none) says in the log which call it is, and is compared with the call.
 
 **The callback's sessions.** The function of a Data call opens its own sessions, `Session(engine)` or a `sessionmaker`'s, and does not know Dory (`_sessions.py`). While the core runs it, those sessions get the chosen transaction, in which the function's own commit and rollback only end a savepoint: only Dory commits. A conflict reported by the database goes past the function's handlers to Dory. Refused are a commit of the whole transaction, a connection the function opens itself, and a session on another database.
 
@@ -48,7 +49,7 @@ An adapter also uses:
 | --- | --- |
 | `current()` | `None` outside a Dory workflow; `current().in_v` says whether the code runs in V, where an adapter turns off what waits for a service |
 | `refuse(what)` | `f` did what it cannot do under Dory; the workflow fails with `UNSUPPORTED` |
-| `execute(f, args, kwargs, *, finish, step, name)` | `run` with a last part for V only (`finish(output)`, before the commit, for what the adapter writes with the workflow, as a session's items), a durable framework's `step`, and a name for the log |
+| `run(input, call, *, finish, step, name)` | `finish(output)` is a last part for V only, before the commit, for what the adapter writes with the workflow, as a session's items; `step` a durable framework's step; `name` what the log calls the run |
 | `sql_session()` | in a Data call: its transaction as a session, for a framework that hands its functions one |
 | `guarded(url, mark)` | around a workflow's function: the application's sessions on the database are refused outside its Data calls |
 
@@ -68,7 +69,7 @@ What this asks of `f`:
 
 - Its code is deterministic given what the calls return. When V skips the glue code, a time or a random value that it chose outside V stands. When V runs it, such a value in a request is a deviation, and until `K` ends the workflow if this happens in every V; the DEBUG log shows where the two requests differ.
 - It touches shared state only through `data_call`: what it reads elsewhere is not checked. It does not wait for a service outside the calls, since it may run in V too.
-- What is to happen in V alone goes into `finish` (`execute`), not behind `current().in_v` in `f`, which V may skip.
+- What is to happen in V alone goes into `finish`, not behind `current().in_v` in `f`, which V may skip.
 - The function of a Data call touches only the database. Every transaction executes it again, so what it adds to an object in memory is added more than once.
 - An exception that `f` raises in V rolls V back and reaches the caller as it is. An error recorded for a Reason call is a result like any other: V takes it.
 
@@ -90,7 +91,7 @@ The other settings are waits, timeouts and sizes. A V that the database aborted,
 
 | | |
 | --- | --- |
-| `Once(dory, tenant_id).run(workflow_id, f, args, kwargs, *, finish, step, name)` | commits at most once for a workflow ID: V also inserts a row with the output into `dory_meta.completion`, and a completed workflow returns that output. `cancel(workflow_id)` stops a workflow that has not committed. A failure is not recorded, so the same ID can run again. `current_workflow_id()` and `stable_id(label)` belong to it |
+| `Once(dory, tenant_id).run(workflow_id, input, call, *, finish, step, name)` | commits at most once for a workflow ID: V also inserts a row with the output into `dory_meta.completion`, and a completed workflow returns that output. `cancel(workflow_id)` stops a workflow that has not committed. A failure is not recorded, so the same ID can run again. `current_workflow_id()` and `stable_id(label)` belong to it |
 | `retrying(call, RetryPolicy(...))` | a Reason call's callback that is tried again when it fails |
 | `bind`, `bound`, `variables`, `data_call_number` | in a Data call: the paper's opaque variable bindings. A value is kept in the transaction for its later Data calls, without being returned. Every transaction has values of its own, so in V a later call gets what V read, and a changed value behind a variable reaches no request |
 | `register_projection(type, rule)` | what of an object counts when calls are compared. The rules for LangChain's messages, models and tools are in `dory-langgraph` (`dory_langgraph/langchain.py`) |
@@ -100,7 +101,7 @@ The other settings are waits, timeouts and sizes. A V that the database aborted,
 
 ## Adapters
 
-An adapter integrates one framework in three steps, one for each operation: it packs the framework's run loop into `run`, its model calls into `reason_call`, and the calls of its database tools into `data_call`. It contains no protocol logic, and the core no framework's.
+A new framework needs only a new adapter, and a new database only a new binding. An adapter integrates one framework in three steps, one for each operation: it packs the framework's run loop into `run`, its model calls into `reason_call`, and the calls of its database tools into `data_call`. It contains no protocol logic, and the core no framework's.
 
 | Framework | Adapter |
 | --- | --- |
@@ -117,14 +118,17 @@ An adapter integrates one framework in three steps, one for each operation: it p
 | `_protocol.py` | Algorithm 1: speculate, validate, repair |
 | `_function.py` | one run of `f`, sync or async, and the calls it makes |
 | `_trace.py` | the trace |
-| `_binding.py` | the database binding: V, the private transactions, the Data calls in them |
+| `_binding.py` | the database binding: V, the private transactions, the Data calls in them. What all databases share |
+| `_postgresql.py`, `_mssql.py`, `_sqlite.py` | the binding of each database, with everything particular to it: PostgreSQL (the commit guard, deferred constraints, a V whose connection was lost), SQL Server (its errors, lost transactions, memory-optimized tables; `pip install dory-core[mssql]` and Microsoft's ODBC driver), SQLite (for tests) |
+| `_databases.py` | which binding a database URL gets |
 | `_sessions.py` | the sessions of a Data call's callback |
 | `_variables.py` | values kept inside a transaction |
 | `_sqlstate.py` | the database's errors: a conflict, a timing error, a lost connection, or a call's result |
-| `_mssql.py` | SQL Server (`pip install dory-core[mssql]` and Microsoft's ODBC driver): its errors, lost transactions, memory-optimized tables |
 | `_codec.py` | the canonical form in which requests and results are kept and compared |
 | `_config.py`, `_errors.py`, `_types.py` | the settings, the errors, the types |
 | `once.py`, `_retry.py`, `_fake_llm.py` | what stands beside the core |
+
+A binding for another database is a subclass of `DatabaseBinding` that begins a SERIALIZABLE transaction (`_open`), counts the rows a transaction changed, makes the completion table, and overrides what the database does differently, such as savepoints, or a transaction that an error ends. The database has to have SERIALIZABLE transactions; whether by locks, by SSI or optimistically makes no difference.
 
 ## Log
 

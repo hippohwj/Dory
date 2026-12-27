@@ -49,7 +49,7 @@ class CoreMethod:
                 "termination": str(simulation.termination_reason)}
 
     def background(self, run: Run, worker: int) -> dict[str, Any]:
-        return self.once.run(f"background-{worker}", self._background, (worker,), name="background")
+        return self.once.run(f"background-{worker}", worker, self._background, name="background")
 
     def _background(self, worker: int) -> dict[str, Any]:
         status = self._db("read_flight", workload.read_flight_status)
@@ -63,7 +63,7 @@ class CoreMethod:
 
     def _db(self, name: str, fn: Callable[..., Any], *args: Any) -> Any:
         t = self.tables
-        return self.once.dory.data_call(args, lambda *a: fn(dory.sql_session(), t, *a), name=name)
+        return self.once.dory.data_call(args, lambda: fn(dory.sql_session(), t, *args), name=name)
 
     def _compute(self, name: str, fn: Callable[..., Any], *args: Any) -> Any:
-        return self.once.dory.reason_call(args, fn, name=name)
+        return self.once.dory.reason_call(args, lambda: fn(*args), name=name)

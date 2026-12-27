@@ -16,7 +16,7 @@ import dory
 from dory import DoryError, Once, Reason
 from dory._binding import DatabaseBinding
 from dory._errors import CommitOutcomeUnknown
-from support import Calls, Db, data, reason, wid
+from support import Calls, Db, data, reason, run_once, wid
 
 
 def make(db: Db, **settings: Any) -> Once:
@@ -25,7 +25,7 @@ def make(db: Db, **settings: Any) -> Once:
 
 def refused(once: Once, workflow_id: str, f: Any, *args: Any) -> Reason:
     with pytest.raises(DoryError) as failed:
-        once.run(workflow_id, f, args)
+        run_once(once, workflow_id, f, *args)
     assert failed.value.workflow_id == workflow_id
     return failed.value.reason
 
@@ -42,9 +42,9 @@ def test_the_second_run_returns_the_first_ones_output(db: Db) -> None:
         reason("model", model, note)
         return (n, {"note": note})
 
-    assert once.run(workflow_id, workflow, ("x",)) == (41, {"note": "x"})
+    assert run_once(once, workflow_id, workflow, "x") == (41, {"note": "x"})
     db.add("order", 1)
-    assert once.run(workflow_id, workflow, ("x",)) == (41, {"note": "x"})
+    assert run_once(once, workflow_id, workflow, "x") == (41, {"note": "x"})
     assert db.orders() == [41] and model.n == 1
     assert refused(once, workflow_id, workflow, "y") is Reason.INPUT_MISMATCH
     row = once.find(workflow_id)
@@ -65,11 +65,11 @@ def test_a_failure_is_not_recorded(db: Db) -> None:
         return "done"
 
     with pytest.raises(ValueError, match="not today"):
-        once.run(workflow_id, workflow)
+        run_once(once, workflow_id, workflow)
     assert once.find(workflow_id) is None and db.orders() == []
     fails.clear()
     fails.append(False)
-    assert once.run(workflow_id, workflow) == "done" and db.orders() == [7]
+    assert run_once(once, workflow_id, workflow) == "done" and db.orders() == [7]
 
 
 def test_two_executions_at_once(db: Db) -> None:
@@ -95,7 +95,7 @@ def test_two_executions_at_once(db: Db) -> None:
         session.execute(sa.text(f"UPDATE {db.t('counter')} SET n = n + 1 WHERE name = 'order'"))
 
     with ThreadPoolExecutor(2) as pool:
-        a, b = pool.map(lambda _: once.run(workflow_id, workflow), range(2))
+        a, b = pool.map(lambda _: run_once(once, workflow_id, workflow), range(2))
     assert a == b and len(made) == 2 and db.value("order") == 42
 
 
@@ -128,8 +128,8 @@ def test_cancel(db: Db) -> None:
     assert refused(once, late, writes) is Reason.CANCELLED and db.orders() == []
 
     done = wid()
-    assert once.run(done, lambda: "done") == "done"
-    assert once.cancel(done) == "SUCCESS" and once.run(done, lambda: "done") == "done"
+    assert run_once(once, done, lambda: "done") == "done"
+    assert once.cancel(done) == "SUCCESS" and run_once(once, done, lambda: "done") == "done"
 
 
 def test_an_acknowledgement_lost_at_commit(db: Db, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -148,7 +148,7 @@ def test_an_acknowledgement_lost_at_commit(db: Db, monkeypatch: pytest.MonkeyPat
         data("insert", db.insert, 7)
         return "done"
 
-    assert once.run(workflow_id, workflow) == "done"
+    assert run_once(once, workflow_id, workflow) == "done"
     assert db.orders() == [7]
 
 
@@ -166,10 +166,24 @@ def test_async(db: Db) -> None:
         return str(await reason("model", llm, prompt))
 
     async def main() -> list[Any]:
-        return [await once.run(workflow_id, workflow, ("hi",)) for _ in range(2)]
+        return [await run_once(once, workflow_id, workflow, "hi") for _ in range(2)]
 
     assert asyncio.run(main()) == ["hi!", "hi!"]
     assert model.n == 1 and db.orders() == [7]
+
+
+def test_an_async_function_is_an_async_def(db: Db) -> None:
+    """A lambda that returns a coroutine is refused: from a recorded output
+    nobody could tell that the caller awaits it."""
+    once, workflow_id = make(db), wid()
+
+    async def workflow(_: None) -> str:
+        return "done"
+
+    with pytest.raises(TypeError, match="async def"):
+        once.run(workflow_id, None, lambda x: workflow(x))
+    assert once.find(workflow_id) is None
+    assert asyncio.run(once.run(workflow_id, None, workflow)) == "done"
 
 
 def test_stable_id(db: Db) -> None:
@@ -184,7 +198,7 @@ def test_stable_id(db: Db) -> None:
         reason("model", Calls())
 
     for _ in range(2):
-        once.run(wid(), workflow)
+        run_once(once, wid(), workflow)
     assert all(len(set(ids)) == 1 and len(ids) >= 2 for ids in seen.values())
     assert len({i for ids in seen.values() for i in ids[0]}) == 8
     with pytest.raises(DoryError, match="outside a Data call"):

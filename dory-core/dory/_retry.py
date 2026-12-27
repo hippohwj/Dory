@@ -39,40 +39,26 @@ class RetryPolicy:
         return RetryPolicy(**settings)
 
 
-def retrying(call: Callable[..., Any], policy: Optional[RetryPolicy]) -> Callable[..., Any]:
+def retrying(call: Callable[[], Any], policy: Optional[RetryPolicy]) -> Callable[[], Any]:
     """A Reason call's callback, tried again as the policy says: to the core that is one Reason
     call. A DoryError is not retried."""
     if policy is None or policy.max_attempts <= 1:
         return call
-    delays = [policy.interval_seconds * policy.backoff_rate**n for n in range(policy.max_attempts - 1)]
-
     if inspect.iscoroutinefunction(call):
 
-        async def again_async(*args: Any) -> Any:
-            for n, delay in enumerate(delays, 1):
-                try:
-                    return await call(*args)
-                except DoryError:
-                    raise
-                except Exception as exc:
-                    wanted = policy.should_retry is None or policy.should_retry(exc)
-                    if inspect.isawaitable(wanted):
-                        wanted = await wanted
-                    if not wanted:
-                        raise
-                    _failed(n, exc)
-                await asyncio.sleep(delay)
-            return await call(*args)
+        async def again_async() -> Any:
+            return await _tries(call, policy)
 
         return again_async
 
     if inspect.iscoroutinefunction(policy.should_retry):
-        raise TypeError("a sync LLM call with an async should_retry")
+        raise TypeError("an async should_retry with an LLM call that is not an async def")
 
-    def again(*args: Any) -> Any:
-        for n, delay in enumerate(delays, 1):
+    def again() -> Any:
+        for n, delay in enumerate(_delays(policy), 1):
             try:
-                return call(*args)
+                value = call()
+                break
             except DoryError:
                 raise
             except Exception as exc:
@@ -80,9 +66,36 @@ def retrying(call: Callable[..., Any], policy: Optional[RetryPolicy]) -> Callabl
                     raise
                 _failed(n, exc)
             time.sleep(delay)
-        return call(*args)
+        else:
+            value = call()
+        # A lambda around an async call: its tries begin when it is awaited.
+        return _tries(call, policy, value) if inspect.isawaitable(value) else value
 
     return again
+
+
+async def _tries(call: Callable[[], Any], policy: RetryPolicy, started: Any = None) -> Any:
+    """An async callback's tries; started is what it returned when it was
+    invoked already."""
+    for n, delay in enumerate(_delays(policy), 1):
+        try:
+            return await (call() if started is None else started)
+        except DoryError:
+            raise
+        except Exception as exc:
+            wanted = policy.should_retry is None or policy.should_retry(exc)
+            if inspect.isawaitable(wanted):
+                wanted = await wanted
+            if not wanted:
+                raise
+            _failed(n, exc)
+        started = None
+        await asyncio.sleep(delay)
+    return await call()
+
+
+def _delays(policy: RetryPolicy) -> list[float]:
+    return [policy.interval_seconds * policy.backoff_rate**n for n in range(policy.max_attempts - 1)]
 
 
 def _failed(tries: int, exc: Exception) -> None:

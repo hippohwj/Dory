@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 import dory
 from dory._types import Call, CallKind
-from support import Calls, Db, Events, data, reason
+from support import Calls, Db, Events, data, reason, run
 
 
 class Counted:
@@ -49,7 +49,7 @@ def test_reads_are_left_out(db: Db, on: bool) -> None:
         call("insert", call.insert, 7)
         return [a, b, call("count", call.count)]
 
-    assert db.dory(early_validation="off", skip_read_only=on).run(workflow) == [41, 5, 1]
+    assert run(db.dory(early_validation="off", skip_read_only=on), workflow) == [41, 5, 1]
     if on:
         assert call.runs == {"read_a": 2, "read_b": 2, "insert": 3, "count": 2}
     else:
@@ -73,7 +73,7 @@ def test_a_step_that_bound_a_handle_is_executed_again(db: Db) -> None:
         reason("later", later)
         return int(call("use", lambda session: dory.bound("n_1")))
 
-    assert db.dory(early_validation="off").run(workflow) == 50
+    assert run(db.dory(early_validation="off"), workflow) == 50
     assert call.runs == {"bind": 4, "count": 2, "use": 2}
 
 
@@ -96,7 +96,7 @@ def test_what_counts_as_a_write(db: Db) -> None:
                 session.execute(sa.text(statement))
             return "done"
 
-        call = Call(0, "call", CallKind.DATA, b"", lambda: sql(dory.sql_session(), None), (), 1)
+        call = Call(0, "call", CallKind.DATA, b"", lambda: sql(dory.sql_session(), None), 1)
         [result] = d._db.run_private([call], {0})
         ran.append(result.error is not None)
         return result.left
@@ -136,7 +136,7 @@ def test_after_a_deviation_v_s_steps_are_measured_once(db: Db, events: Events) -
         call("insert", call.insert, 7)
         return [a, b, c, d]
 
-    assert db.dory(early_validation="off").run(workflow) == [42, 5, 0, 0]
+    assert run(db.dory(early_validation="off"), workflow) == [42, 5, 0, 0]
     assert model.n == 2 and events.count("REPAIR claim") == 2
     # read_b: speculate, the first V, once in repair before count, V. read_a
     # once more: the first V begins again there, since it changed.
@@ -162,7 +162,7 @@ def test_a_step_that_writes_only_in_v(db: Db) -> None:
         reason("model", model, "x")
         return [wrote, call("count", call.count)]
 
-    assert db.dory(early_validation="off").run(workflow) == [True, 1]
+    assert run(db.dory(early_validation="off"), workflow) == [True, 1]
     assert model.n == 1 and db.orders() == [1]
 
 
@@ -182,7 +182,7 @@ def test_with_early_validation(db: Db, events: Events, early: str) -> None:
         call("insert", call.insert, 7)
         return n
 
-    assert db.dory(skip_read_only=True, early_validation=early).run(workflow) == 42
+    assert run(db.dory(skip_read_only=True, early_validation=early), workflow) == 42
     assert events.count(r"SPECULATE early miss 0:read: recorded 41, now 42") == 1
     assert model.n == 2
     if early == "repair":
@@ -203,13 +203,13 @@ def test_without_counts_nothing_is_left_out(db: Db) -> None:
     counts as one that did."""
     call = Counted(db)
     d = db.dory(skip_read_only=True)
-    d._db._writes_asked = True  # asked, and the answer was no
+    d._db._counts_writes = False  # asked, and the answer was no
 
     def workflow() -> int:
         call("read", call.read, "order")
         return int(call("count", call.count))
 
-    assert d.run(workflow) == 0
+    assert run(d, workflow) == 0
     assert call.runs == {"read": 3, "count": 2}
 
 
@@ -229,5 +229,5 @@ def test_track_counts_off(db: Db) -> None:
         call("insert", call.insert, 7)
         return int(call("count", call.count))
 
-    assert d.run(workflow) == 1
-    assert d._db.writes_query() is None and call.runs["insert"] == 3
+    assert run(d, workflow) == 1
+    assert not d._db.counts_writes() and call.runs["insert"] == 3

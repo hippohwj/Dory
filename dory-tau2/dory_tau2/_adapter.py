@@ -164,16 +164,16 @@ def _generate(*args: Any, **kwargs: Any) -> Any:
     name = kwargs.get("call_name") or "generate"
     retry = _installed.store.compute_retry if _installed is not None else None
     request = {"args": list(args), "kwargs": kwargs}
-    return _core.get().reason_call(request, dory.retrying(_model_call, retry), name=name)
 
+    def call() -> Any:
+        """One model call, made now."""
+        message = _ORIGINAL_GENERATE(*args, **kwargs)
+        ledger = _ledger.get()
+        if ledger is not None:
+            ledger.model_call(name, message)
+        return message
 
-def _model_call(request: dict[str, Any]) -> Any:
-    """One model call, made now."""
-    message = _ORIGINAL_GENERATE(*request["args"], **request["kwargs"])
-    ledger = _ledger.get()
-    if ledger is not None:
-        ledger.model_call(request["kwargs"].get("call_name") or "generate", message)
-    return message
+    return _core.get().reason_call(request, dory.retrying(call, retry), name=name)
 
 
 # --- Data calls: tool calls ---------------------------------------------------------
@@ -189,7 +189,10 @@ class DoryEnvironment(Environment):
         self._ledger = ledger
 
     def get_response(self, message: ToolCall) -> ToolMessage:
-        return _core.get().data_call(message, self._invoke, name=message.name)
+        message = message.model_copy(deep=True)  # as it is now
+        return _core.get().data_call(
+            message, lambda: self._invoke(message.model_copy(deep=True)), name=message.name
+        )
 
     def _invoke(self, message: ToolCall) -> ToolMessage:
         """τ²'s own get_response on the controlled session. τ² turns any
@@ -250,7 +253,7 @@ class DoryTau2:
         with self.store.open(uuid.uuid5(uuid.NAMESPACE_URL, workflow_id).hex[:12]) as slot:
             environment = DoryEnvironment(template.environment, slot, ledger)
 
-            def simulation(task_id: str, seed: Optional[int]) -> SimulationRun:
+            def simulation(_: dict[str, Any]) -> SimulationRun:
                 ledger.runs += 1
                 return _ORIGINAL_RUN(_fresh(template, environment))
 
@@ -258,7 +261,7 @@ class DoryTau2:
             try:
                 with _events(workflow_id) as events:
                     run = slot.once.run(
-                        workflow_id, simulation, (task.id, template.seed), name="tau2.simulation"
+                        workflow_id, {"task": task.id, "seed": template.seed}, simulation, name="tau2.simulation"
                     )
             finally:
                 _core.reset(core)

@@ -27,32 +27,27 @@ class CallKind(str, enum.Enum):
     REASON = "reason"
 
 
-# What performs a call: the closure the workflow function passes with it. The
-# core invokes it when and where the protocol requires, or not at all.
-Callback = Callable[..., Any]
+# What performs a call: the closure the workflow function passes with it, which
+# takes no arguments. The core invokes it when and where the protocol requires,
+# or not at all.
+Callback = Callable[[], Any]
 
 
 @dataclass(frozen=True)
 class Call:
     """One external call of the workflow function. Two calls are the same
     when position, kind, name and canonical input are; for a Reason call the
-    input is the complete request to the LLM. input is what the callback is
-    invoked with: a tuple is its arguments, anything else its one argument."""
+    input is the complete request to the LLM."""
 
     position: int
     name: str
     kind: CallKind
     input_bytes: bytes = field(repr=False)  # canonical encoding of the input
     callback: Callback = field(compare=False, repr=False)
-    input: Any = field(compare=False, repr=False)
     # A Data call's number in its run: 1 for the first, Reason calls not
     # counted. The same in every run that made the same calls. None for
     # Reason calls.
     number: Optional[int] = field(default=None, compare=False, repr=False)
-
-    def perform(self, input: Any) -> Any:
-        """Invoke the callback on input, the call's own or a copy of it."""
-        return self.callback(*input) if isinstance(input, tuple) else self.callback(input)
 
     @property
     def digest(self) -> str:
@@ -69,6 +64,8 @@ class Result:
     """What a call returned, in canonical bytes, or the error it ended with.
     Results are equal when these are, byte for byte.
 
+    awaited    whether it is an async Reason call's. A run that takes the
+               result does not invoke the callback, and learns it from here.
     overtaken  an async Reason call's: how many calls started while it ran. A
                run that takes the result lets as many start first, so that
                the calls after it are numbered alike.
@@ -79,6 +76,7 @@ class Result:
 
     output: Optional[bytes] = None
     error: Optional[CanonicalError] = None
+    awaited: bool = field(default=False, compare=False)
     overtaken: int = field(default=0, compare=False)
     left: Optional[bool] = field(default=None, compare=False)
 
@@ -87,6 +85,7 @@ class Result:
         return {
             "output": None if self.output is None else self.output.decode("utf-8"),
             "error": None if self.error is None else asdict(self.error),
+            "awaited": self.awaited,
             "overtaken": self.overtaken,
         }
 
@@ -96,16 +95,20 @@ class Result:
         return Result(
             None if output is None else output.encode("utf-8"),
             None if error is None else CanonicalError(**error),
+            data.get("awaited", False),
             data.get("overtaken", 0),
         )
 
 
-# A durable framework's step (Section 3.5; Dory.execute's step, and the adapters'):
+# A durable framework's step (Section 3.5; Dory.run's step, and the adapters'):
 # (call, execute) -> the call's result as JSON values (Result.to_dict). It
 # returns what it recorded for the call in an earlier execution of the
 # workflow, or calls execute and records what that returns; what execute raises
 # is no result, and passes through it. For an async Reason call execute is a
-# coroutine function, and what the step returns is awaited.
+# coroutine function, and what the step returns is awaited. A callback that is
+# async without being a coroutine function, a lambda around an async call, is
+# only found out when it is invoked: the first execute then raises, and the
+# step is called again with the coroutine function.
 Execute = Callable[[], Union[dict[str, Any], Awaitable[dict[str, Any]]]]
 Step = Callable[[Call, Execute], Any]
 
@@ -117,5 +120,5 @@ class Current:
     # The code runs in V, the transaction that commits. V skips the function's
     # glue code while the Data calls return the same, so what is to happen in V
     # alone does not go behind this in the function, but into finish
-    # (Dory.execute).
+    # (Dory.run).
     in_v: bool

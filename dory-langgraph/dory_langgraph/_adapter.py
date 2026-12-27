@@ -243,10 +243,13 @@ def _data_call(run: Run, name: str, args: dict[str, Any], call: Callable[..., An
     """call(args, named) as a Data call; named has the variables the model was
     shown that the arguments name."""
     named = variables_of(json.dumps(args, default=str), run.shown)
+    # As they are now, and new ones each time: the graph and the function may
+    # change what they hold.
+    args = copy.deepcopy(args)
 
-    def in_transaction(args: dict[str, Any]) -> Any:
+    def in_transaction() -> Any:
         with inside(DATA):
-            return recorded(_no_interrupt(name, lambda: call(args, named)))
+            return recorded(_no_interrupt(name, lambda: call(copy.deepcopy(args), named)))
 
     return run.dory.data_call(args, in_transaction, name=name)
 
@@ -320,7 +323,7 @@ def _other_tool_call(
     if given is not None and (given.state or given.runtime):
         request["state"] = runtime.state  # the tool reads it too
 
-    def execute(_: Any) -> Any:
+    def execute() -> Any:
         with inside(REASON):
             return recorded(_no_interrupt(name, lambda: run_one(call, input_type, runtime)))
 
@@ -469,9 +472,9 @@ class DoryGraph:
             if step is not None:
                 raise DoryError(Reason.UNSUPPORTED, "a step without a workflow ID or a checkpointer")
             # Nothing of the invoke is kept. The log needs a name for it.
-            outcome = self.dory.execute(run, (input,), finish=self._finish, name=uuid.uuid4().hex)
+            outcome = self.dory.run(input, run, finish=self._finish, name=uuid.uuid4().hex)
         else:
-            outcome = self.once.run(wid, run, (input,), finish=self._finish, step=step, name=self.name)
+            outcome = self.once.run(wid, input, run, finish=self._finish, step=step, name=self.name)
         if self.checkpointer is not None and outcome["checkpoint"] is not None:
             self._write(thread_id, base, self._serde.loads_typed(tuple(outcome["checkpoint"])))
         return self._serde.loads_typed(tuple(outcome["output"]))
@@ -505,7 +508,7 @@ class DoryGraph:
             start = namespace
         else:
             return None
-        return f"{thread_id}/{start}/{self.once.digest((input,), {})[:16]}"
+        return f"{thread_id}/{start}/{self.once.digest(input)[:16]}"
 
     def _run(
         self,
@@ -564,7 +567,7 @@ class DoryGraph:
             def bound_values() -> dict[str, Any]:
                 return {name: bound(name) for name in variables() if name in outcome.shown}
 
-            values = self.dory.data_call((), bound_values, name="variables")
+            values = self.dory.data_call(None, bound_values, name="variables")
             output = with_values(output, values)
             if checkpoint is not None:
                 saved = checkpoint["checkpoint"]
