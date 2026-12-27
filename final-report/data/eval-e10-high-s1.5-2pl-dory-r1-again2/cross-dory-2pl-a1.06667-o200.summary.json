@@ -1,0 +1,145 @@
+{
+  "method": "dory-c2",
+  "mode": "open_loop",
+  "model": "llm-replay:gpt-4o-2024-11-20",
+  "concurrency": 512,
+  "workflows_per_thread": null,
+  "skewness": 1.5,
+  "logical_workflow_count": 128,
+  "completed_count": 128,
+  "success_count": 127,
+  "failure_count": 1,
+  "no_order_count": 0,
+  "deadline_seconds": 100.0,
+  "retry_to_deadline": true,
+  "timed_out_count": 1,
+  "wall_seconds": 141.68805017624982,
+  "latency_seconds": {
+    "mean": 16.403654863412157,
+    "p50": 13.04252229409758,
+    "p95": 30.542555900244032,
+    "p99": 56.685550260962955,
+    "max": 103.01403666310944
+  },
+  "throughput": 0.8963352932164785,
+  "total_model_calls": 820,
+  "model_calls_per_request": 6.40625,
+  "loop_runs_per_request": 2.3359375,
+  "place_new_order_calls": 232,
+  "model_usage": {
+    "calls": 820,
+    "model_seconds": 0.597494,
+    "seconds": 1888.801523,
+    "prompt_tokens": 3274400,
+    "cached_tokens": 2703872,
+    "completion_tokens": 100879,
+    "errors": 3,
+    "sampled_seconds": 1886.428173
+  },
+  "model_cost": {
+    "calls": 820,
+    "prompt_tokens": 3344005.7,
+    "cached_tokens": 2704932.2,
+    "completion_tokens": 106076.8,
+    "dollars": 6.039626
+  },
+  "sampled": {
+    "path": "agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json",
+    "sha256": "c493e52c4e700a753cb9965bc6dee369903995a4a93cd91e85352d5ac272e785",
+    "workload": "agent-tpcc-w1",
+    "model": "gpt-4o",
+    "served_models": [
+      "gpt-4o-2024-11-20"
+    ],
+    "dates": [
+      "2026-12-19",
+      "2026-12-21"
+    ],
+    "classes": {
+      "get_latest_order": 100,
+      "get_order_lines": 100,
+      "inspect_items": 102,
+      "place_new_order": 101,
+      "reply": 100,
+      "c2/get_latest_order": 100,
+      "c2/get_order_lines": 100,
+      "c2/inspect_items": 100,
+      "c2/place_new_order": 103,
+      "c2/reply": 105
+    },
+    "replay": "replay-1",
+    "rules": "tpcc"
+  },
+  "dory": {
+    "validates": 257,
+    "commits": 127,
+    "conflicts": 0,
+    "deviations": 65,
+    "repairs": 106,
+    "attempts": 128,
+    "model_runs": 818,
+    "model_reused": 0,
+    "early_repairs": 41
+  },
+  "early_validation": "repair",
+  "skip_read_only": true,
+  "dory_errors": {
+    "DoryError:CANCELLED": 1
+  },
+  "replies_with_the_order_id": 127,
+  "open_loop": {
+    "arrival_rate_target": 1.06666666667,
+    "measurement_duration_s": 120.0,
+    "measurement_start_epoch": 1798400400.9177969,
+    "measurement_end_epoch": 1798400520.9177969,
+    "seed": 42,
+    "planned_arrivals": 128,
+    "submitted_arrivals": 128,
+    "missed_arrivals": 0,
+    "actual_submission_rate": 1.0666666666666667,
+    "started_in_window": 128,
+    "completed_in_window": 105,
+    "successful_in_window": 105,
+    "failed_in_window": 0,
+    "goodput_in_window": 0.875,
+    "queued_at_cutoff": 0,
+    "running_at_cutoff": 23,
+    "peak_active_in_window": 24,
+    "mean_active_in_window": 15.942488051300947,
+    "queue_wait_seconds": {
+      "mean": 0.00025664385975687765,
+      "p50": 0.00010973296593874693,
+      "p95": 0.0003910643979907036,
+      "p99": 0.003966062082909064,
+      "max": 0.00744510511867702
+    },
+    "dispatch_lag_seconds": {
+      "mean": 0.00019799195797531866,
+      "p50": 8.371053263545036e-05,
+      "p95": 0.0007827350869774815,
+      "p99": 0.0012670681113377228,
+      "max": 0.004069528309628367
+    },
+    "end_to_end_latency_seconds": {
+      "mean": 16.404390602787316,
+      "p50": 13.042954987031408,
+      "p95": 30.548257568920953,
+      "p99": 56.68588903121421,
+      "max": 103.01455302746035
+    },
+    "drain_seconds": 21.688050176249817,
+    "transactions_in_window": {
+      "count": 2612,
+      "commits": 107,
+      "ms": {
+        "mean": 35.005719213126795,
+        "p50": 8.713237009942532,
+        "p95": 212.02323703328145,
+        "p99": 362.1175762522031,
+        "max": 1101.261411095038
+      }
+    }
+  },
+  "cohort_success_rate": 0.9921875,
+  "counter_scope": "all submitted workflows, including drain"
+}

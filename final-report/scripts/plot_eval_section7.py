@@ -52,6 +52,9 @@ WHAT (all by default):
                    against the calls a task makes without retries, N
     hybrid         E8, Figure 9's four panels
     hybrid-tpcc    E10, the same four panels for TPC-C (one run a point)
+    hybrid-high    Figure 9's T-line further on, at 32 and 64 requests a minute
+                   (eval-e8-high-<set>, eval-e10-high-s<S>-<set>-r<REP>), for
+                   Plain, Long-2PL, Dory (PG) and Dory (2PL): CSVs only
     tables         Table 3 (task 8 and TPC-C) as LaTeX and CSV, at 32
                    tasks/min (--cost-rate R for another); every figure
                    writes its numbers as CSV too
@@ -782,18 +785,21 @@ E8_POINTS = {"A1": (4, 500), "A2": (4, 700), "A3": (4, 900), "T1": (2, 700), "T3
              "T5": (10, 700), "T6": (12, 700)}
 E10_POINTS = {"A1": (4, 100), "A2": (4, 200), "A3": (4, 300), "T1": (2, 200), "T3": (6, 200), "T4": (8, 200),
               "T5": (12, 200), "T6": (16, 200)}
+# The T-line's points after Figure 9's, not drawn: a table in the report.
+E8_HIGH_POINTS = {"T7": (32, 700), "T8": (64, 700)}
+E10_HIGH_POINTS = {"T7": (32, 200), "T8": (64, 200)}
 
 
-def e8_points() -> list[dict]:
+def e8_points(experiment: str = "e8", points: dict = E8_POINTS) -> list[dict]:
     rows = []
     for name, _, _, set_name, method, _ in [*LINES, *HYBRID_EXTRA]:
-        for r in task8_runs("e8", set_name, method):
+        for r in task8_runs(experiment, set_name, method):
             h = r["hybrid_ol"]
             agents = per_minute(h["rate"])
             oltp = round(h["streams"] / h["think"]) if h.get("think") else 0
-            point = next((p for p, v in E8_POINTS.items() if v == (agents, oltp)), None)
+            point = next((p for p, v in points.items() if v == (agents, oltp)), None)
             m, o = r["measured"]["requests"], r["measured"]["oltp"]
-            calls, success = calls_and_success(TASK8 / f"eval-e8-{set_name}", method, r["run_id"])
+            calls, success = calls_and_success(TASK8 / f"eval-{experiment}-{set_name}", method, r["run_id"])
             rows.append({"line": HYBRID_NAMES.get(name, name), "point": point, "tasks_per_min": agents, "oltp_per_s": oltp,
                          "tasks_completed_per_min": m["completed_per_minute"],
                          "tasks_booked_per_min": m["booked_per_minute"],
@@ -817,23 +823,23 @@ def calls_and_success(directory: Path, method: str, run_id: str) -> tuple[float 
     return calls, round(booked / len(requests), 4)
 
 
-def e10_points() -> list[dict]:
-    """A point's repetitions: its runs in eval-e10-s<S>-<set>-r<REP> and those made again with the same seed, in
-    eval-e10-s<S>-<set>-r<REP>-again<N>; the row holds their mean."""
+def e10_points(experiment: str = "e10", points: dict = E10_POINTS) -> list[dict]:
+    """A point's repetitions: its runs in eval-<experiment>-s<S>-<set>-r<REP> and those made again with the same seed,
+    in eval-<experiment>-s<S>-<set>-r<REP>-again<N>; the row holds their mean."""
 
     rows = []
     for name, _, _, set_name, _, method in [*LINES, *HYBRID_EXTRA]:
         by_point: dict[str, list[dict]] = defaultdict(list)
-        for rep, lines in tpcc_lines("e10", E10_SKEWNESS, set_name, "cross.jsonl").items():
-            again = sorted(TPCC.glob(f"eval-e10-s{E10_SKEWNESS:g}-{set_name}-r{rep}-again*/cross.jsonl"))
+        for rep, lines in tpcc_lines(experiment, E10_SKEWNESS, set_name, "cross.jsonl").items():
+            again = sorted(TPCC.glob(f"eval-{experiment}-s{E10_SKEWNESS:g}-{set_name}-r{rep}-again*/cross.jsonl"))
             for r in [*lines, *(r for path in again for r in jsonl(path))]:
                 if r["method"] != method:
                     continue
                 key = (per_minute(r["agent_rate"]), round(r["oltp_rate"]))
-                point = next((p for p, v in E10_POINTS.items() if v == key), None)
+                point = next((p for p, v in points.items() if v == key), None)
                 by_point[point].append(r)
         for point, reps in by_point.items():
-            agents, oltp = E10_POINTS.get(point, (None, None))
+            agents, oltp = points.get(point, (None, None))
             mean = lambda f: round(statistics.mean(f(r) for r in reps), 3)  # noqa: E731
             rows.append({"line": HYBRID_NAMES.get(name, name), "point": point, "tasks_per_min": agents, "oltp_per_s": oltp,
                          "repetitions": len(reps),
@@ -920,6 +926,11 @@ def hybrid_tpcc() -> None:
     write_csv("e10-hybrid-tpcc", rows)
     hybrid_panels(rows, E10_POINTS, "hybrid-panels-tpcc", [0, 50, 100, 150, 200], "Orders/min",
                   HYBRID_LINES + HYBRID_EXTRA, key_above=True)
+
+
+def hybrid_high() -> None:
+    write_csv("e8-hybrid-high", e8_points("e8-high", E8_HIGH_POINTS))
+    write_csv("e10-hybrid-high-tpcc", e10_points("e10-high", E10_HIGH_POINTS))
 
 
 # ============================================================
@@ -1023,6 +1034,7 @@ def tables() -> None:
 
 WHAT = {"scaling": scaling, "backends": backends, "backends-db": backends_db, "backends-tpcc": backends_tpcc,
         "backends-rate-tpcc": backends_rate_tpcc, "scaling-tpcc": scaling_tpcc, "sensitivity": sensitivity, "hybrid": hybrid, "hybrid-tpcc": hybrid_tpcc,
+        "hybrid-high": hybrid_high,
         "tables": tables}
 
 if __name__ == "__main__":

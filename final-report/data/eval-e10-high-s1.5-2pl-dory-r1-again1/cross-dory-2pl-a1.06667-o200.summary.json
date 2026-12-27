@@ -1,0 +1,145 @@
+{
+  "method": "dory-c2",
+  "mode": "open_loop",
+  "model": "llm-replay:gpt-4o-2024-11-20",
+  "concurrency": 512,
+  "workflows_per_thread": null,
+  "skewness": 1.5,
+  "logical_workflow_count": 128,
+  "completed_count": 128,
+  "success_count": 127,
+  "failure_count": 1,
+  "no_order_count": 0,
+  "deadline_seconds": 100.0,
+  "retry_to_deadline": true,
+  "timed_out_count": 1,
+  "wall_seconds": 147.07710706512444,
+  "latency_seconds": {
+    "mean": 20.658245983207962,
+    "p50": 15.084799203556031,
+    "p95": 50.78827762395373,
+    "p99": 82.2066216976732,
+    "max": 103.01158713595942
+  },
+  "throughput": 0.863492643649603,
+  "total_model_calls": 841,
+  "model_calls_per_request": 6.5703125,
+  "loop_runs_per_request": 2.46875,
+  "place_new_order_calls": 245,
+  "model_usage": {
+    "calls": 841,
+    "model_seconds": 0.633262,
+    "seconds": 1929.40428,
+    "prompt_tokens": 3363677,
+    "cached_tokens": 2775424,
+    "completion_tokens": 104730,
+    "errors": 3,
+    "sampled_seconds": 1926.168245
+  },
+  "model_cost": {
+    "calls": 841,
+    "prompt_tokens": 3433894.2,
+    "cached_tokens": 2774952.4,
+    "completion_tokens": 110170.8,
+    "dollars": 6.217759
+  },
+  "sampled": {
+    "path": "agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json",
+    "sha256": "c493e52c4e700a753cb9965bc6dee369903995a4a93cd91e85352d5ac272e785",
+    "workload": "agent-tpcc-w1",
+    "model": "gpt-4o",
+    "served_models": [
+      "gpt-4o-2024-11-20"
+    ],
+    "dates": [
+      "2026-12-19",
+      "2026-12-21"
+    ],
+    "classes": {
+      "get_latest_order": 100,
+      "get_order_lines": 100,
+      "inspect_items": 102,
+      "place_new_order": 101,
+      "reply": 100,
+      "c2/get_latest_order": 100,
+      "c2/get_order_lines": 100,
+      "c2/inspect_items": 100,
+      "c2/place_new_order": 103,
+      "c2/reply": 105
+    },
+    "replay": "replay-1",
+    "rules": "tpcc"
+  },
+  "dory": {
+    "validates": 263,
+    "commits": 127,
+    "conflicts": 0,
+    "deviations": 68,
+    "repairs": 120,
+    "attempts": 128,
+    "model_runs": 839,
+    "model_reused": 0,
+    "early_repairs": 52
+  },
+  "early_validation": "repair",
+  "skip_read_only": true,
+  "dory_errors": {
+    "DoryError:CANCELLED": 1
+  },
+  "replies_with_the_order_id": 127,
+  "open_loop": {
+    "arrival_rate_target": 1.06666666667,
+    "measurement_duration_s": 120.0,
+    "measurement_start_epoch": 1798399812.028509,
+    "measurement_end_epoch": 1798399932.028509,
+    "seed": 42,
+    "planned_arrivals": 128,
+    "submitted_arrivals": 128,
+    "missed_arrivals": 0,
+    "actual_submission_rate": 1.0666666666666667,
+    "started_in_window": 128,
+    "completed_in_window": 101,
+    "successful_in_window": 101,
+    "failed_in_window": 0,
+    "goodput_in_window": 0.8416666666666667,
+    "queued_at_cutoff": 0,
+    "running_at_cutoff": 27,
+    "peak_active_in_window": 28,
+    "mean_active_in_window": 20.08402799315518,
+    "queue_wait_seconds": {
+      "mean": 0.00023820926617190707,
+      "p50": 0.00012129847891628742,
+      "p95": 0.0006044141831807791,
+      "p99": 0.0019711913447827117,
+      "max": 0.0022385360207408667
+    },
+    "dispatch_lag_seconds": {
+      "mean": 0.00040086632179736625,
+      "p50": 8.74735414981842e-05,
+      "p95": 0.002400427346583453,
+      "p99": 0.0038471532985568067,
+      "max": 0.005797009216621518
+    },
+    "end_to_end_latency_seconds": {
+      "mean": 20.659154286235207,
+      "p50": 15.085452808998525,
+      "p95": 50.78878069898343,
+      "p99": 82.20728412035629,
+      "max": 103.01199110224843
+    },
+    "drain_seconds": 27.077107065124437,
+    "transactions_in_window": {
+      "count": 2856,
+      "commits": 103,
+      "ms": {
+        "mean": 60.96326121504429,
+        "p50": 9.335777955129743,
+        "p95": 250.17164082964882,
+        "p99": 477.5998884579087,
+        "max": 1340.9321629442275
+      }
+    }
+  },
+  "cohort_success_rate": 0.9921875,
+  "counter_scope": "all submitted workflows, including drain"
+}

@@ -32,6 +32,7 @@ ABLATION = {"base": "Base", "pushdown": "+ Predicate pushdown", "early": "+ Earl
             "full": "+ Variable binding (Dory)", "prefix": "Prefix repair (control)"}
 NOT_DRAWN = "not drawn"
 LIMIT = "each load alone, up to its limit"
+HIGH = "Table beside Figure 9"  # the T-line at 32 and 64 requests a minute, eval-e8-high-* and eval-e10-high-*
 
 
 def jsonl(path: Path) -> list[dict]:
@@ -84,6 +85,8 @@ def task8(directory: Path, database: str, experiment: str, again: set) -> list[d
                 if ol["streams"]:
                     row["oltp_per_s"] = number(ol["streams"] / ol["think"])
                     row["used_in"] = "Figure 9, Plain in its table only" if line == "Plain" else "Figure 9"
+                if experiment == "e8-high":
+                    row["used_in"] = HIGH
         else:
             row["clients"] = r["workers"]
             if experiment == "e5":
@@ -119,7 +122,9 @@ def tpcc(directory: Path, database: str, experiment: str) -> list[dict]:
         if together:
             row |= {"line": "Dory (PG)" if line == "Dory" else line, "oltp_per_s": number(r["oltp_rate"]),
                     "used_in": "Figure 9 TPC-C, Plain in its table only" if line == "Plain" else "Figure 9 TPC-C"}
-            if s != 1.5:
+            if experiment == "e10-high":
+                row["used_in"] = HIGH + " TPC-C"
+            elif s != 1.5:
                 row["used_in"] = "skewness check (Figure 9 TPC-C)"
             elif line == "Dory (OCC)":
                 row["used_in"] = "Dory backends TPC-C"
@@ -213,12 +218,13 @@ def check(rows: list[dict]) -> None:
     same("Figure 8", Counter((ABLATION[r["line"]], int(r["position"]), int(s)) for r in figure("ablation")
                              for s in r["seeds"].split(",")),
          Counter((r["line"], r["calls_after_search"], r["seed"]) for r in rows if r["used_in"] == "Figure 8"))
-    for name, experiment in (("e8-hybrid", "E8"), ("e10-hybrid-tpcc", "E10")):
-        same("Figure 9" + (" TPC-C" if experiment == "E10" else ""),
+    for name, experiment, what in (("e8-hybrid", "E8", "Figure 9"), ("e10-hybrid-tpcc", "E10", "Figure 9 TPC-C"),
+                                   ("e8-hybrid-high", "E8", HIGH), ("e10-hybrid-high-tpcc", "E10", HIGH + " TPC-C")):
+        same(what,
              Counter({(r["line"], float(r["tasks_per_min"]), float(r["oltp_per_s"])): int(r.get("repetitions", 1))
                       for r in figure(name)}),
              Counter((r["line"], float(r["tasks_per_min"]), float(r["oltp_per_s"])) for r in rows
-                     if r["experiment"] == experiment and r["used_in"].startswith("Figure 9")))
+                     if r["experiment"] == experiment and r["used_in"].startswith(what)))
 
 
 if __name__ == "__main__":

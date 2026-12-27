@@ -9,7 +9,7 @@ call a fixed delay d instead, and E6 and E7 use the recorded latencies only).
 | --- | --- |
 | `figures/` | The figures (PDF, PNG), the numbers behind them (CSV), the LaTeX tables, and `captions.tex` |
 | `data/` | The result sets the figures and tables use, one directory a set, as the run scripts wrote them but without the runs that nothing uses (task 8's `config.json` still names their points), and beside each its `.environment.json` (the machine, the database container's limits). No logs |
-| `config/` | `runs.csv`: the settings of each of the 532 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
+| `config/` | `runs.csv`: the settings of each of the 597 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
 | `scripts/` | The run scripts, the plot scripts and `list_runs.py`, which writes `config/runs.csv` |
 | `LLM_REPLAY.md` | How the LLM replay works and how to use it: run with it, build its files, record new calls |
 | `RUN_RECORDS.md` | A table an experiment: date, command, machine, databases, parameters, results; and where the runs differ from the plan |
@@ -36,12 +36,13 @@ handles.
 | Figure 8 (E7) | `ablation` | a = 2, 4, 6, 8 calls after the search | `eval-ablation-pg` | `eval-ablation-run.sh sweep` |
 | Figure 9, task 8 (E8) | `hybrid-panels` | OLTP 500, 700, 900 a second at 4 tasks/min; 2, 4, 6, 8, 10, 12 tasks/min at 700 | `eval-e8-SET`, `eval-e8-2pl-dory`; alone: `eval-e8-agents-*`, `eval-e8-oltp-SET`; alone, up to the limit: `eval-e8-agents-limit-SET`, `eval-e8-oltp-limit-SET` | `eval-task8-run.sh SET e8-P` (P = A1, A2, A3, T1, T3, T4, T5, T6), `... e8-agents-R` (R = 2, 4, 6), `... e8-oltp`; `... e8-agents-R` (R = 16, 32, 64, 128), `... e8-oltp-limit`; Dory (2PL): the same on `2pl` with `METHODS=dory-c2 OUT=results/eval-e8-2pl-dory` (alone: `OUT=results/eval-e8-agents-2pl-dory`) |
 | Figure 9, TPC-C (E10) | `hybrid-panels-tpcc` | OLTP 100, 200, 300 a second at 4 tasks/min; 2, 4, 6, 8, 12, 16 tasks/min at 200 | `eval-e10-s1.5-SET-r1`, for Dory also `eval-e10-s1.5-pg-r1-again{1,2}`; Dory (2PL): `eval-e10-s1.5-2pl-dory-r1` and its `-again{1,2}`; Long-2PL at skewness 0 and 2.5: `eval-e10-s{0,2.5}-2pl-r1`; alone: `eval-e10-agents-s1.5-SET-r1`, `eval-e10-oltp-SET-r1`; alone, up to the limit: `eval-e10-oltp-limit-SET-r1` | `eval-tpcc-run.sh SET e10-P` (P = A1, A2, A3, T1, T3, T4, T5, T6), `... e10-agents`, `... e10-oltp`, `... e10-oltp-limit` |
+| Figure 9's T-line at 32 and 64 tasks/min, task 8 and TPC-C: a table in the report, no figure | `e8-hybrid-high.csv`, `e10-hybrid-high-tpcc.csv` | 32 and 64 tasks/min beside 700 (task 8) and 200 (TPC-C) OLTP transactions a second | `eval-e8-high-{pg,2pl,2pl-dory}`; `eval-e10-high-s1.5-{pg,2pl,2pl-dory}-r1`, for Dory also `-again{1,2}` | `eval-task8-run.sh SET e8-P`, `eval-tpcc-run.sh SET e10-P` (P = T7, T8) with `METHODS` naming the one method; Dory (2PL) and the repetitions with `OUT` naming the directory |
 
 `eval-e1-wide-*` are the long transactions' points at 64 and 128 a minute with up to 256 requests in flight; they
 are not in `eval-e1-rate-*` and `eval-e1-skew-64-*`, which allow 48.
 
-`used_in` in `config/runs.csv` says where each run is used. Four kinds are in no figure: Figure 9's runs of each load
-alone and Plain's beside the OLTP load, which are in the report's tables, and E7's three controls and Figure 9's
+`used_in` in `config/runs.csv` says where each run is used. Five kinds are in no figure: Figure 9's runs of each load
+alone, Plain's beside the OLTP load and the T-line's at 32 and 64 tasks/min, which are in the report's tables, and E7's three controls and Figure 9's
 skewness check, whose results are in `RUN_RECORDS.md`. The runs that nothing uses are in the repository's history (`RUN_RECORDS.md`, last section).
 
 ## Draw the figures again

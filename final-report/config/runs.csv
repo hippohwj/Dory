@@ -365,6 +365,14 @@ E8,each load alone (Figure 9),Plain,PostgreSQL,6,,h = 0.8,,,,,,15,150,100,48,0,e
 E8,each load alone (Figure 9),Dory (PG),PostgreSQL,2,,h = 0.8,,,,,,10,300,100,48,0,eval-e8-agents-pg,w2-h0.8-d0-a0.0333333-t0-fake-s0-20261225T113958Z
 E8,each load alone (Figure 9),Dory (PG),PostgreSQL,4,,h = 0.8,,,,,,10,150,100,48,0,eval-e8-agents-pg,w2-h0.8-d0-a0.0666667-t0-fake-s0-20261225T114452Z
 E8,each load alone (Figure 9),Dory (PG),PostgreSQL,6,,h = 0.8,,,,,,15,150,100,48,0,eval-e8-agents-pg,w3-h0.8-d0-a0.1-t0-fake-s0-20261225T114731Z
+E8,Table beside Figure 9,Long-2PL,"SQL Server, disk-based tables",32,700,h = 0.8,,,,,,65,121.875,100,256,0,eval-e8-high-2pl,w13-h0.8-d0-a0.533333-t70-k0.1-fake-s0-20261227T184247Z
+E8,Table beside Figure 9,Long-2PL,"SQL Server, disk-based tables",64,700,h = 0.8,,,,,,130,121.875,100,256,0,eval-e8-high-2pl,w26-h0.8-d0-a1.06667-t70-k0.1-fake-s0-20261227T185433Z
+E8,Table beside Figure 9,Dory (2PL),"SQL Server, disk-based tables",32,700,h = 0.8,,,,,,65,121.875,100,256,0,eval-e8-high-2pl-dory,w13-h0.8-d0-a0.533333-t70-k0.1-fake-s0-20261227T184648Z
+E8,Table beside Figure 9,Dory (2PL),"SQL Server, disk-based tables",64,700,h = 0.8,,,,,,130,121.875,100,256,0,eval-e8-high-2pl-dory,w26-h0.8-d0-a1.06667-t70-k0.1-fake-s0-20261227T185836Z
+E8,Table beside Figure 9,Plain,PostgreSQL,32,700,h = 0.8,,,,,,65,121.875,100,48,0,eval-e8-high-pg,w13-h0.8-d0-a0.533333-t70-k0.1-fake-s0-20261227T183744Z
+E8,Table beside Figure 9,Dory (PG),PostgreSQL,32,700,h = 0.8,,,,,,65,121.875,100,48,0,eval-e8-high-pg,w13-h0.8-d0-a0.533333-t70-k0.1-fake-s0-20261227T184015Z
+E8,Table beside Figure 9,Plain,PostgreSQL,64,700,h = 0.8,,,,,,130,121.875,100,48,0,eval-e8-high-pg,w26-h0.8-d0-a1.06667-t70-k0.1-fake-s0-20261227T184921Z
+E8,Table beside Figure 9,Dory (PG),PostgreSQL,64,700,h = 0.8,,,,,,130,121.875,100,48,0,eval-e8-high-pg,w26-h0.8-d0-a1.06667-t70-k0.1-fake-s0-20261227T185156Z
 E8,Figure 9,Long-OCC + Cache,"SQL Server, memory-optimized tables",4,500,h = 0.8,,,,,,10,150,100,48,0,eval-e8-occ,w2-h0.8-d0-a0.0666667-t50-k0.1-fake-s0-20261220T074603Z
 E8,Figure 9,Long-OCC,"SQL Server, memory-optimized tables",4,500,h = 0.8,,,,,,10,150,100,48,0,eval-e8-occ,w2-h0.8-d0-a0.0666667-t50-k0.1-fake-s0-20261220T075035Z
 E8,Figure 9,Long-OCC,"SQL Server, memory-optimized tables",4,700,h = 0.8,,,,,,10,150,100,48,0,eval-e8-occ,w2-h0.8-d0-a0.0666667-t70-k0.1-fake-s0-20261220T075558Z
@@ -446,6 +454,22 @@ E10,each load alone (Figure 9 TPC-C),Long-SSI,PostgreSQL,6,,s = 1.5,1,,,,,12,120
 E10,each load alone (Figure 9 TPC-C),Dory (PG),PostgreSQL,2,,s = 1.5,1,,,,,10,300,100,48,42,eval-e10-agents-s1.5-pg-r1,agents-dory-c2-a0.0333333
 E10,each load alone (Figure 9 TPC-C),Dory (PG),PostgreSQL,4,,s = 1.5,1,,,,,10,150,100,48,42,eval-e10-agents-s1.5-pg-r1,agents-dory-c2-a0.0666667
 E10,each load alone (Figure 9 TPC-C),Dory (PG),PostgreSQL,6,,s = 1.5,1,,,,,12,120,100,48,42,eval-e10-agents-s1.5-pg-r1,agents-dory-c2-a0.1
+E10,Table beside Figure 9 TPC-C,Dory (2PL),"SQL Server, disk-based tables",32,200,s = 1.5,1,,,,,64,120,100,512,42,eval-e10-high-s1.5-2pl-dory-r1,cross-dory-2pl-a0.533333-o200
+E10,Table beside Figure 9 TPC-C,Dory (2PL),"SQL Server, disk-based tables",64,200,s = 1.5,1,,,,,128,120,100,512,42,eval-e10-high-s1.5-2pl-dory-r1,cross-dory-2pl-a1.06667-o200
+E10,Table beside Figure 9 TPC-C,Dory (2PL),"SQL Server, disk-based tables",32,200,s = 1.5,1,,,,,64,120,100,512,42,eval-e10-high-s1.5-2pl-dory-r1-again1,cross-dory-2pl-a0.533333-o200
+E10,Table beside Figure 9 TPC-C,Dory (2PL),"SQL Server, disk-based tables",64,200,s = 1.5,1,,,,,128,120,100,512,42,eval-e10-high-s1.5-2pl-dory-r1-again1,cross-dory-2pl-a1.06667-o200
+E10,Table beside Figure 9 TPC-C,Dory (2PL),"SQL Server, disk-based tables",32,200,s = 1.5,1,,,,,64,120,100,512,42,eval-e10-high-s1.5-2pl-dory-r1-again2,cross-dory-2pl-a0.533333-o200
+E10,Table beside Figure 9 TPC-C,Dory (2PL),"SQL Server, disk-based tables",64,200,s = 1.5,1,,,,,128,120,100,512,42,eval-e10-high-s1.5-2pl-dory-r1-again2,cross-dory-2pl-a1.06667-o200
+E10,Table beside Figure 9 TPC-C,Long-2PL,"SQL Server, disk-based tables",32,200,s = 1.5,1,,,,,64,120,100,512,42,eval-e10-high-s1.5-2pl-r1,cross-long-2pl-a0.533333-o200
+E10,Table beside Figure 9 TPC-C,Long-2PL,"SQL Server, disk-based tables",64,200,s = 1.5,1,,,,,128,120,100,512,42,eval-e10-high-s1.5-2pl-r1,cross-long-2pl-a1.06667-o200
+E10,Table beside Figure 9 TPC-C,Plain,PostgreSQL,32,200,s = 1.5,1,,,,,64,120,100,512,42,eval-e10-high-s1.5-pg-r1,cross-nocc-a0.533333-o200
+E10,Table beside Figure 9 TPC-C,Plain,PostgreSQL,64,200,s = 1.5,1,,,,,128,120,100,512,42,eval-e10-high-s1.5-pg-r1,cross-nocc-a1.06667-o200
+E10,Table beside Figure 9 TPC-C,Dory (PG),PostgreSQL,32,200,s = 1.5,1,,,,,64,120,100,512,42,eval-e10-high-s1.5-pg-r1,cross-dory-c2-a0.533333-o200
+E10,Table beside Figure 9 TPC-C,Dory (PG),PostgreSQL,64,200,s = 1.5,1,,,,,128,120,100,512,42,eval-e10-high-s1.5-pg-r1,cross-dory-c2-a1.06667-o200
+E10,Table beside Figure 9 TPC-C,Dory (PG),PostgreSQL,32,200,s = 1.5,1,,,,,64,120,100,512,42,eval-e10-high-s1.5-pg-r1-again1,cross-dory-c2-a0.533333-o200
+E10,Table beside Figure 9 TPC-C,Dory (PG),PostgreSQL,64,200,s = 1.5,1,,,,,128,120,100,512,42,eval-e10-high-s1.5-pg-r1-again1,cross-dory-c2-a1.06667-o200
+E10,Table beside Figure 9 TPC-C,Dory (PG),PostgreSQL,32,200,s = 1.5,1,,,,,64,120,100,512,42,eval-e10-high-s1.5-pg-r1-again2,cross-dory-c2-a0.533333-o200
+E10,Table beside Figure 9 TPC-C,Dory (PG),PostgreSQL,64,200,s = 1.5,1,,,,,128,120,100,512,42,eval-e10-high-s1.5-pg-r1-again2,cross-dory-c2-a1.06667-o200
 E10,each load alone (Figure 9 TPC-C),OLTP alone,"SQL Server, disk-based tables",,100,,1,,,,,,150,,,,eval-e10-oltp-2pl-r1,oltp-2pl-o100
 E10,each load alone (Figure 9 TPC-C),OLTP alone,"SQL Server, disk-based tables",,200,,1,,,,,,150,,,,eval-e10-oltp-2pl-r1,oltp-2pl-o200
 E10,each load alone (Figure 9 TPC-C),OLTP alone,"SQL Server, disk-based tables",,300,,1,,,,,,150,,,,eval-e10-oltp-2pl-r1,oltp-2pl-o300
