@@ -47,6 +47,9 @@ WHAT (all by default):
                    the least to the most; a run made again alone
                    (eval-e3-s<S>-<set>-<what>-alone-r<REP>) replaces the set's
                    run of the same name
+    success-rate   the share of all requests that succeeded, of both versions of
+                   Figure 6's runs: (a) task 8 against the arrival rate and (b)
+                   against the skewness, (c)(d) the same for TPC-C
     sensitivity    E5 and E6, Figure 7: (a) mean latency against d, (b) the
                    paper's measured call latencies (not rerun), (c) mean latency
                    against the calls a task makes without retries, N
@@ -706,6 +709,41 @@ def scaling_tpcc() -> None:
     save(fig, "scaling-tpcc")
 
 
+def success_rate() -> None:
+    """The share of all requests that succeeded, of the same runs as both versions of Figure 6."""
+
+    rows = [{"workload": workload, "panel": r["panel"], "line": r["line"], "x": r["x"],
+             "succeeded": round(r["success_rate"] * r[requests]), "requests": r[requests],
+             "success_rate": r["success_rate"]}
+            for workload, points, requests in (("task 8", e1_points(), "arrived"), ("TPC-C", e3_points(), "submitted"))
+            for r in points]
+    write_csv("success-rate", rows)
+    fig, axes = plt.subplots(1, 4, figsize=(7, 1.78))
+    fig.subplots_adjust(left=.067, right=.991, bottom=.235, top=.83, wspace=.51)
+    panels = (("task 8", "rate", FIGURE_6_RATES), ("task 8", "skew", SKEWS),
+              ("TPC-C", "rate", E3_RATES), ("TPC-C", "skew", E3_SKEWS))
+    for ax, (workload, panel, points) in zip(axes, panels):
+        for name, color, mark, *_ in LINES:
+            sample = sorted((r for r in rows if (r["workload"], r["panel"], r["line"]) == (workload, panel, name)),
+                            key=lambda r: r["x"])
+            missing = sorted(set(points) - {r["x"] for r in sample})
+            if missing:
+                print(f"success-rate: {name} has no run of {workload} at {panel} {missing}")
+            line(ax, [r["x"] for r in sample], [100 * r["success_rate"] for r in sample], name, color, mark)
+        if panel == "rate":
+            rate_axis(ax, points)
+        else:
+            ax.set_xticks(points, [f"{p:g}".removeprefix("0") or "0" if workload == "task 8" else f"{p:g}" for p in points])
+        ax.set_ylim(0, 106)
+        ev.labels(ax, "y", [0, 25, 50, 75, 100])
+    ev.key(fig, axes[0], 1.1)
+    ev.setup(axes[0], "(a) Arrival rate (tasks/min)", "Task 8 success (%)")
+    ev.setup(axes[1], "(b) Skewness $h$", "Task 8 success (%)")
+    ev.setup(axes[2], "(c) Arrival rate (tasks/min)", "TPC-C success (%)")
+    ev.setup(axes[3], "(d) Skewness", "TPC-C success (%)")
+    save(fig, "success-rate")
+
+
 # ============================================================
 # E5, E6: Figure 7 (a)(c); (b) is the paper's
 # ============================================================
@@ -1033,7 +1071,7 @@ def tables() -> None:
 
 
 WHAT = {"scaling": scaling, "backends": backends, "backends-db": backends_db, "backends-tpcc": backends_tpcc,
-        "backends-rate-tpcc": backends_rate_tpcc, "scaling-tpcc": scaling_tpcc, "sensitivity": sensitivity, "hybrid": hybrid, "hybrid-tpcc": hybrid_tpcc,
+        "backends-rate-tpcc": backends_rate_tpcc, "scaling-tpcc": scaling_tpcc, "success-rate": success_rate, "sensitivity": sensitivity, "hybrid": hybrid, "hybrid-tpcc": hybrid_tpcc,
         "hybrid-high": hybrid_high,
         "tables": tables}
 

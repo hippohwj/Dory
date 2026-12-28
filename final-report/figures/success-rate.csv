@@ -1,0 +1,145 @@
+workload,panel,line,x,succeeded,requests,success_rate
+task 8,rate,Plain,4.0,10,10,1.0
+task 8,rate,Plain,8.0,20,20,1.0
+task 8,rate,Plain,16.0,35,35,1.0
+task 8,rate,Plain,32.0,65,65,1.0
+task 8,rate,Plain,64.0,130,130,1.0
+task 8,rate,Plain,128.0,160,160,1.0
+task 8,skew,Plain,0.0,130,130,1.0
+task 8,skew,Plain,0.25,130,130,1.0
+task 8,skew,Plain,0.5,130,130,1.0
+task 8,skew,Plain,0.75,130,130,1.0
+task 8,skew,Plain,1.0,130,130,1.0
+task 8,skew,Plain,0.9,130,130,1.0
+task 8,rate,Long-SSI,4.0,10,10,1.0
+task 8,rate,Long-SSI,8.0,19,20,0.95
+task 8,rate,Long-SSI,16.0,23,35,0.6571
+task 8,rate,Long-SSI,32.0,27,65,0.4154
+task 8,rate,Long-SSI,64.0,41,130,0.3154
+task 8,rate,Long-SSI,128.0,37,160,0.2313
+task 8,skew,Long-SSI,0.0,130,130,1.0
+task 8,skew,Long-SSI,0.25,121,130,0.9308
+task 8,skew,Long-SSI,0.5,81,130,0.6231
+task 8,skew,Long-SSI,0.75,60,130,0.4615
+task 8,skew,Long-SSI,1.0,22,130,0.1692
+task 8,skew,Long-SSI,0.9,41,130,0.3154
+task 8,rate,Long-2PL,4.0,10,10,1.0
+task 8,rate,Long-2PL,8.0,20,20,1.0
+task 8,rate,Long-2PL,16.0,35,35,1.0
+task 8,rate,Long-2PL,32.0,33,65,0.5077
+task 8,rate,Long-2PL,64.0,32,130,0.2462
+task 8,rate,Long-2PL,128.0,25,160,0.1562
+task 8,skew,Long-2PL,0.0,130,130,1.0
+task 8,skew,Long-2PL,0.25,130,130,1.0
+task 8,skew,Long-2PL,0.5,74,130,0.5692
+task 8,skew,Long-2PL,0.75,56,130,0.4308
+task 8,skew,Long-2PL,1.0,22,130,0.1692
+task 8,skew,Long-2PL,0.9,32,130,0.2462
+task 8,rate,Long-OCC,4.0,10,10,1.0
+task 8,rate,Long-OCC,8.0,19,20,0.95
+task 8,rate,Long-OCC,16.0,24,35,0.6857
+task 8,rate,Long-OCC,32.0,28,65,0.4308
+task 8,rate,Long-OCC,64.0,40,130,0.3077
+task 8,rate,Long-OCC,128.0,36,160,0.225
+task 8,skew,Long-OCC,0.0,130,130,1.0
+task 8,skew,Long-OCC,0.25,122,130,0.9385
+task 8,skew,Long-OCC,0.5,82,130,0.6308
+task 8,skew,Long-OCC,0.75,60,130,0.4615
+task 8,skew,Long-OCC,1.0,22,130,0.1692
+task 8,skew,Long-OCC,0.9,40,130,0.3077
+task 8,rate,Long-OCC + Cache,4.0,10,10,1.0
+task 8,rate,Long-OCC + Cache,8.0,20,20,1.0
+task 8,rate,Long-OCC + Cache,16.0,35,35,1.0
+task 8,rate,Long-OCC + Cache,32.0,61,65,0.9385
+task 8,rate,Long-OCC + Cache,64.0,92,130,0.7077
+task 8,rate,Long-OCC + Cache,128.0,59,160,0.3688
+task 8,skew,Long-OCC + Cache,0.0,130,130,1.0
+task 8,skew,Long-OCC + Cache,0.25,130,130,1.0
+task 8,skew,Long-OCC + Cache,0.5,124,130,0.9538
+task 8,skew,Long-OCC + Cache,0.75,106,130,0.8154
+task 8,skew,Long-OCC + Cache,1.0,71,130,0.5462
+task 8,skew,Long-OCC + Cache,0.9,92,130,0.7077
+task 8,rate,Dory,4.0,10,10,1.0
+task 8,rate,Dory,8.0,20,20,1.0
+task 8,rate,Dory,16.0,35,35,1.0
+task 8,rate,Dory,32.0,65,65,1.0
+task 8,rate,Dory,64.0,130,130,1.0
+task 8,rate,Dory,128.0,160,160,1.0
+task 8,skew,Dory,0.0,130,130,1.0
+task 8,skew,Dory,0.25,130,130,1.0
+task 8,skew,Dory,0.5,130,130,1.0
+task 8,skew,Dory,0.75,130,130,1.0
+task 8,skew,Dory,1.0,130,130,1.0
+task 8,skew,Dory,0.9,130,130,1.0
+TPC-C,rate,Plain,4,10,10,1.0
+TPC-C,rate,Plain,8,16,16,1.0
+TPC-C,rate,Plain,16,32,32,1.0
+TPC-C,rate,Plain,32,64,64,1.0
+TPC-C,rate,Plain,64,128,128,1.0
+TPC-C,rate,Plain,128,256,256,1.0
+TPC-C,skew,Plain,0,128,128,1.0
+TPC-C,skew,Plain,0.5,128,128,1.0
+TPC-C,skew,Plain,1,128,128,1.0
+TPC-C,skew,Plain,1.5,128,128,1.0
+TPC-C,skew,Plain,2,128,128,1.0
+TPC-C,skew,Plain,2.5,128,128,1.0
+TPC-C,rate,Long-SSI,4,10,10,1.0
+TPC-C,rate,Long-SSI,8,16,16,1.0
+TPC-C,rate,Long-SSI,16,32,32,1.0
+TPC-C,rate,Long-SSI,32,53,64,0.8281
+TPC-C,rate,Long-SSI,64,74,128,0.5781
+TPC-C,rate,Long-SSI,128,107,256,0.418
+TPC-C,skew,Long-SSI,0,128,128,1.0
+TPC-C,skew,Long-SSI,0.5,128,128,1.0
+TPC-C,skew,Long-SSI,1,120,128,0.9375
+TPC-C,skew,Long-SSI,1.5,87,128,0.6797
+TPC-C,skew,Long-SSI,2,65,128,0.5078
+TPC-C,skew,Long-SSI,2.5,45,128,0.3516
+TPC-C,rate,Long-2PL,4,10,10,1.0
+TPC-C,rate,Long-2PL,8,16,16,1.0
+TPC-C,rate,Long-2PL,16,32,32,1.0
+TPC-C,rate,Long-2PL,32,54,64,0.8438
+TPC-C,rate,Long-2PL,64,51,128,0.3984
+TPC-C,rate,Long-2PL,128,66,256,0.2578
+TPC-C,skew,Long-2PL,0,128,128,1.0
+TPC-C,skew,Long-2PL,0.5,128,128,1.0
+TPC-C,skew,Long-2PL,1,122,128,0.9531
+TPC-C,skew,Long-2PL,1.5,87,128,0.6797
+TPC-C,skew,Long-2PL,2,35,128,0.2734
+TPC-C,skew,Long-2PL,2.5,40,128,0.3125
+TPC-C,rate,Long-OCC,4,10,10,1.0
+TPC-C,rate,Long-OCC,8,16,16,1.0
+TPC-C,rate,Long-OCC,16,32,32,1.0
+TPC-C,rate,Long-OCC,32,51,64,0.7969
+TPC-C,rate,Long-OCC,64,76,128,0.5938
+TPC-C,rate,Long-OCC,128,118,256,0.4609
+TPC-C,skew,Long-OCC,0,128,128,1.0
+TPC-C,skew,Long-OCC,0.5,128,128,1.0
+TPC-C,skew,Long-OCC,1,118,128,0.9219
+TPC-C,skew,Long-OCC,1.5,93,128,0.7266
+TPC-C,skew,Long-OCC,2,67,128,0.5234
+TPC-C,skew,Long-OCC,2.5,49,128,0.3828
+TPC-C,rate,Long-OCC + Cache,4,10,10,1.0
+TPC-C,rate,Long-OCC + Cache,8,16,16,1.0
+TPC-C,rate,Long-OCC + Cache,16,32,32,1.0
+TPC-C,rate,Long-OCC + Cache,32,61,64,0.9531
+TPC-C,rate,Long-OCC + Cache,64,104,128,0.8125
+TPC-C,rate,Long-OCC + Cache,128,166,256,0.6484
+TPC-C,skew,Long-OCC + Cache,0,128,128,1.0
+TPC-C,skew,Long-OCC + Cache,0.5,128,128,1.0
+TPC-C,skew,Long-OCC + Cache,1,128,128,1.0
+TPC-C,skew,Long-OCC + Cache,1.5,115,128,0.8984
+TPC-C,skew,Long-OCC + Cache,2,88,128,0.6875
+TPC-C,skew,Long-OCC + Cache,2.5,65,128,0.5078
+TPC-C,rate,Dory,4,10,10,1.0
+TPC-C,rate,Dory,8,16,16,1.0
+TPC-C,rate,Dory,16,32,32,1.0
+TPC-C,rate,Dory,32,64,64,1.0
+TPC-C,rate,Dory,64,128,128,1.0
+TPC-C,rate,Dory,128,254,256,0.9922
+TPC-C,skew,Dory,0,128,128,1.0
+TPC-C,skew,Dory,0.5,128,128,1.0
+TPC-C,skew,Dory,1,128,128,1.0
+TPC-C,skew,Dory,1.5,128,128,1.0
+TPC-C,skew,Dory,2,128,128,1.0
+TPC-C,skew,Dory,2.5,116,128,0.9062
