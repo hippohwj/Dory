@@ -542,6 +542,31 @@ def test_agents_skips_the_rates_it_has(tmp_path: Path, monkeypatch: pytest.Monke
     assert resets == ["reset"]
 
 
+
+def test_early_validation_reaches_the_agent_and_the_run_s_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Db:
+        kind = "pg"
+        container = None
+
+        def agent_url(self) -> str:
+            return "postgresql+psycopg:///x"
+
+        def reset(self) -> float:
+            raise RuntimeError("reset")
+
+    monkeypatch.setenv("TPCC_EARLY_VALIDATION", "observe")  # the caller's own is never passed on
+    given = ["agents", "dory-c2", "0.1", "--skip-done", "--out", str(tmp_path)]
+    assert "TPCC_EARLY_VALIDATION" not in cross.agent_env(cross.parse_args(given), Db())
+    args = cross.parse_args([*given, "--early-validation", "off"])
+    assert cross.agent_env(args, Db())["TPCC_EARLY_VALIDATION"] == "off"
+
+    monkeypatch.setattr(cross, "database_of", lambda method: Db())
+    (tmp_path / "agents.jsonl").write_text(json.dumps({"run": "agents-dory-c2-a0.1-early-off"}) + "\n")
+    cross.agents(args)  # in the lines: nothing runs
+    with pytest.raises(RuntimeError, match="reset"):  # with the setting's other value it is another run
+        cross.agents(cross.parse_args([*given, "--early-validation", "repair"]))
+
+
 CLIENT = """
 import asyncio, sys, time
 sys.path.insert(0, {directory!r})
