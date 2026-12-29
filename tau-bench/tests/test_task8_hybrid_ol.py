@@ -76,6 +76,7 @@ from premise_bench import task8_compare as compare
 from premise_bench import task8_hybrid_ol as ol
 from premise_bench import task8_hybrid_ol_compare as ol_compare
 from premise_bench import task8_hybrid_ol_method as ol_method
+from premise_bench import task8_oltp_process as oltp_process
 
 TAU_BENCH = Path(__file__).resolve().parents[1]
 needs_database = pytest.mark.skipif(
@@ -737,6 +738,110 @@ def test_the_oltp_transactions_alone(monkeypatch):
     rows = {"2024-05-20": {"lambda": 0.1}, "2024-05-21": {"lambda": 0.02}}
     assert ol.exposure(rows, manifest, 20.0) == {"request_seconds": 20.0, "mean": 1.1, "max": 2.0}
     assert ol.exposure(rows, manifest, None) is None and ol.exposure(rows, {"requests": []}, 20.0) is None
+
+
+# ============================================================
+# The OLTP transactions sent by a process of their own
+# ============================================================
+
+# The child's module in these tests: the family's, on a probe in place of a database.
+PROBE_CHILD = """
+import os
+import test_task8_hybrid_ol as tests
+from premise_bench import b_oltp, task8_hybrid_ol as ol, task8_oltp_process
+
+class Breaks(tests.Task8Probe):
+    def execute(self, *args):
+        raise ValueError("a bug in the workload")
+
+def make(manifest, spec, loop):
+    if os.environ.get("PROBE") == "refuses":
+        raise RuntimeError("no such table")
+    probe = (Breaks if os.environ.get("PROBE") == "breaks" else tests.Task8Probe)(seconds=0.002)
+    print("made in", os.getpid())  # what the child prints is not an answer
+    runner = ol.OpenRunner(b_oltp.Spec.from_dict(spec, probe.kinds), probe, tests._Engine(), seed=manifest["seed"])
+    runner.prepare()
+    return runner
+
+ol.make_oltp = make
+task8_oltp_process.main()
+"""
+
+
+@pytest.fixture
+def probe_child(monkeypatch, tmp_path):
+    (tmp_path / "oltp_probe_child.py").write_text(PROBE_CHILD)
+    paths = [str(tmp_path), str(TAU_BENCH / "tests"), *sys.path]
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(p for p in paths if p))
+    monkeypatch.setattr(oltp_process, "MODULE", "oltp_probe_child")
+
+
+def test_a_process_of_their_own_sends_the_same_oltp_transactions(monkeypatch, probe_child):
+    spec = {"threads": 3, "think": 0.03, "mix": tb.DEFAULT_MIX}
+
+    def execute(req):
+        time.sleep(0.6)
+        return t8.ended(req, "booked", "")
+
+    def plan(outcome):
+        return [(e["start"], e["thread"], e["kind"], e["row"], e["params"]) for e in outcome["b_oltp"]["events"]]
+
+    apart = ol.open_workers(MANIFEST, execute, RATE, deadline=30.0, b_oltp=spec, oltp_seconds=0.405, oltp_process=True)
+    fake_oltp(monkeypatch, Task8Probe(seconds=0.002))
+    here = ol.open_workers(MANIFEST, execute, RATE, deadline=30.0, b_oltp=spec, oltp_seconds=0.405)
+    assert apart["hybrid_ol"]["oltp_process"] is True and "oltp_process" not in here["hybrid_ol"]
+    assert {r["outcome"] for r in apart["records"]} == {"booked"} and len(apart["records"]) == 8
+    # The same transactions at the same times after the release, and the same fields in the summary.
+    assert len(plan(apart)) == 41 and plan(apart) == plan(here)
+    assert set(apart["b_oltp"]) == set(here["b_oltp"]) and set(apart["b_oltp"]["open"]) == set(here["b_oltp"]["open"])
+    opened = apart["b_oltp"]["open"]
+    assert opened["offered"] == 41 and opened["unfinished"] == 0
+    # Counted from the release of the requests' process: an end is after its arrival, and by a few ms.
+    late = [e["end"] - e["start"] for e in apart["b_oltp"]["events"]]
+    assert min(late) >= 0.002 and sorted(late)[len(late) // 2] < 0.05
+    # Longer than the requests: the arrivals go on for the time given.
+    early = ol.open_workers(MANIFEST, lambda req: t8.ended(req, "booked", ""), RATE, deadline=30.0, b_oltp=spec,
+                            oltp_seconds=0.605, oltp_process=True)
+    assert early["batch_seconds"] < 0.605 and early["b_oltp"]["open"]["offered"] == 61
+    # Without OLTP transactions there is nothing to send, and no process.
+    assert "oltp_process" not in ol.open_workers(MANIFEST, execute, RATE, oltp_process=True)["hybrid_ol"]
+    with pytest.raises(ValueError, match="open loop"):
+        ol.open_workers(MANIFEST, execute, RATE, b_oltp=spec, oltp_loop="closed", oltp_process=True)
+
+
+def test_an_error_in_the_oltp_transactions_process_fails_the_run(monkeypatch, probe_child):
+    spec = {"threads": 1, "think": 0.05, "mix": tb.DEFAULT_MIX}
+    ended = lambda req: t8.ended(req, "booked", "")  # noqa: E731
+    monkeypatch.setenv("PROBE", "refuses")  # it cannot be made: the run does not begin
+    with pytest.raises(RuntimeError, match="prepare(.|\n)*no such table"):
+        ol.open_workers(MANIFEST, ended, RATE, b_oltp=spec, oltp_process=True)
+    monkeypatch.setenv("PROBE", "breaks")  # a bug, not a database error: as in one process, at the stop
+    with pytest.raises(RuntimeError, match="stop(.|\n)*a bug in the workload"):
+        ol.open_workers(MANIFEST, ended, RATE, b_oltp=spec, oltp_seconds=0.2, oltp_process=True)
+    monkeypatch.setenv("PROBE", "")
+    runner = oltp_process.ProcessRunner(MANIFEST, spec, "open")
+    runner.stop()  # a run that never started
+    assert runner.outcome()["transactions"] == 0 and runner._child.returncode == 0
+    runner = oltp_process.ProcessRunner(MANIFEST, spec, "open")
+    runner._child.kill()
+    with pytest.raises(RuntimeError, match="process ended"):
+        runner.stop()
+    with pytest.raises(RuntimeError, match="no outcome"):
+        runner.outcome()
+    with pytest.raises(ValueError, match="open loop"):
+        oltp_process.ProcessRunner(MANIFEST, spec, "closed")
+
+
+def test_the_oltp_transactions_process_is_installed_from_the_environment():
+    assert ol.oltp_process_from_env({}) is False and ol.oltp_process_from_env({ol.OLTP_PROCESS_ENV: "1"}) is True
+    with pytest.raises(ValueError, match=ol.OLTP_PROCESS_ENV):
+        ol.oltp_process_from_env({ol.OLTP_PROCESS_ENV: "yes"})
+    ol.install(environ={ol.RATE_ENV: "80", ol.OLTP_PROCESS_ENV: "1"})
+    try:
+        assert ol._installed["oltp_process"] is True
+    finally:
+        ol.uninstall()
+    assert ol._installed["oltp_process"] is False
 
 
 # ============================================================
@@ -1829,6 +1934,8 @@ def test_a_run_in_its_measured_time():
     # Of the three done in it, the one that arrived before it too: 1 s, 0.5 s and 0.25 s.
     assert oltp["done_latency_ms"]["max"] == 1000.0
     assert oltp["done_latency_ms"]["mean"] == pytest.approx(1750.0 / 3, abs=1e-3)
+    # Of the five that arrived in it, until 30 s at the most: the one of 29.5 s 0.5 s, the unfinished one 2 s.
+    assert oltp["capped_latency_ms"]["max"] == 2000.0 and oltp["capped_latency_ms"]["mean"] == pytest.approx(750.0)
     assert oltp["backlog"] == {"begin": 2, "end": 2, "growth_per_second": 0.0}  # the one of 29.5 s, the unfinished
     assert window["transactions"] == {
         "count": 2, "committed": 1, "rolled_back": 1,
@@ -1968,6 +2075,7 @@ def test_remeasure_writes_the_measured_time_of_earlier_runs_again(tmp_path, caps
     # 2 a second done in 10 ms each; the one done after the measured time is no part of the done ones' latency.
     assert after[0]["measured"]["oltp"]["done_latency_ms"] == {"mean": 10.0, "p95": 10.0, "p99": 10.0, "max": 10.0}
     assert after[0]["measured"]["oltp"]["latency_ms"]["max"] == 20000.0
+    assert after[0]["measured"]["oltp"]["capped_latency_ms"]["max"] == 10000.0
     assert {k: v for k, v in after[0].items() if k != "measured"} == {
         k: v for k, v in before[0].items() if k != "measured"
     }
@@ -2355,6 +2463,24 @@ def test_the_open_runner_runs_task8s_transactions_and_the_checks_pass(database):
     nobody = [{"request_id": r["request_id"], "outcome": "rejected"} for r in manifest["requests"]]
     held = tb.held(result)
     assert t8.business_check(t8.TASK8_DATABASE, manifest, nobody, held=held) == []
+    assert tb.check(t8.TASK8_DATABASE, manifest, result) == []
+
+
+@needs_database
+def test_a_process_of_their_own_runs_task8s_transactions_and_the_checks_pass(database):
+    t8.reset_business_database()
+    manifest = t8.make_manifest(4, "hotspot:0.9", seed=0, requests_per_worker=2)
+    settings = {"threads": 4, "think": 0.02, "mix": {"seat_hold": 50, "price_change": 0, "ops_retime": 50}}
+    runner = oltp_process.ProcessRunner(manifest, settings, "open", procedures=MEMORY)
+    runner.until = 1.5
+    runner.start(at=time.monotonic())
+    runner.wait_arrivals()
+    runner.stop()
+    result = runner.outcome()
+    assert result["open"]["offered"] == len(result["events"]) == 300 and result["failed"] == 0
+    assert result["transactions"] + result["open"]["unfinished"] == 300
+    nobody = [{"request_id": r["request_id"], "outcome": "rejected"} for r in manifest["requests"]]
+    assert t8.business_check(t8.TASK8_DATABASE, manifest, nobody, held=tb.held(result)) == []
     assert tb.check(t8.TASK8_DATABASE, manifest, result) == []
 
 

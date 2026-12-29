@@ -9,8 +9,8 @@
 #
 # The stages (STAGE):
 #
-#   sweep   eval-ablation: the figure's 64 runs and the 3 controls
-#   smoke   eval-ablation-smoke: 8 short runs, to check a machine
+#   sweep   eval-ablation: the figure's 36 runs
+#   smoke   eval-ablation-smoke: 6 short runs, to check a machine
 #
 # Further arguments go to the runner (--lines, --positions, --seeds). It runs
 # in tau-bench/ (paths below are relative to it), wherever it is called from,

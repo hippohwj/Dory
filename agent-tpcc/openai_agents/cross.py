@@ -761,6 +761,8 @@ def agent_env(args: argparse.Namespace, db: Any) -> dict[str, str]:
     env.pop("TPCC_RETRY_TO_DEADLINE", None)
     if args.retry_to_deadline:
         env["TPCC_RETRY_TO_DEADLINE"] = "1"
+    if getattr(args, "early_validation", None):
+        env["TPCC_EARLY_VALIDATION"] = args.early_validation
     # A long transaction keeps its connection for the whole request: a pool for every request in flight (each
     # client's of its own, when there are several).
     inflight = math.ceil(args.max_inflight / getattr(args, "clients", 1))
@@ -820,6 +822,8 @@ def agents(args: argparse.Namespace) -> None:
     env = agent_env(args, db)
     for rate in args.rates:
         name = f"agents-{args.method}-a{rate:g}"
+        if getattr(args, "early_validation", None):
+            name += f"-early-{args.early_validation}"
         if already_run(out, "agents.jsonl", name, args):
             continue
         reset_s = db.reset()
@@ -838,6 +842,7 @@ def agents(args: argparse.Namespace) -> None:
                 "deadline_s": args.deadline, "seed": args.seed, "max_inflight": args.max_inflight,
                 "retry_to_deadline": args.retry_to_deadline, "clients": args.clients,
                 "client_cores_each": summary["open_loop"].get("clients", {}).get("cores"),
+                **({"early_validation": summary["early_validation"]} if getattr(args, "early_validation", None) else {}),
                 **model_part(args), **agent_line(summary, records, args.deadline),
                 "usage": usage.result, "reset_s": round(reset_s, 1)}
         append(out / "agents.jsonl", line)
@@ -1143,6 +1148,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p.add_argument("--retry-to-deadline", action="store_true",
                    help="a request is tried until its deadline under every method, as task 8's are, not up to 3 "
                         "retries (tpcc_agents.py's TPCC_RETRY_TO_DEADLINE)")
+    p.add_argument("--early-validation", choices=("off", "repair"), default=None,
+                   help="Dory's setting of that name, for dory and dory-c2 (by default the open loop's, repair)")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--stop-when-behind", action="store_true",
                    help="no higher rate once a rate is behind (under 90%% placed, or 1%% of arrivals missed)")

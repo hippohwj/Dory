@@ -2,8 +2,8 @@
 Figure 8's ablation on the OpenAI Agents SDK (E7 of the Section 7 runs): its
 runner, on the functions of task8_compare and of task8_ablation_compare (the
 DBOS version's runner), neither of which changes. A run is one line
-(task8_openai_agents_ablation.LINES: base, pushdown, early, full; prefix, a
-control) at one a (2, 4, 6 or 8 model calls after the search) in a process
+(task8_openai_agents_ablation.LINES: base, reduction, full; OTHERS with
+--lines) at one a (2, 4, 6 or 8 model calls after the search) in a process
 of its own, on PostgreSQL. Every model call is answered by the LLM replay:
 the scripted answer, held to a latency drawn from real gpt-4o calls of its
 class (--sampled-latency FILE, results/eval-calibration-gpt-4o/
@@ -11,20 +11,16 @@ history-from-task8.json).
 
 Stages:
 
-    eval-ablation        67 runs. SWEEP: 16 workers x 2 tasks, hotspot:0.9,
-                         16 OLTP threads with a mean think time of 45 s, the
-                         mix and the fine price grid of the DBOS version, a
-                         300 s deadline; every line at every a, base and full
-                         with seeds 0-2, pushdown and early with seeds 0-4
-                         (64 runs). At a = 8, seed 0, the controls: prefix in
-                         SWEEP, and base and full on private dates without
-                         OLTP transactions (3 runs)
-    eval-ablation-smoke  the four lines at a = 2 and 8, 4 workers x 1 task
-                         with 4 OLTP threads (8 runs), to check a machine
+    eval-ablation        36 runs: 16 workers x 2 tasks, hotspot:0.9, 16 OLTP
+                         threads with a mean think time of 45 s, the mix and
+                         the fine price grid of the DBOS version, a 300 s
+                         deadline; every line at every a with seeds 0-2
+    eval-ablation-smoke  the three lines at a = 2 and 8, 4 workers x 1 task
+                         with 4 OLTP threads (6 runs), to check a machine
 
-Order: seed by seed, a by a; the lines of one seed and a run one after the
-other on one manifest, backward on an odd seed; the controls without
-conflicts come last.
+--lines runs other lines in the figure's place. Order: seed by seed, a by a;
+the lines of one seed and a run one after the other on one manifest, backward
+on an odd seed.
 
 A run is valid when task8_compare's checks pass (a task timed out is an
 outcome, not a reason) and it ran as asked: K = 7, the line's settings and
@@ -62,7 +58,7 @@ import json
 import os
 import statistics
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Sequence
 
 from premise_bench import sampled_model
 from premise_bench import task8_ablation_compare as dbos_compare
@@ -76,7 +72,7 @@ LAUNCHER = "premise_bench.task8_openai_agents_ablation_method"
 METHODS: dict[str, tuple[str, list[str]]] = {
     name: (LAUNCHER, ["--variant", line.variant]) for name, line in ablation.ALL_LINES.items()
 }
-ORDER = tuple(ablation.ALL_LINES)  # base, pushdown, early, full, prefix
+ORDER = tuple(ablation.ALL_LINES)  # base, reduction, full, pushdown, early, prefix
 
 DEADLINE = 300.0  # seconds a task
 MAX_TRIES = 3  # valid runs of one configuration at most: the first and two more when it stalled
@@ -92,7 +88,7 @@ class Run:
     condition: Condition
 
     def key(self, backend: str = "fake") -> str:
-        """task8_compare's key of the condition, then a and the line: w16-h0.9-d0-r1-k45-pf-a8-early-fake."""
+        """task8_compare's key of the condition, then a and the line: w16-h0.9-d0-r1-k45-pf-a8-full-fake."""
 
         return f"{self.condition.key(0.0)}-a{self.position}-{self.line}-{backend}"
 
@@ -101,24 +97,19 @@ class Run:
 
 
 SWEEP = Condition(16, "hotspot:0.9", 2, 1.0, 45.0, "fine")
-CALM = Condition(16, "private", 2)
 SMOKE = Condition(4, "hotspot:0.9", 1, 1.0, 45.0, "fine")
-SEEDS = {"base": 3, "pushdown": 5, "early": 5, "full": 3}
+SEEDS = (0, 1, 2)
 
 
-def planned(stage: str) -> list[Run]:
+def planned(stage: str, lines: Sequence[str] = tuple(ablation.LINES)) -> list[Run]:
     """A stage's runs in their order."""
 
     if stage == "eval-ablation-smoke":
-        return [Run(line, a, 0, SMOKE) for a in (2, 8) for line in ablation.LINES]
-    runs = []
-    for seed in range(max(SEEDS.values())):
-        lines = [line for line in ablation.LINES if seed < SEEDS[line]]
-        for a in ablation.POSITIONS:
-            runs += [Run(line, a, seed, SWEEP) for line in (reversed(lines) if seed % 2 else lines)]
-            if (a, seed) == (8, 0):
-                runs.append(Run("prefix", a, seed, SWEEP))
-    return [*runs, *(Run(line, 8, 0, CALM) for line in ("base", "full"))]
+        return [Run(line, a, 0, SMOKE) for a in (2, 8) for line in lines]
+    return [
+        Run(line, a, seed, SWEEP)
+        for seed in SEEDS for a in ablation.POSITIONS for line in (reversed(lines) if seed % 2 else lines)
+    ]
 
 
 STAGES = ("eval-ablation", "eval-ablation-smoke")
@@ -131,9 +122,8 @@ def chosen_runs(args: argparse.Namespace) -> list[Run]:
     positions = dbos_compare.listed(args.positions, int, "positions", ablation.POSITIONS)
     seeds = dbos_compare.listed(args.seeds, int, "seeds")
     chosen = [
-        run for run in planned(args.stage)
-        if (lines is None or run.line in lines)
-        and (positions is None or run.position in positions)
+        run for run in planned(args.stage, lines or tuple(ablation.LINES))
+        if (positions is None or run.position in positions)
         and (seeds is None or run.seed in seeds)
     ]
     if not chosen:
@@ -431,7 +421,8 @@ def run_row(line: dict[str, Any], requests: list[dict[str, Any]], used: bool) ->
     }
 
 
-STEPS = (("base", "pushdown"), ("pushdown", "early"), ("early", "full"), ("base", "full"), ("prefix", "base"))
+STEPS = (("base", "reduction"), ("reduction", "full"), ("base", "full"),
+         ("base", "pushdown"), ("pushdown", "early"), ("early", "full"), ("prefix", "base"))
 
 
 def pair_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -482,8 +473,9 @@ PAIR_COLUMNS = [
 ]
 
 GLOSSARY = (
-    "a: the model calls after the search. Lines: base, + pushdown (predicate pushdown), + early (early repair), "
-    "+ full (variable binding, the whole of Dory); prefix: base with prefix repair. Every model call is an LLM "
+    "a: the model calls after the search. Lines: base, reduction (base and observation reduction), full (early "
+    "repair too, the whole of Dory). Beside them, when run: pushdown (base and predicate pushdown), early (pushdown "
+    "and early repair), prefix (base with prefix repair). Every model call is an LLM "
     "replay: a scripted answer held to a latency drawn from real gpt-4o calls of its class. Latency is a task's, "
     "from its start to its end, a timed-out task with the time it took; mean is over the runs' means, min run and "
     "max run the lowest and the highest of them, P95 over all tasks. LLM calls: calls made a task, the profile's "

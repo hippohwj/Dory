@@ -60,18 +60,17 @@
 #   e1-dory-h1  the same at hotspot:1 and 64 requests a minute; on pg it is
 #               e1-skew-64's run
 #   e5          E5 (Figure 7a): closed loop, 30 workers x 1 request (one
-#               round; 3 a worker until 2026-12-20, which Figure 7a's data
-#               were run with),
-#               hotspot:0.9, d 0.25, 0.5, 1, 2, 4, 5 and 8 s (no calibration),
+#               round; PER_WORKER=3 as Figure 7a's data were run),
+#               hotspot:0.9, d 0.1, 0.25, 0.5, 1, 2, 4, 5 and 8 s (DELAYS for
+#               others; no calibration),
 #               a 5400 s deadline (Long-SSI takes over 1200 s, the default,
 #               from d 4 s on)
 #   e6          E6 (Figure 7c): the history family
 #               (task8_openai_agents_history_compare), K = 1, 3, 5 and 7
 #               earlier reservations (N = K + 3 reasoning calls a task, the
 #               paper's x-axis 4, 6, 8 and 10; the profile's call on top), closed
-#               loop, 16 workers x 1 request (3 a worker until 2026-12-20,
-#               which Figure 7c's data were run with), hotspot:0.9, a 5400 s
-#               deadline,
+#               loop, 16 workers x 1 request (PER_WORKER=3 as Figure 7c's
+#               data were run), hotspot:0.9, a 5400 s deadline,
 #               the calls drawn from the family's calibration
 #               (HISTORY_CALIBRATION, by default
 #               results/eval-calibration-gpt-4o/history-from-task8.json: task
@@ -94,6 +93,22 @@
 #               their own, results/eval-e8-high-<set>. Run with Plain
 #               (METHODS=plain), Long-2PL and Dory on pg and 2pl
 #               (METHODS=dory-c2)
+#   e8-seven-R-O
+#               E8 at seven points a line, even from almost nothing to the
+#               limit: R requests a minute beside O OLTP transactions a
+#               second. A-line: R = 60, O = 1, 500, 1000, 1500, 2000, 2500
+#               and 3000; T-line: O = 1500, R = 1, 20, 40, 60, 80, 100 and
+#               120. E1's window (10, 40, 80, 120, 160, 160 and 160 requests,
+#               600, 120, 120, 120, 120, 96 and 80 s), up to 256 in flight
+#               (TASK8_MAX_WORKERS) so that none waits its turn; an OLTP
+#               stream sends one transaction a second, so O is the number of
+#               streams. A process of its own sends the OLTP transactions
+#               (TASK8_HYBRID_OL_OLTP_PROCESS), as go-tpc does for E10: in
+#               one process with the requests they fill its core from about
+#               1500 a second on. On pg max_connections 2000: Long-SSI fills
+#               the memory for read/write conflicts, which grows with it, at
+#               600. results/eval-e8-seven-<set>; Dory on 2pl with
+#               METHODS=dory-c2 and OUT
 #   e8-agents-R the requests alone at E8's settings, R = 2, 4 or 6 a minute,
 #               E1's window
 #   e8-oltp     the OLTP transactions alone at 500, 700 and 900 a second,
@@ -132,6 +147,7 @@ case "$POINT" in
   e1-dory-*) export TASK8_MAX_WORKERS=256 ;;
   e8-T7 | e8-T8) if [ "$SET" != pg ]; then export TASK8_MAX_WORKERS=256; fi ;;
   e8-agents-16 | e8-agents-32 | e8-agents-64 | e8-agents-128) export TASK8_MAX_WORKERS=256 ;;
+  e8-seven-*) export TASK8_MAX_WORKERS=256 TASK8_HYBRID_OL_OLTP_PROCESS=1 ;;
 esac
 case "$POINT" in
   e1-high-* | e1-dory-256)
@@ -229,13 +245,13 @@ case "$POINT" in
     EXPERIMENT=e5
     EVAL=(-m premise_bench.task8_openai_agents_compare)
     SAMPLED=()
-    ARGS=(--workers 30 --requests-per-worker 1 --policies hotspot:0.9 --reasoning-seconds 0.25,0.5,1,2,4,5,8
-          --deadline 5400 --llm fake) ;;
+    ARGS=(--workers 30 --requests-per-worker "${PER_WORKER:-1}" --policies hotspot:0.9
+          --reasoning-seconds "${DELAYS:-0.1,0.25,0.5,1,2,4,5,8}" --deadline 5400 --llm fake) ;;
   e6)
     EXPERIMENT=e6
     EVAL=(-m premise_bench.task8_openai_agents_history_compare)
     SAMPLED=(--sampled-latency "${HISTORY_CALIBRATION:-results/eval-calibration-gpt-4o/history-from-task8.json}")
-    ARGS=(--stage eval-complexity --requests-per-worker 1) ;;
+    ARGS=(--stage eval-complexity --requests-per-worker "${PER_WORKER:-1}") ;;
   e8-A1 | e8-A2 | e8-A3 | e8-T1 | e8-T3 | e8-T4 | e8-T5 | e8-T6 | e8-T7 | e8-T8)
     EXPERIMENT=e8
     case "$POINT" in
@@ -254,6 +270,17 @@ case "$POINT" in
     WINDOW=$(window "$R") || exit 1
     # shellcheck disable=SC2206
     ARGS=(--stage eval-cross --arrival-rate "$(rate "$R")" --oltp-streams "$STREAMS" $WINDOW
+          --oltp-seconds "${WINDOW##*--measure }")
+    if [ "$SET" = occ ]; then ARGS+=(--oltp-procedures); fi ;;
+  e8-seven-*-*)
+    EXPERIMENT=e8-seven
+    R=${POINT#e8-seven-}
+    STREAMS=${R#*-}
+    R=${R%%-*}
+    case "$R $STREAMS" in *[!0-9\ ]* | " "* | *" ") echo "$USAGE" >&2; exit 1 ;; esac
+    WINDOW=$(window "$R") || exit 1
+    # shellcheck disable=SC2206
+    ARGS=(--stage eval-cross --arrival-rate "$(rate "$R")" --oltp-streams "$STREAMS" --oltp-think 1 $WINDOW
           --oltp-seconds "${WINDOW##*--measure }")
     if [ "$SET" = occ ]; then ARGS+=(--oltp-procedures); fi ;;
   e8-agents-2 | e8-agents-4 | e8-agents-6)
@@ -285,6 +312,9 @@ case "$POINT" in
     if [ "$SET" = occ ]; then ARGS+=(--oltp-procedures); fi ;;
   *) echo "$USAGE" >&2; exit 1 ;;
 esac
+# POLICIES and DEADLINE (seconds) take the place of the point's own; give such runs an OUT of their own.
+if [ -n "${POLICIES:-}" ]; then ARGS+=(--policies "$POLICIES"); fi
+if [ -n "${DEADLINE:-}" ]; then ARGS+=(--deadline "$DEADLINE"); fi
 OUT=${OUT:-results/eval-$EXPERIMENT-$SET}
 # One client process holds a few sockets per request in flight (256 in e1-high): a soft open-file limit of 1024
 # runs out above 128 requests a minute (EMFILE), so raise it to the hard limit, at most 65536.

@@ -162,6 +162,7 @@ RAMP_ENV = "TASK8_HYBRID_OL_RAMP"  # the requests' ramp, JSON: {"rates": [reques
 DURABILITY_ENV = "TASK8_HYBRID_OL_DURABILITY"  # relaxed: the run database's commits do not wait for the flush
 OLTP_SECONDS_ENV = "TASK8_HYBRID_OL_OLTP_SECONDS"  # the open loop's transactions arrive for this long only
 PROCEDURES_ENV = "TASK8_HYBRID_OL_PROCEDURES"  # 1: the open loop's transactions as natively compiled procedures
+OLTP_PROCESS_ENV = "TASK8_HYBRID_OL_OLTP_PROCESS"  # 1: a process of its own sends the open loop's transactions
 OLTP_LOOPS = ("open", "closed")
 # How a commit of the OLTP-alone runs' database ends: "full" waits for the log's flush, as every other run
 # does; "relaxed" does not (relax_durability), which takes the disk's flush rate out of what a run measures.
@@ -511,14 +512,19 @@ def measured(
     the latency (ms, from the planned arrival; one left unfinished counts
     the time it had waited) and how many were left unfinished; of the ones
     done in it, whenever they arrived, the latency (done_latency_ms: from
-    the planned arrival to the end); the backlog at the begin and at the
-    end and its growth a second. Runs are compared by what was done in the
-    measured time, the done ones' latency too: every run has both loads
-    for all of it, while what a run does after it depends on how long its
-    last requests take (a run whose requests time out goes on and runs
-    more of its queue than one whose requests ended at once, which leaves
-    it unfinished). Where fewer are done than arrive the backlog grows for
-    as long as the run lasts, and neither latency is a steady one.
+    the planned arrival to the end); of the ones that arrived in it, the
+    latency until the measured time's end at the most (capped_latency_ms),
+    which holds the ones still queued then, as done_latency_ms does not, and
+    does not grow with what the run does afterwards, as latency_ms does; the
+    backlog at the begin and at the end and its growth a second. Runs are
+    compared by what was done in the measured time, the done ones' latency
+    too: every run has both loads for all of it, while what a run does after
+    it depends on how long its last requests take (a run whose requests time
+    out goes on and runs more of its queue than one whose requests ended at
+    once, which leaves it unfinished). Where fewer are done than arrive the
+    backlog grows for as long as the run lasts, and no latency is a steady
+    one: the done ones' is then short where few are done, the capped one
+    shows the queue.
 
     transactions (with the run's transaction log, [begin, ms, how it
     ended] each): the requests' database transactions that began in it:
@@ -577,6 +583,7 @@ def measured(
             "unfinished": sum(1 for e in sent if e["outcome"] == "unfinished"),
             "latency_ms": _spread([e["end"] - e["start"] for e in sent], 1000.0),
             "done_latency_ms": _spread([e["end"] - e["start"] for e in done], 1000.0),
+            "capped_latency_ms": _spread([min(e["end"], end) - e["start"] for e in sent], 1000.0),
             "backlog": {
                 "begin": queue[0], "end": queue[1], "growth_per_second": round((queue[1] - queue[0]) / seconds, 3),
             },
@@ -1096,6 +1103,15 @@ def procedures_from_env(environ: Any = os.environ) -> bool:
     return value == "1"
 
 
+def oltp_process_from_env(environ: Any = os.environ) -> bool:
+    """TASK8_HYBRID_OL_OLTP_PROCESS: 1 for a process of the OLTP transactions' own; unset, empty or 0 without it."""
+
+    value = environ.get(OLTP_PROCESS_ENV) or "0"
+    if value not in ("0", "1"):
+        raise ValueError(f"{OLTP_PROCESS_ENV}={value!r}: 1, or 0 or unset")
+    return value == "1"
+
+
 def check_procedures(mix: dict[str, Any]) -> None:
     """Procedures are for SQL Server's memory-optimized tables, and for a mix of the kinds that have one."""
 
@@ -1429,6 +1445,7 @@ def open_workers(
     ramp: tuple[list[float], float] | None = None,
     oltp_seconds: float | None = None,
     procedures: bool = False,
+    oltp_process: bool = False,
 ) -> dict[str, Any]:
     """
     task8_common.run_workers, open loop: the requests arrive at a fixed
@@ -1459,7 +1476,9 @@ def open_workers(
     that long (OpenRunner.until), no longer and, when the last request ends
     before that, no shorter; hybrid_ol records it. procedures: the open
     loop's transactions are natively compiled procedures (prepare_oltp),
-    and hybrid_ol says "oltp_procedures": true.
+    and hybrid_ol says "oltp_procedures": true. oltp_process: a process of
+    its own sends the open loop's transactions (task8_oltp_process), the
+    requests stay in this one, and hybrid_ol says "oltp_process": true.
     """
 
     from concurrent.futures import ThreadPoolExecutor
@@ -1481,6 +1500,9 @@ def open_workers(
     if oltp_seconds is not None and (b_oltp is None or oltp_loop != "open"):
         raise ValueError("oltp_seconds ends the open loop's arrivals: the run has no open-loop OLTP transactions")
     procedures = bool(procedures and b_oltp is not None)
+    oltp_process = bool(oltp_process and b_oltp is not None)
+    if oltp_process and (oltp_loop != "open" or ramp is not None):
+        raise ValueError("a process of their own is for the open loop's OLTP transactions at a fixed rate")
 
     common.install_instrumentation()
     common.reset_pool_stats()
@@ -1489,7 +1511,13 @@ def open_workers(
         common.llm_client()  # made (fake: its server started) before the release, not in a first call
     oltp = None
     if b_oltp is not None:
-        oltp = make_oltp(manifest, b_oltp, oltp_loop, **({"procedures": True} if procedures else {}))
+        extra = {"procedures": True} if procedures else {}
+        if oltp_process:
+            from premise_bench.task8_oltp_process import ProcessRunner
+
+            oltp = ProcessRunner(manifest, b_oltp, oltp_loop, **extra)
+        else:
+            oltp = make_oltp(manifest, b_oltp, oltp_loop, **extra)
         if oltp_seconds is not None:
             oltp.until = oltp_seconds
         common.RECORD_SEARCH_PRICE = True
@@ -1605,12 +1633,13 @@ def open_workers(
             **({} if ramp is None else {"ramp": {"rates": list(ramp[0]), "seconds": ramp[1]}}),
             **({} if oltp_seconds is None else {"oltp_seconds": oltp_seconds}),
             **({"oltp_procedures": True} if procedures else {}),
+            **({"oltp_process": True} if oltp_process else {}),
         },
     }
     # The requests' database transactions, from the release to the last request's end.
     outcome["transactions"] = transaction_log(released[0], outcome["batch_seconds"]) if released else []
     if oltp is not None:
-        summary = oltp_outcome(oltp, oltp_loop)
+        summary = oltp.outcome() if oltp_process else oltp_outcome(oltp, oltp_loop)
         events = summary.pop("events")
         summary["phases"] = oltp_phases(events, min(times.values()), max(times.values()))
         outcome["b_oltp"] = {**summary, "events": events}
@@ -1637,6 +1666,7 @@ def run_workers(
         manifest, execute, _installed["rate"], deadline, retry_units, b_oltp=b_oltp, oltp_loop=_installed["oltp"],
         start=_installed["start"], ramp=_installed["ramp"], oltp_seconds=_installed["oltp_seconds"],
         **({"procedures": True} if _installed["procedures"] else {}),
+        **({"oltp_process": True} if _installed["oltp_process"] else {}),
     )
     if _installed["durability"] == "relaxed":
         outcome["hybrid_ol"]["durability"] = _installed["reported"]
@@ -1660,7 +1690,7 @@ def prepare_business_database(manifest: dict[str, Any]) -> None:
 
 _installed: dict[str, Any] = {
     "rate": None, "oltp": "open", "start": 0.0, "ramp": None, "durability": "full", "reported": None, "saved": {},
-    "oltp_seconds": None, "procedures": False,
+    "oltp_seconds": None, "procedures": False, "oltp_process": False,
 }
 
 def install(
@@ -1688,6 +1718,8 @@ def install(
     the open loop's OLTP transactions arrive for that long only.
     `procedures` (TASK8_HYBRID_OL_PROCEDURES by default, else off): the open
     loop's OLTP transactions as natively compiled procedures.
+    TASK8_HYBRID_OL_OLTP_PROCESS=1: a process of its own sends the open
+    loop's OLTP transactions (task8_oltp_process).
     """
 
     if _installed["rate"] is not None:
@@ -1699,6 +1731,7 @@ def install(
     durability = check_durability(durability or environ.get(DURABILITY_ENV) or "full")
     oltp_seconds = check_oltp_seconds(environ.get(OLTP_SECONDS_ENV) if oltp_seconds is None else oltp_seconds)
     procedures = procedures_from_env(environ) if procedures is None else bool(procedures)
+    oltp_process = oltp_process_from_env(environ)
     _installed["saved"] = {"run_workers": common.run_workers}
     common.run_workers = run_workers
     if durability == "relaxed":
@@ -1712,6 +1745,7 @@ def install(
     _installed["reported"] = None
     _installed["oltp_seconds"] = oltp_seconds
     _installed["procedures"] = procedures
+    _installed["oltp_process"] = oltp_process
 
 
 def uninstall() -> None:
@@ -1726,6 +1760,7 @@ def uninstall() -> None:
     _installed["reported"] = None
     _installed["oltp_seconds"] = None
     _installed["procedures"] = False
+    _installed["oltp_process"] = False
 
 
 @contextlib.contextmanager

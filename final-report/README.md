@@ -9,7 +9,7 @@ call a fixed delay d instead, and E6 and E7 use the recorded latencies only).
 | --- | --- |
 | `figures/` | The figures (PDF, PNG), the numbers behind them (CSV), the LaTeX tables, and `captions.tex` |
 | `data/` | The result sets the figures and tables use, one directory a set, as the run scripts wrote them but without the runs that nothing uses (task 8's `config.json` still names their points), and beside each its `.environment.json` (the machine, the database container's limits). No logs |
-| `config/` | `runs.csv`: the settings of each of the 597 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
+| `config/` | `runs.csv`: the settings of each of the 694 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
 | `scripts/` | The run scripts, the plot scripts and `list_runs.py`, which writes `config/runs.csv` |
 | `LLM_REPLAY.md` | How the LLM replay works and how to use it: run with it, build its files, record new calls |
 | `RUN_RECORDS.md` | A table an experiment: date, command, machine, databases, parameters, results; and where the runs differ from the plan |
@@ -18,8 +18,7 @@ call a fixed delay d instead, and E6 and E7 use the recorded latencies only).
 
 SET is `pg` (PostgreSQL: Plain, Long-SSI, Dory), `2pl` (SQL Server, disk-based tables with the hot rows read under
 update locks: Long-2PL) or `occ` (SQL Server, memory-optimized tables: Long-OCC, Long-OCC + Cache). Dory is dory-c2
-(views and handles) with early validation (repair); Dory-Full-History, in Figure 7, is Dory with neither views nor
-handles.
+(views and handles) with early validation (repair).
 
 | Figure, table | In `figures/` | x-axis | In `data/` | Runs (`scripts/`) |
 | --- | --- | --- | --- | --- |
@@ -27,24 +26,29 @@ handles.
 | Figure 6, TPC-C (E3) | `scaling-tpcc` | (a)(b) the same rates at skewness 1.5, one warehouse; (c)(d) s = 0, 0.5, 1, 1.5, 2, 2.5 at 64/min, 8 warehouses | `eval-e3-s1.5-SET-r1`, `eval-e3-w8-s<S>-SET-r1` | `eval-tpcc-run.sh SET e3`; `SKEWNESS=S E3_W_RATE=64/min eval-tpcc-run.sh SET e3-w8` (at s = 0 with `OUT` naming the directory: the script leaves out `-s0`) |
 | Success rate, task 8 and TPC-C | `success-rate` | Figure 6's four x-axes | Figure 6's | Figure 6's |
 | Table 3, task 8 and TPC-C | `table3-booking-cost`, `table3-tpcc-cost` | 32 tasks/min | `eval-e1-rate-SET`, `eval-e3-s1.5-SET-r1` | Figure 6's |
-| Figure 7 (a) (E5) | `sensitivity` | d = 0.25, 0.5, 1, 2, 4, 5, 8 s | `eval-e5-SET`, `eval-e5-pg-full` (Dory-Full-History) | `eval-task8-run.sh SET e5`, 3 requests a worker (`--requests-per-worker 3`; the script asks for 1) |
+| Figure 7 (a) (E5) | `sensitivity` | d = 0.1, 0.25, 0.5, 1, 2, 4, 5, 8 s | `eval-e5-SET` | `PER_WORKER=3 eval-task8-run.sh SET e5` |
 | Figure 7 (b) | `sensitivity` | measured call latency | the paper's own data, not run again | |
-| Figure 7 (c) (E6) | `sensitivity` | N = 4, 6, 8, 10 calls | `eval-e6-SET`, `eval-e6-pg-full` (Dory-Full-History) | `eval-task8-run.sh SET e6`, 3 requests a worker (as E5) |
+| Figure 7 (c) (E6) | `sensitivity` | N = 4, 6, 8, 10 calls | `eval-e6-SET` | `PER_WORKER=3 eval-task8-run.sh SET e6` |
 | Dory on SSI, 2PL and OCC | `backends` | 2, 4, 8, 16, 32, 64, 128 tasks/min at h = 0.9; in its CSV also 64/min at h = 1 | `eval-e1-dory-{2pl,occ}`, `eval-e1-rate-pg`; h = 1: `eval-e1-dory-h1-{2pl,occ}`, `eval-e1-skew-64-pg` | `eval-task8-run.sh SET e1-dory-R` for each R, `... e1-dory-h1` (`2pl`, `occ`) |
 | Dory on SSI, 2PL and OCC without the model's time | `backends-db` | the same runs: the time in the tools' SQL, and the latency less the model's time | the same | none of its own |
 | Dory on SSI, 2PL and OCC, TPC-C's requests alone | `backends-rate-tpcc` | 4, 8, 16, 32, 64, 128 tasks/min at skewness 1.5, one warehouse | `eval-e3-s1.5-pg-r1`, `eval-e3-s1.5-{2pl,occ}-dory-r1`; for Dory (2PL) at 128 also `eval-e3-s1.5-2pl-dory-r1-again{1,2}` | `eval-tpcc-run.sh SET e3` with `METHODS=dory-2pl` (`2pl`) or `METHODS=dory-occ` (`occ`) and `OUT` naming the directory |
 | Dory on SSI, 2PL and OCC, beside TPC-C | `backends-tpcc` | OLTP 100, 200, 300 a second at 4 tasks/min | `eval-e10-s1.5-pg-r1`, `eval-e10-s1.5-{2pl,occ}-dory-r1`; and beside each its `-again1` and `-again2` | `eval-tpcc-run.sh SET e10-P` (P = A1, A2, A3) with `METHODS=dory-2pl` (`2pl`) or `METHODS=dory-occ` (`occ`) |
-| Figure 8 (E7) | `ablation` | a = 2, 4, 6, 8 calls after the search | `eval-ablation-pg` | `eval-ablation-run.sh sweep` |
+| Figure 8, task 8 (E7) | `ablation` | a = 2, 4, 6, 8 calls after the search | `eval-ablation-pg` | `eval-ablation-run.sh sweep` |
+| Figure 8, TPC-C (E7) | `ablation-tpcc` | s = 1, 1.5, 2, 2.5 at 64/min, 8 warehouses | `eval-ablation-tpcc-s<S>-pg-r<1-3>` | `SKEWNESS=S REP=R eval-tpcc-run.sh pg ablation` |
 | Figure 9, task 8 (E8) | `hybrid-panels` | OLTP 500, 700, 900 a second at 4 tasks/min; 2, 4, 6, 8, 10, 12 tasks/min at 700 | `eval-e8-SET`, `eval-e8-2pl-dory`; alone: `eval-e8-agents-*`, `eval-e8-oltp-SET`; alone, up to the limit: `eval-e8-agents-limit-SET`, `eval-e8-oltp-limit-SET` | `eval-task8-run.sh SET e8-P` (P = A1, A2, A3, T1, T3, T4, T5, T6), `... e8-agents-R` (R = 2, 4, 6), `... e8-oltp`; `... e8-agents-R` (R = 16, 32, 64, 128), `... e8-oltp-limit`; Dory (2PL): the same on `2pl` with `METHODS=dory-c2 OUT=results/eval-e8-2pl-dory` (alone: `OUT=results/eval-e8-agents-2pl-dory`) |
 | Figure 9, TPC-C (E10) | `hybrid-panels-tpcc` | OLTP 100, 200, 300 a second at 4 tasks/min; 2, 4, 6, 8, 12, 16 tasks/min at 200 | `eval-e10-s1.5-SET-r1`, for Dory also `eval-e10-s1.5-pg-r1-again{1,2}`; Dory (2PL): `eval-e10-s1.5-2pl-dory-r1` and its `-again{1,2}`; Long-2PL at skewness 0 and 2.5: `eval-e10-s{0,2.5}-2pl-r1`; alone: `eval-e10-agents-s1.5-SET-r1`, `eval-e10-oltp-SET-r1`; alone, up to the limit: `eval-e10-oltp-limit-SET-r1` | `eval-tpcc-run.sh SET e10-P` (P = A1, A2, A3, T1, T3, T4, T5, T6), `... e10-agents`, `... e10-oltp`, `... e10-oltp-limit` |
+| Figure 9 for task 8 at seven points a line | `hybrid-panels-seven`, `e8-hybrid-seven.csv` | OLTP 1, 500, 1,000, 1,500, 2,000, 2,500, 3,000 a second at 60 tasks/min; 1, 20, 40, 60, 80, 100, 120 tasks/min at 1,500 | `eval-e8-seven-{pg,2pl,2pl-dory,occ}` | `eval-task8-run.sh SET e8-seven-R-O` (R tasks a minute, O OLTP transactions a second), Dory (2PL) with `METHODS=dory-c2` and `OUT` naming the directory |
 | Figure 9's T-line at 32 and 64 tasks/min, task 8 and TPC-C: a table in the report, no figure | `e8-hybrid-high.csv`, `e10-hybrid-high-tpcc.csv` | 32 and 64 tasks/min beside 700 (task 8) and 200 (TPC-C) OLTP transactions a second | `eval-e8-high-{pg,2pl,2pl-dory}`; `eval-e10-high-s1.5-{pg,2pl,2pl-dory}-r1`, for Dory also `-again{1,2}` | `eval-task8-run.sh SET e8-P`, `eval-tpcc-run.sh SET e10-P` (P = T7, T8) with `METHODS` naming the one method; Dory (2PL) and the repetitions with `OUT` naming the directory |
 
 `eval-e1-wide-*` are the long transactions' points at 64 and 128 a minute with up to 256 requests in flight; they
-are not in `eval-e1-rate-*` and `eval-e1-skew-64-*`, which allow 48.
+are not in `eval-e1-rate-*` and `eval-e1-skew-64-*`, which allow 48. `eval-e1-wide-dl300-{2pl,occ}` and their `-again{1,2}` are Long-2PL's and
+Long-OCC's point at 64 a minute and h = 0.9, three runs each, with a deadline of 300 s in place of 100 s, for the report's text under
+Figure 6: `METHODS=long-ssi POLICIES=hotspot:0.9 DEADLINE=300 OUT=results/eval-e1-wide-dl300-SET eval-task8-run.sh SET e1-wide-64`, the repetitions with
+the same seed and an `OUT` of their own.
 
 `used_in` in `config/runs.csv` says where each run is used. Five kinds are in no figure: Figure 9's runs of each load
-alone, Plain's beside the OLTP load and the T-line's at 32 and 64 tasks/min, which are in the report's tables, and E7's three controls and Figure 9's
-skewness check, whose results are in `RUN_RECORDS.md`. The runs that nothing uses are in the repository's history (`RUN_RECORDS.md`, last section).
+alone, Plain's beside the OLTP load and the T-line's at 32 and 64 tasks/min, which are in the report's tables, Figure 9's
+skewness check, whose results are in `RUN_RECORDS.md`, and the six runs with a 300 s deadline. The runs that nothing uses are in the repository's history (`RUN_RECORDS.md`, last section).
 
 ## Draw the figures again
 
@@ -54,7 +58,7 @@ python final-report/scripts/plot_eval_ablation.py    # Figure 8
 python final-report/scripts/list_runs.py --check     # config/runs.csv against data/ and the figures' numbers
 ```
 
-They read `data/` and write `figures/` (`--results` or `--runs`, and `--out-dir`, for other places), and need
+They read `data/` and write `figures/` (`--results`, Figure 8's script `--data`, and `--out-dir`, for other places), and need
 matplotlib and numpy. The style is the paper's: they import `tau-bench/plots/task8/plot_task8_evaluation.py`, which
 also has Figure 7 (b)'s data.
 

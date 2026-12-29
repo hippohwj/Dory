@@ -74,12 +74,13 @@ def nothing_installed():
 # ============================================================
 
 def test_each_line_adds_one_thing():
-    assert list(ab.LINES) == ["base", "pushdown", "early", "full"]
+    assert list(ab.LINES) == ["base", "reduction", "full"]
     assert [(x.variant, x.early_validation, x.repair_mode) for x in ab.LINES.values()] == [
-        ("dory", "off", "selective_reuse"), ("dory-c2a", "off", "selective_reuse"),
-        ("dory-c2a", "repair", "selective_reuse"), ("dory-c2", "repair", "selective_reuse"),
+        ("dory", "off", "selective_reuse"), ("dory-c2", "off", "selective_reuse"),
+        ("dory-c2", "repair", "selective_reuse"),
     ]
-    assert ab.CONTROLS["prefix"].dory_settings() == {"repair_mode": "prefix", "early_validation": "off"}
+    assert list(ab.OTHERS) == ["pushdown", "early", "prefix"]
+    assert ab.OTHERS["prefix"].dory_settings() == {"repair_mode": "prefix", "early_validation": "off"}
 
 
 def test_the_configuration_comes_from_the_environment():
@@ -122,7 +123,7 @@ def test_the_instructions_put_the_search_where_it_is(position):
     assert agents.C2_MARK in texts["C2_INSTRUCTIONS"] and agents.C2_MARK not in texts["C2A_INSTRUCTIONS"]
     assert set(re.findall(r"fare_(\d+)_HAT271", texts["C2_INSTRUCTIONS"])) == {str(first + 2)}
     digests = {ab.instructions_sha256(ab.Configuration(position, line)) for line in ab.ALL_LINES}
-    assert len(digests) == 3  # pushdown and early are told the same, base and prefix too
+    assert len(digests) == 3  # one for the plain tools, one for dory-c2a's, one for dory-c2's
 
 
 def test_install_and_uninstall():
@@ -186,12 +187,13 @@ def test_a_request_searches_after_the_first_reservations(position):
 
 
 @pytest.mark.parametrize("position", ab.POSITIONS)
-@pytest.mark.parametrize("line", ["pushdown", "early", "full"])
+@pytest.mark.parametrize("line", ["pushdown", "early", "reduction", "full"])
 def test_the_calls_with_views_and_handles(position, line):
     data = canned.seen(7)
     first = ab.opened_first(position)
     ab.install(ab.Configuration(position, line))
-    told = agents.C2_INSTRUCTIONS if line == "full" else agents.C2A_INSTRUCTIONS
+    bound = line in ("reduction", "full")
+    told = agents.C2_INSTRUCTIONS if bound else agents.C2A_INSTRUCTIONS
     handle = f"fare_{first + 2}_HAT271"
     messages: list[dict] = [{"role": "user", "content": agents.request_input(data["req"])}]
     made: list[tuple[str, Any]] = []
@@ -208,7 +210,7 @@ def test_the_calls_with_views_and_handles(position, line):
             output = data["reservations"][call.arguments["reservation_id"]]
         elif call.name == "search_direct_flight":
             read = {"seats_for_2": True, "seats_for_1": True}
-            read.update({"two_fares_fit": True, "fare": {"$ref": handle}} if line == "full" else {"price": t8.TARGET_PRICE})
+            read.update({"two_fares_fit": True, "fare": {"$ref": handle}} if bound else {"price": t8.TARGET_PRICE})
             output = [{"flight_number": "HAT139", "seats_for_2": False, "seats_for_1": True},
                       {"flight_number": t8.TARGET_FLIGHT, **read}]
         else:
@@ -224,13 +226,13 @@ def test_the_calls_with_views_and_handles(position, line):
     search = made[first + 1][1]
     assert "flight_number" not in search and search["date"] == data["req"]["date"]
     assert [x["name"] for x in search["observe"]] == (
-        ["seats_for_2", "seats_for_1", "two_fares_fit"] if line == "full" else ["price", "seats_for_2", "seats_for_1"])
-    assert ("bind" in search) == (line == "full")
+        ["seats_for_2", "seats_for_1", "two_fares_fit"] if bound else ["price", "seats_for_2", "seats_for_1"])
+    assert ("bind" in search) == bound
     booking = made[-2][1]
     assert booking["flights"] == [{"flight_number": t8.TARGET_FLIGHT, "date": data["req"]["date"]}]
     amount = booking["payment_methods"][0]["amount"]
-    assert amount == ({"$expr": f"{handle} * 2"} if line == "full" else 2 * t8.TARGET_PRICE)
-    if line == "full":
+    assert amount == ({"$expr": f"{handle} * 2"} if bound else 2 * t8.TARGET_PRICE)
+    if bound:
         assert f"{{{{{handle} * 2}}}}" in made[-1][1]
     else:
         assert agents.names_amount(made[-1][1], 2 * t8.TARGET_PRICE)
@@ -279,30 +281,28 @@ def test_dory_s_events_are_counted():
 
 def test_the_planned_runs():
     runs = rc.planned("eval-ablation")
-    assert len(runs) == 67 and len(set(runs)) == 67
-    sweep = [r for r in runs if r.condition == rc.SWEEP and r.line != "prefix"]
-    assert len(sweep) == 64
-    for a in ab.POSITIONS:
-        assert {line: sum(r.line == line and r.position == a for r in sweep) for line in ab.LINES} == rc.SEEDS
+    assert len(runs) == 36 and len(set(runs)) == 36
+    assert {(r.line, r.position, r.seed) for r in runs} == {
+        (line, a, seed) for line in ab.LINES for a in ab.POSITIONS for seed in rc.SEEDS}
     # The lines of a seed and an a run one after the other, backward on an odd seed.
-    assert [r.line for r in runs[:4]] == ["base", "pushdown", "early", "full"]
+    assert [r.line for r in runs[:3]] == ["base", "reduction", "full"]
     second = [r for r in runs if r.seed == 1]
-    assert [r.line for r in second[:4]] == ["full", "early", "pushdown", "base"]
-    assert [r.position for r in second] == [a for a in ab.POSITIONS for _ in range(4)]
-    assert [(r.line, r.position, r.seed, r.condition) for r in runs if r not in sweep] == [
-        ("prefix", 8, 0, rc.SWEEP), ("base", 8, 0, rc.CALM), ("full", 8, 0, rc.CALM)]
+    assert [r.line for r in second[:3]] == ["full", "reduction", "base"]
+    assert [r.position for r in second] == [a for a in ab.POSITIONS for _ in range(3)]
+    assert {r.condition for r in runs} == {rc.SWEEP}
     assert runs[0].key() == "w16-h0.9-d0-r1-k45-pf-a2-base-fake"
     assert rc.SWEEP.b_oltp() == {
         "ratio": 1.0, "threads": 16, "think": 45.0, "price": "fine",
         "mix": {"seat_hold": 34, "price_change": 33, "ops_retime": 33},
     }
-    assert rc.CALM.b_oltp() is None
-    # What a run's process is told is what the module reads.
-    for r in runs:
+    # What a run's process is told is what the module reads, for the lines beside the figure too.
+    others = rc.chosen_runs(arguments(Path("unused"), stage="eval-ablation", lines="pushdown,early,prefix"))
+    assert len(others) == 36 and {r.line for r in others} == set(ab.OTHERS)
+    for r in [*runs, *others]:
         assert ab.configuration_from_env(rc.run_environment({}, r)) == r.configuration()
         assert rc.METHODS[r.line] == (rc.LAUNCHER, ["--variant", ab.ALL_LINES[r.line].variant])
     smoke = rc.planned("eval-ablation-smoke")
-    assert len(smoke) == 8 and {r.condition.workers for r in smoke} == {4}
+    assert len(smoke) == 6 and {r.condition.workers for r in smoke} == {4}
 
 
 LLM = {"backend": "fake", "model": t8.FAKE_MODEL, "temperature": 0.0, "json_mode": True, "extra_body": {},
@@ -417,7 +417,7 @@ def without_processes(replay_file: Path, monkeypatch: pytest.MonkeyPatch):
     asked: list[str] = []
     slow: list[str] = []  # the configurations whose next run stalls
     broken: list[str] = []  # and those whose next run gives no output
-    latency = {"base": 80.0, "pushdown": 40.0, "early": 32.0, "full": 25.0, "prefix": 81.0}
+    latency = {"base": 80.0, "reduction": 40.0, "full": 25.0}
 
     def run_method(method, path, run_id, d, output, timeout, deadline, calls, env, spec):
         assert compare.METHODS is rc.METHODS and d == 0.0 and deadline == 300.0 and env["TASK8_LLM"] == "fake"
@@ -430,8 +430,8 @@ def without_processes(replay_file: Path, monkeypatch: pytest.MonkeyPatch):
             broken.remove(key)
             return {"exit_code": 1, "process_seconds": 1.0, "result": None}
         manifest = json.loads(Path(path).read_text())
-        condition = rc.SMOKE if spec else rc.CALM
-        run = rc.Run(config.line, config.position, manifest["seed"], condition)
+        assert spec
+        run = rc.Run(config.line, config.position, manifest["seed"], rc.SMOKE)
         slowest = 0.7 if key in slow else 0.01
         if key in slow:
             slow.remove(key)
@@ -461,34 +461,34 @@ def jsonl(path: Path) -> list[dict]:
 
 def test_a_stage_from_the_first_run_to_the_summary(tmp_path, without_processes, capsys):
     out = tmp_path / "set"
-    stalled = "w4-h0.9-d0-r1-k45-pf-a2-pushdown-fake"
+    stalled = "w4-h0.9-d0-r1-k45-pf-a2-reduction-fake"
     without_processes.slow.append(stalled)
-    without_processes.broken.append("w4-h0.9-d0-r1-k45-pf-a8-early-fake")
-    with pytest.raises(SystemExit, match="stopped: w4-h0.9-d0-r1-k45-pf-a8-early-fake seed 0: no output"):
+    without_processes.broken.append("w4-h0.9-d0-r1-k45-pf-a8-reduction-fake")
+    with pytest.raises(SystemExit, match="stopped: w4-h0.9-d0-r1-k45-pf-a8-reduction-fake seed 0: no output"):
         rc.run(arguments(out))
     asked = list(without_processes.asked)
-    assert asked.count(f"{stalled}-s0") == 2 and len(asked) == 8  # one made again, stopped at the seventh
+    assert asked.count(f"{stalled}-s0") == 2 and len(asked) == 6  # one made again, stopped at the fifth
     with pytest.raises(SystemExit, match="holds runs"):
         rc.run(arguments(out))
     with pytest.raises(SystemExit, match="deadline_seconds"):
         rc.run(arguments(out, resume=True, deadline=100.0))
 
     rc.run(arguments(out, resume=True))
-    assert without_processes.asked[8:] == ["w4-h0.9-d0-r1-k45-pf-a8-early-fake-s0", "w4-h0.9-d0-r1-k45-pf-a8-full-fake-s0"]
+    assert without_processes.asked[6:] == ["w4-h0.9-d0-r1-k45-pf-a8-reduction-fake-s0", "w4-h0.9-d0-r1-k45-pf-a8-full-fake-s0"]
     lines = jsonl(out / "runs.jsonl")
-    assert len(lines) == 10 and sum(line["stalled"] for line in lines) == 1  # nothing made is dropped
+    assert len(lines) == 8 and sum(line["stalled"] for line in lines) == 1  # nothing made is dropped
     assert sum(not line["valid"] for line in lines) == 1
     assert len({line["manifest_sha256"] for line in lines}) == 1  # one seed, one manifest
-    assert len(jsonl(out / "requests.jsonl")) == 9 * 4
+    assert len(jsonl(out / "requests.jsonl")) == 7 * 4
 
     runs = list(csv.DictReader((out / "runs.csv").open()))
-    assert len(runs) == 10 and sum(r["used"] == "True" for r in runs) == 8
-    assert [r["used"] for r in runs if r["line"] == "pushdown" and r["position"] == "2"] == ["False", "True"]
+    assert len(runs) == 8 and sum(r["used"] == "True" for r in runs) == 6
+    assert [r["used"] for r in runs if r["line"] == "reduction" and r["position"] == "2"] == ["False", "True"]
     sweep = {(r["line"], r["position"]): r for r in csv.DictReader((out / "sweep.csv").open())}
-    assert len(sweep) == 8 and sweep[("base", "8")]["latency_mean_s"] == "89.5"  # 88 to 91 s
+    assert len(sweep) == 6 and sweep[("base", "8")]["latency_mean_s"] == "89.5"  # 88 to 91 s
     assert sweep[("base", "8")]["reasoning_per_request"] == "11"
     pairs = {(p["position"], p["step"], p["metric"]): p for p in csv.DictReader((out / "pairs.csv").open())}
-    assert float(pairs[("8", "base -> pushdown", "latency_mean_s")]["mean_difference"]) == -40.0
+    assert float(pairs[("8", "base -> reduction", "latency_mean_s")]["mean_difference"]) == -40.0
     assert ("8", "prefix -> base", "latency_mean_s") not in pairs
     summary = (out / "summary.md").read_text()
     assert "no output" in summary and "No real model was called" in summary
@@ -496,7 +496,7 @@ def test_a_stage_from_the_first_run_to_the_summary(tmp_path, without_processes, 
 
     # Everything is there: nothing runs again.
     rc.run(arguments(out, resume=True))
-    assert len(without_processes.asked) == 10 and len(jsonl(out / "runs.jsonl")) == 10
+    assert len(without_processes.asked) == 8 and len(jsonl(out / "runs.jsonl")) == 8
     capsys.readouterr()
 
 
@@ -508,7 +508,9 @@ def test_the_figure(tmp_path, monkeypatch):
         sys.path.pop(0)
     assert plot.CONDITION == rc.SWEEP.key(0.0) and [line for line, _, _ in plot.BARS] == list(ab.LINES)
     latencies = [90.0, 100.0, 110.0]  # of the three requests of every bar
-    with (tmp_path / "sweep.csv").open("w", newline="") as file:
+    data = tmp_path / "eval-ablation-pg"
+    data.mkdir()
+    with (data / "sweep.csv").open("w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=["condition", *plot.COLUMNS, "runs", "batch_s"])
         writer.writeheader()
         for a in ab.POSITIONS:
@@ -517,17 +519,60 @@ def test_the_figure(tmp_path, monkeypatch):
                                  "latency_run_min_s": 90 - 20 * i, "latency_run_max_s": 110 - 20 * i,
                                  "requests": 3, "booked": 3, "runs": 1, "batch_s": 90,
                                  "latency_all_p95_s": plot.percentile(latencies, .95)})
-        writer.writerow({"condition": rc.CALM.key(0.0), "position": 8, "line": "base", "latency_mean_s": 25})
-    (tmp_path / "requests.jsonl").write_text("".join(
+        writer.writerow({"condition": rc.SMOKE.key(0.0), "position": 8, "line": "base", "latency_mean_s": 25})
+    (data / "requests.jsonl").write_text("".join(
         json.dumps({"config": f"{plot.CONDITION}-a{a}-{line}-fake", "latency": seconds}) + "\n"
         for a in ab.POSITIONS for line in ab.LINES for seconds in latencies))
-    monkeypatch.setattr(sys, "argv", ["plot", "--runs", str(tmp_path), "--out-dir", str(tmp_path / "figures")])
+    monkeypatch.setattr(sys, "argv", ["plot", "--data", str(tmp_path), "--out-dir", str(tmp_path / "figures"), "task8"])
     plot.main()
     assert {p.name for p in (tmp_path / "figures").iterdir()} == {"ablation.pdf", "ablation.png", "ablation.csv"}
     drawn = list(csv.DictReader((tmp_path / "figures" / "ablation.csv").open()))
-    assert len(drawn) == 16
+    assert len(drawn) == 12
     assert {(r["booked_per_min"], float(r["success_rate"]), float(r["latency_all_p99_s"])) for r in drawn} == {
         ("2.00", 1.0, round(plot.percentile(latencies, .99), 2))}
+
+
+def test_the_tpcc_figure(tmp_path, monkeypatch):
+    sys.path.insert(0, str(TAU_BENCH.parent / "final-report" / "scripts"))
+    try:
+        plot = pytest.importorskip("plot_eval_ablation")
+    finally:
+        sys.path.pop(0)
+    assert list(plot.TPCC) == list(ab.LINES)
+    # A bar is the same of Dory's settings in both workloads.
+    assert plot.TPCC == {line: (x.variant, x.early_validation) for line, x in ab.LINES.items()}
+
+    def run(s: float, line: str, seed: int, **changes: Any) -> dict:
+        method, early = plot.TPCC[line]
+        mean = 10.0 * (3 - list(plot.TPCC).index(line)) + seed - 43
+        return {"run": f"agents-{method}-early-{early}", "method": method, "early_validation": early, "skewness": s,
+                "seed": seed, "warehouses": 8, "offered_per_min": 64.0, "deadline_s": 100.0, "planned": 128,
+                "submitted": 128, "succeeded": 126, "timed_out": 2, "completed_per_min": 60.0,
+                "model_calls_per_request": 5.5, "latency_capped_s": {"avg": mean, "p95": 2 * mean, "p99": 100.0},
+                "dory": {"early_repairs": 4 if early == "repair" else 0, "repairs": 9, "deviations": 5, "conflicts": 1},
+                **changes}
+
+    for s in plot.SKEWNESS:
+        for r, seed in enumerate(plot.SEEDS, 1):
+            directory = tmp_path / f"eval-ablation-tpcc-s{s:g}-pg-r{r}"
+            directory.mkdir()
+            (directory / "agents.jsonl").write_text("".join(json.dumps(run(s, x, seed)) + "\n" for x in plot.TPCC))
+    monkeypatch.setattr(sys, "argv", ["plot", "--data", str(tmp_path), "--out-dir", str(tmp_path / "figures"), "tpcc"])
+    plot.main()
+    drawn = list(csv.DictReader((tmp_path / "figures" / "ablation-tpcc.csv").open()))
+    assert len(drawn) == 12 and [r["line"] for r in drawn[:3]] == list(plot.TPCC)
+    base = drawn[0]
+    assert (base["latency_mean_s"], base["latency_run_min_s"], base["latency_run_max_s"]) == ("30.00", "29.0", "31.0")
+    assert (base["requests"], base["success_rate"], base["early_repairs"], drawn[2]["early_repairs"]) == (
+        "384", "0.9844", "0", "12")
+
+    # Another load, or a run that is missing, is an error and not a bar.
+    (directory / "agents.jsonl").write_text(json.dumps(run(2.5, "base", 44, offered_per_min=32.0)) + "\n")
+    with pytest.raises(SystemExit, match="figure's settings"):
+        plot.main()
+    (directory / "agents.jsonl").write_text("")
+    with pytest.raises(SystemExit, match="base at s = 2.5, seed 44"):
+        plot.main()
 
 
 def test_the_run_script(tmp_path):

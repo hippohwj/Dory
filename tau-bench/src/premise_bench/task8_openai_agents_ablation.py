@@ -17,23 +17,27 @@ Before every reservation is open the agent cannot know which flight it
 wants, so at every a it searches the route and the date, without a flight
 number, and the booking picks the flight.
 
-The lines (LINES), each the one before it and one optimization more:
+The lines (LINES) are the figure's bars, each the one before it and one
+optimization more:
 
-    base      the plain tools: the model reads the seat counts and the fares;
-              a change is found by V, at the commit (Section 3's protocol)
-    pushdown  predicate pushdown (5.1): dory-c2a's tools, the search returns
-              whether there are seats for 2 and for 1, and the fare
-    early     early repair (5.2): between two model calls the db steps so far
-              are checked, and repair starts at the first that changed
-    full      variable binding (5.1): dory-c2's tools, whether two fares fit
-              the budget in place of the fare, which is bound unread and
-              charged by an expression. The Dory of the other figures.
+    base       the plain tools: the model reads the seat counts and the fares;
+               a change is found by V, at the commit (Section 3's protocol)
+    reduction  observation reduction (5.1), predicate pushdown and variable
+               binding: dory-c2's tools, the search returns whether there are
+               seats for 2 and for 1 and whether two fares fit the budget; the
+               fare is bound unread and charged by an expression
+    full       early validation and repair (5.2): between two model calls the
+               db steps so far are checked, and repair starts at the first
+               that changed. The Dory of the other figures.
 
-and prefix, a control: base with repair_mode prefix, which calls the model
-again for everything from the first change on. The others reuse an answer
-whose request is unchanged; since every call of a ReAct agent reads the whole
-conversation, the two should do the same work here. Every line skips read-only
-db steps in its transactions outside V (task8_openai_agents.dory_settings).
+Three more run with --lines alone (OTHERS), none of them in the figure:
+pushdown, predicate pushdown without variable binding (dory-c2a's tools, which
+return the fare); early, pushdown with early repair; and prefix, a control:
+base with repair_mode prefix, which calls the model again for everything from
+the first change on. The others reuse an answer whose request is unchanged;
+since every call of a ReAct agent reads the whole conversation, the two should
+do the same work here. Every line skips read-only db steps in its
+transactions outside V (task8_openai_agents.dory_settings).
 
 Neither the family's files nor task 8's change. install() installs the
 family with K = 7 and points names of task8_openai_agents and of
@@ -59,7 +63,7 @@ for the booking that committed, seats and fare, and the reply must name the
 charge.
 
 PostgreSQL only. The configuration comes as JSON in TASK8_SDK_ABLATION:
-{"position": 8, "line": "early"}. task8_openai_agents_ablation_method
+{"position": 8, "line": "full"}. task8_openai_agents_ablation_method
 installs it and runs; task8_openai_agents_ablation_compare runs the
 experiment.
 """
@@ -104,12 +108,15 @@ class Line:
 
 LINES = {
     "base": Line("dory", "off"),
-    "pushdown": Line("dory-c2a", "off"),
-    "early": Line("dory-c2a", "repair"),
+    "reduction": Line("dory-c2", "off"),
     "full": Line("dory-c2", "repair"),
 }
-CONTROLS = {"prefix": Line("dory", "off", "prefix")}
-ALL_LINES = {**LINES, **CONTROLS}
+OTHERS = {
+    "pushdown": Line("dory-c2a", "off"),
+    "early": Line("dory-c2a", "repair"),
+    "prefix": Line("dory", "off", "prefix"),
+}
+ALL_LINES = {**LINES, **OTHERS}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -144,7 +151,7 @@ class Configuration:
 def configuration_from_env(environ: Any = os.environ) -> Configuration:
     text = environ.get("TASK8_SDK_ABLATION")
     if not text:
-        raise ValueError('TASK8_SDK_ABLATION is not set: a JSON object such as {"position": 8, "line": "early"}')
+        raise ValueError('TASK8_SDK_ABLATION is not set: a JSON object such as {"position": 8, "line": "full"}')
     given = json.loads(text)
     if not isinstance(given, dict) or set(given) != {"position", "line"}:
         raise ValueError(f"TASK8_SDK_ABLATION {text!r}: a JSON object with position and line")

@@ -42,6 +42,12 @@
 #                its ten districts at skewness 0 too. Needs N warehouses'
 #                templates (CROSS_WAREHOUSES=N python openai_agents/cross.py
 #                template --database SET)
+#   ablation     E7's TPC-C version (Figure 8): e3-w8's runs at 64/min with
+#                Dory's optimizations stacked, on pg only: base (dory, early
+#                validation off: the plain tools), reduction (dory-c2, off) and
+#                full (dory-c2, repair: the Dory of the other figures); BARS
+#                for some of them. SKEWNESS 1, 1.5, 2 and 2.5, REP 1, 2 and 3;
+#                results/eval-ablation-tpcc-s<SKEWNESS>-pg-r<REP>
 #   e10-A1, e10-A2, e10-A3, e10-T1, e10-T3, e10-T4, e10-T5, e10-T6
 #                E10 (Figure 9): the requests and go-tpc's transactions
 #                (its standard mix) together, both open loop, for E3's
@@ -115,6 +121,10 @@ case "$POINT" in
     EXPERIMENT=e3w; W=${POINT#e3-w}
     case "$W" in ''|*[!0-9]*) echo "$USAGE" >&2; exit 1 ;; esac
     export CROSS_WAREHOUSES=$W ;;
+  ablation)
+    EXPERIMENT=ablation
+    [ "$SET" = pg ] || { echo "the ablation runs on pg" >&2; exit 1; }
+    export CROSS_WAREHOUSES=8 ;;
   e10-A1) EXPERIMENT=e10; RATES=("4/min" 100) ;;
   e10-A2) EXPERIMENT=e10; RATES=("4/min" 200) ;;
   e10-A3) EXPERIMENT=e10; RATES=("4/min" 300) ;;
@@ -131,6 +141,7 @@ case "$POINT" in
   *) echo "$USAGE" >&2; exit 1 ;;
 esac
 if [ "$EXPERIMENT" = e3w ]; then OUT=${OUT:-$HERE/../results/eval-e3-w$W$SK-$SET-r$REP}
+elif [ "$EXPERIMENT" = ablation ]; then OUT=${OUT:-$HERE/../results/eval-ablation-tpcc-s$SKEWNESS-$SET-r$REP}
 elif [ "$EXPERIMENT" = e10-oltp ] || [ "$EXPERIMENT" = e10-oltp-limit ]; then OUT=${OUT:-$HERE/../results/eval-$EXPERIMENT-$SET-r$REP}
 else OUT=${OUT:-$HERE/../results/eval-$EXPERIMENT$SK-$SET-r$REP}; fi
 if [ "$SET" = pg ]; then CONTAINER=${DB_CONTAINER:-}; else CONTAINER=${MSSQL_DB_CONTAINER:-}; fi
@@ -156,6 +167,18 @@ case "$EXPERIMENT" in
     for method in $METHODS; do
       $PY "$HERE/cross.py" agents "$method" "$rate" --seconds "$(seconds_of "$rate")" "${COMMON[@]}" "${E3[@]}" \
         --out "$OUT" || exit 1
+    done ;;
+  ablation)
+    rate=${E3_W_RATE:-64/min}
+    for bar in ${BARS:-base reduction full}; do
+      case "$bar" in
+        base) method=dory early=off ;;
+        reduction) method=dory-c2 early=off ;;
+        full) method=dory-c2 early=repair ;;
+        *) echo "BARS: base, reduction or full, not $bar" >&2; exit 1 ;;
+      esac
+      $PY "$HERE/cross.py" agents "$method" "$rate" --early-validation "$early" --seconds "$(seconds_of "$rate")" \
+        "${COMMON[@]}" "${E3[@]}" --out "$OUT" || exit 1
     done ;;
   e10-agents)
     # One invocation a rate, each with E3's window.

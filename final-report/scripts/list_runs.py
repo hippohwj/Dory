@@ -25,14 +25,16 @@ DATABASE = {"pg": "PostgreSQL", "2pl": "SQL Server, disk-based tables", "occ": "
 LINE = {("pg", "plain"): "Plain", ("pg", "nocc"): "Plain", ("pg", "long-ssi"): "Long-SSI", ("pg", "postgres"): "Long-SSI",
         ("2pl", "long-ssi"): "Long-2PL", ("2pl", "long-2pl"): "Long-2PL", ("occ", "long-ssi"): "Long-OCC",
         ("occ", "long-occ"): "Long-OCC", ("occ", "long-cache"): "Long-OCC + Cache",
-        ("occ", "long-occ-cache"): "Long-OCC + Cache", ("pg", "dory-c2"): "Dory", ("pg", "dory"): "Dory-Full-History",
+        ("occ", "long-occ-cache"): "Long-OCC + Cache", ("pg", "dory-c2"): "Dory",
         ("2pl", "dory-c2"): "Dory (2PL)", ("occ", "dory-c2"): "Dory (OCC)", ("2pl", "dory-2pl"): "Dory (2PL)",
         ("occ", "dory-occ"): "Dory (OCC)"}
-ABLATION = {"base": "Base", "pushdown": "+ Predicate pushdown", "early": "+ Early repair",
-            "full": "+ Variable binding (Dory)", "prefix": "Prefix repair (control)"}
+ABLATION = {"base": "Base", "reduction": "+ Observation reduction", "full": "+ Early repair (Dory)"}
+ABLATION_TPCC = {("dory", "off"): "base", ("dory-c2", "off"): "reduction", ("dory-c2", "repair"): "full"}
 NOT_DRAWN = "not drawn"
 LIMIT = "each load alone, up to its limit"
 HIGH = "Table beside Figure 9"  # the T-line at 32 and 64 requests a minute, eval-e8-high-* and eval-e10-high-*
+SEVEN = "Seven-point Figure 9"  # seven points a line for task 8, eval-e8-seven-*
+LONGER = "300 s deadline (text under Figure 6)"  # Long-2PL and Long-OCC at 64 a minute, eval-e1-wide-dl300-*
 
 
 def jsonl(path: Path) -> list[dict]:
@@ -64,7 +66,7 @@ def task8(directory: Path, database: str, experiment: str, again: set) -> list[d
     rows = []
     for r in jsonl(directory / "runs.jsonl"):
         # As in plot_eval_section7.kept: Figure 9's Long-SSI runs with failed requests, which count as not booked.
-        assert r["valid"] or (directory.name, r["method"]) == ("eval-e8-pg", "long-ssi") and all(
+        assert r["valid"] or r["method"] == "long-ssi" and directory.name in ("eval-e8-pg", "eval-e8-seven-pg") and all(
             re.fullmatch(r"\d+ failed", p) for p in r["problems"]), (directory.name, r["run_id"])
         line, policy = LINE.get((database, r["method"]), ""), r["policy"]
         row = {"line": line, "skewness": f"h = {policy.split(':')[1]}" if ":" in policy else policy,
@@ -77,6 +79,8 @@ def task8(directory: Path, database: str, experiment: str, again: set) -> list[d
                     "arrival_seconds": number(ol["requests"] / ol["rate"])}
             if experiment in ("e1-dory", "e1-dory-h1"):
                 row["used_in"] = "Dory backends"
+            elif experiment == "e1-wide-dl300":
+                row["used_in"] = LONGER
             elif experiment.startswith("e1"):
                 row["used_in"] = used_in_e1(experiment, line, rate, h, again)
             else:
@@ -87,6 +91,8 @@ def task8(directory: Path, database: str, experiment: str, again: set) -> list[d
                     row["used_in"] = "Figure 9, Plain in its table only" if line == "Plain" else "Figure 9"
                 if experiment == "e8-high":
                     row["used_in"] = HIGH
+                elif experiment == "e8-seven":
+                    row["used_in"] = SEVEN + (", Plain in its table only" if line == "Plain" else "")
         else:
             row["clients"] = r["workers"]
             if experiment == "e5":
@@ -94,9 +100,8 @@ def task8(directory: Path, database: str, experiment: str, again: set) -> list[d
             elif experiment == "e6":
                 row |= {"calls_without_retries": r["calls_per_task"], "used_in": "Figure 7 (c)"}
             else:
-                control = r["line"] == "prefix" or r["policy"] == "private"
                 row |= {"line": ABLATION[r["line"]], "calls_without_retries": r["history"] + 3,
-                        "calls_after_search": r["position"], "used_in": "control of Figure 8" if control else "Figure 8"}
+                        "calls_after_search": r["position"], "used_in": "Figure 8"}
         rows.append(row)
     return rows
 
@@ -114,7 +119,8 @@ def tpcc(directory: Path, database: str, experiment: str) -> list[dict]:
     for r in jsonl(directory / "agents.jsonl") + jsonl(directory / "cross.jsonl"):
         together = "oltp_rate" in r
         rate, s = number((r["agent_rate"] if together else r["rate"]) * 60), r["skewness"]
-        line = LINE[database, r["method"]]
+        ablation = experiment == "e7"
+        line = ABLATION[ABLATION_TPCC[r["method"], r["early_validation"]]] if ablation else LINE[database, r["method"]]
         row = {"line": line, "tasks_per_min": rate, "skewness": f"s = {s:g}", "warehouses": r["warehouses"],
                "deadline_s": number(r["deadline_s"]),
                "requests": r["agent"]["planned"] if together else r["planned"], "seed": r["seed"],
@@ -130,6 +136,8 @@ def tpcc(directory: Path, database: str, experiment: str) -> list[dict]:
                 row["used_in"] = "Dory backends TPC-C"
             elif line in ("Dory", "Dory (2PL)") and rate == 4:
                 row["used_in"] += "; Dory backends TPC-C"
+        elif ablation:
+            row["used_in"] = "Figure 8 TPC-C"
         elif experiment == "e10-agents":
             row |= {"line": "Dory (PG)" if line == "Dory" else line, "used_in": "each load alone (Figure 9 TPC-C)"}
         else:
@@ -150,13 +158,14 @@ def tpcc(directory: Path, database: str, experiment: str) -> list[dict]:
 
 def collect() -> list[dict]:
     again = {(LINE[d.name.rsplit("-", 1)[1], r["method"]], number(r["hybrid_ol"]["rate"] * 60),
-              float(r["policy"].split(":")[1])) for d in DATA.glob("eval-e1-wide-*/") for r in jsonl(d / "runs.jsonl")}
+              float(r["policy"].split(":")[1])) for d in DATA.glob("eval-e1-wide-[po2]*/") for r in jsonl(d / "runs.jsonl")}
     rows = []
     for directory in sorted(p for p in DATA.iterdir() if p.is_dir()):
         name = directory.name
         database = re.search(r"-(pg|2pl|occ)(-|$)", name)[1]
         if name.startswith("eval-ablation"):
-            experiment, found = "E7", task8(directory, database, "e7", again)
+            read = tpcc(directory, database, "e7") if "-tpcc-" in name else task8(directory, database, "e7", again)
+            experiment, found = "E7", read
         else:
             experiment = re.match(r"eval-(.*?)(-s[\d.]+)?-(pg|2pl|occ)", name)[1]
             if experiment.startswith("e8-oltp"):
@@ -218,8 +227,12 @@ def check(rows: list[dict]) -> None:
     same("Figure 8", Counter((ABLATION[r["line"]], int(r["position"]), int(s)) for r in figure("ablation")
                              for s in r["seeds"].split(",")),
          Counter((r["line"], r["calls_after_search"], r["seed"]) for r in rows if r["used_in"] == "Figure 8"))
+    same("Figure 8 TPC-C", Counter({(ABLATION[r["line"]], float(r["skewness"])): int(r["runs"])
+                                    for r in figure("ablation-tpcc")}),
+         Counter((r["line"], float(r["skewness"][4:])) for r in rows if r["used_in"] == "Figure 8 TPC-C"))
     for name, experiment, what in (("e8-hybrid", "E8", "Figure 9"), ("e10-hybrid-tpcc", "E10", "Figure 9 TPC-C"),
-                                   ("e8-hybrid-high", "E8", HIGH), ("e10-hybrid-high-tpcc", "E10", HIGH + " TPC-C")):
+                                   ("e8-hybrid-high", "E8", HIGH), ("e10-hybrid-high-tpcc", "E10", HIGH + " TPC-C"),
+                                   ("e8-hybrid-seven", "E8", SEVEN)):
         same(what,
              Counter({(r["line"], float(r["tasks_per_min"]), float(r["oltp_per_s"])): int(r.get("repetitions", 1))
                       for r in figure(name)}),

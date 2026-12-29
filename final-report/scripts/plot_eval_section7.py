@@ -58,6 +58,8 @@ WHAT (all by default):
     hybrid-high    Figure 9's T-line further on, at 32 and 64 requests a minute
                    (eval-e8-high-<set>, eval-e10-high-s<S>-<set>-r<REP>), for
                    Plain, Long-2PL, Dory (PG) and Dory (2PL): CSVs only
+    hybrid-seven   Figure 9 for task 8 at seven points a line, even from almost
+                   nothing to each load's limit (eval-e8-seven-<set>)
     tables         Table 3 (task 8 and TPC-C) as LaTeX and CSV, at 32
                    tasks/min (--cost-rate R for another); every figure
                    writes its numbers as CSV too
@@ -111,10 +113,6 @@ HYBRID_LINES = [(HYBRID_NAMES.get(line[0], line[0]), *line[1:])
 # Figure 9 also has Dory on SQL Server's disk-based tables: in task 8 with the seat rows read under update locks, dory-c2
 # in the 2pl database, its runs in eval-e8-2pl-dory; in TPC-C dory-2pl, its runs in eval-e10-s1.5-2pl-dory-r1*.
 HYBRID_EXTRA = [("Dory (2PL)", paper.COLOR["dory"], "X", "2pl-dory", "dory-c2", "dory-2pl")]
-# Figure 7 (a)(c) also has Dory whose calls see the whole history and the tools' whole results: method dory, its runs in
-# eval-{e5,e6}-pg-full.
-FULL_HISTORY = ("Dory-Full-History", paper.COLOR["dory"], paper.MARKER["dory"], "pg-full", "dory", None)
-SENSITIVITY_LINES = [*LINES[:-1], FULL_HISTORY, LINES[-1]]
 RATES = [2, 4, 8, 16, 32, 64, 128]  # requests a minute, E1 and E3 (E1 at 128: 160 requests, the fixtures' limit)
 # The figures end at 128 a minute. RATES_HIGH = [256] draws that rate too where --results has its runs
 # (eval-e1-high-<set> with 1024 request fixtures, eval-e1-dory-high-<set>, eval-e3-s1.5-<set>-r1).
@@ -122,7 +120,7 @@ RATES_HIGH: list[int] = []
 FIGURE_6_RATES = RATES[1:]  # both versions of Figure 6 begin at 4 a minute; at 2 every line is where it is at 4
 SKEWS = [0, .25, .5, .75, .9, 1]
 SKEW_RATE = 64  # E1 (c)(d)'s arrival rate: eval-e1-skew-64-<set>, h = 0.9 from the rate sweep (32: eval-e1-skew-<set>)
-DELAYS = [.25, .5, 1, 2, 4, 5, 8]  # E5's d
+DELAYS = [.1, .25, .5, 1, 2, 4, 5, 8]  # E5's d
 CALLS = [4, 6, 8, 10]  # E6's N = K + 3
 REPS = (1, 2, 3)
 E3_RATES = [*FIGURE_6_RATES, *RATES_HIGH]
@@ -176,7 +174,8 @@ def kept(experiment: str, set_name: str, r: dict) -> bool:
     """A valid run, or one of Figure 9's Long-SSI whose only problem is failed requests: they count as not booked."""
 
     only_failed = bool(r["problems"]) and all(re.fullmatch(r"\d+ failed", p) for p in r["problems"])
-    return r["valid"] or (experiment, set_name, r["method"]) == ("e8", "pg", "long-ssi") and only_failed
+    long_ssi = (set_name, r["method"]) == ("pg", "long-ssi") and experiment in ("e8", "e8-seven")
+    return r["valid"] or long_ssi and only_failed
 
 
 def task8_runs(experiment: str, set_name: str, method: str) -> list[dict]:
@@ -778,7 +777,7 @@ def sensitivity_row(panel: str, name: str, x: float, experiment: str, set_name: 
 
 def sensitivity_points() -> list[dict]:
     rows = []
-    for name, _, _, set_name, method, _ in SENSITIVITY_LINES:
+    for name, _, _, set_name, method, _ in LINES:
         rows += [sensitivity_row("delay", name, float(r["reasoning_seconds"]), "e5", set_name, method, r,
                                  "reasoning_seconds") for r in task8_sweep("e5", set_name, method)]
         rows += [sensitivity_row("calls", name, int(r["calls_per_task"]), "e6", set_name, method, r, "history")
@@ -790,7 +789,7 @@ def sensitivity() -> None:
     rows = sensitivity_points()
     write_csv("e5-e6-sensitivity", rows)
     fig, (d, cdf, n) = ev.three_panels()
-    for name, color, mark, *_ in SENSITIVITY_LINES:
+    for name, color, mark, *_ in LINES:
         for panel, ax in (("delay", d), ("calls", n)):
             sample = sorted((r for r in rows if r["line"] == name and r["panel"] == panel), key=lambda r: r["x"])
             if sample:
@@ -799,7 +798,7 @@ def sensitivity() -> None:
     fig.legend(handles, names, loc="upper center", ncol=len(handles), columnspacing=1.0,
                bbox_to_anchor=(.52, 1.015))
     d.set_xscale("log")
-    ev.labels(d, "x", [.25, .5, 1, 2, 4, 8])
+    ev.labels(d, "x", [.1, .25, .5, 1, 2, 4, 8])
     delay = [r["latency_mean_s"] for r in rows if r["panel"] == "delay"] or [1]
     log_axis(d, "y", auto_log_ticks(delay))
     ev.setup(d, "(a) Scripted delay $d$ (s)", "Mean latency (s)")
@@ -826,6 +825,10 @@ E10_POINTS = {"A1": (4, 100), "A2": (4, 200), "A3": (4, 300), "T1": (2, 200), "T
 # The T-line's points after Figure 9's, not drawn: a table in the report.
 E8_HIGH_POINTS = {"T7": (32, 700), "T8": (64, 700)}
 E10_HIGH_POINTS = {"T7": (32, 200), "T8": (64, 200)}
+# Seven points a line, even from almost nothing to the limit of each load alone; the lines cross at (60, 1500).
+SEVEN_A = [(60, oltp) for oltp in (1, 500, 1000, 1500, 2000, 2500, 3000)]
+SEVEN_T = [(agents, 1500) for agents in (1, 20, 40, 60, 80, 100, 120)]
+E8_SEVEN_POINTS = {f"{agents:g}-{oltp:g}": (agents, oltp) for agents, oltp in [*SEVEN_A, *SEVEN_T]}
 
 
 def e8_points(experiment: str = "e8", points: dict = E8_POINTS) -> list[dict]:
@@ -848,6 +851,12 @@ def e8_points(experiment: str = "e8", points: dict = E8_POINTS) -> list[dict]:
                          "oltp_latency_mean_ms": o["done_latency_ms"]["mean"],
                          "oltp_latency_p95_ms": o["done_latency_ms"]["p95"],
                          "llm_calls_per_succeeded_task": calls, "run_id": r["run_id"]})
+            if "capped_latency_ms" in o:
+                rows[-1] |= {"oltp_capped_latency_mean_ms": o["capped_latency_ms"]["mean"],
+                             "oltp_capped_latency_p95_ms": o["capped_latency_ms"]["p95"]}
+            failed = next((int(p.split()[0]) for p in r["problems"]), 0)
+            if experiment == "e8-seven":
+                rows[-1]["tasks_failed"] = failed
     return rows
 
 
@@ -966,6 +975,60 @@ def hybrid_tpcc() -> None:
                   HYBRID_LINES + HYBRID_EXTRA, key_above=True)
 
 
+def hybrid_seven() -> None:
+    """Figure 9's four panels for task 8 at SEVEN_A and SEVEN_T: lines where Figure 9 has bars (seven points and six
+    lines), and the OLTP latency of every transaction that arrived, until the arrivals' end at the most, since from
+    1500 a second on most lines leave transactions queued."""
+
+    rows = e8_points("e8-seven", E8_SEVEN_POINTS)
+    write_csv("e8-hybrid-seven", rows)
+    data = {(r["line"], r["point"]): r for r in rows}
+    fig, axes = plt.subplots(1, 4, figsize=(7, 1.78))
+    fig.subplots_adjust(left=.052, right=.985, bottom=.235, top=.83, wspace=.5)
+    a, b, c, d = axes
+    for i, (label, color, marker, *_) in enumerate(HYBRID_LINES + HYBRID_EXTRA):
+        a_line, t_line = ([data.get((label, f"{agents:g}-{oltp:g}")) for agents, oltp in sweep]
+                          for sweep in (SEVEN_A, SEVEN_T))
+        missing = [x for x, r in zip([*SEVEN_A, *SEVEN_T], [*a_line, *t_line]) if r is None]
+        if missing:
+            print(f"hybrid-seven: {label} lacks {missing}")
+        a_line, t_line = ([r for r in sweep if r] for sweep in (a_line, t_line))
+        for ax, sweep, x, y in [(a, a_line, "oltp_per_s", "tasks_completed_per_min"),
+                                (b, t_line, "tasks_per_min", "oltp_capped_latency_mean_ms"),
+                                (c, t_line, "tasks_per_min", "oltp_done_per_s")]:
+            ev.booking_line(ax, [r[x] for r in sweep], [r[y] for r in sweep], label, color, marker)
+        size = [5.4, 5.8, 3.8, 3.6, 3.2][i % 5]
+        for sweep, style in ((a_line, "-"), (t_line, "--")):
+            xs, ys = [r["oltp_done_per_s"] for r in sweep], [r["tasks_completed_per_min"] for r in sweep]
+            d.plot(xs, ys, color=color, ls=style, zorder=2, lw=1.1)
+            for r, x, y in zip(sweep, xs, ys):
+                d.plot(x, y, ls="none", ms=size, zorder=3, marker=marker, markeredgecolor=color, markeredgewidth=.95,
+                       markerfacecolor=color if r["point"] == "60-1500" else "white")
+    ev.key(fig, a, 1.25)
+    ev.labels(a, "x", [oltp for _, oltp in SEVEN_A if oltp % 1000 == 0 or oltp == 1])
+    ev.setup(a, "OLTP arrival rate (txn/s)", "Bookings/min")
+    a.set_ylim(-2, 66)
+    ev.labels(a, "y", [0, 20, 40, 60])
+    b.set_yscale("log")
+    b.set_yticks([1, 10, 100, 1000, 10000, 100000], ["1", "10", "100", "1k", "10k", "100k"])
+    b.yaxis.set_minor_locator(NullLocator())
+    for ax in (b, c):
+        ev.labels(ax, "x", [agents for agents, _ in SEVEN_T if agents % 40 == 0 or agents == 1])
+    ev.setup(b, "Agent rate (tasks/min)", "OLTP latency (ms)")
+    c.set_ylim(-40, 1600)
+    ev.labels(c, "y", [0, 500, 1000, 1500])
+    ev.setup(c, "Agent rate (tasks/min)", "OLTP (txn/s)")
+    ev.labels(d, "x", [0, 500, 1000, 1500])
+    ev.setup(d, "OLTP throughput (txn/s)", "Bookings/min")
+    top = max((r["tasks_completed_per_min"] for r in rows), default=1)
+    d.set_ylim(-.04 * top, 1.3 * top)
+    d.legend(handles=[Line2D([], [], color="#222222", ls=ls, label=lab)
+                      for ls, lab in (("-", "A-line"), ("--", "T-line"))],
+             loc="upper center", ncol=2, columnspacing=.8, fontsize=7, handlelength=1.7, handletextpad=.4, frameon=True,
+             facecolor="white", edgecolor="none", framealpha=1, borderpad=.1, borderaxespad=.35, labelspacing=.3)
+    save(fig, "hybrid-panels-seven")
+
+
 def hybrid_high() -> None:
     write_csv("e8-hybrid-high", e8_points("e8-high", E8_HIGH_POINTS))
     write_csv("e10-hybrid-high-tpcc", e10_points("e10-high", E10_HIGH_POINTS))
@@ -1072,7 +1135,7 @@ def tables() -> None:
 
 WHAT = {"scaling": scaling, "backends": backends, "backends-db": backends_db, "backends-tpcc": backends_tpcc,
         "backends-rate-tpcc": backends_rate_tpcc, "scaling-tpcc": scaling_tpcc, "success-rate": success_rate, "sensitivity": sensitivity, "hybrid": hybrid, "hybrid-tpcc": hybrid_tpcc,
-        "hybrid-high": hybrid_high,
+        "hybrid-high": hybrid_high, "hybrid-seven": hybrid_seven,
         "tables": tables}
 
 if __name__ == "__main__":
