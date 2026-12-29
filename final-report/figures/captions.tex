@@ -94,25 +94,37 @@
   \caption{\textbf{Sensitivity.} \normalfont{Panels (a) and (c) share the top legend and use $h=0.9$.
   Panel (a) gives every call a fixed delay $d$, with 30 workers and three tasks each. Both axes use log scales.
   Panel (b) shows the latency CDF for 360 calls per model. Panel (c) varies the calls per task with
-  16 workers and three tasks each; each call takes the latency of a recorded GPT-4o call. In \sys-Full-History,
-  each call sees the entire history and the tools' whole results. Plain and \sys nearly overlap.}}
+  16 workers and three tasks each; each call takes the latency of a recorded GPT-4o call.
+  Plain and \sys nearly overlap in (c), and in (a) from $d=4$\,s on.}}
   \label{fig:evalnew:sensitivity}
 \end{figure*}
 
 % ---------------------------------------------------------------------------------------------------------
-% Figure 8: ablation.pdf
+% Figure 8: ablation.pdf (task 8), ablation-tpcc.pdf (TPC-C)
 % ---------------------------------------------------------------------------------------------------------
 \begin{figure}[t]
   \centering
   \includegraphics[width=\columnwidth]{figures/07/revised/ablation.pdf}
   \caption{\textbf{Dory's optimizations, one at a time.} \normalfont{Mean latency of a booking against the
-  number of model calls after the flight search, $a$. Each bar adds one optimization to the one before it.
-  16 workers with two tasks each at $h=0.9$, beside OLTP transactions; each LLM call takes the latency of a
-  recorded GPT-4o call. Bars are means over the runs (three seeds for Base and \sys, five for the other two),
-  with error bars from the lowest to the highest run. A task has a 300\,s deadline: of Base's 96 tasks a
-  point, 14, 33, and 45 timed out at $a=4$, 6, and 8, and of Predicate pushdown's 160, 2 at $a=8$; they count
-  with the time they took, so Base's bars understate it there.}}
+  number of model calls after the flight search, $a$. Each bar adds one optimization to the one before it;
+  observation reduction is predicate pushdown and variable binding together. 16 workers with two tasks each at
+  $h=0.9$, beside OLTP transactions; each LLM call takes the latency of a recorded GPT-4o call. Bars are means
+  over three runs, with error bars from the lowest to the highest run. A task has a 300\,s deadline: of Base's 96
+  tasks a point, 11, 34, and 45 timed out at $a=4$, 6, and 8; they count with the time they took, so Base's bars
+  understate it there.}}
   \label{fig:evalnew:ablation}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/07/revised/ablation-tpcc.pdf}
+  \caption{\textbf{Dory's optimizations on the TPC-C agent.} \normalfont{Mean latency of a request against the
+  Zipf skewness $s$ of the customers, with the bars of Figure~\ref{fig:evalnew:ablation}. 64 requests a minute
+  arrive for two minutes at 8 warehouses; bars are means over three runs, with error bars from the lowest to the
+  highest run. A request has a 100\,s deadline and counts with it when it times out: of a point's 384 requests,
+  17, 85, and 148 of Base at $s=1.5$, 2, and 2.5, 5 and 40 with observation reduction at $s=2$ and 2.5, and 28 of
+  \sys at $s=2.5$.}}
+  \label{fig:evalnew:ablation-tpcc}
 \end{figure}
 
 % ---------------------------------------------------------------------------------------------------------
@@ -133,6 +145,25 @@
   indicate the shared setting of 4 tasks/min and 700 transactions/s. \sys runs on PostgreSQL;
   \sys~(2PL) runs on SQL Server with the seat rows read under update locks, as Long-2PL does.}}
   \label{fig:evalnew:fixed}
+\end{figure*}
+
+% ---------------------------------------------------------------------------------------------------------
+% Figure 9 for task 8 at seven points a line: hybrid-panels-seven.pdf
+% ---------------------------------------------------------------------------------------------------------
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/07/revised/hybrid-panels-seven.pdf}\\[-1pt]
+  \footnotesize
+  \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}cccc@{}}
+    (a) Agent Throughput & (b) OLTP Latency & (c) OLTP Throughput & (d) Both Loads \\
+    Agents fixed at 60 tasks/min & OLTP fixed at 1{,}500 txn/s & OLTP fixed at 1{,}500 txn/s &
+    A-line (solid), T-line (dashed) \\
+  \end{tabular*}
+  \caption{\textbf{Bookings and OLTP from almost nothing to each load's limit.} \normalfont{As
+  Figure~\ref{fig:evalnew:fixed}, with seven points a line: OLTP at 1 to 3{,}000 transactions/s beside 60 tasks/min,
+  and 1 to 120 tasks/min beside 1{,}500 transactions/s. Panel (b) counts every transaction that arrived; one still
+  queued when the arrivals end counts until then.}}
+  \label{fig:evalnew:seven}
 \end{figure*}
 
 % ---------------------------------------------------------------------------------------------------------

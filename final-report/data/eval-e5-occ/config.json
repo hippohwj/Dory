@@ -11,6 +11,7 @@
     "hotspot:0.9"
   ],
   "reasoning_seconds": [
+    0.1,
     0.25,
     0.5,
     1.0,
@@ -62,6 +63,10 @@
     "w30-h0.9-d8-fake-s0": [
       "long-ssi",
       "long-cache"
+    ],
+    "w30-h0.9-d0.1-fake-s0": [
+      "long-cache",
+      "long-ssi"
     ]
   },
   "server": {

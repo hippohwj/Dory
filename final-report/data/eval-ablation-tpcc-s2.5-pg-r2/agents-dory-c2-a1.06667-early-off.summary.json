@@ -1,0 +1,145 @@
+{
+  "method": "dory-c2",
+  "mode": "open_loop",
+  "model": "llm-replay:gpt-4o-2024-11-20",
+  "concurrency": 512,
+  "workflows_per_thread": null,
+  "skewness": 2.5,
+  "logical_workflow_count": 128,
+  "completed_count": 128,
+  "success_count": 115,
+  "failure_count": 13,
+  "no_order_count": 0,
+  "deadline_seconds": 100.0,
+  "retry_to_deadline": true,
+  "timed_out_count": 13,
+  "wall_seconds": 185.070364171057,
+  "latency_seconds": {
+    "mean": 34.31965789313199,
+    "p50": 17.580608154006768,
+    "p95": 103.00797150495927,
+    "p99": 103.1339703301643,
+    "max": 103.19382669101469
+  },
+  "throughput": 0.6213852796750737,
+  "total_model_calls": 1823,
+  "model_calls_per_request": 14.2421875,
+  "loop_runs_per_request": 10.109375,
+  "place_new_order_calls": 704,
+  "model_usage": {
+    "calls": 1823,
+    "model_seconds": 1.458385,
+    "seconds": 4115.263183,
+    "prompt_tokens": 7524653,
+    "cached_tokens": 6045184,
+    "completion_tokens": 174781,
+    "errors": 33,
+    "sampled_seconds": 4117.161244
+  },
+  "model_cost": {
+    "calls": 1823,
+    "prompt_tokens": 7846439.5,
+    "cached_tokens": 6142058.0,
+    "completion_tokens": 192506.6,
+    "dollars": 13.863598
+  },
+  "sampled": {
+    "path": "agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json",
+    "sha256": "c493e52c4e700a753cb9965bc6dee369903995a4a93cd91e85352d5ac272e785",
+    "workload": "agent-tpcc-w1",
+    "model": "gpt-4o",
+    "served_models": [
+      "gpt-4o-2024-11-20"
+    ],
+    "dates": [
+      "2026-12-19",
+      "2026-12-21"
+    ],
+    "classes": {
+      "get_latest_order": 100,
+      "get_order_lines": 100,
+      "inspect_items": 102,
+      "place_new_order": 101,
+      "reply": 100,
+      "c2/get_latest_order": 100,
+      "c2/get_order_lines": 100,
+      "c2/inspect_items": 100,
+      "c2/place_new_order": 103,
+      "c2/reply": 105
+    },
+    "replay": "replay-1",
+    "rules": "tpcc"
+  },
+  "dory": {
+    "validates": 1281,
+    "commits": 115,
+    "conflicts": 0,
+    "deviations": 583,
+    "repairs": 583,
+    "attempts": 128,
+    "model_runs": 1801,
+    "model_reused": 0,
+    "early_repairs": 0
+  },
+  "early_validation": "off",
+  "skip_read_only": true,
+  "dory_errors": {
+    "DoryError:CANCELLED": 13
+  },
+  "replies_with_the_order_id": 115,
+  "open_loop": {
+    "arrival_rate_target": 1.06666666667,
+    "measurement_duration_s": 120.0,
+    "measurement_start_epoch": 1798491490.677924,
+    "measurement_end_epoch": 1798491610.677924,
+    "seed": 43,
+    "planned_arrivals": 128,
+    "submitted_arrivals": 128,
+    "missed_arrivals": 0,
+    "actual_submission_rate": 1.0666666666666667,
+    "started_in_window": 128,
+    "completed_in_window": 85,
+    "successful_in_window": 85,
+    "failed_in_window": 0,
+    "goodput_in_window": 0.7083333333333334,
+    "queued_at_cutoff": 0,
+    "running_at_cutoff": 43,
+    "peak_active_in_window": 45,
+    "mean_active_in_window": 26.647747755694823,
+    "queue_wait_seconds": {
+      "mean": 0.00033381470984750194,
+      "p50": 0.00013765948824584484,
+      "p95": 0.0009629235137253993,
+      "p99": 0.0036772885348182196,
+      "max": 0.004213668988086283
+    },
+    "dispatch_lag_seconds": {
+      "mean": 0.0004076944951521,
+      "p50": 8.958525722846389e-05,
+      "p95": 0.001819069555494932,
+      "p99": 0.004369064463535326,
+      "max": 0.006762622389942408
+    },
+    "end_to_end_latency_seconds": {
+      "mean": 34.32079741765028,
+      "p50": 17.580940283311065,
+      "p95": 103.00883318728884,
+      "p99": 103.13439616392483,
+      "max": 103.1942367622396
+    },
+    "drain_seconds": 65.07036417105701,
+    "transactions_in_window": {
+      "count": 3777,
+      "commits": 95,
+      "ms": {
+        "mean": 27.299753343680297,
+        "p50": 7.9139870358631015,
+        "p95": 110.61643233988423,
+        "p99": 239.42785278893933,
+        "max": 410.3783400496468
+      }
+    }
+  },
+  "cohort_success_rate": 0.8984375,
+  "counter_scope": "all submitted workflows, including drain"
+}

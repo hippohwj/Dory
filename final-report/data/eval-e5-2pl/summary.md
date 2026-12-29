@@ -1,5 +1,6 @@
 | method | C | policy | d | llm | valid / runs | agent errors | batch s | correct / s | latency p50 s | p95 s | reasoning / req | tokens / req | model s / call | db steps / req | 40001s | unchanged | consistent | pool waits |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| long-ssi | 30 | hotspot:0.9 | 0.1 | fake | 1 / 1 | 0 | 36.95 | 2.436 | 8.75 | 22.26 | 5.33 | 6819.0 | 0.033 | 4.33 | 9 | 8 | 1.0 | 0 |
 | long-ssi | 30 | hotspot:0.9 | 0.25 | fake | 1 / 1 | 0 | 60.77 | 1.481 | 18.43 | 27.64 | 5.49 | 7001.6 | 0.024 | 4.49 | 14 | 13 | 1.0 | 0 |
 | long-ssi | 30 | hotspot:0.9 | 0.5 | fake | 1 / 1 | 0 | 101.47 | 0.887 | 30.23 | 44.29 | 5.29 | 6762.9 | 0.026 | 4.29 | 8 | 7 | 1.0 | 0 |
 | long-ssi | 30 | hotspot:0.9 | 1.0 | fake | 1 / 1 | 0 | 175.96 | 0.511 | 58.65 | 64.78 | 5.19 | 6643.7 | 0.026 | 4.19 | 5 | 4 | 1.0 | 0 |
