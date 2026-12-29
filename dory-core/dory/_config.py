@@ -31,6 +31,7 @@ class DorySettings(TypedDict, total=False):
     resolve_timeout_seconds: float
     max_input_bytes: int
     max_result_bytes: int
+    neon_project_id: str
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,7 @@ class DoryConfig:
     # The business database: V and the private executions run on it, and every
     # Data call uses only it.
     database_url: str
+    
     # The attempt budget of Algorithm 1: how many validations may fail, for
     # whatever reason, before the workflow does.
     K: int = 100
@@ -96,6 +98,8 @@ class DoryConfig:
     # Size limits for canonical inputs and results.
     max_input_bytes: int = 1 << 20
     max_result_bytes: int = 1 << 20
+    
+    neon_project_id: Optional[str] = None
 
     def __post_init__(self) -> None:
         if self.K < 1:

@@ -199,7 +199,13 @@ def run_workflow(
     w.event(phase, "run the function" if deviation is None else f"run the function from call {d}")
     this = RunWorkflow(w, phase, trace, d, early=isinstance(deviation, DeviatedEarly))
     try:
-        value, error = this.run()
+        if phase == SPECULATE and w.config.neon_project_id:
+            from ._neon import workspace
+
+            with workspace(w) as this._branch:
+                value, error = this.run()
+        else:
+            value, error = this.run()
     except DeviatedEarly as exc:
         w.event(phase, f"early repair: deviation at call {exc.position}")
         return this.trace.cut(exc.position, trace), exc
@@ -215,6 +221,7 @@ class RunWorkflow(FunctionRun):
     def __init__(self, workflow: Workflow, phase: str, old: Trace, d: int, *, early: bool) -> None:
         super().__init__(workflow)
         self.phase = phase
+        self._branch = None
         self._old = old
         self._d = d
         # Early validation: whether an LLM call has returned since the results of
@@ -356,6 +363,8 @@ class RunWorkflow(FunctionRun):
         would be as long each time, and the longer it is the likelier it meets
         the next conflict."""
         w = self.workflow
+        if self._branch is not None:
+            return self._branch(call)
         early, skip = w.config.early_validation != "off", w.config.skip_read_only
         read_only = not skip or (early and self._check_due)  # whether they are replayed
         why = ""
