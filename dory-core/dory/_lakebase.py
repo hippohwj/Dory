@@ -13,8 +13,22 @@ from ._postgresql import PostgreSQLBinding
 def workspace(w):
     main = w.db.engine.url
 
-    if not isinstance(w.db, PostgreSQLBinding) or w.step is not None:
-        raise ValueError("Neon requires PostgreSQL without durable steps")
+    from .once import _Execution
+
+    owner = getattr(w.step, "__self__", None)
+
+    plain_once = (
+        isinstance(owner, _Execution)
+        and w.step == owner.step
+        and owner._step is None
+    )
+
+    if not isinstance(w.db, PostgreSQLBinding) or (
+        w.step is not None and not plain_once
+    ):
+        raise ValueError(
+            "Lakebase requires PostgreSQL without durable steps"
+        )
 
     if not main.host or "-pooler" in main.host or w.config.engine_kwargs:
         raise ValueError("Use a direct Neon URL and default engine settings")

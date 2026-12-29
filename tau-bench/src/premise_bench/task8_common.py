@@ -882,7 +882,7 @@ def initial_seats(manifest: dict[str, Any]) -> int:
 
     return manifest.get("seats", TARGET_SEATS)
 
-
+_lakebase_history = None
 def prepare_business_database(manifest: dict[str, Any]) -> None:
     """
     reset_business_database, then the manifest's starting inventory: a
@@ -890,12 +890,29 @@ def prepare_business_database(manifest: dict[str, Any]) -> None:
     date with that many economy seats instead of TARGET_SEATS.
     """
 
+    global _lakebase_history
+
     reset_business_database()
-    if "seats" not in manifest:
+
+    lakebase = os.getenv("TASK8_LAKEBASE") == "1"
+
+    if not lakebase and "seats" not in manifest:
         return
+
     engine = sa.create_engine(database_url(TASK8_DATABASE))
+
     try:
         with engine.begin() as conn:
+
+            if lakebase:
+                ids = [
+                    r["historical_reservation_id"]
+                    for r in manifest["requests"]
+                ]
+                _lakebase_history = _history_rows(conn, ids)
+
+            if "seats" not in manifest:
+                return
             conn.execute(
                 list_sql(
                     "UPDATE flight_dates SET available_economy = :seats "
@@ -2342,13 +2359,21 @@ def business_check(
     finally:
         engine.dispose()
 
-    template = sa.create_engine(database_url(TASK8_TEMPLATE))
-    try:
-        with template.connect() as conn:
-            if _history_rows(conn, [r["historical_reservation_id"] for r in requests]) != history:
-                problems.append("past reservations changed")
-    finally:
-        template.dispose()
+    if os.getenv("TASK8_LAKEBASE") == "1":
+        expected = _lakebase_history
+    else:
+        template = sa.create_engine(database_url(TASK8_TEMPLATE))
+        try:
+            with template.connect() as conn:
+                expected = _history_rows(
+                    conn,
+                    [r["historical_reservation_id"] for r in requests],
+                )
+        finally:
+            template.dispose()
+
+    if history != expected:
+        problems.append("past reservations changed")
 
     booked_seats: Counter[str] = Counter()
     for req in requests:
@@ -3442,6 +3467,234 @@ def main() -> None:
             args.write.write_text(json.dumps({"llm": record, "lines": lines}, indent=2))
         sys.exit(0 if booked == len(lines) else 1)
 
+# ============================================================
+# Lakebase Task 8 prototype
+# ============================================================
 
+if os.getenv("TASK8_LAKEBASE") == "1":
+
+    from uuid import uuid4
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(__file__).resolve().parents[3] / ".env")
+
+    if MSSQL:
+        raise RuntimeError("Unset TASK8_DATABASE_URL")
+
+    parent_url = sa.make_url(
+        os.environ["NEON_DATABASE_URL"]
+    ).set(drivername="postgresql+psycopg")
+
+    if (
+        not parent_url.host
+        or "-pooler" in parent_url.host
+        or not os.environ.get("NEON_PROJECT_ID")
+    ):
+        raise RuntimeError("Use the direct Lakebase URL")
+
+    # Enable Lakebase speculation.
+    DORY_EXTRA.update(
+        neon_project_id=os.environ["NEON_PROJECT_ID"],
+        engine_kwargs={},
+        early_validation="off",
+    )
+
+    def admin_engine():
+        return sa.create_engine(
+            parent_url,
+            isolation_level="AUTOCOMMIT",
+        )
+
+    def database_url(database):
+        return parent_url.set(
+            database=database
+        ).render_as_string(hide_password=False)
+
+    # The fixtures are loaded directly into a fresh Lakebase DB.
+    def build_template(force=False):
+        return False
+
+    # ========================================================
+    # Test Read Your Writes and isolation
+    # ========================================================
+
+    def check_ryw(engine):
+
+        from dory import Dory, sql_session
+
+        d = Dory(engine, **DORY_EXTRA)
+
+        seen = []
+
+        read = sa.text("SELECT v FROM ryw_test")
+
+        def parent():
+            with engine.connect() as conn:
+                return conn.scalar(read)
+
+        def workflow(_):
+
+            def write():
+                return sql_session().execute(
+                    sa.text("UPDATE ryw_test SET v=v-20")
+                ).rowcount
+
+            # Data call 1: write 100 -> 80.
+            d.data_call({}, write)
+
+            # Data call 2: read the previous write.
+            v = d.data_call(
+                {},
+                lambda: sql_session().scalar(read),
+            )
+
+            def reason():
+                # Independently inspect the parent.
+                seen.append((v, parent()))
+                return v
+
+            return d.reason_call({"v": v}, reason)
+
+        try:
+            with engine.begin() as conn:
+                conn.exec_driver_sql(
+                    "CREATE TABLE ryw_test (v int)"
+                )
+                conn.exec_driver_sql(
+                    "INSERT INTO ryw_test VALUES (100)"
+                )
+
+            try:
+                result = d.run(None, workflow)
+                final = parent()
+
+                print(
+                    "[RYW]", seen,
+                    "result", result,
+                    "parent", final,
+                    flush=True,
+                )
+
+                assert seen == [(80, 100)]
+                assert result == 80
+                assert final == 80
+
+                print("[RYW] PASS!", flush=True)
+
+            finally:
+                with engine.begin() as conn:
+                    conn.exec_driver_sql(
+                        "DROP TABLE ryw_test"
+                    )
+        finally:
+            d.close()
+
+    # ========================================================
+    # Initialize Task 8 on Lakebase
+    # ========================================================
+
+    def reset_business_database():
+
+        global TASK8_DATABASE
+
+        from premise_bench import airline_to_odbc as loader
+        from premise_bench.task7_dory_common import source_db
+        from types import SimpleNamespace
+
+        # Reuse existing airline data loading functions.
+        batches = {}
+
+        def collect(sql, row):
+            batches.setdefault(
+                sql.replace("?", "%s"), []
+            ).append(row)
+
+        cursor = SimpleNamespace(
+            execute=collect,
+            close=lambda: None,
+        )
+
+        local = SimpleNamespace(cursor=lambda: cursor)
+
+        for insert in (
+            loader._insert_users,
+            loader._insert_flights,
+            loader._insert_reservations,
+        ):
+            insert(local, source_db)
+
+        # Create a fresh database without dropping existing DBs.
+        TASK8_DATABASE = "dory_t8_" + uuid4().hex[:12]
+
+        print(
+            "[Task8] Lakebase DB",
+            TASK8_DATABASE,
+            flush=True,
+        )
+
+        admin = admin_engine()
+
+        try:
+            with admin.connect() as conn:
+                conn.exec_driver_sql(
+                    f'CREATE DATABASE "{TASK8_DATABASE}"'
+                )
+        finally:
+            admin.dispose()
+
+        engine = sa.create_engine(
+            database_url(TASK8_DATABASE)
+        )
+
+        try:
+            print("[Task8] Loading fixtures", flush=True)
+
+            with engine.begin() as conn:
+
+                for sql in loader.SCHEMA_STATEMENTS:
+                    conn.exec_driver_sql(sql)
+
+                for sql, rows in batches.items():
+                    conn.exec_driver_sql(sql, rows)
+
+                add_task8_fixtures(conn, source_db)
+
+            with engine.connect().execution_options(
+                isolation_level="AUTOCOMMIT"
+            ) as conn:
+
+                for sql in VACUUM_AFTER_FIXTURES:
+                    conn.exec_driver_sql(sql)
+
+            # Optional Read Your Writes test.
+            if os.getenv("TASK8_RYW") == "1":
+                check_ryw(engine)
+
+        finally:
+            engine.dispose()
+
+        print("[Task8] Fixtures ready", flush=True)
+
+        # Trace where the booking write actually executes.
+        @sa.event.listens_for(
+            sa.Engine,
+            "after_cursor_execute",
+        )
+        def audit(conn, cursor, sql, params, context, many):
+
+            if sql.strip().lower().startswith(
+                "insert into booking_audit"
+            ):
+                side = (
+                    "parent"
+                    if conn.engine.url.host == parent_url.host
+                    else "child"
+                )
+
+                print(
+                    "[booking_audit]",
+                    side,
+                    flush=True,
+                )
 if __name__ == "__main__":
     main()
