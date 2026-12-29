@@ -200,7 +200,8 @@ def run_workflow(
     this = RunWorkflow(w, phase, trace, d, early=isinstance(deviation, DeviatedEarly))
     try:
         if phase == SPECULATE and w.config.neon_project_id:
-            from ._neon import workspace
+            # from ._neon import workspace
+            from ._lakebase import workspace
 
             with workspace(w) as this._branch:
                 value, error = this.run()
