@@ -68,7 +68,11 @@ E1,Figure 6 (a)(b); Figure 6 (c)(d),Long-2PL,"SQL Server, disk-based tables",64,
 E1,Figure 6 (c)(d),Long-2PL,"SQL Server, disk-based tables",64,,h = 1,,,,,,130,121.875,100,256,0,eval-e1-wide-2pl,w26-h1-d0-a1.06667-t0-fake-s0-20261221T125342Z
 E1,Figure 6 (a)(b),Long-2PL,"SQL Server, disk-based tables",128,,h = 0.9,,,,,,160,75,100,256,0,eval-e1-wide-2pl,w32-h0.9-d0-a2.13333-t0-fake-s0-20261221T125735Z
 E1,300 s deadline (text under Figure 6),Long-2PL,"SQL Server, disk-based tables",64,,h = 0.9,,,,,,130,121.875,300,256,0,eval-e1-wide-dl300-2pl,w26-h0.9-d0-a1.06667-t0-fake-s0-20261228T172432Z
+E1,300 s deadline (text under Figure 6),Long-2PL,"SQL Server, disk-based tables",64,,h = 0.9,,,,,,130,121.875,300,256,0,eval-e1-wide-dl300-2pl-again1,w26-h0.9-d0-a1.06667-t0-fake-s0-20261229T065955Z
+E1,300 s deadline (text under Figure 6),Long-2PL,"SQL Server, disk-based tables",64,,h = 0.9,,,,,,130,121.875,300,256,0,eval-e1-wide-dl300-2pl-again2,w26-h0.9-d0-a1.06667-t0-fake-s0-20261229T071444Z
 E1,300 s deadline (text under Figure 6),Long-OCC,"SQL Server, memory-optimized tables",64,,h = 0.9,,,,,,130,121.875,300,256,0,eval-e1-wide-dl300-occ,w26-h0.9-d0-a1.06667-t0-fake-s0-20261228T173144Z
+E1,300 s deadline (text under Figure 6),Long-OCC,"SQL Server, memory-optimized tables",64,,h = 0.9,,,,,,130,121.875,300,256,0,eval-e1-wide-dl300-occ-again1,w26-h0.9-d0-a1.06667-t0-fake-s0-20261229T070707Z
+E1,300 s deadline (text under Figure 6),Long-OCC,"SQL Server, memory-optimized tables",64,,h = 0.9,,,,,,130,121.875,300,256,0,eval-e1-wide-dl300-occ-again2,w26-h0.9-d0-a1.06667-t0-fake-s0-20261229T072156Z
 E1,Figure 6 (c)(d),Long-OCC + Cache,"SQL Server, memory-optimized tables",64,,h = 0.5,,,,,,130,121.875,100,256,0,eval-e1-wide-occ,w26-h0.5-d0-a1.06667-t0-fake-s0-20261221T130042Z
 E1,Figure 6 (c)(d),Long-OCC,"SQL Server, memory-optimized tables",64,,h = 0.5,,,,,,130,121.875,100,256,0,eval-e1-wide-occ,w26-h0.5-d0-a1.06667-t0-fake-s0-20261221T130423Z
 E1,Figure 6 (c)(d),Long-OCC + Cache,"SQL Server, memory-optimized tables",64,,h = 0.75,,,,,,130,121.875,100,256,0,eval-e1-wide-occ,w26-h0.75-d0-a1.06667-t0-fake-s0-20261221T130830Z

@@ -50,14 +50,14 @@ Every run of Dory in `data/` is of these two days, but E10's on PostgreSQL and o
 
 | Item | Record |
 | --- | --- |
-| Date | 2026-12-21, 12:42 to 13:39; Dory 2026-12-25; the 300 s deadline 2026-12-28, 17:24 to 17:39, commit 34dee86; machine B |
+| Date | 2026-12-21, 12:42 to 13:39; Dory 2026-12-25; the 300 s deadline 2026-12-28, 17:24 to 17:39, and its repetitions 2026-12-29, 06:59 to 07:29, commit 34dee86; machine B |
 | Command | `eval-task8-run.sh SET e1-wide-64`, `e1-wide-128`; `eval-task8-run.sh SET e1-dory-R` (R = 2 to 128) and `e1-dory-h1`, SET 2pl and occ; the 300 s deadline: `METHODS=long-ssi POLICIES=hotspot:0.9 DEADLINE=300 eval-task8-run.sh SET e1-wide-64` with `OUT` naming the directory, SET 2pl and occ |
 | Model | The LLM replay of task 8's calls |
 | Hardware limits | As E1; PostgreSQL's `max_connections` 600 |
 | Databases | As E1. Dory (2PL) runs on Long-2PL's database, Dory (OCC) on Long-OCC's |
-| Parameters | As E1, with up to 256 requests in flight: the long transactions' points at 64 a minute (h = 0.5 to 1) and 128 a minute had reached the 48 of E1, where later requests wait in the client. Dory (2PL) and Dory (OCC) at every rate of (a)(b), and at h = 1 with 64 a minute, where every request wants one date. The long transactions' runs went beside those of another set. Long-2PL and Long-OCC once more at 64 a minute and h = 0.9 with a deadline of 300 s, one at a time |
-| Raw results | `eval-e1-wide-{pg,2pl,occ}` (20 runs), `eval-e1-dory-{2pl,occ}` (14), `eval-e1-dory-h1-{2pl,occ}` (2), `eval-e1-wide-dl300-{2pl,occ}` (2); all valid |
-| The 300 s deadline | Of 130 requests Long-OCC booked 63 and Long-2PL 59 (40 and 32 with 100 s), with a mean latency of 207.8 and 234.7 s (79.7 and 88.7 s). For the 18 requests of other dates it was 12.5 and 132.2 s. Long-2PL had 47 deadlocks (20 with 100 s, none at h = 1). In the text under Figure 6, in no figure |
+| Parameters | As E1, with up to 256 requests in flight: the long transactions' points at 64 a minute (h = 0.5 to 1) and 128 a minute had reached the 48 of E1, where later requests wait in the client. Dory (2PL) and Dory (OCC) at every rate of (a)(b), and at h = 1 with 64 a minute, where every request wants one date. The long transactions' runs went beside those of another set. Long-2PL and Long-OCC once more at 64 a minute and h = 0.9 with a deadline of 300 s, three runs each with the same seed and requests, one at a time |
+| Raw results | `eval-e1-wide-{pg,2pl,occ}` (20 runs), `eval-e1-dory-{2pl,occ}` (14), `eval-e1-dory-h1-{2pl,occ}` (2), `eval-e1-wide-dl300-{2pl,occ}` and their `-again{1,2}` (6); all valid |
+| The 300 s deadline | Of 130 requests Long-OCC booked 63, 62 and 62 (mean 62.3) and Long-2PL 59, 60 and 63 (60.7): the same within the error (40 and 32 with 100 s, one run each). The mean latency was 207.7 s (206.8 to 208.5) and 232.2 s (229.3 to 234.7), against 79.7 and 88.7 s with 100 s; for the 18 requests of other dates 12.5 and 132.2 s, about two thirds of the difference. The hot date got a booking every 9.3 and 9.4 s. A booked request took 165.5 model calls on Long-OCC and 12.2 on Long-2PL. Long-2PL had 47, 47 and 75 deadlocks (20 with 100 s, none at h = 1). The runs have the same requests, so they show how much a run varies, not other requests. In the text under Figure 6, in no figure |
 | Deliverables | `scaling.pdf`, `e1-scaling.csv`; `backends.pdf`, `e1-backends.csv`; `backends-db.pdf`, `e1-backends-db.csv` (the same runs without the model's time) |
 
 ## E3: Figure 6 and Table 3, TPC-C

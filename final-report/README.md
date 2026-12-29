@@ -9,7 +9,7 @@ call a fixed delay d instead, and E6 and E7 use the recorded latencies only).
 | --- | --- |
 | `figures/` | The figures (PDF, PNG), the numbers behind them (CSV), the LaTeX tables, and `captions.tex` |
 | `data/` | The result sets the figures and tables use, one directory a set, as the run scripts wrote them but without the runs that nothing uses (task 8's `config.json` still names their points), and beside each its `.environment.json` (the machine, the database container's limits). No logs |
-| `config/` | `runs.csv`: the settings of each of the 690 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
+| `config/` | `runs.csv`: the settings of each of the 694 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
 | `scripts/` | The run scripts, the plot scripts and `list_runs.py`, which writes `config/runs.csv` |
 | `LLM_REPLAY.md` | How the LLM replay works and how to use it: run with it, build its files, record new calls |
 | `RUN_RECORDS.md` | A table an experiment: date, command, machine, databases, parameters, results; and where the runs differ from the plan |
@@ -41,13 +41,14 @@ update locks: Long-2PL) or `occ` (SQL Server, memory-optimized tables: Long-OCC,
 | Figure 9's T-line at 32 and 64 tasks/min, task 8 and TPC-C: a table in the report, no figure | `e8-hybrid-high.csv`, `e10-hybrid-high-tpcc.csv` | 32 and 64 tasks/min beside 700 (task 8) and 200 (TPC-C) OLTP transactions a second | `eval-e8-high-{pg,2pl,2pl-dory}`; `eval-e10-high-s1.5-{pg,2pl,2pl-dory}-r1`, for Dory also `-again{1,2}` | `eval-task8-run.sh SET e8-P`, `eval-tpcc-run.sh SET e10-P` (P = T7, T8) with `METHODS` naming the one method; Dory (2PL) and the repetitions with `OUT` naming the directory |
 
 `eval-e1-wide-*` are the long transactions' points at 64 and 128 a minute with up to 256 requests in flight; they
-are not in `eval-e1-rate-*` and `eval-e1-skew-64-*`, which allow 48. `eval-e1-wide-dl300-{2pl,occ}` are Long-2PL's and
-Long-OCC's point at 64 a minute and h = 0.9 again with a deadline of 300 s in place of 100 s, for the report's text under
-Figure 6: `METHODS=long-ssi POLICIES=hotspot:0.9 DEADLINE=300 OUT=results/eval-e1-wide-dl300-SET eval-task8-run.sh SET e1-wide-64`.
+are not in `eval-e1-rate-*` and `eval-e1-skew-64-*`, which allow 48. `eval-e1-wide-dl300-{2pl,occ}` and their `-again{1,2}` are Long-2PL's and
+Long-OCC's point at 64 a minute and h = 0.9, three runs each, with a deadline of 300 s in place of 100 s, for the report's text under
+Figure 6: `METHODS=long-ssi POLICIES=hotspot:0.9 DEADLINE=300 OUT=results/eval-e1-wide-dl300-SET eval-task8-run.sh SET e1-wide-64`, the repetitions with
+the same seed and an `OUT` of their own.
 
 `used_in` in `config/runs.csv` says where each run is used. Five kinds are in no figure: Figure 9's runs of each load
 alone, Plain's beside the OLTP load and the T-line's at 32 and 64 tasks/min, which are in the report's tables, Figure 9's
-skewness check, whose results are in `RUN_RECORDS.md`, and the two runs with a 300 s deadline. The runs that nothing uses are in the repository's history (`RUN_RECORDS.md`, last section).
+skewness check, whose results are in `RUN_RECORDS.md`, and the six runs with a 300 s deadline. The runs that nothing uses are in the repository's history (`RUN_RECORDS.md`, last section).
 
 ## Draw the figures again
 
