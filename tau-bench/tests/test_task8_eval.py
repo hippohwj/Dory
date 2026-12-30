@@ -255,7 +255,7 @@ def test_e5_is_the_closed_loop_with_fixed_d(tmp_path: Path) -> None:
     assert arguments[:3] == ["-m", "premise_bench.task8_openai_agents_compare", "run"]
     assert "--sampled-latency" not in arguments
     given = dict(zip(arguments[3::2], arguments[4::2]))
-    assert given["--reasoning-seconds"] == "0.25,0.5,1,2,4,5,8"
+    assert given["--reasoning-seconds"] == "0.1,0.25,0.5,1,2,4,5,8"
     # One round of 30 requests at once (3 a worker until 2026-12-20).
     assert (given["--workers"], given["--requests-per-worker"], given["--policies"]) == ("30", "1", "hotspot:0.9")
     assert given["--llm"] == "fake" and given["--methods"] == "plain,long-ssi,dory-c2"

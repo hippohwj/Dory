@@ -394,7 +394,7 @@ def test_the_run_the_summary_uses():
 
 @pytest.fixture
 def replay_file(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """history-from-task8.json built from the recorded calls (it is not in the repository), as CALIBRATION."""
+    """history-from-task8.json built anew from the recorded calls (the repository has the same), as CALIBRATION."""
 
     out = tmp_path_factory.mktemp("calibration")
     (out / "task8.calls.jsonl").write_bytes(CALIBRATION.with_name("task8.calls.jsonl").read_bytes())

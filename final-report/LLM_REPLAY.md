@@ -4,8 +4,8 @@ No experiment here calls a model. GPT-4o was called once, beforehand, and every 
 experiment each model call takes one of those recorded calls: its answer, with the values of the request at hand
 put in, and its latency. So a run costs nothing, needs no key, and meets real answers and real latencies.
 
-There are three steps. The first is done, and its calls are in the repository. The replay files are not: after a clone,
-build them once (step 2), then run the experiments (step 3).
+There are three steps. The first two are done: the recorded calls and the replay files built from them are in the
+repository, so after a clone the experiments run on them at once (step 3).
 
 | Step | Command | Calls a model |
 | --- | --- | --- |
@@ -41,19 +41,19 @@ A call Dory reuses, or one Long-OCC + Cache answers from its cache, draws nothin
 recorded call is eligible, a scripted answer takes its place, with a latency of the class; this never happened in E1,
 E3, E8 and E10.
 
-E6 and E7 take only the latency and answer with the scripted model, since a longer history or more reasoning steps were
-not recorded. E5 uses no recorded calls: each call takes the fixed delay d.
+E6 and E7's task 8 version take only the latency and answer with the scripted model, since a longer history or more
+reasoning steps were not recorded. E5 uses no recorded calls: each call takes the fixed delay d.
 
 ## The files
 
 | File | Experiments | Built from | Recorded calls |
 | --- | --- | --- | --- |
 | `tau-bench/results/eval-calibration-gpt-4o/task8-replay.json` | E1, E8 | `task8.calls.jsonl` | 500: 100 a class |
-| `agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json` | E3, E10 | `tpcc-raw.calls.jsonl`, `tpcc-c2.calls.jsonl` | 1,011: 100 to 105 a class |
-| `tau-bench/results/eval-calibration-gpt-4o/history-from-task8.json` | E6, E7 (latencies only) | `task8.calls.jsonl` | the same 500; each `review_history_k` has `pick_history`'s |
+| `agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json` | E3, E10, E7's TPC-C version | `tpcc-raw.calls.jsonl`, `tpcc-c2.calls.jsonl` | 1,011: 100 to 105 a class |
+| `tau-bench/results/eval-calibration-gpt-4o/history-from-task8.json` | E6, E7's task 8 version (latencies only) | `task8.calls.jsonl` | the same 500; each `review_history_k` has `pick_history`'s |
 
 The model was gpt-4o-2024-11-20, at temperature 0, on 2026-12-19 (Dory's TPC-C calls on 2026-12-21). SHA-256 of the
-files the runs used, which step 2 gives again:
+files, the ones the runs used:
 
 ```
 8e6bfaa197f8e7f5c36bf126ef2a89ad0ab2e03f2bc214861fcbf089d6f479fe task8-replay.json
@@ -63,7 +63,8 @@ c493e52c4e700a753cb9965bc6dee369903995a4a93cd91e85352d5ac272e785 tpcc-replay.jso
 
 ## Step 2: build the files
 
-From the recorded calls in the repository, in a few seconds, with no model, key or database:
+Only after new calls (step 1), or to check the files. From the recorded calls in the repository, in a few seconds,
+with no model, key or database:
 
 ```bash
 final-report/scripts/eval-calibration-run.sh build-replay
@@ -83,7 +84,7 @@ PYTHONPATH=src python -m pytest -q tests/test_replay_model.py
 
 ## Step 3: run with the replay
 
-The run scripts use these files by default, so once they are built nothing has to be set:
+The run scripts use these files by default, so nothing has to be set:
 
 ```bash
 final-report/scripts/eval-task8-run.sh pg e1-rate-32        # task8-replay.json

@@ -58,8 +58,8 @@
 #             the LLM replay's files, which the runs read, from the calls that
 #             build left (no model call, no database): OUT/task8-replay.json,
 #             TPCC_OUT/tpcc-replay.json (premise_bench.replay_model) and
-#             OUT/history-from-task8.json. They are not in the repository:
-#             make them once
+#             OUT/history-from-task8.json. The repository has them:
+#             only new calls need this
 #
 # Run it from tau-bench/ with the environment of the README's "Running Task 8"
 # section and the model's (TASK8_LLM_MODEL, TASK8_LLM_BASE_URL and the key in
