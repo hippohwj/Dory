@@ -1422,6 +1422,8 @@ class DoryEvents(logging.Handler):
         "validates": r" VALIDATE begin V$",
         "commits": r" committed in attempt \d+$",
         "conflicts": r" VALIDATE (40001|40P01): validate again",
+        "conflicts_outside_v": r" (SPECULATE|REPAIR) (40001|40P01) outside V",
+        "timeouts_outside_v": r" (SPECULATE|REPAIR) (55P03|57014) outside V",
         "deviations": r" VALIDATE deviation at call \d+: roll back V$",
         "repairs": r" REPAIR run the function",
         "attempts": r" SPECULATE run the function$",

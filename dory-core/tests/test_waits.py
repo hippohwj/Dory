@@ -31,6 +31,8 @@ class StandIn:
     """A binding: v(n) is what happens in the n-th V, private(n) in the n-th
     private execution; both may raise RetryableDbError."""
 
+    conflicts_are_over = False  # DatabaseBinding's
+
     def __init__(
         self, v: Callable[[int], None] = lambda n: None, private: Callable[[int], None] = lambda n: None
     ) -> None:
@@ -121,6 +123,21 @@ def test_outside_v(slept: list[float], sqlstate: str) -> None:
 
     assert run(standing_in(binding), workflow) == 2
     assert binding.privates == 6 and grows(slept, 0.2, 0.4, 0.8, 1.6)
+
+
+def test_a_conflict_that_is_over(slept: list[float]) -> None:
+    """On PostgreSQL a private execution waits after a conflict as V does. A
+    lock timeout is no conflict: it has its own waits, and its own count."""
+    errors = {1: "40001", 2: "55P03", 3: "40001", 4: "55P03", 5: "40001"}
+
+    def private(n: int) -> None:
+        if n in errors:
+            raise RetryableDbError(errors[n])
+
+    binding = StandIn(private=private)
+    binding.conflicts_are_over = True
+    assert run(standing_in(binding), lambda: data("a", lambda session: 1)) == 1
+    assert binding.privates == 6 and grows(slept, 0.05, 0.2, 0.1, 0.4, 0.2)
 
 
 def test_a_deadlocks_victim_does_not_wait(slept: list[float]) -> None:

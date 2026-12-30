@@ -86,7 +86,7 @@ from ._errors import (
 )
 from ._function import FunctionRun, _run, executing
 from ._retry import growing_wait
-from ._sqlstate import CONNECTION_LOST, DEADLOCK
+from ._sqlstate import CONFLICT, CONNECTION_LOST, DEADLOCK
 from ._trace import Entry, Trace
 from ._types import Call, CallKind, Result, Step
 
@@ -116,6 +116,7 @@ class Workflow:
     ends_at: float  # the deadline, by time.monotonic()
     finish: Optional[Callable[[Any], Any]] = None  # Dory.run's
     private_waits: int = 0  # how often a private execution has waited (_wait)
+    private_conflicts: int = 0  # and after a conflict that was over
     # Early validation: Data calls whose changed result changed no request in
     # the repair for it (RunWorkflow._no_matter).
     unseen: set[Call] = field(default_factory=set)
@@ -452,17 +453,27 @@ class RunWorkflow(FunctionRun):
         Dory.run, up to outside_v_lock_backoff_max_seconds. The count does not
         start again when an execution goes through: that the call ran outside
         V does not mean the workflow can commit. A deadlock's victim does not
-        wait: the database has ended the deadlock."""
+        wait: the database has ended the deadlock. Where a conflict is over
+        when it is reported (DatabaseBinding.conflicts_are_over), it waits as
+        V does after one, and has a count of its own."""
         if sqlstate == DEADLOCK:
             self.event(f"{sqlstate} outside V, try again", call)
             return
         w = self.workflow
-        w.private_waits += 1
-        delay = growing_wait(
-            w.config.outside_v_lock_backoff_seconds,
-            w.config.outside_v_lock_backoff_max_seconds,
-            w.private_waits,
-        )
+        if sqlstate in CONFLICT and w.db.conflicts_are_over:
+            w.private_conflicts += 1
+            delay = growing_wait(
+                w.config.conflict_backoff_seconds,
+                w.config.conflict_backoff_max_seconds,
+                w.private_conflicts,
+            )
+        else:
+            w.private_waits += 1
+            delay = growing_wait(
+                w.config.outside_v_lock_backoff_seconds,
+                w.config.outside_v_lock_backoff_max_seconds,
+                w.private_waits,
+            )
         self.event(f"{sqlstate} outside V, wait {delay * 1000:.0f} ms", call)
         time.sleep(min(delay, max(w.ends_at - time.monotonic(), 0.0)))
         self._check_due = True
