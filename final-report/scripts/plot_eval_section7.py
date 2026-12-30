@@ -18,9 +18,9 @@ WHAT (all by default):
     scaling        E1, Figure 6: (a)(b) completed bookings a minute and mean
                    latency against the arrival rate (h = 0.9), (c)(d) against
                    the skewness h at 64 tasks/min (eval-e1-skew-64-*, and at
-                   h = 0.9 the rate sweep's run); the long transactions'
-                   points that filled the 48 places in flight are
-                   eval-e1-wide-*'s runs, with 256
+                   h = 0.9 the rate sweep's run); the points that a request
+                   deadline of 300 s changes are eval-e1-dl300-*'s and
+                   eval-e1-wide-dl300-*'s runs, with 300 s
     backends       Dory on each database: Figure 6 (a)(b)'s requests with
                    Dory on PostgreSQL (SSI), SQL Server with update locks
                    (2PL) and memory-optimized tables (OCC); its CSV also has
@@ -46,7 +46,9 @@ WHAT (all by default):
                    a point has several repetitions their mean with a bar from
                    the least to the most; a run made again alone
                    (eval-e3-s<S>-<set>-<what>-alone-r<REP>) replaces the set's
-                   run of the same name
+                   run of the same name; the points that a request deadline
+                   of 300 s changes are eval-e3-dl300-*'s runs, and Long-OCC
+                   + Cache's are all from eval-e3-dl300-*-occ-cache-r1
     success-rate   the share of all requests that succeeded, of both versions of
                    Figure 6's runs: (a) task 8 against the arrival rate and (b)
                    against the skewness, (c)(d) the same for TPC-C
@@ -54,12 +56,18 @@ WHAT (all by default):
                    paper's measured call latencies (not rerun), (c) mean latency
                    against the calls a task makes without retries, N
     hybrid         E8, Figure 9's four panels
-    hybrid-tpcc    E10, the same four panels for TPC-C (one run a point)
+    hybrid-tpcc    E10, the same four panels for TPC-C, with Dory on PostgreSQL only
+                   (Dory (2PL) is in the CSV)
     hybrid-high    Figure 9's T-line further on, at 32 and 64 requests a minute
                    (eval-e8-high-<set>, eval-e10-high-s<S>-<set>-r<REP>), for
                    Plain, Long-2PL, Dory (PG) and Dory (2PL): CSVs only
     hybrid-seven   Figure 9 for task 8 at seven points a line, even from almost
-                   nothing to each load's limit (eval-e8-seven-<set>)
+                   nothing to each load's limit, with Plain (eval-e8-seven-<set>)
+    hybrid-seven-tpcc
+                   the same for TPC-C, with Dory on PostgreSQL only; its OLTP
+                   throughput is the transactions committed
+                   (eval-e10-seven-s<S>-<set>-r<REP>; a point with several runs
+                   is their mean)
     tables         Table 3 (task 8 and TPC-C) as LaTeX and CSV, at 32
                    tasks/min (--cost-rate R for another); every figure
                    writes its numbers as CSV too
@@ -106,10 +114,13 @@ LINES = [
     ("Long-OCC + Cache", "#cc9217", "D", "occ", "long-cache", "long-occ-cache"),
     ("Dory", paper.COLOR["dory-facts"], "s", "pg", "dory-c2", "dory-c2"),
 ]
+# TPC-C's Long-OCC + Cache reading what Dory reads (dory-c2's views and handles) has a set of its own. The "occ" sets hold
+# its earlier runs, whose tools returned whole results.
+TPCC_CACHE_SET = "occ-cache"
 # Figure 9 calls Dory on PostgreSQL "Dory (PG)", beside Dory (2PL); its CSVs too.
 HYBRID_NAMES = {"Dory": "Dory (PG)"}
 HYBRID_LINES = [(HYBRID_NAMES.get(line[0], line[0]), *line[1:])
-                for line in LINES if line[0] != "Plain"]  # Figure 9 has no Plain line
+                for line in LINES if line[0] != "Plain"]  # Figure 9 has no Plain line, its seven-point version has
 # Figure 9 also has Dory on SQL Server's disk-based tables: in task 8 with the seat rows read under update locks, dory-c2
 # in the 2pl database, its runs in eval-e8-2pl-dory; in TPC-C dory-2pl, its runs in eval-e10-s1.5-2pl-dory-r1*.
 HYBRID_EXTRA = [("Dory (2PL)", paper.COLOR["dory"], "X", "2pl-dory", "dory-c2", "dory-2pl")]
@@ -307,33 +318,59 @@ def e1_row(panel: str, name: str, x: float, experiment: str, set_name: str, meth
             "outcomes": json.dumps(r["outcomes"]), "run_id": r["run_id"]}
 
 
-def e1_points() -> list[dict]:
+def mean_row(rows: list[dict]) -> dict:
+    """A point's runs as one row: each number's mean, and what is no number of every run."""
+
+    if len(rows) == 1:
+        return rows[0]
+    out = {}
+    for key in rows[0]:
+        values = [r[key] for r in rows]
+        if all(isinstance(v, (int, float)) for v in values):
+            out[key] = values[0] if len(set(values)) == 1 else round(statistics.mean(values), 4)
+        else:
+            out[key] = values[0] if len(set(values)) == 1 else " | ".join(map(str, values))
+    return out
+
+
+def e1_runs(experiment: str, set_name: str, method: str, wanted) -> list[tuple[float, float, list[tuple[str, str, dict]]]]:
     """
-    The long transactions' points in which requests waited for one of the 48 places in flight were run again with
-    256 (eval-e1-wide-<set>, since 2026-12-21): such a run is the point's, also where e1-rate or e1-skew-64 has one.
+    E1's points of a method that are wanted(rate, h), as (rate, h, [(experiment, set, run)]).
+    The points that a request deadline of 300 s in place of 100 s can change are its runs
+    (eval-e1-dl300-<set>; at 64 tasks/min and h = 0.9 three, eval-e1-wide-dl300-<set>[-again<N>], the row being
+    their mean), with up to 256 requests in flight. The others are the runs with 100 s, in which no request timed out.
     """
 
+    at = {}
+    for source, repeated in ((experiment, False), ("e1-dl300", False), ("e1-wide-dl300", True)):
+        found: dict[tuple, list] = defaultdict(list)
+        for s in [set_name, *(f"{set_name}-again{n}" for n in (1, 2) if repeated)]:
+            for r in task8_runs(source, s, method):
+                rate, h = per_minute(r["hybrid_ol"]["rate"]), paper.h_of({"policy": r["policy"]})
+                if wanted(rate, h):
+                    found[round(rate), h].append((rate, h, (source, s, r)))
+        at |= {point: (runs[0][0], runs[0][1], [run for *_, run in runs]) for point, runs in found.items()}
+    return sorted(at.values(), key=lambda point: point[:2])
+
+
+def e1_points() -> list[dict]:
     rows = []
     for name, _, _, set_name, method, _ in LINES:
-        def points(experiment: str, wanted) -> list[tuple[float, float, str, dict]]:
-            at = {}
-            for source in (experiment, "e1-wide"):
-                for r in task8_runs(source, set_name, method):
-                    rate, h = per_minute(r["hybrid_ol"]["rate"]), paper.h_of({"policy": r["policy"]})
-                    if wanted(rate, h):
-                        at[round(rate), h] = rate, h, source, r
-            return list(at.values())
+        def row(panel: str, x: float, runs: list[tuple[str, str, dict]]) -> dict:
+            return mean_row([e1_row(panel, name, x, source, s, method, r) for source, s, r in runs])
 
-        for rate, _, source, r in points("e1-rate", lambda rate, h: h == .9 and round(rate) in FIGURE_6_RATES):
-            rows.append(e1_row("rate", name, rate, source, set_name, method, r))
+        rows += [row("rate", rate, runs)
+                 for rate, _, runs in e1_runs("e1-rate", set_name, method,
+                                              lambda rate, h: h == .9 and round(rate) in FIGURE_6_RATES)]
         if (TASK8 / f"eval-e1-high-{set_name}" / "runs.jsonl").exists():
             for r in task8_runs("e1-high", set_name, method):
                 if round(per_minute(r["hybrid_ol"]["rate"])) in RATES_HIGH:
                     rows.append(e1_row("rate", name, per_minute(r["hybrid_ol"]["rate"]), "e1-high", set_name, method, r))
         # The rate sweep's run at (c)(d)'s arrival rate is h = 0.9.
-        for _, h, source, r in (points(f"e1-skew-{SKEW_RATE}", lambda rate, h: rate == SKEW_RATE and h != .9)
-                                + points("e1-rate", lambda rate, h: rate == SKEW_RATE and h == .9)):
-            rows.append(e1_row("skew", name, h, source, set_name, method, r))
+        rows += [row("skew", h, runs)
+                 for _, h, runs in (e1_runs(f"e1-skew-{SKEW_RATE}", set_name, method,
+                                            lambda rate, h: rate == SKEW_RATE and h != .9)
+                                    + e1_runs("e1-rate", set_name, method, lambda rate, h: rate == SKEW_RATE and h == .9))]
     return rows
 
 
@@ -486,10 +523,11 @@ def backends_db() -> None:
 
 
 # Dory on each database, TPC-C's requests alone (Figure 6's TPC-C version (a)(b)): the sets and Dory's method in them.
-BACKENDS_RATE_TPCC = {"Dory (SSI)": (["eval-e3-s1.5-pg-r1"], "dory-c2"),
+# A set named -dl300- has the points run again with a request deadline of 300 s, which take the place of the others' runs.
+BACKENDS_RATE_TPCC = {"Dory (SSI)": (["eval-e3-s1.5-pg-r1", "eval-e3-dl300-s1.5-pg-dory-r1"], "dory-c2"),
                       "Dory (2PL)": (["eval-e3-s1.5-2pl-dory-r1", "eval-e3-s1.5-2pl-dory-r1-again1",
                                       "eval-e3-s1.5-2pl-dory-r1-again2"], "dory-2pl"),
-                      "Dory (OCC)": (["eval-e3-s1.5-occ-dory-r1"], "dory-occ")}
+                      "Dory (OCC)": (["eval-e3-s1.5-occ-dory-r1", "eval-e3-dl300-s1.5-occ-dory-r1"], "dory-occ")}
 
 
 def backends_rate_tpcc_points() -> list[dict]:
@@ -500,7 +538,7 @@ def backends_rate_tpcc_points() -> list[dict]:
             at = {per_minute(r["rate"]): {**r, "_dir": directory} for r in jsonl(TPCC / directory / "agents.jsonl")
                   if r["method"] == method}  # the last of a run made again
             for rate, r in at.items():
-                runs[rate].append(r)
+                runs[rate] = [r] if "-dl300-" in directory else [*runs[rate], r]
         for rate in E3_RATES:
             if rate not in runs:
                 print(f"backends-rate-tpcc: {name} has no run at {rate}")
@@ -632,20 +670,39 @@ def e3_row(panel: str, name: str, x: float, method: str, reps: list[dict]) -> di
             "submitted": sum(r["submitted"] for r in reps)}
 
 
+def e3_long_deadline(experiment: str, k: float, set_name: str, method: str) -> dict[tuple[int, float, float], list[dict]]:
+    """The points at one skewness that were run again with a request deadline of 300 s in place of 100 s, which take the
+    place of the earlier runs: eval-e3-dl300-[w<W>-]s<S>-<set>-r1, <set>-dory for Dory. Long-OCC + Cache is in the
+    TPCC_CACHE_SET alone, all of its points with 300 s; in the other lines' other points no request timed out."""
+
+    set_name = TPCC_CACHE_SET if method == "long-occ-cache" else f"{set_name}-dory" if method == "dory-c2" else set_name
+    lines = tpcc_lines(experiment.replace("e3", "e3-dl300", 1), k, set_name, "agents.jsonl")
+    return {(r["warehouses"], r["skewness"], per_minute(r["rate"])): [{**r, "rep": rep}]
+            for rep, runs in lines.items() for r in runs if r["method"] == method}
+
+
+def e3_runs(set_name: str, method: str) -> dict[tuple[int, float, float], list[dict]]:
+    """E3's runs of a method by (warehouses, skewness, requests a minute)."""
+
+    at: dict[tuple[int, float, float], list[dict]] = defaultdict(list)
+    for experiment, warehouses, skews in (("e3", 1, [E3_SKEWNESS]),
+                                          (f"e3-w{E3_SKEW_WAREHOUSES}", E3_SKEW_WAREHOUSES, E3_SKEWS)):
+        for k in skews:
+            for rep, lines in tpcc_lines(experiment, k, set_name, "agents.jsonl").items():
+                for r in lines:
+                    if r["method"] == method:
+                        assert r["warehouses"] == warehouses and r["skewness"] == k, (method, warehouses, k)
+                        at[warehouses, k, per_minute(r["rate"])].append({**r, "rep": rep})
+            at |= e3_long_deadline(experiment, k, set_name, method)
+    return at
+
+
 def e3_points() -> list[dict]:
     """(a)(b): the arrival rates at E3_SKEWNESS, one warehouse; (c)(d): the skewnesses at E3_SKEW_RATE, E3_SKEW_WAREHOUSES."""
 
     rows = []
     for name, _, _, set_name, _, method in LINES:
-        at: dict[tuple[int, float, float], list[dict]] = defaultdict(list)
-        for experiment, warehouses, skews in (("e3", 1, [E3_SKEWNESS]),
-                                              (f"e3-w{E3_SKEW_WAREHOUSES}", E3_SKEW_WAREHOUSES, E3_SKEWS)):
-            for k in skews:
-                for rep, lines in tpcc_lines(experiment, k, set_name, "agents.jsonl").items():
-                    for r in lines:
-                        if r["method"] == method:
-                            assert r["warehouses"] == warehouses and r["skewness"] == k, (name, warehouses, k)
-                            at[warehouses, k, per_minute(r["rate"])].append({**r, "rep": rep})
+        at = e3_runs(set_name, method)
         rows += [e3_row("rate", name, x, method, reps) for x in E3_RATES if (reps := at[1, E3_SKEWNESS, x])]
         rows += [e3_row("skew", name, k, method, reps) for k in E3_SKEWS
                  if (reps := at[E3_SKEW_WAREHOUSES, k, E3_SKEW_RATE])]
@@ -829,6 +886,10 @@ E10_HIGH_POINTS = {"T7": (32, 200), "T8": (64, 200)}
 SEVEN_A = [(60, oltp) for oltp in (1, 500, 1000, 1500, 2000, 2500, 3000)]
 SEVEN_T = [(agents, 1500) for agents in (1, 20, 40, 60, 80, 100, 120)]
 E8_SEVEN_POINTS = {f"{agents:g}-{oltp:g}": (agents, oltp) for agents, oltp in [*SEVEN_A, *SEVEN_T]}
+# TPC-C's seven points a line cross at (45, 300).
+SEVEN_A_TPCC = [(45, oltp) for oltp in (1, 100, 200, 300, 400, 500, 600)]
+SEVEN_T_TPCC = [(agents, 300) for agents in (1, 15, 30, 45, 60, 75, 90)]
+E10_SEVEN_POINTS = {f"{agents:g}-{oltp:g}": (agents, oltp) for agents, oltp in [*SEVEN_A_TPCC, *SEVEN_T_TPCC]}
 
 
 def e8_points(experiment: str = "e8", points: dict = E8_POINTS) -> list[dict]:
@@ -877,6 +938,8 @@ def e10_points(experiment: str = "e10", points: dict = E10_POINTS) -> list[dict]
     rows = []
     for name, _, _, set_name, _, method in [*LINES, *HYBRID_EXTRA]:
         by_point: dict[str, list[dict]] = defaultdict(list)
+        if experiment == "e10-seven" and method == "long-occ-cache":
+            set_name = TPCC_CACHE_SET
         for rep, lines in tpcc_lines(experiment, E10_SKEWNESS, set_name, "cross.jsonl").items():
             again = sorted(TPCC.glob(f"eval-{experiment}-s{E10_SKEWNESS:g}-{set_name}-r{rep}-again*/cross.jsonl"))
             for r in [*lines, *(r for path in again for r in jsonl(path))]:
@@ -896,6 +959,7 @@ def e10_points(experiment: str = "e10", points: dict = E10_POINTS) -> list[dict]
                          "task_latency_p99_s": mean(lambda r: r["agent"]["latency_capped_s"]["p99"]),
                          "task_success_rate": mean(lambda r: r["agent"]["succeeded"] / r["agent"]["submitted"]),
                          "oltp_done_per_s": mean(lambda r: r["oltp"]["done_per_second"]),
+                         "oltp_committed_per_s": mean(lambda r: r["oltp"]["committed_per_second"]),
                          "oltp_committed_share": mean(lambda r: r["oltp"]["committed_share"]),
                          "oltp_latency_mean_ms": mean(lambda r: r["oltp"]["response_ms"]["avg_ms"]),
                          "oltp_latency_p95_ms": mean(lambda r: r["oltp"]["response_ms"]["95th_ms"]),
@@ -971,62 +1035,87 @@ def hybrid() -> None:
 def hybrid_tpcc() -> None:
     rows = e10_points()
     write_csv("e10-hybrid-tpcc", rows)
-    hybrid_panels(rows, E10_POINTS, "hybrid-panels-tpcc", [0, 50, 100, 150, 200], "Orders/min",
-                  HYBRID_LINES + HYBRID_EXTRA, key_above=True)
+    # Dory (2PL) is in the CSV and the report's tables; the figure draws Dory on PostgreSQL alone.
+    hybrid_panels(rows, E10_POINTS, "hybrid-panels-tpcc", [0, 50, 100, 150, 200], "Orders/min", key_above=True)
 
 
-def hybrid_seven() -> None:
-    """Figure 9's four panels for task 8 at SEVEN_A and SEVEN_T: lines where Figure 9 has bars (seven points and six
-    lines), and the OLTP latency of every transaction that arrived, until the arrivals' end at the most, since from
-    1500 a second on most lines leave transactions queued."""
+def seven_panels(rows: list[dict], a_points: list[tuple], t_points: list[tuple], lines: list[tuple], name: str,
+                 latency: str, throughput: str, ylabels: tuple, ticks: dict) -> None:
+    """Figure 9's four panels at seven points a line: lines where Figure 9 has bars. latency and throughput: the rows'
+    columns of the OLTP load; ylabels: (a) and (d)'s, (c)'s and (d)'s x-axis's; ticks: each axis's numbers."""
 
-    rows = e8_points("e8-seven", E8_SEVEN_POINTS)
-    write_csv("e8-hybrid-seven", rows)
     data = {(r["line"], r["point"]): r for r in rows}
+    shared = next(p for p in a_points if p in t_points)
     fig, axes = plt.subplots(1, 4, figsize=(7, 1.78))
     fig.subplots_adjust(left=.052, right=.985, bottom=.235, top=.83, wspace=.5)
     a, b, c, d = axes
-    for i, (label, color, marker, *_) in enumerate(HYBRID_LINES + HYBRID_EXTRA):
+    for i, (label, color, marker, *_) in enumerate(lines):
         a_line, t_line = ([data.get((label, f"{agents:g}-{oltp:g}")) for agents, oltp in sweep]
-                          for sweep in (SEVEN_A, SEVEN_T))
-        missing = [x for x, r in zip([*SEVEN_A, *SEVEN_T], [*a_line, *t_line]) if r is None]
+                          for sweep in (a_points, t_points))
+        missing = [x for x, r in zip([*a_points, *t_points], [*a_line, *t_line]) if r is None]
         if missing:
-            print(f"hybrid-seven: {label} lacks {missing}")
+            print(f"{name}: {label} lacks {missing}")
         a_line, t_line = ([r for r in sweep if r] for sweep in (a_line, t_line))
         for ax, sweep, x, y in [(a, a_line, "oltp_per_s", "tasks_completed_per_min"),
-                                (b, t_line, "tasks_per_min", "oltp_capped_latency_mean_ms"),
-                                (c, t_line, "tasks_per_min", "oltp_done_per_s")]:
+                                (b, t_line, "tasks_per_min", latency), (c, t_line, "tasks_per_min", throughput)]:
             ev.booking_line(ax, [r[x] for r in sweep], [r[y] for r in sweep], label, color, marker)
-        size = [5.4, 5.8, 3.8, 3.6, 3.2][i % 5]
+            if label == "Plain":  # Dory's points lie on its own: larger, so that they show around them
+                ax.lines[-1].set_markersize(6.8)
+        size = 7 if label == "Plain" else [5.4, 5.8, 3.8, 3.6, 3.2][(i - 1) % 5]
         for sweep, style in ((a_line, "-"), (t_line, "--")):
-            xs, ys = [r["oltp_done_per_s"] for r in sweep], [r["tasks_completed_per_min"] for r in sweep]
+            xs, ys = [r[throughput] for r in sweep], [r["tasks_completed_per_min"] for r in sweep]
             d.plot(xs, ys, color=color, ls=style, zorder=2, lw=1.1)
             for r, x, y in zip(sweep, xs, ys):
                 d.plot(x, y, ls="none", ms=size, zorder=3, marker=marker, markeredgecolor=color, markeredgewidth=.95,
-                       markerfacecolor=color if r["point"] == "60-1500" else "white")
-    ev.key(fig, a, 1.25)
-    ev.labels(a, "x", [oltp for _, oltp in SEVEN_A if oltp % 1000 == 0 or oltp == 1])
-    ev.setup(a, "OLTP arrival rate (txn/s)", "Bookings/min")
-    a.set_ylim(-2, 66)
-    ev.labels(a, "y", [0, 20, 40, 60])
+                       markerfacecolor=color if r["point"] == f"{shared[0]:g}-{shared[1]:g}" else "white")
+    ev.key(fig, a, .9)
+    ev.labels(a, "x", ticks["oltp"])
+    ev.setup(a, "OLTP arrival rate (txn/s)", ylabels[0])
+    ev.labels(a, "y", ticks["tasks"])
+    a.set_ylim(-ticks["tasks"][-1] / 30, 1.1 * ticks["tasks"][-1])
     b.set_yscale("log")
     b.set_yticks([1, 10, 100, 1000, 10000, 100000], ["1", "10", "100", "1k", "10k", "100k"])
     b.yaxis.set_minor_locator(NullLocator())
     for ax in (b, c):
-        ev.labels(ax, "x", [agents for agents, _ in SEVEN_T if agents % 40 == 0 or agents == 1])
+        ev.labels(ax, "x", ticks["agents"])
     ev.setup(b, "Agent rate (tasks/min)", "OLTP latency (ms)")
-    c.set_ylim(-40, 1600)
-    ev.labels(c, "y", [0, 500, 1000, 1500])
-    ev.setup(c, "Agent rate (tasks/min)", "OLTP (txn/s)")
-    ev.labels(d, "x", [0, 500, 1000, 1500])
-    ev.setup(d, "OLTP throughput (txn/s)", "Bookings/min")
+    c.set_ylim(-ticks["throughput"][-1] / 37.5, 16 / 15 * ticks["throughput"][-1])
+    ev.labels(c, "y", ticks["throughput"])
+    ev.setup(c, "Agent rate (tasks/min)", ylabels[1])
+    ev.labels(d, "x", ticks["plane"])
+    ev.setup(d, ylabels[2], ylabels[0])
     top = max((r["tasks_completed_per_min"] for r in rows), default=1)
     d.set_ylim(-.04 * top, 1.3 * top)
     d.legend(handles=[Line2D([], [], color="#222222", ls=ls, label=lab)
                       for ls, lab in (("-", "A-line"), ("--", "T-line"))],
              loc="upper center", ncol=2, columnspacing=.8, fontsize=7, handlelength=1.7, handletextpad=.4, frameon=True,
              facecolor="white", edgecolor="none", framealpha=1, borderpad=.1, borderaxespad=.35, labelspacing=.3)
-    save(fig, "hybrid-panels-seven")
+    save(fig, name)
+
+
+def hybrid_seven() -> None:
+    """Figure 9 for task 8 at SEVEN_A and SEVEN_T, with Plain, and the OLTP latency of every transaction that arrived,
+    until the arrivals' end at the most, since from 1500 a second on most lines leave transactions queued."""
+
+    rows = e8_points("e8-seven", E8_SEVEN_POINTS)
+    write_csv("e8-hybrid-seven", rows)
+    seven_panels(rows, SEVEN_A, SEVEN_T, [LINES[0], *HYBRID_LINES, *HYBRID_EXTRA], "hybrid-panels-seven",
+                 "oltp_capped_latency_mean_ms", "oltp_done_per_s", ("Bookings/min", "OLTP (txn/s)", "OLTP throughput (txn/s)"),
+                 {"oltp": [1, 1000, 2000, 3000], "agents": [1, 40, 80, 120], "tasks": [0, 20, 40, 60],
+                  "throughput": [0, 500, 1000, 1500], "plane": [0, 500, 1000, 1500]})
+
+
+def hybrid_seven_tpcc() -> None:
+    """Figure 9 for TPC-C at SEVEN_A_TPCC and SEVEN_T_TPCC, with Plain and Dory on PostgreSQL. The OLTP throughput is the
+    transactions committed: one that failed after its retries is done too, but wrote nothing. Its latency is over the
+    transactions done; those still queued when the arrivals end are not in it."""
+
+    rows = [r for r in e10_points("e10-seven", E10_SEVEN_POINTS) if r["point"]]
+    write_csv("e10-hybrid-seven-tpcc", rows)
+    seven_panels(rows, SEVEN_A_TPCC, SEVEN_T_TPCC, [LINES[0], *HYBRID_LINES], "hybrid-panels-seven-tpcc",
+                 "oltp_latency_mean_ms", "oltp_committed_per_s", ("Orders/min", "OLTP commits/s", "OLTP commits/s"),
+                 {"oltp": [1, 200, 400, 600], "agents": [1, 30, 60, 90], "tasks": [0, 10, 20, 30, 40],
+                  "throughput": [0, 100, 200, 300], "plane": [0, 200, 400, 600]})
 
 
 def hybrid_high() -> None:
@@ -1044,12 +1133,10 @@ def booking_cost(rate: float | None) -> list[dict]:
 
     out = []
     for name, _, _, set_name, method, _ in LINES:
-        runs = [r for r in task8_runs("e1-rate", set_name, method) if rate and per_minute(r["hybrid_ol"]["rate"]) == rate]
+        runs = [run for _, _, point in e1_runs("e1-rate", set_name, method, lambda x, h: x == rate and h == .9) for run in point]
         if not runs:
             continue
-        run_id = runs[-1]["run_id"]
-        directory = TASK8 / f"eval-e1-rate-{set_name}"
-        requests = [r for r in jsonl(directory / "requests.jsonl") if r["method"] == method and r["run_id"] == run_id]
+        requests = [q for source, s, r in runs for q in task8_requests(source, s, method, r["run_id"])]
         calls = statistics.mean(sum(r["reasoning"].values()) for r in requests)
         total = statistics.mean(r["latency"] for r in requests)
         # the time the request spent in model calls: the LLM replay's drawn latencies, as model_calls.jsonl's
@@ -1071,8 +1158,7 @@ def _count(values) -> dict:
 def booking_cost_tpcc(rate: float | None) -> list[dict]:
     out = []
     for name, _, _, set_name, _, method in LINES:
-        reps = [(rep, r) for rep, lines in tpcc_lines("e3", E3_SKEWNESS, set_name, "agents.jsonl").items() for r in lines
-                if r["method"] == method and rate and per_minute(r["rate"]) == rate]
+        reps = [(r["rep"], r) for r in e3_runs(set_name, method).get((1, E3_SKEWNESS, rate), [])]
         if not reps:
             continue
         calls = statistics.mean(r["model_calls_per_request"] for _, r in reps)
@@ -1135,7 +1221,7 @@ def tables() -> None:
 
 WHAT = {"scaling": scaling, "backends": backends, "backends-db": backends_db, "backends-tpcc": backends_tpcc,
         "backends-rate-tpcc": backends_rate_tpcc, "scaling-tpcc": scaling_tpcc, "success-rate": success_rate, "sensitivity": sensitivity, "hybrid": hybrid, "hybrid-tpcc": hybrid_tpcc,
-        "hybrid-high": hybrid_high, "hybrid-seven": hybrid_seven,
+        "hybrid-high": hybrid_high, "hybrid-seven": hybrid_seven, "hybrid-seven-tpcc": hybrid_seven_tpcc,
         "tables": tables}
 
 if __name__ == "__main__":

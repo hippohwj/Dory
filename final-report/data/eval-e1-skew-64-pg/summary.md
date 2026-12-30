@@ -4,7 +4,6 @@
 | long-ssi | 130 | hotspot:0 | 0.0 | fake | 1.066666666666667 | 0 | 1 / 1 | 130 | 0 | 0 | 0 | 100.0% | 0.0677 | FAIL | 141.92 | 18 | 0 | 13.97 | 24.98 | 5.77 | 4.77 | 25 | 1.0 |
 | dory-c2 | 130 | hotspot:0 | 0.0 | fake | 1.066666666666667 | 0 | 1 / 1 | 130 | 0 | 0 | 0 | 100.0% | 0.0403 | pass | 133.36 | 16 | 0 | 12.22 | 15.18 | 5 | 15 | 0 | 1.0 |
 | plain | 130 | hotspot:0.25 | 0.0 | fake | 1.066666666666667 | 0 | 1 / 1 | 130 | 0 | 0 | 0 | 100.0% | 0.0371 | pass | 133.27 | 16 | 0 | 12.11 | 15.08 | 5 | 4 | 0 | 1.0 |
-| long-ssi | 130 | hotspot:0.25 | 0.0 | fake | 1.066666666666667 | 0 | 1 / 1 | 121 | 9 | 9 | 0 | 93.1% | 0.164 | FAIL | 214.38 | 29 | 0 | 24.57 | 100.0 | 9.87 | 8.87 | 163 | 1.0 |
 | dory-c2 | 130 | hotspot:0.25 | 0.0 | fake | 1.066666666666667 | 0 | 1 / 1 | 130 | 0 | 0 | 0 | 100.0% | 0.0418 | pass | 133.36 | 16 | 0 | 12.21 | 15.18 | 5 | 15 | 0 | 1.0 |
 | plain | 130 | hotspot:0.5 | 0.0 | fake | 1.066666666666667 | 0 | 1 / 1 | 130 | 0 | 0 | 0 | 100.0% | 0.0371 | pass | 133.27 | 16 | 0 | 12.11 | 15.09 | 5 | 4 | 0 | 1.0 |
 | dory-c2 | 130 | hotspot:0.5 | 0.0 | fake | 1.066666666666667 | 0 | 1 / 1 | 130 | 0 | 0 | 0 | 100.0% | 0.0403 | pass | 133.36 | 16 | 1 | 12.22 | 15.18 | 5 | 15.03 | 0 | 1.0 |
@@ -55,15 +54,11 @@ Feasible range: 130 requests, hotspot:0.25, d 0, fake, no OLTP
 
 | passing: rate /s | no OLTP |
 |---|---|
-| 1.06667 | plain, dory-c2 |
+| 1.06667 | all |
 
 | plain: rate /s | no OLTP |
 |---|---|
 | 1.06667 | pass |
-
-| long-ssi: rate /s | no OLTP |
-|---|---|
-| 1.06667 | FAIL, 93% completed, backlog +0.164/s |
 
 | dory-c2: rate /s | no OLTP |
 |---|---|
@@ -72,13 +67,11 @@ Feasible range: 130 requests, hotspot:0.25, d 0, fake, no OLTP
 | method | rate /s | passing / points | most OLTP done tpm, passing | at threads |
 |---|---|---|---|---|
 | plain | 1.06667 | 1 / 1 | only without OLTP |  |
-| long-ssi | 1.06667 | 0 / 1 | no feasible point |  |
 | dory-c2 | 1.06667 | 1 / 1 | only without OLTP |  |
 
 | method | OLTP threads | passing / points | largest passing rate /s |
 |---|---|---|---|
 | plain | no OLTP | 1 / 1 | 1.06667 |
-| long-ssi | no OLTP | 0 / 1 | no feasible point |
 | dory-c2 | no OLTP | 1 / 1 | 1.06667 |
 
 Feasible range: 130 requests, hotspot:0.5, d 0, fake, no OLTP

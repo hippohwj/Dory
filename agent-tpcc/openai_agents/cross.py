@@ -60,8 +60,9 @@ busy share are in the line, and the database server's when DB_CONTAINER
 container.
 
 A third SQL Server line, long-occ-cache, is Long-OCC + Cache: long-occ
-with the agent's model behind a cache of whole requests (tpcc_agents.py's
-postgres-cache). With --sampled-latency FILE (agents, point) the mock
+with dory-c2's views and handles and the agent's model behind a cache of
+whole requests (tpcc_agents.py's postgres-cache; its lines say "observing":
+"c2" and count the cache's hits, a request). With --sampled-latency FILE (agents, point) the mock
 answers at once and each model call is held to a latency drawn from FILE, a
 calibration of a real model (tpcc_agents.py's TPCC_SAMPLED_LATENCY), with
 the request's label and --seed: every line draws the same latencies for the
@@ -742,6 +743,10 @@ def agent_line(summary: dict[str, Any], records: list[dict[str, Any]],
         "transactions_per_success": round(transactions["count"] / len(succeeded), 2)
         if transactions and succeeded else None,
         "model_calls_per_request": summary.get("model_calls_per_request"),
+        # Long-OCC + Cache: how its model reads the tools' results, and the calls its cache answered.
+        **({"observing": summary.get("observing"),
+            "cache_hits_per_request": round(summary["cache_hits"] / len(records), 2) if records else None}
+           if "cache_hits" in summary else {}),
         "peak_active": stats.get("peak_active_in_window"),
         "drain_s": round(stats.get("drain_seconds", 0), 1),
         "dory": summary.get("dory"),

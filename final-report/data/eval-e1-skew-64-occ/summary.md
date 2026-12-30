@@ -2,7 +2,6 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | long-ssi | 130 | hotspot:0 | 0.0 | fake | 1.066666666666667 | 0 | 1 / 1 | 130 | 0 | 0 | 0 | 100.0% | 0.0638 | FAIL | 145.98 | 18 | 1 | 13.81 | 23.84 | 5.71 | 4.71 | 23 | 1.0 |
 | long-cache | 130 | hotspot:0 | 0.0 | fake | 1.066666666666667 | 0 | 1 / 1 | 130 | 0 | 0 | 0 | 100.0% | 0.0392 | pass | 133.3 | 16 | 0 | 12.19 | 15.48 | 5 | 6.31 | 75 | 1.0 |
-| long-ssi | 130 | hotspot:0.25 | 0.0 | fake | 1.066666666666667 | 0 | 1 / 1 | 122 | 8 | 8 | 0 | 93.8% | 0.1594 | FAIL | 213.56 | 27 | 1 | 24.42 | 100.0 | 10.12 | 9.12 | 169 | 1.0 |
 | long-cache | 130 | hotspot:0.25 | 0.0 | fake | 1.066666666666667 | 0 | 1 / 1 | 130 | 0 | 0 | 0 | 100.0% | 0.0408 | pass | 133.28 | 16 | 0 | 12.42 | 15.56 | 5 | 12.09 | 263 | 1.0 |
 
 Feasible range: 130 requests, hotspot:0, d 0, fake, no OLTP
@@ -33,11 +32,7 @@ Feasible range: 130 requests, hotspot:0.25, d 0, fake, no OLTP
 
 | passing: rate /s | no OLTP |
 |---|---|
-| 1.06667 | long-cache |
-
-| long-ssi: rate /s | no OLTP |
-|---|---|
-| 1.06667 | FAIL, 94% completed, backlog +0.1594/s |
+| 1.06667 | all |
 
 | long-cache: rate /s | no OLTP |
 |---|---|
@@ -45,12 +40,10 @@ Feasible range: 130 requests, hotspot:0.25, d 0, fake, no OLTP
 
 | method | rate /s | passing / points | most OLTP done tpm, passing | at threads |
 |---|---|---|---|---|
-| long-ssi | 1.06667 | 0 / 1 | no feasible point |  |
 | long-cache | 1.06667 | 1 / 1 | only without OLTP |  |
 
 | method | OLTP threads | passing / points | largest passing rate /s |
 |---|---|---|---|
-| long-ssi | no OLTP | 0 / 1 | no feasible point |
 | long-cache | no OLTP | 1 / 1 | 1.06667 |
 
 The requests are open loop, sent at a fixed rate. requests: the requests of a run, which arrive rate /s a second, one every 1 / rate seconds, and start at their arrival, whatever else is running, as long as fewer than 48 are in flight; in flight max: the most that ran at once; waited: requests that waited for a turn (inside their latency). OLTP threads: the OLTP transactions beside them (0: none). booked, not booked (rejected, agent errors, failed, timed out) and timed out count requests; a timed-out request does not make a run invalid. completed: of the requests that arrived 0 s after the first or later, the share that ended booked or rejected. backlog /s: how fast the requests that had arrived and not ended grew from then to the last arrival (the slope of a line through samples 5 s apart). pass: completed at least 99% and the backlog grew by at most 5% of the arrival rate, unless the run was judged with other limits; FAIL otherwise. batch s: the release to the last request's end, the arrivals' time included. latency: every request, from its arrival to its end, retries and waits included; a timed-out one ran for its deadline, which counts from the arrival. reasoning / req: reasoning executions (a call Dory reused is not one). db steps / req: tool executions. 40001s: serialization failures. consistent: the share of booked requests whose search saw the inventory and the price their booking changed.

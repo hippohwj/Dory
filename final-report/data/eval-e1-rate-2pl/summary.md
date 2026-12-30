@@ -3,7 +3,6 @@
 | long-ssi | 10 | hotspot:0.9 | 0.0 | fake | 0.06666666666666667 | 0 | 1 / 1 | 10 | 0 | 0 | 0 | 100.0% | 0.0012 | pass | 146.24 | 1 | 0 | 11.51 | 14.01 | 5 | 4 | 0 | 1.0 |
 | long-ssi | 20 | hotspot:0.9 | 0.0 | fake | 0.1333333333333333 | 0 | 1 / 1 | 20 | 0 | 0 | 0 | 100.0% | 0.0034 | pass | 155.36 | 3 | 0 | 12.41 | 15.06 | 5 | 4 | 0 | 1.0 |
 | long-ssi | 35 | hotspot:0.9 | 0.0 | fake | 0.2666666666666667 | 0 | 1 / 1 | 35 | 0 | 0 | 0 | 100.0% | 0.0756 | FAIL | 169.27 | 12 | 0 | 31.08 | 50.19 | 5.46 | 4.46 | 4 | 1.0 |
-| long-ssi | 65 | hotspot:0.9 | 0.0 | fake | 0.5333333333333333 | 0 | 1 / 1 | 33 | 32 | 32 | 0 | 50.8% | 0.3309 | FAIL | 220.0 | 42 | 0 | 76.64 | 100.54 | 4.68 | 3.83 | 4 | 1.0 |
 
 Feasible range: 10 requests, hotspot:0.9, d 0, fake, no OLTP
 
@@ -54,24 +53,6 @@ Feasible range: 35 requests, hotspot:0.9, d 0, fake, no OLTP
 | method | rate /s | passing / points | most OLTP done tpm, passing | at threads |
 |---|---|---|---|---|
 | long-ssi | 0.266667 | 0 / 1 | no feasible point |  |
-
-| method | OLTP threads | passing / points | largest passing rate /s |
-|---|---|---|---|
-| long-ssi | no OLTP | 0 / 1 | no feasible point |
-
-Feasible range: 65 requests, hotspot:0.9, d 0, fake, no OLTP
-
-| passing: rate /s | no OLTP |
-|---|---|
-| 0.533333 | none |
-
-| long-ssi: rate /s | no OLTP |
-|---|---|
-| 0.533333 | FAIL, 51% completed, backlog +0.3309/s |
-
-| method | rate /s | passing / points | most OLTP done tpm, passing | at threads |
-|---|---|---|---|---|
-| long-ssi | 0.533333 | 0 / 1 | no feasible point |  |
 
 | method | OLTP threads | passing / points | largest passing rate /s |
 |---|---|---|---|

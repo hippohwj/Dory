@@ -9,8 +9,9 @@
 # tpcc.json gives the mock's answers held to a drawn latency). Each point is
 # run 3 times (REP 1, 2, 3), each repetition with a seed of its own (41 + REP)
 # that every line shares. Dory is dory-c2 (views and handles, early
-# validation with repair, the open loop's settings); the other lines call the
-# plain tools.
+# validation with repair, the open loop's settings); Long-OCC + Cache has the
+# same views and handles (its runs until 2026-12-29 called the plain tools);
+# the other lines call the plain tools.
 #
 # The sets (SET) and the lines they give:
 #
@@ -64,6 +65,15 @@
 #                results/eval-e10-high-s<SKEWNESS>-<set>-r<REP>. Run with
 #                Plain (METHODS=nocc), Long-2PL and Dory on pg
 #                (METHODS=dory-c2) and 2pl (METHODS=dory-2pl)
+#   e10-seven-<R>-<O>
+#                Figure 9's TPC-C at seven points a line: R requests a minute
+#                beside O OLTP transactions a second, for E3's window of R (2
+#                minutes, 10 at 1 a minute), at most 512 in flight; in a set of
+#                their own, results/eval-e10-seven-s<SKEWNESS>-<set>-r<REP>.
+#                The A-line is 45 a minute beside 1, 100, 200, 300, 400, 500
+#                and 600, the T-line 1, 15, 30, 45, 60, 75 and 90 a minute
+#                beside 300: the lines cross at the middle of both ranges; with
+#                O = 0 the requests run alone (agents.jsonl)
 #   e10-agents   the requests alone at E10's 2, 4 and 6 a minute, E3's window
 #   e10-oltp     go-tpc's transactions alone at 100, 200, 300 and 400 a
 #                second, 150 s each (the A-line's window)
@@ -86,6 +96,9 @@
 # (VM_TYPE, processors, memory) and the database container's limits
 # (DB_CONTAINER for pg, MSSQL_DB_CONTAINER for 2pl and occ).
 #
+# DEADLINE is a request's deadline in seconds from its arrival (default: 100);
+# give the runs with another one an OUT of their own.
+#
 # usage: final-report/scripts/eval-tpcc-run.sh pg|2pl|occ POINT
 PY=${PY:-python}
 USAGE="usage: $0 pg|2pl|occ POINT"
@@ -106,7 +119,7 @@ cd "$HERE/.." || exit 1
 CALIBRATION=${CALIBRATION:-$HERE/../results/eval-calibration-gpt-4o/tpcc-replay.json}
 SKEWNESS=${SKEWNESS:-1.5}
 case "$SKEWNESS" in 0 | 0.0) SK= ;; *) SK=-s$SKEWNESS ;; esac
-COMMON=(--skewness "$SKEWNESS" --deadline 100 --max-inflight 48 --seed "$SEED"
+COMMON=(--skewness "$SKEWNESS" --deadline "${DEADLINE:-100}" --max-inflight 48 --seed "$SEED"
         --sampled-latency "$CALIBRATION" --skip-done)
 # E3's own: task 8's rule for its requests (until the deadline) and no wait for a turn in the client.
 E3=(--max-inflight 512 --clients "${E3_CLIENTS:-1}" --retry-to-deadline)
@@ -135,6 +148,10 @@ case "$POINT" in
   e10-T6) EXPERIMENT=e10; RATES=("16/min" 200) ;;
   e10-T7) EXPERIMENT=e10-high; RATES=("32/min" 200); E10+=(--max-inflight 512) ;;
   e10-T8) EXPERIMENT=e10-high; RATES=("64/min" 200); E10+=(--max-inflight 512) ;;
+  e10-seven-[0-9]*-[0-9]*)
+    EXPERIMENT=e10-seven; R=${POINT#e10-seven-}; O=${R#*-}; R=${R%%-*}
+    case "$R$O" in *[!0-9]*) echo "$USAGE" >&2; exit 1 ;; esac
+    RATES=("$R/min" "$O"); E10+=(--max-inflight 512) ;;
   e10-agents) EXPERIMENT=e10-agents ;;
   e10-oltp) EXPERIMENT=e10-oltp ;;
   e10-oltp-limit) EXPERIMENT=e10-oltp-limit ;;
@@ -188,11 +205,18 @@ case "$EXPERIMENT" in
           --out "$OUT" || exit 1
       done
     done ;;
-  e10 | e10-high)
-    # Both loads for E3's window of the agent's rate.
-    # shellcheck disable=SC2086
-    $PY "$HERE/cross.py" point "${RATES[@]}" $METHODS --seconds "$(seconds_of "${RATES[0]}")" "${COMMON[@]}" "${E10[@]}" \
-      --out "$OUT" || exit 1 ;;
+  e10 | e10-high | e10-seven)
+    # Both loads for E3's window of the agent's rate; without OLTP transactions, the requests alone.
+    if [ "${RATES[1]}" = 0 ]; then
+      for method in $METHODS; do
+        $PY "$HERE/cross.py" agents "$method" "${RATES[0]}" --seconds "$(seconds_of "${RATES[0]}")" "${COMMON[@]}" "${E10[@]}" \
+          --out "$OUT" || exit 1
+      done
+    else
+      # shellcheck disable=SC2086
+      $PY "$HERE/cross.py" point "${RATES[@]}" $METHODS --seconds "$(seconds_of "${RATES[0]}")" "${COMMON[@]}" "${E10[@]}" \
+        --out "$OUT" || exit 1
+    fi ;;
   e10-oltp-limit)
     case "$SET" in pg) RATES="500 600 800 1000 1200 1400 1600 2000" ;; 2pl) RATES="350 400 500" ;; occ) RATES="500 600 800 1000" ;; esac
     # shellcheck disable=SC2086

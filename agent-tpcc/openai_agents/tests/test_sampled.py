@@ -9,7 +9,9 @@ fakes):
 - compared with the mock (as with a real model), the mock agrees with itself;
 - postgres-cache answers an attempt's unchanged model requests from the
   request's cache: a failed first attempt costs the second no model call
-  before its new turn, and the cache is dropped when the request ends;
+  before its new turn, and the cache is dropped when the request ends; its
+  model reads what dory-c2's does, so new order IDs and stock quantities of
+  the same level cost no model call;
 - cross.py's long-occ-cache line and --sampled-latency.
 
 From agent-tpcc/:
@@ -133,37 +135,92 @@ def test_compared_with_the_mock_it_agrees(monkeypatch: pytest.MonkeyPatch, mock:
     assert [(c["agreed"], c["exact"]) for c in calls] == [(True, True)] * 5
 
 
+def cached(tools: FakeTools, monkeypatch: pytest.MonkeyPatch, place: Any) -> tuple[ta.PostgresCache, Any]:
+    """postgres-cache over the fakes, as make_method makes it; place runs the order."""
+
+    tools.install(monkeypatch)
+    monkeypatch.setitem(ta.TOOLS, "place_order", place)
+    monkeypatch.setattr(ta, "BASE_BACKOFF_SECONDS", 0.0)
+    engine = create_engine("postgresql+psycopg://nobody@127.0.0.1:1/none")  # no SQL runs: never connects
+    model = ta.CountedModel(ta.model_name(), observing=True)
+    cache = sm.CachedModel(model, ta.LABEL.get, lambda r, a, k: ta.count("cache_hits"))
+    return ta.PostgresCache(ta.build_observed(cache, engine), engine, cache), cache
+
+
+def run_one(method: ta.Method) -> dict[str, Any]:
+    async def go() -> dict[str, Any]:
+        return await ta.run_request(method, request(), "a1", None)
+
+    return asyncio.run(go())
+
+
 def test_postgres_cache_answers_a_retry_from_the_request_s_cache(monkeypatch: pytest.MonkeyPatch,
                                                                  mock: None) -> None:
     tools = FakeTools()
-    tools.install(monkeypatch)
-    placed = tools.place_order
     tries = []
 
     def conflict_once(session: Any, req: ta.Request, items: list[ta.OrderItem], call_id: Any = None) -> Any:
         tries.append(1)
         if len(tries) == 1:
             raise RuntimeError("could not serialize access due to concurrent update")
-        return placed(session, req, items, call_id)
+        return tools.place_order(session, req, items, call_id)
 
-    monkeypatch.setitem(ta.TOOLS, "place_new_order", conflict_once)
-    monkeypatch.setattr(ta, "BASE_BACKOFF_SECONDS", 0.0)
-    engine = create_engine("postgresql+psycopg://nobody@127.0.0.1:1/none")  # no SQL runs: never connects
-    cache = sm.CachedModel(ta.CountedModel(ta.model_name()), ta.LABEL.get, lambda r, a, k: ta.count("cache_hits"))
-    method = ta.PostgresCache(ta.build(cache, engine), engine, cache)
-
-    async def go() -> dict[str, Any]:
-        return await ta.run_request(method, request(), "a1", None)
-
-    record = asyncio.run(go())
+    method, cache = cached(tools, monkeypatch, conflict_once)
+    record = run_one(method)
     assert record["status"] == "SUCCESS" and record["attempts"] == 2
     # Attempt 1: four calls, then the order's conflict. Attempt 2: those four from the cache, the reply anew.
     assert record["model_calls"] == 5 and record["cache_hits"] == 4
-    assert [c["class"] for c in record["calls"]] == list(ta.CALL_CLASSES)
+    assert [c["class"] for c in record["calls"]] == list(ta.C2_CALL_CLASSES)
     assert (cache.hits, cache.misses) == (4, 5) and "a1" not in cache._cache
+    assert "3001" in record["reply"] and "{{" not in record["reply"]
     summary = ta.summarize("postgres-cache", "mock-tpcc", [record], 1.0,
                            argparse.Namespace(concurrency=1, k=1, skewness=0.0, max_inflight=1))
     assert summary["cache_hits"] == 4 and summary["total_retries"] == 1
+    assert (summary["observing"], summary["replies_with_the_order_id"]) == ("c2", 1)
+
+
+def test_postgres_cache_reads_what_dory_c2_reads(monkeypatch: pytest.MonkeyPatch, mock: None) -> None:
+    """Between two attempts others placed orders (the latest order's ID, the next order's) and took stock whose
+    level is the same: no model call is made again, and the reply names the order that committed. A stock level
+    that changed costs the two calls after it."""
+
+    for levels, calls, hits in ((80, 5, 5), (5, 7, 3)):
+        tools = FakeTools()
+        ids = iter((3001, 3007))
+        latest: list[int] = []
+
+        def place(session: Any, req: ta.Request, items: list[ta.OrderItem], call_id: Any = None) -> Any:
+            order = next(ids)
+            placed = tools.place_order(session, req, items, call_id) | {"order_id": order}
+            req.new_order = {"order_id": order}
+            return placed
+
+        method, _ = cached(tools, monkeypatch, place)
+        inner = method.run
+
+        async def conflict_at_commit(req: ta.Request) -> Any:
+            run = await inner(req)
+            if not latest:
+                latest.append(1)
+                tools.QUANTITIES = {**tools.QUANTITIES, "medium": 25, "high": levels if levels == 5 else 61}
+                order = tools.get_latest_order
+
+                def later(session: Any, req: ta.Request) -> dict[str, Any]:
+                    found = order(session, req)
+                    found["order"]["order_id"] = 91
+                    return found
+
+                monkeypatch.setitem(ta.TOOLS, "get_latest_order", later)
+                raise RuntimeError("could not serialize access due to read/write dependencies")
+            return run
+
+        monkeypatch.setattr(method, "run", conflict_at_commit)
+        record = run_one(method)
+        assert (record["status"], record["attempts"]) == ("SUCCESS", 2)
+        assert (record["model_calls"], record["cache_hits"]) == (calls, hits)
+        assert [args for name, args in tools.calls if name == "get_order_lines"] == [{"order_id": 77},
+                                                                                     {"order_id": 91}]
+        assert record["new_order"] == {"order_id": 3007} and "3007" in record["reply"]
 
 
 def test_the_cross_runs_long_occ_cache_on_occ(monkeypatch: pytest.MonkeyPatch, calibration: Path) -> None:

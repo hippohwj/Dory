@@ -11,7 +11,7 @@
   \includegraphics[width=\textwidth]{figures/07/revised/scaling.pdf}
   \caption{\textbf{Concurrent bookings.} \normalfont{Requests arrive at a fixed rate, and each LLM call
   replays a recorded GPT-4o call, its answer and its latency. We vary the arrival rate at $h=0.9$ in (a,b) and
-  skewness $h$ at 64 tasks/min in (c,d). A request that times out counts until it ends, at its 100\,s deadline
+  skewness $h$ at 64 tasks/min in (c,d). A request that times out counts until it ends, at its 300\,s deadline
   from its arrival or a few seconds later. Plain, Long-SSI, and \sys run on
   PostgreSQL. Long-2PL, Long-OCC, and Long-OCC + Cache run on SQL Server.}}
   \label{fig:evalnew:scale}
@@ -27,8 +27,8 @@
   call replays a recorded GPT-4o call. A request's district and customer follow a Zipf distribution of
   skewness $s$. We vary the arrival rate at $s=1.5$ with one warehouse in (a,b), where the hottest district
   receives half of the requests, and the skewness at 64 tasks/min with eight warehouses in (c,d), where it
-  receives 1.3\% of them at $s=0$ and 42\% at $s=1.5$. A request that times out counts as its 100\,s deadline. Plain, Long-SSI, and \sys run on PostgreSQL. Long-2PL,
-  Long-OCC, and Long-OCC + Cache run on SQL Server.}}
+  receives 1.3\% of them at $s=0$ and 42\% at $s=1.5$. A request that times out counts as its 300\,s deadline. Plain, Long-SSI,
+  and \sys run on PostgreSQL. Long-2PL, Long-OCC, and Long-OCC + Cache run on SQL Server.}}
   \label{fig:evalnew:scale-tpcc}
 \end{figure*}
 
@@ -160,10 +160,30 @@
     A-line (solid), T-line (dashed) \\
   \end{tabular*}
   \caption{\textbf{Bookings and OLTP from almost nothing to each load's limit.} \normalfont{As
-  Figure~\ref{fig:evalnew:fixed}, with seven points a line: OLTP at 1 to 3{,}000 transactions/s beside 60 tasks/min,
+  Figure~\ref{fig:evalnew:fixed}, with Plain and seven points a line: OLTP at 1 to 3{,}000 transactions/s beside 60 tasks/min,
   and 1 to 120 tasks/min beside 1{,}500 transactions/s. Panel (b) counts every transaction that arrived; one still
   queued when the arrivals end counts until then.}}
   \label{fig:evalnew:seven}
+\end{figure*}
+
+% ---------------------------------------------------------------------------------------------------------
+% Figure 9 for TPC-C at seven points a line: hybrid-panels-seven-tpcc.pdf
+% ---------------------------------------------------------------------------------------------------------
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/07/revised/hybrid-panels-seven-tpcc.pdf}\\[-1pt]
+  \footnotesize
+  \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}cccc@{}}
+    (a) Agent Throughput & (b) OLTP Latency & (c) OLTP Throughput & (d) Both Loads \\
+    Agents fixed at 45 tasks/min & OLTP fixed at 300 txn/s & OLTP fixed at 300 txn/s &
+    A-line (solid), T-line (dashed) \\
+  \end{tabular*}
+  \caption{\textbf{New orders and TPC-C at seven points a line.} \normalfont{As Figure~\ref{fig:evalnew:fixed-tpcc},
+  with Plain: OLTP at 1 to 600 transactions/s beside 45 tasks/min, and 1 to 90 tasks/min beside 300 transactions/s,
+  with a 300\,s deadline. The OLTP throughput counts the transactions that committed, and panel (b) their latency.
+  Every point is one run, but \sys's at 1, 30, 45, 60, 75, and 90 tasks/min beside 300 transactions/s are the mean of
+  three.}}
+  \label{fig:evalnew:seven-tpcc}
 \end{figure*}
 
 % ---------------------------------------------------------------------------------------------------------
@@ -183,7 +203,6 @@
   TPC-C mix, which $s$ does not skew. Each LLM call replays a recorded GPT-4o call. Panel (b) shows mean OLTP
   latency on a log scale. In (d), the solid A-line varies the OLTP arrival rate as in (a), and the dashed
   T-line varies the agent arrival rate as in (b,c). Filled markers indicate the shared setting of 4 tasks/min
-  and 200 transactions/s. \sys runs on PostgreSQL; \sys~(2PL) runs on SQL Server's disk-based tables, as
-  Long-2PL does. Every point of \sys and of \sys~(2PL) is the mean of three runs.}}
+  and 200 transactions/s. \sys runs on PostgreSQL, and every point of it is the mean of three runs.}}
   \label{fig:evalnew:fixed-tpcc}
 \end{figure*}

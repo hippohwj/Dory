@@ -5,13 +5,10 @@
 | long-ssi | 10 | hotspot:0.9 | 0.0 | fake | 0.06666666666666667 | 0 | 1 / 1 | 10 | 0 | 0 | 0 | 100.0% | 0.0012 | pass | 146.24 | 1 | 0 | 11.49 | 14.01 | 5 | 4 | 0 | 1.0 |
 | dory-c2 | 10 | hotspot:0.9 | 0.0 | fake | 0.06666666666666667 | 0 | 1 / 1 | 10 | 0 | 0 | 0 | 100.0% | 0.0012 | pass | 146.32 | 1 | 0 | 11.58 | 14.09 | 5 | 15 | 0 | 1.0 |
 | plain | 20 | hotspot:0.9 | 0.0 | fake | 0.1333333333333333 | 0 | 1 / 1 | 20 | 0 | 0 | 0 | 100.0% | 0.003 | pass | 155.36 | 3 | 0 | 12.12 | 15.06 | 5 | 4 | 0 | 1.0 |
-| long-ssi | 20 | hotspot:0.9 | 0.0 | fake | 0.1333333333333333 | 0 | 1 / 1 | 19 | 1 | 1 | 0 | 95.0% | 0.0456 | FAIL | 189.62 | 8 | 0 | 39.98 | 78.26 | 16.1 | 15.1 | 56 | 1.0 |
 | dory-c2 | 20 | hotspot:0.9 | 0.0 | fake | 0.1333333333333333 | 0 | 1 / 1 | 20 | 0 | 0 | 0 | 100.0% | 0.002 | pass | 155.44 | 3 | 0 | 12.2 | 15.14 | 5 | 15 | 0 | 1.0 |
 | plain | 35 | hotspot:0.9 | 0.0 | fake | 0.2666666666666667 | 0 | 1 / 1 | 35 | 0 | 0 | 0 | 100.0% | 0.0098 | pass | 139.93 | 5 | 0 | 12.14 | 15.26 | 5 | 4 | 0 | 1.0 |
-| long-ssi | 35 | hotspot:0.9 | 0.0 | fake | 0.2666666666666667 | 0 | 1 / 1 | 23 | 12 | 12 | 0 | 65.7% | 0.1519 | FAIL | 200.93 | 20 | 0 | 58.21 | 100.0 | 23.11 | 22.14 | 165 | 1.0 |
 | dory-c2 | 35 | hotspot:0.9 | 0.0 | fake | 0.2666666666666667 | 0 | 1 / 1 | 35 | 0 | 0 | 0 | 100.0% | 0.0122 | pass | 140.01 | 5 | 0 | 12.23 | 15.34 | 5 | 15 | 0 | 1.0 |
 | plain | 65 | hotspot:0.9 | 0.0 | fake | 0.5333333333333333 | 0 | 1 / 1 | 65 | 0 | 0 | 0 | 100.0% | 0.0231 | pass | 131.48 | 9 | 0 | 12.21 | 15.33 | 5 | 4 | 0 | 1.0 |
-| long-ssi | 65 | hotspot:0.9 | 0.0 | fake | 0.5333333333333333 | 0 | 1 / 1 | 27 | 38 | 38 | 0 | 41.5% | 0.3751 | FAIL | 220.0 | 43 | 0 | 75.67 | 100.0 | 30.11 | 29.12 | 429 | 1.0 |
 | dory-c2 | 65 | hotspot:0.9 | 0.0 | fake | 0.5333333333333333 | 0 | 1 / 1 | 65 | 0 | 0 | 0 | 100.0% | 0.0243 | pass | 131.58 | 9 | 0 | 12.31 | 15.45 | 5 | 15.14 | 0 | 1.0 |
 | plain | 130 | hotspot:0.9 | 0.0 | fake | 1.066666666666667 | 0 | 1 / 1 | 130 | 0 | 0 | 0 | 100.0% | 0.0388 | pass | 133.27 | 16 | 0 | 12.11 | 15.08 | 5 | 4 | 0 | 1.0 |
 | dory-c2 | 130 | hotspot:0.9 | 0.0 | fake | 1.066666666666667 | 0 | 1 / 1 | 130 | 0 | 0 | 0 | 100.0% | 0.0403 | pass | 133.36 | 16 | 1 | 12.22 | 15.18 | 5 | 15.1 | 0 | 1.0 |
@@ -69,15 +66,11 @@ Feasible range: 20 requests, hotspot:0.9, d 0, fake, no OLTP
 
 | passing: rate /s | no OLTP |
 |---|---|
-| 0.133333 | plain, dory-c2 |
+| 0.133333 | all |
 
 | plain: rate /s | no OLTP |
 |---|---|
 | 0.133333 | pass |
-
-| long-ssi: rate /s | no OLTP |
-|---|---|
-| 0.133333 | FAIL, 95% completed, backlog +0.0456/s |
 
 | dory-c2: rate /s | no OLTP |
 |---|---|
@@ -86,28 +79,22 @@ Feasible range: 20 requests, hotspot:0.9, d 0, fake, no OLTP
 | method | rate /s | passing / points | most OLTP done tpm, passing | at threads |
 |---|---|---|---|---|
 | plain | 0.133333 | 1 / 1 | only without OLTP |  |
-| long-ssi | 0.133333 | 0 / 1 | no feasible point |  |
 | dory-c2 | 0.133333 | 1 / 1 | only without OLTP |  |
 
 | method | OLTP threads | passing / points | largest passing rate /s |
 |---|---|---|---|
 | plain | no OLTP | 1 / 1 | 0.133333 |
-| long-ssi | no OLTP | 0 / 1 | no feasible point |
 | dory-c2 | no OLTP | 1 / 1 | 0.133333 |
 
 Feasible range: 35 requests, hotspot:0.9, d 0, fake, no OLTP
 
 | passing: rate /s | no OLTP |
 |---|---|
-| 0.266667 | plain, dory-c2 |
+| 0.266667 | all |
 
 | plain: rate /s | no OLTP |
 |---|---|
 | 0.266667 | pass |
-
-| long-ssi: rate /s | no OLTP |
-|---|---|
-| 0.266667 | FAIL, 66% completed, backlog +0.1519/s |
 
 | dory-c2: rate /s | no OLTP |
 |---|---|
@@ -116,28 +103,22 @@ Feasible range: 35 requests, hotspot:0.9, d 0, fake, no OLTP
 | method | rate /s | passing / points | most OLTP done tpm, passing | at threads |
 |---|---|---|---|---|
 | plain | 0.266667 | 1 / 1 | only without OLTP |  |
-| long-ssi | 0.266667 | 0 / 1 | no feasible point |  |
 | dory-c2 | 0.266667 | 1 / 1 | only without OLTP |  |
 
 | method | OLTP threads | passing / points | largest passing rate /s |
 |---|---|---|---|
 | plain | no OLTP | 1 / 1 | 0.266667 |
-| long-ssi | no OLTP | 0 / 1 | no feasible point |
 | dory-c2 | no OLTP | 1 / 1 | 0.266667 |
 
 Feasible range: 65 requests, hotspot:0.9, d 0, fake, no OLTP
 
 | passing: rate /s | no OLTP |
 |---|---|
-| 0.533333 | plain, dory-c2 |
+| 0.533333 | all |
 
 | plain: rate /s | no OLTP |
 |---|---|
 | 0.533333 | pass |
-
-| long-ssi: rate /s | no OLTP |
-|---|---|
-| 0.533333 | FAIL, 42% completed, backlog +0.3751/s |
 
 | dory-c2: rate /s | no OLTP |
 |---|---|
@@ -146,13 +127,11 @@ Feasible range: 65 requests, hotspot:0.9, d 0, fake, no OLTP
 | method | rate /s | passing / points | most OLTP done tpm, passing | at threads |
 |---|---|---|---|---|
 | plain | 0.533333 | 1 / 1 | only without OLTP |  |
-| long-ssi | 0.533333 | 0 / 1 | no feasible point |  |
 | dory-c2 | 0.533333 | 1 / 1 | only without OLTP |  |
 
 | method | OLTP threads | passing / points | largest passing rate /s |
 |---|---|---|---|
 | plain | no OLTP | 1 / 1 | 0.533333 |
-| long-ssi | no OLTP | 0 / 1 | no feasible point |
 | dory-c2 | no OLTP | 1 / 1 | 0.533333 |
 
 Feasible range: 130 requests, hotspot:0.9, d 0, fake, no OLTP

@@ -33,8 +33,7 @@ ABLATION_TPCC = {("dory", "off"): "base", ("dory-c2", "off"): "reduction", ("dor
 NOT_DRAWN = "not drawn"
 LIMIT = "each load alone, up to its limit"
 HIGH = "Table beside Figure 9"  # the T-line at 32 and 64 requests a minute, eval-e8-high-* and eval-e10-high-*
-SEVEN = "Seven-point Figure 9"  # seven points a line for task 8, eval-e8-seven-*
-LONGER = "300 s deadline (text under Figure 6)"  # Long-2PL and Long-OCC at 64 a minute, eval-e1-wide-dl300-*
+SEVEN = "Seven-point Figure 9"  # seven points a line, eval-e8-seven-* and eval-e10-seven-*
 
 
 def jsonl(path: Path) -> list[dict]:
@@ -46,11 +45,9 @@ def number(value: float) -> float | int:
     return int(value) if value == int(value) else value
 
 
-def used_in_e1(experiment: str, line: str, rate: float, h: float, again: set) -> str:
-    """Figure 6 and Table 3 (32 a minute); eval-e1-wide's runs take the place of the others' at the same point."""
+def used_in_e1(experiment: str, line: str, rate: float, h: float) -> str:
+    """Figure 6 and Table 3 (32 a minute)."""
 
-    if experiment != "e1-wide" and (line, rate, h) in again:
-        return f"{NOT_DRAWN}: eval-e1-wide has this point"
     where = ["Figure 6 (a)(b)"] if experiment != "e1-skew-64" and h == .9 and rate >= 4 else []
     if rate == 64:
         where.append("Figure 6 (c)(d)")
@@ -61,7 +58,7 @@ def used_in_e1(experiment: str, line: str, rate: float, h: float, again: set) ->
     return "; ".join(where) or NOT_DRAWN
 
 
-def task8(directory: Path, database: str, experiment: str, again: set) -> list[dict]:
+def task8(directory: Path, database: str, experiment: str) -> list[dict]:
     config = json.loads((directory / "config.json").read_text())
     rows = []
     for r in jsonl(directory / "runs.jsonl"):
@@ -79,10 +76,8 @@ def task8(directory: Path, database: str, experiment: str, again: set) -> list[d
                     "arrival_seconds": number(ol["requests"] / ol["rate"])}
             if experiment in ("e1-dory", "e1-dory-h1"):
                 row["used_in"] = "Dory backends"
-            elif experiment == "e1-wide-dl300":
-                row["used_in"] = LONGER
             elif experiment.startswith("e1"):
-                row["used_in"] = used_in_e1(experiment, line, rate, h, again)
+                row["used_in"] = used_in_e1(experiment, line, rate, h)
             else:
                 row["line"] = "Dory (PG)" if line == "Dory" else line
                 row["used_in"] = LIMIT + " (Figure 9)" if experiment.endswith("-limit") else "each load alone (Figure 9)"
@@ -92,7 +87,7 @@ def task8(directory: Path, database: str, experiment: str, again: set) -> list[d
                 if experiment == "e8-high":
                     row["used_in"] = HIGH
                 elif experiment == "e8-seven":
-                    row["used_in"] = SEVEN + (", Plain in its table only" if line == "Plain" else "")
+                    row["used_in"] = SEVEN
         else:
             row["clients"] = r["workers"]
             if experiment == "e5":
@@ -130,6 +125,8 @@ def tpcc(directory: Path, database: str, experiment: str) -> list[dict]:
                     "used_in": "Figure 9 TPC-C, Plain in its table only" if line == "Plain" else "Figure 9 TPC-C"}
             if experiment == "e10-high":
                 row["used_in"] = HIGH + " TPC-C"
+            elif experiment == "e10-seven":
+                row["used_in"] = SEVEN + " TPC-C"
             elif s != 1.5:
                 row["used_in"] = "skewness check (Figure 9 TPC-C)"
             elif line == "Dory (OCC)":
@@ -157,14 +154,12 @@ def tpcc(directory: Path, database: str, experiment: str) -> list[dict]:
 
 
 def collect() -> list[dict]:
-    again = {(LINE[d.name.rsplit("-", 1)[1], r["method"]], number(r["hybrid_ol"]["rate"] * 60),
-              float(r["policy"].split(":")[1])) for d in DATA.glob("eval-e1-wide-[po2]*/") for r in jsonl(d / "runs.jsonl")}
     rows = []
     for directory in sorted(p for p in DATA.iterdir() if p.is_dir()):
         name = directory.name
         database = re.search(r"-(pg|2pl|occ)(-|$)", name)[1]
         if name.startswith("eval-ablation"):
-            read = tpcc(directory, database, "e7") if "-tpcc-" in name else task8(directory, database, "e7", again)
+            read = tpcc(directory, database, "e7") if "-tpcc-" in name else task8(directory, database, "e7")
             experiment, found = "E7", read
         else:
             experiment = re.match(r"eval-(.*?)(-s[\d.]+)?-(pg|2pl|occ)", name)[1]
@@ -173,7 +168,7 @@ def collect() -> list[dict]:
             elif experiment.startswith(("e3", "e10")):
                 found = tpcc(directory, database, experiment)
             else:
-                found = task8(directory, database, experiment, again)
+                found = task8(directory, database, experiment)
             experiment = re.match(r"e\d+", experiment)[0].upper()
         assert found, f"no run read from {name}"
         rows += [{"experiment": experiment, "database": DATABASE[database], "set": name, **r} for r in found]
@@ -205,7 +200,8 @@ def check(rows: list[dict]) -> None:
                 and NOT_DRAWN not in r["used_in"]]
 
     panels = {"rate": "Figure 6 (a)(b)", "skew": "Figure 6 (c)(d)"}
-    same("Figure 6", Counter((panels[r["panel"]], r["line"], r["run_id"]) for r in figure("e1-scaling")),
+    same("Figure 6", Counter((panels[r["panel"]], r["line"], run) for r in figure("e1-scaling")
+                             for run in r["run_id"].split(" | ")),
          Counter((w, r["line"], r["run_id"]) for w in panels.values() for r in of(w, "E1")))
     same("Dory backends", Counter((float(r["x"]), r["run_id"]) for r in figure("e1-backends")),
          Counter((float(r["tasks_per_min"]), r["run_id"]) for r in of("Dory backends", "E1")))
@@ -232,7 +228,7 @@ def check(rows: list[dict]) -> None:
          Counter((r["line"], float(r["skewness"][4:])) for r in rows if r["used_in"] == "Figure 8 TPC-C"))
     for name, experiment, what in (("e8-hybrid", "E8", "Figure 9"), ("e10-hybrid-tpcc", "E10", "Figure 9 TPC-C"),
                                    ("e8-hybrid-high", "E8", HIGH), ("e10-hybrid-high-tpcc", "E10", HIGH + " TPC-C"),
-                                   ("e8-hybrid-seven", "E8", SEVEN)):
+                                   ("e8-hybrid-seven", "E8", SEVEN), ("e10-hybrid-seven-tpcc", "E10", SEVEN + " TPC-C")):
         same(what,
              Counter({(r["line"], float(r["tasks_per_min"]), float(r["oltp_per_s"])): int(r.get("repetitions", 1))
                       for r in figure(name)}),

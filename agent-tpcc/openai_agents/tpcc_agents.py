@@ -76,11 +76,15 @@ Server having none there. make_method reads which kind the database has.
 For the Section 7 runs (tau-bench's premise_bench.sampled_model, loaded by
 its path in this repository):
 
-    postgres-cache  postgres with the agent's model behind a cache of whole
-                    requests, one cache a request (Long-OCC + Cache on the
-                    memory-optimized tables): an attempt whose model
-                    request is unchanged gets the earlier answer with no
-                    model call; the record counts the hits (cache_hits)
+    postgres-cache  postgres with dory-c2's agent (its views, handles and
+                    instructions: the same observation reduction) and its
+                    model behind a cache of whole requests, one cache a
+                    request (Long-OCC + Cache on the memory-optimized
+                    tables): an attempt whose model request is unchanged
+                    gets the earlier answer with no model call; the record
+                    counts the hits (cache_hits). Each attempt has handles
+                    of its own, and its reply is filled in before the
+                    commit
     TPCC_SAMPLED_LATENCY=FILE
                     with MOCK_LLM=1: the mock answers at once and each call
                     is held to a latency drawn from FILE, a calibration of a
@@ -218,6 +222,8 @@ POOL_SIZE = int(os.environ.get("TPCC_POOL_SIZE", "128"))  # his NOCC_POOL's size
 EARLY_VALIDATION = os.environ.get("TPCC_EARLY_VALIDATION") or None
 
 METHODS = ("postgres", "nocc", "dory", "dory-c2", "postgres-cache")
+# The methods whose agent is build_observed's: the model reads what it asks for (views) and passes handles on.
+OBSERVING = ("dory-c2", "postgres-cache")
 
 # A calibration of a real model to draw each call's latency from (module text); unset: the mock's own delay.
 SAMPLED_LATENCY = os.environ.get("TPCC_SAMPLED_LATENCY") or None
@@ -398,6 +404,7 @@ class Request:
     order_created: bool = False
     order_call: Optional[str] = None
     new_order: Optional[dict[str, Any]] = None
+    reply: Optional[str] = None  # postgres-cache's, its handles filled in
 
     def input(self) -> str:
         return REQUEST.format(
@@ -717,6 +724,16 @@ TOOLS: dict[str, Callable[..., Any]] = {
 }
 
 
+def declared_result(name: str, session: Session, req: Request, **args: Any) -> Any:
+    """What build_observed's tool of that name returns, as the tool declares it: the same SQL, the order lines and
+    the stock rows as lists."""
+
+    if name == "get_order_lines":
+        return TOOLS[name](session, req, **args)["lines"]
+    return TOOLS[{"find_alternative_warehouses": "alternative_stock",
+                  "place_new_order": "place_order"}.get(name, name)](session, req, **args)
+
+
 def build(model: Model, engine: Optional[Engine]) -> Agent[Request]:
     """
     The agent: his tools, in his order, each a transaction of its own on
@@ -857,30 +874,30 @@ def build_observed(model: Model, engine: Optional[Engine]) -> Agent[Request]:
 
     Session = sessionmaker(engine)
 
-    def run(name: str, ctx: RunContextWrapper[Request], **args: Any) -> Any:
+    def run(name: str, ctx: RunContextWrapper[Request], **args: Any) -> str:
         with Session.begin() as session:
-            return TOOLS[name](session, ctx.context, **args)
+            return dump(declared_result(name, session, ctx.context, **args))
 
     @function_tool(failure_error_function=None)
     @db_step
     @observed(returns=PENDING_ORDER_RETURNS, read_only=True)
     def get_latest_pending_order(ctx: RunContextWrapper[Request]) -> str:
         """Find the customer's latest pending order."""
-        return dump(run("get_latest_pending_order", ctx))
+        return run("get_latest_pending_order", ctx)
 
     @function_tool(failure_error_function=None)
     @db_step
     @observed(returns=ORDER_LINES_RETURNS, read_only=True)
     def get_order_lines(ctx: RunContextWrapper[Request], order_id: int) -> str:
         """Get the order's lines: items, quantities and prices."""
-        return dump(run("get_order_lines", ctx, order_id=order_id)["lines"])
+        return run("get_order_lines", ctx, order_id=order_id)
 
     @function_tool(failure_error_function=None)
     @db_step
     @observed(returns=ITEM_RETURNS, read_only=True)
     def get_item_details(ctx: RunContextWrapper[Request], item_id: int) -> str:
         """Get the current price and name of an item."""
-        return dump(run("get_item_details", ctx, item_id=item_id))
+        return run("get_item_details", ctx, item_id=item_id)
 
     @function_tool(failure_error_function=None)
     @db_step
@@ -897,14 +914,14 @@ def build_observed(model: Model, engine: Optional[Engine]) -> Agent[Request]:
                 Choose at most 2 alternative warehouses.
                 Do not include the customer's home warehouse.
         """
-        return dump(run("alternative_stock", ctx, item_id=item_id, warehouse_ids=warehouse_ids))
+        return run("find_alternative_warehouses", ctx, item_id=item_id, warehouse_ids=warehouse_ids)
 
     @function_tool(failure_error_function=None)
     @db_step
     @observed(returns=NEW_ORDER_RETURNS)
     def place_new_order(ctx: RunContextWrapper[Request], items: list[OrderItem]) -> str:
         """Place a new order through the TPC-C NewOrder transaction."""
-        return dump(run("place_order", ctx, items=items, call_id=getattr(ctx, "tool_call_id", None)))
+        return run("place_new_order", ctx, items=items, call_id=getattr(ctx, "tool_call_id", None))
 
     @function_tool(failure_error_function=None)
     @db_step
@@ -914,7 +931,7 @@ def build_observed(model: Model, engine: Optional[Engine]) -> Agent[Request]:
         Find the customer's latest order, whether pending
         or completed.
         """
-        return dump(run("get_latest_order", ctx))
+        return run("get_latest_order", ctx)
 
     return Agent(
         name="TPC-C Supply Chain Agent",
@@ -1227,7 +1244,7 @@ class Retried(Method):
                 if not fresh.order_created:
                     raise NoOrder("the run ended without placing the order")
                 return {"status": "SUCCESS", "attempts": n + 1, "attempt_history": history,
-                        "new_order": fresh.new_order}
+                        "new_order": fresh.new_order, **({} if fresh.reply is None else {"reply": fresh.reply})}
             except Exception as e:
                 history.append({"attempt": n, **error_info(e)})
                 late = deadline is not None and time.perf_counter() >= deadline
@@ -1261,7 +1278,9 @@ class Postgres(Retried):
     SERIALIZABLE transaction, in place of a transaction of its own, and the
     whole run inside that transaction. A tool as the model knows it (its
     name, description and parameters), with the arguments converted as the
-    SDK converts them for the tool's own function.
+    SDK converts them for the tool's own function; one that declares its
+    result (@observed) is called through its declaration, so that observe,
+    bind and the handles work as with dory-c2.
     """
 
     name = "postgres"
@@ -1271,14 +1290,26 @@ class Postgres(Retried):
         level = "READ COMMITTED" if MEMORY_OPTIMIZED else "SERIALIZABLE"
         self.engine = engine.execution_options(isolation_level=level)
         self.session: contextvars.ContextVar[Session] = contextvars.ContextVar("tpcc_attempt")
-        self.agent = agent.clone(tools=[self.in_the_attempt(tool) for tool in agent.tools])
+        # inspect, which reads only handles, stays as it is.
+        self.agent = agent.clone(tools=[
+            self.in_the_attempt(tool) if tool.name in TOOLS else tool for tool in agent.tools
+        ])
 
     def in_the_attempt(self, tool: Any) -> FunctionTool:
         schema = function_schema(tool.__wrapped__, strict_json_schema=bool(tool.strict_json_schema))
+        declared = getattr(tool.__wrapped__, "__dory_observed__", None)
         body = TOOLS[tool.name]
 
         async def invoke(context: Any, arguments: str) -> str:
             parsed = schema.params_pydantic_model(**json.loads(arguments or "{}"))
+            if declared is not None:
+                def work(_context: Any, **values: Any) -> str:
+                    if tool.name == "place_new_order":
+                        values["call_id"] = context.tool_call_id
+                    return dump(declared_result(tool.name, self.session.get(), context.context, **values))
+
+                given = {name: getattr(parsed, name) for name in type(parsed).model_fields}
+                return str(declared.call_with(work, context, **given))
             args, kwargs = schema.to_call_args(parsed)
             if tool.name == "place_new_order":
                 kwargs["call_id"] = context.tool_call_id
@@ -1290,19 +1321,24 @@ class Postgres(Retried):
         with Session(self.engine) as session, session.begin():
             token = self.session.set(session)
             try:
-                return await Runner.run(
-                    self.agent, req.input(), context=req, hooks=HOOKS, run_config=RUN_CONFIG, max_turns=MAX_TURNS
-                )
+                return await self.run(req)
             finally:
                 self.session.reset(token)
+
+    async def run(self, req: Request) -> Any:
+        """The agent's run, inside the attempt's transaction."""
+
+        return await Runner.run(
+            self.agent, req.input(), context=req, hooks=HOOKS, run_config=RUN_CONFIG, max_turns=MAX_TURNS
+        )
 
 
 class PostgresCache(Postgres):
     """
-    postgres-cache: postgres whose agent's model is a CachedModel (cache):
-    an attempt whose model request is the same as an earlier attempt's gets
-    that answer without a model call. A request's cache is dropped when it
-    ends.
+    postgres-cache: postgres with build_observed's agent, whose model is a
+    CachedModel (cache): an attempt whose model request is the same as an
+    earlier attempt's gets that answer without a model call. A request's
+    cache is dropped when it ends.
     """
 
     name = "postgres-cache"
@@ -1316,6 +1352,12 @@ class PostgresCache(Postgres):
             return await super().execute(req, label)
         finally:
             self.cache.forget(label)
+
+    async def run(self, req: Request) -> Any:
+        with toolspec.request_environment() as env:  # handles of this attempt only
+            run = await super().run(req)
+            req.reply = toolspec.render(run.final_output, env.values)
+            return run
 
 
 class Dory(Method):
@@ -1446,7 +1488,7 @@ def make_method(name: str, model: Model, open_loop: bool,
     cache = None
     if name == "postgres-cache":
         cache = sm.CachedModel(model, LABEL.get, lambda request, args, kwargs: count("cache_hits"))
-    agent = build_observed(model, engine) if name == "dory-c2" else build(cache or model, engine)
+    agent = (build_observed if name in OBSERVING else build)(cache or model, engine)
     agent = agent.clone(model_settings=model_settings())
     if name == "nocc":
         return NoCC(agent), engine.dispose
@@ -1944,8 +1986,9 @@ def summarize(method: str, model: str, records: list[dict[str, Any]], wall_secon
         summary["dory_errors"] = dict(Counter(
             f"{r['error_type']}:{r['error'][:80]}" for r in records if r["status"] == "FAILED"
         ).most_common())
-    if method == "dory-c2":
-        # The reply names the order Dory committed: {{order_id_<step>}} filled in with its ID.
+    if method in OBSERVING:
+        summary["observing"] = "c2"
+        # The reply names the order that committed: {{order_id_<step>}} filled in with its ID.
         placed = [r for r in records if r["status"] == "SUCCESS"]
         summary["replies_with_the_order_id"] = sum(
             isinstance(r.get("reply"), str) and (r.get("new_order") or {}).get("order_id") is not None
@@ -2045,7 +2088,7 @@ def main(argv: Optional[list[str]] = None) -> dict[str, Any]:
     global EXCHANGES
     if args.exchanges and real_model():
         EXCHANGES = sm.Exchanges(args.exchanges)
-    model = CountedModel(model_name(), observing=args.method == "dory-c2", sampler=SAMPLER, replay=REPLAY)
+    model = CountedModel(model_name(), observing=args.method in OBSERVING, sampler=SAMPLER, replay=REPLAY)
     if args.clients > 1:
         method, close = None, lambda: None  # the clients have their own
     else:
