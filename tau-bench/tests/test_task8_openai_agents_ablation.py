@@ -561,8 +561,8 @@ def test_the_figure(tmp_path, monkeypatch):
         plot = pytest.importorskip("plot_eval_ablation")
     finally:
         sys.path.pop(0)
-    # The figure's runs are the stage's with --arrivals-per-min 4.
-    run = rc.chosen_runs(arguments(tmp_path, stage="eval-ablation", arrivals_per_min=4.0))[0]
+    # The figure's runs are the stage's with --arrivals-per-min 5.
+    run = rc.chosen_runs(arguments(tmp_path, stage="eval-ablation", arrivals_per_min=5.0))[0]
     assert plot.CONDITION == run.condition.key(0.0) and [line for line, _, _ in plot.BARS] == list(ab.LINES)
     behind = [plot.TASK8.get(line, line) for line in ab.LINES]  # the runner's lines, of --lines
     assert behind == ["ssi", "base", "repair", "pushdown", "early"]

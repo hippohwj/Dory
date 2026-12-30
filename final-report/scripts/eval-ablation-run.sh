@@ -10,7 +10,7 @@
 # The stages (STAGE):
 #
 #   sweep   eval-ablation: the figure's 60 runs, with --lines ssi,base,repair,pushdown,early
-#           --arrivals-per-min 4 (a task every 15 s; without it 16 workers begin at once)
+#           --arrivals-per-min 5 (a task every 12 s; without it 16 workers begin at once)
 #   smoke   eval-ablation-smoke: 10 short runs, to check a machine
 #
 # Further arguments go to the runner (--lines, --positions, --seeds,

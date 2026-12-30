@@ -18,7 +18,7 @@ that no request reached. TPC-C's Long-SSI is Figure 6's, the same point of its
 panels (c) and (d): one run a skewness. Every model call was answered by the LLM
 replay: a scripted answer held to a real gpt-4o call's latency in task 8, a real
 gpt-4o call's answer and latency in TPC-C. Task 8's 32 tasks arrive one every
-15 s, without an OLTP load, and its observation reduction is the paper's: the model sees the fare, and
+12 s, without an OLTP load, and its observation reduction is the paper's: the model sees the fare, and
 of the seats only whether they are enough (the runner's lines pushdown and
 early, the tools of dory-c2a). TPC-C's has views and handles (dory-c2).
 
@@ -53,7 +53,7 @@ from plot_eval_section7 import percentile  # noqa: E402
 
 DATA = HERE.parent / "data"
 OUT = HERE.parent / "figures"
-CONDITION = "w16-h0.9-d0-o4"  # 32 tasks, one every 15 s (4 a minute), h = 0.9, no OLTP transactions
+CONDITION = "w16-h0.9-d0-o5"  # 32 tasks, one every 12 s (5 a minute), h = 0.9, no OLTP transactions
 
 # (line, name, color), in the figure's order.
 BARS = [

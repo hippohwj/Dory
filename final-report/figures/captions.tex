@@ -126,9 +126,10 @@
   many), and with both (\sys). The first three show the model the same full results. A task always makes 11 LLM
   calls, and $a$ places the search among them, so a larger $a$ is a longer time in which another booking can change
   what the search returned. Long-SSI holds the snapshot of its first read, so its window is the whole transaction at
-  every $a$. 32 tasks arrive, one every 15\,s, at $h=0.9$; each LLM call takes the latency of a recorded GPT-4o
+  every $a$. 32 tasks arrive, one every 12\,s, at $h=0.9$; each LLM call takes the latency of a recorded GPT-4o
   call. Bars are means over three runs, with error bars from the lowest to the highest run. A task has a 300\,s
-  deadline; one that timed out counts with the time it took: 3 of 96 tasks of Long-SSI at every $a$, none elsewhere.}}
+  deadline; one that timed out counts with the time it took: 13 of 96 tasks of Long-SSI at every $a$, and at $a=8$ one of
+  Dory-Base and 3 with early repair.}}
   \label{fig:evalnew:ablation}
 \end{figure}
 
