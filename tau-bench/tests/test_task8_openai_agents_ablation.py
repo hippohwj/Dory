@@ -89,7 +89,9 @@ def test_the_configuration_comes_from_the_environment():
     assert ab.configuration_from_env(given) == ab.Configuration(8, "early")
     for bad in ({}, {"TASK8_SDK_ABLATION": "[]"}, {"TASK8_SDK_ABLATION": '{"position": 8}'},
                 {"TASK8_SDK_ABLATION": '{"position": 3, "line": "early"}'},
-                {"TASK8_SDK_ABLATION": '{"position": 8, "line": "C2"}'}):
+                {"TASK8_SDK_ABLATION": '{"position": 8, "line": "C2"}'},
+                {"TASK8_SDK_ABLATION": '{"position": 8, "line": "base", "arrivals_per_min": 0}'},
+                {"TASK8_SDK_ABLATION": '{"position": 8, "line": "base", "rate": 4}'}):
         with pytest.raises(ValueError):
             ab.configuration_from_env(bad)
 
@@ -306,6 +308,45 @@ def test_the_planned_runs():
     assert len(smoke) == 10 and {r.condition.workers for r in smoke} == {4}
 
 
+def test_tasks_that_arrive_at_a_rate(monkeypatch):
+    runs = rc.chosen_runs(arguments(Path("unused"), stage="eval-ablation", arrivals_per_min=4.0))
+    assert len(runs) == 60 and {r.condition.arrivals_per_min for r in runs} == {4.0}
+    assert runs[1].key() == "w16-h0.9-d0-o4-a2-base-fake" and runs[1].condition.b_oltp() is None
+    config = ab.configuration_from_env(rc.run_environment({}, runs[1]))
+    assert config == runs[1].configuration() and config.to_dict()["arrivals_per_min"] == 4.0
+    assert "arrivals_per_min" not in ab.Configuration(2, "base").to_dict()  # the records made before stay valid
+
+    asked = []
+
+    class NoProbe:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def summary(self):
+            return {}
+
+    monkeypatch.setattr(ab, "CommitProbe", NoProbe)
+    monkeypatch.setattr(ab.hybrid_ol, "open_workers", lambda *a, **k: asked.append(("open", a[2], a[3])) or {})
+    monkeypatch.setitem(ab._installed, "saved", {t8: {"run_workers": lambda *a, **k: asked.append("in turn") or {}}})
+    for config in (config, ab.Configuration(2, "base")):
+        monkeypatch.setitem(ab._installed, "config", config)
+        assert ab.run_workers({}, None, 300.0) == {"commit_probe": {}}
+    monkeypatch.undo()
+    assert asked == [("open", 4 / 60, 300.0), "in turn"]
+
+
+def test_a_run_whose_tasks_arrive_is_checked_for_its_rate():
+    run = rc.chosen_runs(arguments(Path("unused"), stage="eval-ablation", arrivals_per_min=4.0))[1]
+    manifest = hist.make_manifest(7, 16, "hotspot:0.9", 0, 2)
+    block = {"rate": 4 / 60, "requests": 32, "waited": 0}
+    assert rc.configuration_problems(run, made_up(run, manifest, "c", hybrid_ol=block), "c") == []
+    for wrong in ({}, {**block, "rate": 0.1}, {**block, "waited": 2}):
+        assert len(rc.configuration_problems(run, made_up(run, manifest, "c", hybrid_ol=wrong), "c")) == 1
+
+
 LLM = {"backend": "fake", "model": t8.FAKE_MODEL, "temperature": 0.0, "json_mode": True, "extra_body": {},
        "timeout": 120.0, "max_retries": 3}
 
@@ -463,7 +504,7 @@ def without_processes(replay_file: Path, monkeypatch: pytest.MonkeyPatch):
 def arguments(output: Path, **given: Any) -> argparse.Namespace:
     return argparse.Namespace(**{
         "stage": "eval-ablation-smoke", "lines": None, "positions": None, "seeds": None, "deadline": 300.0,
-        "sampled_latency": CALIBRATION, "output": output, "resume": False, **given,
+        "arrivals_per_min": None, "sampled_latency": CALIBRATION, "output": output, "resume": False, **given,
     })
 
 
@@ -520,7 +561,9 @@ def test_the_figure(tmp_path, monkeypatch):
         plot = pytest.importorskip("plot_eval_ablation")
     finally:
         sys.path.pop(0)
-    assert plot.CONDITION == rc.SWEEP.key(0.0) and [line for line, _, _ in plot.BARS] == list(ab.LINES)
+    # The figure's runs are the stage's with --arrivals-per-min 4.
+    run = rc.chosen_runs(arguments(tmp_path, stage="eval-ablation", arrivals_per_min=4.0))[0]
+    assert plot.CONDITION == run.condition.key(0.0) and [line for line, _, _ in plot.BARS] == list(ab.LINES)
     behind = [plot.TASK8.get(line, line) for line in ab.LINES]  # the runner's lines, of --lines
     assert behind == ["ssi", "base", "repair", "pushdown", "early"]
     latencies = [90.0, 100.0, 110.0]  # of the three requests of every bar

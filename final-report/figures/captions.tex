@@ -123,11 +123,12 @@
   \caption{\textbf{Dory's protocol and optimizations.} \normalfont{Mean latency of a booking against the
   number of model calls after the flight search, $a$: Long-SSI, Dory's protocol without optimizations
   (Dory-Base), with early repair, with observation reduction (the model sees whether enough seats are left, not how
-  many), and with both (\sys). The first three show the model the same full results. 16 workers with two tasks each
-  at $h=0.9$; each LLM call takes the latency of a recorded GPT-4o call. Bars are means over three runs, with error
-  bars from the lowest to the highest run. A task has a 300\,s deadline; one that timed out counts with the time it
-  took, so the bars understate it: of 96 tasks a point, 24, 23, 22, and 23 of Long-SSI at $a=2$, 4, 6, and 8, and at
-  $a=6$ and 8 5 and 14 of Dory-Base and 6 and 14 with early repair.}}
+  many), and with both (\sys). The first three show the model the same full results. A task always makes 11 LLM
+  calls, and $a$ places the search among them, so a larger $a$ is a longer time in which another booking can change
+  what the search returned. Long-SSI holds the snapshot of its first read, so its window is the whole transaction at
+  every $a$. 32 tasks arrive, one every 15\,s, at $h=0.9$; each LLM call takes the latency of a recorded GPT-4o
+  call. Bars are means over three runs, with error bars from the lowest to the highest run. A task has a 300\,s
+  deadline; one that timed out counts with the time it took: 3 of 96 tasks of Long-SSI at every $a$, none elsewhere.}}
   \label{fig:evalnew:ablation}
 \end{figure}
 

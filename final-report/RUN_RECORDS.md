@@ -73,7 +73,7 @@ Every run of Dory in `data/` is of these two days, but E10's on PostgreSQL and o
 | Raw results | `eval-real-32-{pg-plain,pg-long-ssi,2pl-long-ssi,occ-long-ssi,occ-long-cache,pg-dory-c2}` (6 runs, all valid); `calls.csv` has each model call's latency and tokens |
 | Calls | 10,466, 51.7 million tokens, $74.37 at the list price with the discount for cached input: Plain 325, Long-SSI 4,508, Long-2PL 361, Long-OCC 4,622, Long-OCC + Cache 325, Dory 325. None was retried and no answer was wrong. The deadline cut 12 calls of Long-SSI and 10 of Long-OCC, whose tokens are unknown and not counted. Before the runs 60 calls ($0.43) checked the set-up |
 | Latency | A call took 2.42 s on average in Plain's run, 2.11 in Long-SSI's, 2.05 in Long-2PL's, 2.04 in Long-OCC's, 2.24 in Long-OCC + Cache's and 2.08 in Dory's; the recorded calls 2.44. The P95 of a call was 3.65, 3.10, 2.79, 2.86, 3.26 and 2.92 s, in the same order, against 3.96 to 4.05 s in the replay's runs: 0.2 to 1.2% of the real calls took over 4 s, 4.6 to 5.7% of the replayed ones (`eval-real-32-replay-calls.csv` has those calls). The runs came one after the other, so the methods met the model at different speeds, and their latencies differ from the LLM replay's accordingly. The time to open connections to the model, 0.08 to 0.17 s a request, was measured and is taken out |
-| Deliverables | `real-gpt-4o.pdf`, `real-gpt-4o.csv` (both models) |
+| Deliverables | `real-gpt-4o.pdf`, `real-gpt-4o.csv` (both models); `real-gpt-4o-latency.pdf`, `real-gpt-4o-latency.csv` (the latency of one call, of the six runs together and step by step: 10,444 real calls, mean 2.09 s, P95 3.04 s; 9,908 replayed, 2.44 and 4.04 s) |
 
 ## E3: Figure 6 and Table 3, TPC-C
 
@@ -131,14 +131,14 @@ Every run of Dory in `data/` is of these two days, but E10's on PostgreSQL and o
 
 | Item | Record |
 | --- | --- |
-| Date | 2026-12-30, 12:18 to 12:44; machine B; the code of 148d327 with the lines and the condition that `task8_openai_agents_ablation.py` and `task8_openai_agents_ablation_compare.py` have in the commit with these results (dory-core is 148d327's) |
-| Command | `eval-ablation-run.sh sweep --lines L --positions A --seeds S`, a run each (L of `ssi,base,repair,pushdown,early`), up to 14 at once, each in a process and a database of its own. A task is nearly always waiting for the model, so the runs do not slow each other down: made again alone, six runs differ from these by at most 4.3% (a = 2, seed 0, the four configurations of Dory: 0.0 to 2.2%; a = 8, seed 0: Dory-Base 152.0 s for 158.9, early repair 136.2 for 133.6) |
+| Date | 2026-12-30, 14:07 to 14:54; machine B; the code of c00bd2f with the option `--arrivals-per-min` that `task8_openai_agents_ablation.py` and `task8_openai_agents_ablation_compare.py` have in the commit with these results (dory-core is c00bd2f's) |
+| Command | `eval-ablation-run.sh sweep --lines L --positions A --seeds S --arrivals-per-min 4`, a run each (L of `ssi,base,repair,pushdown,early`), up to 14 at once, each in a process and a database of its own. A task is nearly always waiting for the model, so the runs do not slow each other down |
 | Model | The latencies of the recorded GPT-4o calls (`history-from-task8.json`, as E6); answers scripted |
 | Hardware limits | PostgreSQL's container 8 CPUs and 4 GB |
 | Databases | PostgreSQL, `max_connections` 1200, `shared_buffers` 160 MB, with commits that do not wait for the log's flush (synchronous_commit off) |
-| Parameters | Task 8 with seven earlier reservations (K = 7, 10 calls without retries); the flight search comes a = 2, 4, 6 or 8 model calls before the end. Closed loop, 16 workers with 2 tasks each, h = 0.9, no OLTP transactions beside them; deadline 300 s. So no fare changes, and the seats only through the other tasks' bookings. The lines: Long-SSI with the plain tools; Dory-Base (`base`: the plain tools, no early validation); Base + early repair (`repair`: the plain tools, early validation); Base + observation reduction (`pushdown`: the search tells the model whether there are seats for 2 and for 1 in place of their number, and still the fare; no early validation); Dory (both) (`early`). Seeds 0 to 2; the five lines of a point and seed have the same tasks. |
-| Raw results | `eval-ablation-pg`: 60 runs, all valid |
-| Results | Mean latency in s at a = 2, 4, 6, 8: Long-SSI 144.7, 146.3, 148.0, 146.5; Dory-Base 60.4, 93.7, 127.1, 147.5; + early repair 55.4, 85.3, 111.0, 131.4; + observation reduction 25.8 at all four; both 26.0, 26.1, 26.1, 26.2. Timed out of 96: Long-SSI 24, 23, 22 and 23; Dory-Base 0, 0, 5 and 14; + early repair 0, 0, 6 and 14; none elsewhere. A task that timed out counts with the time it took, so these means are lower bounds. Long-SSI's snapshot is taken by the first call, so where the search stands changes nothing. Early repair alone is faster than Dory-Base in every seed at every a, by 8 to 13% on average: as many repairs a task (5.9 to 6.9, Dory-Base 6.0 to 7.0), 1.8 to 4.0 of them found before V, and fewer model calls (21.1 to 56.0 a task, Dory-Base 23.0 to 62.7). With observation reduction no result a model call had seen changed, so nothing was repaired, early or late, and early validation costs 0.2 to 0.3 s. |
+| Parameters | Task 8 with seven earlier reservations (K = 7): 11 model calls a task without repairs, the profile's and the paper's N = K + 3 = 10. The flight search comes a = 2, 4, 6 or 8 model calls before the end. Open loop: 32 tasks, one every 15 s (4 a minute), whatever else is running; h = 0.9, no OLTP transactions beside them; deadline 300 s from a task's arrival. So no fare changes, and the seats only through the other tasks' bookings. The lines: Long-SSI with the plain tools; Dory-Base (`base`: the plain tools, no early validation); Base + early repair (`repair`: the plain tools, early validation); Base + observation reduction (`pushdown`: the search tells the model whether there are seats for 2 and for 1 in place of their number, and still the fare; no early validation); Dory (both) (`early`). Seeds 0 to 2; the five lines of a point and seed have the same tasks. |
+| Raw results | `eval-ablation-pg`: 60 runs, all valid; 1,908 of the 1,920 tasks booked, 12 timed out |
+| Results | Mean latency in s at a = 2, 4, 6, 8: Long-SSI 115.1 at all four; Dory-Base 25.4, 25.4, 38.0, 79.6; + early repair 25.5, 25.5, 27.0, 44.9; + observation reduction 25.4 at all four; both 25.5 at all four. Timed out of 96: Long-SSI 3 at every a; none elsewhere. A task that timed out counts with the time it took. Long-SSI's snapshot is taken by the first call, so where the search stands changes nothing: its four points are runs of their own with the same tasks and the same latencies drawn. At a = 2 and 4 a task commits before the next one searches (15 s), so nothing conflicts. Early repair is faster than Dory-Base in every seed at a = 6 and 8, by 29 and 44% on average: at a = 8 it begins to repair 1.3 s after the seats changed, Dory-Base 7.3 s, and a task makes 19.3 model calls instead of 34.0. With observation reduction no result a model call had seen changed, so nothing was repaired, early or late, and early validation costs 0.1 s. |
 | Deliverables | `ablation.pdf`, `ablation.csv` (mean, lowest and highest run, P95, P99, bookings a minute, success rate, model calls) |
 
 ## E7: Figure 8, TPC-C
@@ -239,7 +239,8 @@ Figure 9 for TPC-C from almost nothing to 90 requests a minute and 600 OLTP tran
   E3 (c)(d) vary that skewness at 8 warehouses. At one, a district gets a request every 9.4 s at 64 a minute even at
   s = 0, about as long as a request takes, so the requests overlap there without a hot spot.
 - E7 compares Long-SSI and four configurations of Dory, on task 8 and on TPC-C, and a point has 3 seeds. Task 8's version has no
-  OLTP transactions beside the agents.
+  OLTP transactions beside the agents, and its 32 tasks arrive one every 15 s, where the paper's text has 16 workers with
+  two tasks each: workers that begin at once search and book together again and again, whatever a is.
 - E8's T line also has 8, 10 and 12 requests a minute, E10's 8, 12 and 16; four of the lines ran at 32 and 64 too, in a table; both also ran at seven points a line, from almost nothing to high loads of both kinds.
 - E8's databases have all 8 CPUs, and Long-OCC's OLTP transactions are natively compiled procedures.
 - Lines added: Long-OCC + Cache in Figures 6, 7 and 9; Dory (2PL) in Figure 9, where Dory on PostgreSQL is called Dory (PG); for TPC-C it is in the tables and the CSV, and the figure does not draw it. Plain is drawn in the seven-point figures only.
@@ -259,7 +260,8 @@ Figure 7's earlier runs of Dory (11, of 2026-12-25 and 26) and the line it had w
 Figure 8's earlier runs, with four lines (predicate pushdown and variable binding apart; 67 runs of 2026-12-25), are in
 commit 34dee86 under `final-report/data/eval-ablation-pg`. TPC-C's runs with a 100 s deadline that some requests reached (18)
 are in commit 148d327, in the sets `eval-ablation-tpcc-s<S>-pg-r<R>`. Task 8's runs of 2026-12-28 beside OLTP transactions (36: Dory-Base,
-observation reduction and both, with views and handles) are in commit 3fd33ce, in `eval-ablation-pg`.
+observation reduction and both, with views and handles) are in commit 3fd33ce, in `eval-ablation-pg`; those of 2026-12-30 with 16 workers
+that all begin at once in place of a task every 15 s (60, the five lines) in commit c00bd2f, in `eval-ablation-pg`.
 
 `data/` holds the sets the figures and tables use. The others are in the repository's history, in commit 5776965
 under `final-report/data` and `final-report/machine-comparison`:

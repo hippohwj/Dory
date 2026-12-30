@@ -8,7 +8,8 @@ model at its first call; that time was measured (connect_seconds) and is taken o
 recorded calls of the replay come from connections already open (a timed-out request's latency stays its deadline).
 data/eval-real-32-replay-calls.csv has the replay runs' calls, for the P95 of one call.
 
-Writes figures/real-gpt-4o.pdf, .png and .csv. Calls no model.
+Writes figures/real-gpt-4o.pdf, .png and .csv, and real-gpt-4o-latency.*: how long one call takes, the real model's calls of
+the six runs together against the replay's, and step by step. Calls no model.
 
 usage: python final-report/scripts/plot_eval_real.py [--calls DIR]   (--calls: first write DIR/<set>/calls.csv from model_calls.jsonl)
 """
@@ -120,6 +121,77 @@ def draw(rows: list[dict]) -> plt.Figure:
     return fig
 
 
+STEPS = [("lookup_user", "Look up\nthe user"), ("pick_history", "Open the last\nreservation"), ("search_params", "Search\nflights"),
+         ("confirm_booking", "Book"), ("final_response", "Reply")]
+QUANTILES = [("p5", .05), ("p25", .25), ("p50", .5), ("p75", .75), ("p90", .9), ("p95", .95), ("p99", .99)]
+
+
+def call_latencies() -> dict[tuple[str, str], list[float]]:
+    """Seconds of every completed call of the six methods' runs, by model and step ("all" for every step), connecting left out."""
+
+    found: dict[tuple[str, str], list[float]] = defaultdict(list)
+
+    def add(model: str, step: str, seconds: float) -> None:
+        found[model, step].append(seconds)
+        found[model, "all"].append(seconds)
+
+    for _, _, _, set_name, method, _ in s7.LINES:
+        with (s7.TASK8 / f"eval-real-{RATE}-{set_name}-{method}" / "calls.csv").open() as f:
+            for c in csv.DictReader(f):
+                if not c["error"]:
+                    add("real", c["stage"], float(c["model_seconds"]) - float(c["connect_seconds"] or 0))
+    with (s7.TASK8 / f"eval-real-{RATE}-replay-calls.csv").open() as f:
+        for c in csv.DictReader(f):
+            if not c["error"]:
+                add("replay", c["stage"], float(c["seconds"]))
+    return found
+
+
+def latency_rows(found: dict[tuple[str, str], list[float]]) -> list[dict]:
+    return [{"model": model, "step": step, "calls": len(v), "mean_s": round(statistics.mean(v), 3),
+             **{f"{name}_s": round(s7.percentile(v, q), 3) for name, q in QUANTILES}, "max_s": round(max(v), 3),
+             "over_4s": round(sum(x > 4 for x in v) / len(v), 4)}
+            for step in ("all", *(name for name, _ in STEPS)) for model in ("real", "replay") for v in [found[model, step]]]
+
+
+def draw_latency(found: dict[tuple[str, str], list[float]]) -> plt.Figure:
+    """(a) the share of calls done within a time; (b) each step's P5 to P95, P25 to P75 and median."""
+
+    plt.rcParams.update({"font.size": 8, "axes.labelsize": 8.3, "axes.linewidth": .55, "xtick.labelsize": 7,
+                         "ytick.labelsize": 7.3, "legend.fontsize": 7.8, "pdf.fonttype": 42})
+    ink = {"real": "#303030", "replay": "#8a8a8a"}
+    fig, (left, right) = plt.subplots(1, 2, figsize=(7, 2.45), width_ratios=(1, 1.45))
+    fig.subplots_adjust(left=.07, right=.995, bottom=.27, top=.89, wspace=.2)
+    for model, style in (("replay", (0, (4, 1.6))), ("real", "-")):
+        v = sorted(found[model, "all"])
+        left.plot([0, *v], [100 * i / len(v) for i in range(len(v) + 1)], color=ink[model], linewidth=1.3, linestyle=style,
+                  drawstyle="steps-post")
+    left.annotate("Real GPT-4o", (2.05, 53), xytext=(-5, 0), textcoords="offset points", ha="right", va="center", fontsize=7.3)
+    left.annotate("LLM replay", (2.95, 76), xytext=(6, -3), textcoords="offset points", ha="left", va="center", fontsize=7.3)
+    left.set_xlim(0, 6)
+    left.set_ylim(0, 100)
+    ev.labels(left, "y", [0, 25, 50, 75, 100])
+    left.set_xticks(range(7))
+    ev.setup(left, "Latency of one call (s)\n(a) All calls", "Calls completed (%)")
+    for x, (step, _) in enumerate(STEPS):
+        for side, model in ((-1, "replay"), (1, "real")):
+            v, at = found[model, step], x + side * .19
+            low, q1, middle, q3, high = (s7.percentile(v, q) for q in (.05, .25, .5, .75, .95))
+            right.plot([at, at], [low, high], color=ink[model], linewidth=.9, zorder=2)
+            right.bar(at, q3 - q1, bottom=q1, width=.3, color=pale("#4d4d4d") if model == "replay" else "#4d4d4d",
+                      edgecolor="#161616", linewidth=.45, zorder=3)
+            right.plot([at - .15, at + .15], [middle, middle], color="#161616" if model == "replay" else "white", linewidth=1.2, zorder=4)
+    right.set_ylim(0, 5)
+    ev.labels(right, "y", list(range(6)))
+    right.set_xticks(range(len(STEPS)), [label for _, label in STEPS])
+    right.set_xlim(-.55, len(STEPS) - .45)
+    ev.setup(right, "(b) Each call of a task", "Latency of one call (s)")
+    fig.legend(handles=[Patch(facecolor=c, edgecolor="#161616", linewidth=.45, label=n)
+                        for n, c in (("LLM replay", pale("#4d4d4d")), ("Real GPT-4o", "#4d4d4d"))],
+               loc="upper right", ncol=2, frameon=False, handlelength=1.3, bbox_to_anchor=(.99, 1.02))
+    return fig
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--calls", type=Path)
@@ -143,6 +215,13 @@ def main() -> None:
         print(r["line"], r["model"], {k: r.get(k) for k in ("booked_per_min", "latency_mean_s", "latency_p95_s", "success_rate", "calls",
               "call_mean_s", "calls_per_success", "tokens_per_success", "usd_per_success", "inference_s", "other_s", "outcomes")})
     print(json.dumps(Counter(r["model"] for r in rows)))
+    found = call_latencies()
+    of_calls = latency_rows(found)
+    with (s7.OUT / "real-gpt-4o-latency.csv").open("w", newline="") as f:
+        writer = csv.DictWriter(f, list(of_calls[0]))
+        writer.writeheader()
+        writer.writerows(of_calls)
+    s7.save(draw_latency(found), "real-gpt-4o-latency")
 
 
 if __name__ == "__main__":

@@ -10,9 +10,11 @@
 # The stages (STAGE):
 #
 #   sweep   eval-ablation: the figure's 60 runs, with --lines ssi,base,repair,pushdown,early
+#           --arrivals-per-min 4 (a task every 15 s; without it 16 workers begin at once)
 #   smoke   eval-ablation-smoke: 10 short runs, to check a machine
 #
-# Further arguments go to the runner (--lines, --positions, --seeds). It runs
+# Further arguments go to the runner (--lines, --positions, --seeds,
+# --arrivals-per-min). It runs
 # in tau-bench/ (paths below are relative to it), wherever it is called from,
 # with the environment of tau-bench's README, "Running Task 8"
 # (config/environment.example.sh). The output directory, results/eval-ablation-pg (smoke:

@@ -55,6 +55,10 @@ task8_common at this module's, in this process only:
 - DORY_EXTRA holds the line's repair_mode and early_validation;
 - the business database's commits do not wait for the log's flush
   (task8_hybrid_ol.relax_durability, after each reset);
+- with arrivals_per_min the tasks arrive one by one at that rate, whatever else
+  is running (task8_hybrid_ol.open_workers), and a task's latency and deadline
+  count from its arrival; without it each worker runs its tasks one after the
+  other, all workers from the start;
 - the workers run beside a CommitProbe: a small transaction committed every
   PROBE_INTERVAL seconds, whose times say whether the database's commits
   stalled during the run (commit_probe in the run's output);
@@ -68,7 +72,8 @@ for the booking that committed, seats and fare, and the reply must name the
 charge.
 
 PostgreSQL only. The configuration comes as JSON in TASK8_SDK_ABLATION:
-{"position": 8, "line": "full"}. task8_openai_agents_ablation_method
+{"position": 8, "line": "full"}, with "arrivals_per_min": 4 for tasks that
+arrive at a rate. task8_openai_agents_ablation_method
 installs it and runs; task8_openai_agents_ablation_compare runs the
 experiment.
 """
@@ -83,7 +88,7 @@ import os
 import re
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 import sqlalchemy as sa
 
@@ -130,16 +135,19 @@ ALL_LINES = {**LINES, **OTHERS}
 
 @dataclasses.dataclass(frozen=True)
 class Configuration:
-    """One line at one a."""
+    """One line at one a; arrivals_per_min: the tasks arrive at that rate, None: 16 workers run theirs in turn."""
 
     position: int
     line: str
+    arrivals_per_min: float | None = None
 
     def __post_init__(self) -> None:
         if self.position not in POSITIONS:
             raise ValueError(f"position {self.position!r}: one of {', '.join(map(str, POSITIONS))}")
         if self.line not in ALL_LINES:
             raise ValueError(f"line {self.line!r}: one of {', '.join(ALL_LINES)}")
+        if self.arrivals_per_min is not None:
+            hybrid_ol.check_rate(self.arrivals_per_min)
 
     @property
     def opened_first(self) -> int:
@@ -154,7 +162,8 @@ class Configuration:
     def to_dict(self) -> dict[str, Any]:
         """What a run records of it."""
 
-        return {"position": self.position, "line": self.line, **dataclasses.asdict(self.settings)}
+        rate = {} if self.arrivals_per_min is None else {"arrivals_per_min": self.arrivals_per_min}
+        return {"position": self.position, "line": self.line, **rate, **dataclasses.asdict(self.settings)}
 
 
 def configuration_from_env(environ: Any = os.environ) -> Configuration:
@@ -162,8 +171,8 @@ def configuration_from_env(environ: Any = os.environ) -> Configuration:
     if not text:
         raise ValueError('TASK8_SDK_ABLATION is not set: a JSON object such as {"position": 8, "line": "full"}')
     given = json.loads(text)
-    if not isinstance(given, dict) or set(given) != {"position", "line"}:
-        raise ValueError(f"TASK8_SDK_ABLATION {text!r}: a JSON object with position and line")
+    if not isinstance(given, dict) or set(given) - {"arrivals_per_min"} != {"position", "line"}:
+        raise ValueError(f"TASK8_SDK_ABLATION {text!r}: a JSON object with position and line, and arrivals_per_min")
     return Configuration(**given)
 
 
@@ -402,11 +411,21 @@ def probe_summary(
     }
 
 
-def run_workers(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    """task8_common.run_workers beside a commit probe."""
+def run_workers(
+    manifest: dict[str, Any],
+    execute: Callable[[dict[str, Any]], dict[str, Any]],
+    deadline: float = common.DEADLINE_SECONDS,
+    retry_units: str | None = None,
+    b_oltp: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """task8_common.run_workers beside a commit probe; with arrivals_per_min task8_hybrid_ol.open_workers."""
 
+    rate = _installed["config"].arrivals_per_min
     with CommitProbe() as probe:
-        outcome = _installed["saved"][common]["run_workers"](*args, **kwargs)
+        if rate is None:
+            outcome = _installed["saved"][common]["run_workers"](manifest, execute, deadline, retry_units, b_oltp=b_oltp)
+        else:
+            outcome = hybrid_ol.open_workers(manifest, execute, rate / 60, deadline, retry_units, b_oltp=b_oltp)
     return {**outcome, "commit_probe": probe.summary()}
 
 

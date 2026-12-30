@@ -104,6 +104,9 @@ def task8(directory: Path, database: str, experiment: str) -> list[dict]:
             else:
                 row |= {"line": ABLATION[ABLATION_TASK8.get(r["line"], r["line"])], "calls_without_retries": r["history"] + 3,
                         "calls_after_search": r["position"], "used_in": "Figure 8"}
+                ol = r["hybrid_ol"]  # the tasks arrive at a rate; there are no OLTP transactions
+                row |= {"clients": "", "tasks_per_min": number(ol["rate"] * 60), "in_flight_limit": ol["in_flight_limit"],
+                        "arrival_seconds": number(ol["requests"] / ol["rate"])}
         rows.append(row)
     return rows
 

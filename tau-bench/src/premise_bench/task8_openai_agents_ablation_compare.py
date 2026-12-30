@@ -17,6 +17,11 @@ Stages:
     eval-ablation-smoke  the five lines at a = 2 and 8, 4 workers x 1 task
                          (10 runs), to check a machine
 
+With --arrivals-per-min R the same tasks arrive one by one, R a minute, whatever
+else is running, in place of 16 workers that begin at once: beside those a
+commit makes every other task on the date begin its search again at the same
+moment, so that the next commit always finds them at their last calls.
+
 --lines runs other lines: Figure 8 has ssi,base,repair,pushdown,early. Order: seed by seed, a by a;
 the lines of one seed and a run one after the other on one manifest, backward
 on an odd seed.
@@ -92,7 +97,21 @@ class Run:
         return f"{self.condition.key(0.0)}-a{self.position}-{self.line}-{backend}"
 
     def configuration(self) -> ablation.Configuration:
-        return ablation.Configuration(self.position, self.line)
+        return ablation.Configuration(self.position, self.line, arrivals_of(self.condition))
+
+
+@dataclasses.dataclass(frozen=True)
+class Arriving(Condition):
+    """A condition whose tasks arrive at a rate: workers x requests_per_worker of them, one every 60 / rate seconds."""
+
+    arrivals_per_min: float = 4.0
+
+    def key(self, d: float) -> str:
+        return f"{super().key(d)}-o{self.arrivals_per_min:g}"
+
+
+def arrivals_of(condition: Condition) -> float | None:
+    return getattr(condition, "arrivals_per_min", None)
 
 
 SWEEP = Condition(16, "hotspot:0.9", 2)  # the agents only, no OLTP transactions beside them
@@ -115,7 +134,7 @@ STAGES = ("eval-ablation", "eval-ablation-smoke")
 
 
 def chosen_runs(args: argparse.Namespace) -> list[Run]:
-    """The stage's runs, narrowed by --lines, --positions and --seeds."""
+    """The stage's runs, narrowed by --lines, --positions and --seeds, at --arrivals-per-min when given."""
 
     lines = dbos_compare.listed(args.lines, str, "lines", ORDER)
     positions = dbos_compare.listed(args.positions, int, "positions", ablation.POSITIONS)
@@ -127,6 +146,12 @@ def chosen_runs(args: argparse.Namespace) -> list[Run]:
     ]
     if not chosen:
         raise SystemExit(f"nothing of {args.stage} is left to run")
+    if args.arrivals_per_min is not None:
+        chosen = [
+            dataclasses.replace(run, condition=Arriving(
+                **dataclasses.asdict(run.condition), arrivals_per_min=args.arrivals_per_min
+            )) for run in chosen
+        ]
     return chosen
 
 
@@ -147,7 +172,9 @@ def launcher_methods() -> Iterator[None]:
 
 
 def run_environment(llm_env: dict[str, str], run: Run) -> dict[str, str]:
-    return {**llm_env, "TASK8_SDK_ABLATION": json.dumps({"position": run.position, "line": run.line})}
+    rate = arrivals_of(run.condition)
+    given = {"position": run.position, "line": run.line, **({} if rate is None else {"arrivals_per_min": rate})}
+    return {**llm_env, "TASK8_SDK_ABLATION": json.dumps(given)}
 
 
 def expected_llm(llm: dict[str, Any]) -> dict[str, Any]:
@@ -174,6 +201,13 @@ def configuration_problems(run: Run, result: dict[str, Any], calibration: str) -
         problems.append("the run's calibration is not the one asked for")
     if result["consistency_check"]:
         problems.append(f"{len(result['consistency_check'])} inconsistent bookings or replies")
+    rate = config.arrivals_per_min
+    if rate is not None:
+        block = result.get("hybrid_ol") or {}
+        if abs(60 * block.get("rate", 0.0) - rate) > 1e-6:
+            problems.append(f"the tasks arrived at {block.get('rate')} a second, not {rate:g} a minute")
+        if block.get("waited"):
+            problems.append(f"{block['waited']} tasks waited for a worker")
     probe = result.get("commit_probe") or {}
     if probe.get("error") or not probe.get("commits"):
         problems.append(f"the commit probe: {probe.get('error') or 'no commit'}")
@@ -220,6 +254,8 @@ def run_line(
             events, manifest, (result.get("b_oltp") or {}).get("seconds")
         )
         line["commit_probe"] = result.get("commit_probe")
+        if "hybrid_ol" in result:
+            line["hybrid_ol"] = result["hybrid_ol"]
         line["replayed_dollars"] = round(
             sum((r.get("model_cost") or {}).get("dollars", 0.0) for r in result["records"]), 4
         )
@@ -591,6 +627,8 @@ def main() -> None:
         one.add_argument("--lines", help=f"comma-separated: {', '.join(ORDER)}")
         one.add_argument("--positions", help="comma-separated a values: 2, 4, 6, 8")
         one.add_argument("--seeds", help="comma-separated; the stage's seeds that are also given run")
+        one.add_argument("--arrivals-per-min", type=float, metavar="R",
+                         help="the tasks arrive one by one, R a minute (default: every worker begins at once)")
     run_parser.add_argument("--sampled-latency", type=Path, required=True, metavar="FILE",
                             help="the calibration of the family the calls' latencies are drawn from")
     run_parser.add_argument("--deadline", type=float, default=DEADLINE, help=f"seconds a task (default {DEADLINE:g})")
