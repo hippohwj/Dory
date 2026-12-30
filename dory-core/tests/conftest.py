@@ -6,6 +6,7 @@
     test_once.py        a workflow ID that commits at most once, and cancel
     test_private.py     which Data calls a private execution replays
     test_row_locks.py   on PostgreSQL, the rows a Data call locks, locked first
+    test_savepoints.py  on PostgreSQL, savepoints and checks in few messages
     test_unchanged_run.py
                         a V without the function when nothing changed
     test_waits.py       the waits after conflicts, the places for an open V,

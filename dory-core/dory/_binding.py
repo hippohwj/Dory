@@ -104,6 +104,11 @@ class DatabaseBinding(Generic[Tx]):
     # it ended the transaction, or there are no savepoints.
     ended_by_error: ClassVar[str] = ENDED
     no_savepoints: ClassVar[str] = "a Data call failed, and the database has no savepoint to undo it alone"
+    # Whether a conflict is over when it is reported: the other transaction
+    # has committed, and a new one of Dory's reads what it wrote. A private
+    # transaction then waits after a conflict as V does, not as after a lock
+    # that it could not get and that may still be held.
+    conflicts_are_over: ClassVar[bool] = False
     # SQLSTATEs that say that the savepoint, or the transaction, is not there.
     _no_savepoint: ClassVar[frozenset[str]] = frozenset()
 
@@ -141,8 +146,8 @@ class DatabaseBinding(Generic[Tx]):
         return None
 
     def _end_checks(self, tx: Tx) -> None:
-        """At the end of a Data call, in its savepoint: check what the DBMS
-        would check only at COMMIT."""
+        """At the end of a Data call, the last thing before its savepoint is
+        released: check what the DBMS would check only at COMMIT."""
 
     def _before_commit(self, v: Tx) -> None:
         """Right before COMMIT."""
@@ -322,8 +327,8 @@ class DatabaseBinding(Generic[Tx]):
                 raise DoryError(Reason.UNSUPPORTED, violation)
             session.flush()  # unflushed ORM writes are invisible to SQL
             wrote = None if before is None else self.rows_written(tx) != before
-            self._end_checks(tx)
             payload = self._canon.result_bytes(value)
+            self._end_checks(tx)
         except (DorySignal, DoryError):
             self._end_call(tx, session, release=False)
             raise

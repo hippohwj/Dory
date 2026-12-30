@@ -28,36 +28,54 @@ private one, begins with them (_take_row_locks). The first one that meets such
 a conflict is thus the last. The locks are the application's own statements,
 only earlier, so what commits is what would have; they end with the
 transaction, and none is held while a model is called.
+
+The first lock can still meet a conflict, when it had to wait and the one that
+had the row commits: the snapshot is from before the wait. Nothing was done in
+the transaction yet, so it is begun again at once. And two transactions of this
+process that begin with the same lock take turns (_turns.py).
+
+From the first lock to the end of the transaction, one that others write to is
+a pivot for SSI as soon as one of them waits for the row, so what counts is how
+long that takes. Dory's own statements are therefore sent in as few messages as
+possible: the beginning in one round trip (_execute_all), the savepoints and
+checks with the calls' own statements (_savepoints.py, _end_checks).
 """
 
 from __future__ import annotations
 
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, Optional
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection, Engine, Transaction
 
 from ._binding import BusinessTx, DatabaseBinding
 from ._codec import Canonicalizer
 from ._config import DoryConfig
+from ._errors import RetryableDbError
 from ._function import executing_call
-from ._sqlstate import is_retryable_sqlstate, sqlstate_of
+from ._savepoints import Savepoints
+from ._savepoints import install as install_savepoints
+from ._sqlstate import CONFLICT, LOCK_TIMEOUT, is_retryable_sqlstate, sqlstate_of
+from ._turns import Turns
 from ._types import Call
 
 # The defaults of the connection; a parameter in the URL overrides its own.
 _CONNECT: dict[str, Any] = {"application_name": "dory", "connect_timeout": 10}
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class PostgreSQLTx(BusinessTx):
-    # Constraints declared INITIALLY DEFERRED, read once per transaction:
-    # each Data call puts them back in that mode after its check.
-    initially_deferred: Optional[list[str]] = None
+    savepoints: Savepoints
+    # Constraints declared INITIALLY DEFERRED, read once per transaction: each
+    # Data call puts them back in that mode after its check. The commit guard's
+    # is one of them.
+    initially_deferred: str
+    turns: Collection[str] = ()  # the row locks it has its turn for (_turns.py)
     # V only: its session on the server (pid, backend_start), to end it when
     # the connection is lost, and its transaction ID, to find out what became
     # of V when that happens at COMMIT (has_committed).
@@ -80,9 +98,12 @@ class PostgreSQLBinding(DatabaseBinding[PostgreSQLTx]):
     # invalid_savepoint_specification, no_active_sql_transaction
     _no_savepoint = frozenset({"3B001", "25P01"})
     _completed_at = "now()"
+    conflicts_are_over = True
 
     def __init__(self, config: DoryConfig, canon: Canonicalizer) -> None:
         super().__init__(config, canon)
+        self._turns = Turns()
+        install_savepoints(self.engine)
         sa.event.listen(self.engine, "before_cursor_execute", self._note_row_lock)
 
     def _engine(self, url: sa.engine.URL, kwargs: dict[str, Any]) -> Engine:
@@ -92,48 +113,89 @@ class PostgreSQLBinding(DatabaseBinding[PostgreSQLTx]):
 
     # --- a transaction ----------------------------------------------------------
 
-    def _open(self, conn: Connection, private: bool, calls: Sequence[Call]) -> PostgreSQLTx:
-        if not conn.info.get(_GUARD_CREATED):  # once per physical connection
-            conn.exec_driver_sql(_CREATE_GUARD)
-            conn.commit()
-            conn.info[_GUARD_CREATED] = True
-        conn.execution_options(isolation_level="SERIALIZABLE")
-        tx = PostgreSQLTx(conn, conn.begin())
-        conn.info[_ROW_LOCKS] = {}
-        if private:
-            config = self._config
-            conn.exec_driver_sql(f"SET LOCAL lock_timeout = {int(config.outside_v_lock_timeout_ms)}")
-            conn.exec_driver_sql(
-                f"SET LOCAL statement_timeout = {int(config.outside_v_statement_timeout_ms)}"
-            )
-        # Only SET came before: the snapshot is the first lock's.
-        if not self._take_row_locks(tx, calls):
-            return self._open(conn, private, calls)
-        conn.exec_driver_sql(_ARM_GUARD)
-        if not private:
-            pid, started, tx.xid = conn.execute(sa.text(_V)).one()
-            tx.backend = (pid, started)
+    def begin(self, *, private: bool = False, calls: Sequence[Call] = ()) -> PostgreSQLTx:
+        """Waits for the transaction's turn first, a private one no longer than
+        it would wait for the lock itself."""
+        turns = sorted({f"{sql} {values!r}" for call in calls for sql, values in call.row_locks})
+        limit = int(self._config.outside_v_lock_timeout_ms) / 1000 if private else None
+        if not self._turns.take(turns, first=not private, timeout=limit or None):
+            raise RetryableDbError(LOCK_TIMEOUT, "another transaction of this process has the row")
+        try:
+            tx = super().begin(private=private, calls=calls)
+        except BaseException:
+            self._turns.give_back(turns)
+            raise
+        tx.turns = turns
         return tx
 
-    def _take_row_locks(self, tx: PostgreSQLTx, calls: Sequence[Call]) -> bool:
-        """A conflict or a timing error raises, and the transaction is begun
-        again as after any other. When a statement fails otherwise (the table
-        is gone, say), the locks are forgotten and the transaction is rolled
-        back, to be begun without them: returns False. The error is then the
-        call's, if it still is one."""
+    def _over(self, tx: PostgreSQLTx) -> None:
+        turns, tx.turns = tx.turns, ()
+        self._turns.give_back(turns)
+
+    def _roll_back(self, tx: PostgreSQLTx) -> bool:
         try:
-            for call in calls:
-                for statement, parameters in call.row_locks:
-                    tx.connection.exec_driver_sql(statement, parameters).close()
-        except sa.exc.DBAPIError as exc:
-            sqlstate = sqlstate_of(exc)
-            if exc.connection_invalidated or (sqlstate is not None and is_retryable_sqlstate(sqlstate)):
-                raise
-            tx.transaction.rollback()
-            for call in calls:
-                call.row_locks.clear()
-            return False
-        return True
+            return super()._roll_back(tx)
+        finally:
+            self._over(tx)
+
+    def commit(self, v: PostgreSQLTx) -> None:
+        try:
+            super().commit(v)
+        finally:
+            self._over(v)
+
+    def _open(self, conn: Connection, private: bool, calls: Sequence[Call]) -> PostgreSQLTx:
+        backend = conn.info.get(_BACKEND)
+        if backend is None:  # once per physical connection
+            conn.exec_driver_sql(_CREATE_GUARD)
+            backend = conn.info[_BACKEND] = tuple(conn.exec_driver_sql(_SESSION).one())
+            conn.commit()
+        conn.execution_options(isolation_level="SERIALIZABLE")
+        transaction, (xid, deferred) = self._begin_with_locks(conn, private, calls)
+        return PostgreSQLTx(
+            connection=conn,
+            transaction=transaction,
+            savepoints=Savepoints(conn, _only_reads),
+            initially_deferred=deferred,
+            backend=None if private else backend,
+            xid=None if private else xid,
+        )
+
+    def _begin_with_locks(
+        self, conn: Connection, private: bool, calls: Sequence[Call]
+    ) -> tuple[Transaction, Sequence[Any]]:
+        """Begin the transaction, lock the rows the calls lock and arm the
+        guard, whose row is returned (_ARM_AND_READ): only SET comes before
+        the locks, so the snapshot is the first lock's. A conflict there
+        means that the row was locked and has changed since, and the
+        transaction is begun again at once. When a statement fails otherwise
+        (the table is gone, say), the locks are forgotten and the transaction
+        begins without them; the error is then the call's, if it still is one."""
+        config, tries = self._config, 0
+        settings: list[tuple[str, Any]] = []
+        if private:
+            settings = [
+                (f"SET LOCAL lock_timeout = {int(config.outside_v_lock_timeout_ms)}", None),
+                (f"SET LOCAL statement_timeout = {int(config.outside_v_statement_timeout_ms)}", None),
+            ]
+        while True:
+            transaction = conn.begin()
+            conn.info[_ROW_LOCKS] = {}
+            locks = [lock for call in calls for lock in call.row_locks]
+            try:
+                return transaction, _execute_all(conn, [*settings, *locks, (_ARM_AND_READ, None)])
+            except sa.exc.DBAPIError as exc:
+                sqlstate, tries = sqlstate_of(exc), tries + 1
+                if exc.connection_invalidated:
+                    raise
+                if sqlstate is None or not is_retryable_sqlstate(sqlstate):
+                    if not locks:
+                        raise
+                    for call in calls:
+                        call.row_locks.clear()
+                elif sqlstate not in CONFLICT or tries == _LOCK_TRIES:
+                    raise
+            transaction.rollback()
 
     def _note_row_lock(
         self, conn: Connection, cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool
@@ -158,18 +220,28 @@ class PostgreSQLBinding(DatabaseBinding[PostgreSQLTx]):
         status = getattr(getattr(dbapi, "info", None), "transaction_status", None)
         return None if status is None else int(status) in (1, 2, 3)  # ACTIVE, INTRANS, INERROR
 
+    def rows_written(self, tx: PostgreSQLTx) -> Optional[int]:
+        if not self.counts_writes():
+            return None
+        count = tx.savepoints.reading(self._writes)
+        return None if count is None else int(count)
+
     def _end_checks(self, tx: PostgreSQLTx) -> None:
         """Check the call's deferred constraints, then put the constraints
         declared INITIALLY DEFERRED back in that mode, so that the next call
         starts as it would in a transaction of its own. The commit guard is
-        lifted for the check and armed again after it; that list includes it."""
-        conn = tx.connection
-        if tx.initially_deferred is None:
-            tx.initially_deferred = list(conn.execute(sa.text(_INITIALLY_DEFERRED)).scalars())
-        conn.exec_driver_sql(_LIFT_GUARD)
-        conn.exec_driver_sql("SET CONSTRAINTS ALL IMMEDIATE")
-        conn.exec_driver_sql(f"SET CONSTRAINTS {', '.join(tx.initially_deferred)} DEFERRED")
-        conn.exec_driver_sql(_ARM_GUARD)
+        lifted for the check and armed again after it; the list of those
+        constraints includes it. One message, with the end of the call's
+        savepoint; none after a call that only read, which has nothing to
+        check."""
+        tx.savepoints.end_call(
+            [
+                _LIFT_GUARD,
+                "SET CONSTRAINTS ALL IMMEDIATE",
+                f"SET CONSTRAINTS {tx.initially_deferred} DEFERRED",
+                _ARM_GUARD,
+            ]
+        )
 
     def _refused(self, exc: BaseException) -> Optional[str]:
         diag = getattr(getattr(exc, "orig", None) or exc, "diag", None)
@@ -232,6 +304,44 @@ class PostgreSQLBinding(DatabaseBinding[PostgreSQLTx]):
 _ROW_LOCKS = "dory_row_locks"  # in Connection.info: the current transaction's, by the call's position
 
 
+def _execute_all(conn: Connection, statements: Sequence[tuple[str, Any]]) -> Sequence[Any]:
+    """Execute them in this order and return the last one's row. In one round
+    trip where the driver can (psycopg's pipeline); the first error is raised,
+    and nothing after it is executed."""
+    driver = conn.connection.dbapi_connection
+    assert driver is not None
+    if not _has_pipeline(driver):
+        for statement, parameters in statements:
+            result = conn.exec_driver_sql(statement, parameters)
+            row = result.fetchone() if result.returns_rows else None
+            result.close()
+        assert row is not None
+        return row
+    base = conn.dialect.loaded_dbapi.Error
+    try:
+        with driver.pipeline():
+            for statement, parameters in statements:
+                cursor = driver.execute(statement, parameters)
+        return cursor.fetchone()  # type: ignore[no-any-return]
+    except base as exc:
+        # As SQLAlchemy raises it, which did not see the statement.
+        lost = conn.dialect.is_disconnect(exc, driver, None)
+        if lost:
+            conn.invalidate(exc)
+        raise sa.exc.DBAPIError.instance(
+            None, None, exc, base, connection_invalidated=lost, dialect=conn.dialect
+        ) from exc
+
+
+def _has_pipeline(driver: Any) -> bool:
+    """psycopg 3 with a libpq that has it."""
+    if not hasattr(driver, "pipeline"):
+        return False
+    import psycopg
+
+    return bool(psycopg.Pipeline.is_supported())
+
+
 @lru_cache(maxsize=1024)
 def _locks_rows(statement: str) -> bool:
     """Whether it is a SELECT ... FOR UPDATE that may be executed once more:
@@ -241,7 +351,20 @@ def _locks_rows(statement: str) -> bool:
     return _FOR_UPDATE.fullmatch(text) is not None and _FUNCTION.search(text) is None
 
 
+@lru_cache(maxsize=1024)
+def _only_reads(statement: str) -> bool:
+    """Whether it is a SELECT that changes nothing: one statement that locks no
+    rows and calls no function. Told by the text, as above; a view that hides a
+    function that writes is taken for a table."""
+    text = _PLACEHOLDER.sub("?", statement)
+    return (
+        _SELECT.fullmatch(text) is not None and _LOCKS.search(text) is None and _FUNCTION.search(text) is None
+    )
+
+
 _PLACEHOLDER = re.compile(r"%\(\w+\)s")
+_SELECT = re.compile(r"\s*SELECT\b[^;]*;?\s*", re.IGNORECASE)
+_LOCKS = re.compile(r"\bFOR\s+(NO\s+KEY\s+UPDATE|UPDATE|KEY\s+SHARE|SHARE)\b", re.IGNORECASE)
 _FOR_UPDATE = re.compile(
     r"\s*SELECT\b[^;]*\bFOR\s+(NO\s+KEY\s+)?UPDATE(\s+OF\s+[\w\s,.\"]+)?(\s+(NOWAIT|SKIP\s+LOCKED))?\s*;?\s*",
     re.IGNORECASE,
@@ -253,23 +376,17 @@ _FUNCTION = re.compile(
     re.IGNORECASE,
 )
 
-# V's session on the server, and its transaction ID.
-_V = (
-    "SELECT pid, backend_start, pg_current_xact_id()::text FROM pg_catalog.pg_stat_activity"
-    " WHERE pid = pg_backend_pid()"
-)
+# How often a transaction whose first row locks meet a conflict is begun again
+# at once, before the conflict goes the usual way.
+_LOCK_TRIES = 20
+
+# The session on the server.
+_SESSION = "SELECT pid, backend_start FROM pg_catalog.pg_stat_activity WHERE pid = pg_backend_pid()"
 _XACT_STATUS = "SELECT pg_xact_status(CAST(:xid AS xid8))"
 _END_SESSION = (
     "SELECT pg_catalog.pg_terminate_backend(pid, :wait_ms) FROM pg_catalog.pg_stat_activity"
     " WHERE pid = :pid AND backend_start = :started"
 )
-
-_INITIALLY_DEFERRED = """
-SELECT quote_ident(n.nspname) || '.' || quote_ident(c.conname)
-FROM pg_catalog.pg_constraint c
-JOIN pg_catalog.pg_namespace n ON n.oid = c.connamespace
-WHERE c.condeferred AND NOT pg_catalog.pg_is_other_temp_schema(n.oid)
-"""
 
 # The commit guard: two equal rows violate a unique constraint that is
 # checked at COMMIT. Temp tables take no SIREAD locks and are private to the
@@ -281,7 +398,14 @@ _CREATE_GUARD = (
 )
 _ARM_GUARD = "INSERT INTO pg_temp.dory_commit_guard VALUES (0), (0)"
 _LIFT_GUARD = "DELETE FROM pg_temp.dory_commit_guard"
-_GUARD_CREATED = "dory_commit_guard"  # in Connection.info, which belongs to the physical connection
+_BACKEND = "dory_backend"  # in Connection.info, which belongs to the physical connection
+# At the begin of a transaction, with its ID and the constraints declared INITIALLY DEFERRED.
+_ARM_AND_READ = f"""
+{_ARM_GUARD} RETURNING pg_current_xact_id()::text, (
+  SELECT string_agg(quote_ident(n.nspname) || '.' || quote_ident(c.conname), ', ')
+  FROM pg_catalog.pg_constraint c JOIN pg_catalog.pg_namespace n ON n.oid = c.connamespace
+  WHERE c.condeferred AND NOT pg_catalog.pg_is_other_temp_schema(n.oid))
+"""
 _GUARD_CHECKED = (
     "SET CONSTRAINTS ALL IMMEDIATE inside a Dory Data call: it checks Dory's "
     "commit guard; name the constraints to check instead"

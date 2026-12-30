@@ -1,7 +1,7 @@
 """
-Figure 8's ablation (E7 of the Section 7 runs) on the OpenAI Agents SDK:
-Dory's optimizations stacked one at a time on the ReAct agent, with the
-flight search moved through the task.
+Figure 8's ablation (E7 of the Section 7 runs) on the OpenAI Agents SDK: the
+long transaction, Dory's protocol, and each of Dory's optimizations alone and
+both on the ReAct agent, with the flight search moved through the task.
 
 The task is experiment 2(c)'s family on the SDK at K = 7
 (task8_openai_agents_history: 11 model calls, the profile's and N = 10),
@@ -17,18 +17,23 @@ Before every reservation is open the agent cannot know which flight it
 wants, so at every a it searches the route and the date, without a flight
 number, and the booking picks the flight.
 
-The lines (LINES) are the figure's bars, each the one before it and one
-optimization more:
+The lines (LINES) are the figure's bars, in its order:
 
-    base       the plain tools: the model reads the seat counts and the fares;
-               a change is found by V, at the commit (Section 3's protocol)
-    reduction  observation reduction (5.1), predicate pushdown and variable
-               binding: dory-c2's tools, the search returns whether there are
-               seats for 2 and for 1 and whether two fares fit the budget; the
-               fare is bound unread and charged by an expression
-    full       early validation and repair (5.2): between two model calls the
-               db steps so far are checked, and repair starts at the first
-               that changed. The Dory of the other figures.
+    ssi        Long-SSI: the whole task in one SERIALIZABLE transaction, tried
+               again from the start until the deadline. The plain tools, those
+               of base, so that the two differ in the protocol alone (the
+               other figures' Long-SSI has dory-c2's tools: TASK8_OBSERVING)
+    base       Dory's protocol (Section 3) with the plain tools: the model
+               reads the seat counts and the fares; a change is found by V, at
+               the commit
+    repair     base with early validation and repair (5.2): between two model
+               calls the db steps so far are checked, and repair starts at the
+               first that changed
+    reduction  base with observation reduction (5.1), predicate pushdown and
+               variable binding: dory-c2's tools, the search returns whether
+               there are seats for 2 and for 1 and whether two fares fit the
+               budget; the fare is bound unread and charged by an expression
+    full       both. The Dory of the other figures.
 
 Three more run with --lines alone (OTHERS), none of them in the figure:
 pushdown, predicate pushdown without variable binding (dory-c2a's tools, which
@@ -36,8 +41,8 @@ return the fare); early, pushdown with early repair; and prefix, a control:
 base with repair_mode prefix, which calls the model again for everything from
 the first change on. The others reuse an answer whose request is unchanged;
 since every call of a ReAct agent reads the whole conversation, the two should
-do the same work here. Every line skips read-only db steps in its
-transactions outside V (task8_openai_agents.dory_settings).
+do the same work here. Every line of Dory skips read-only db steps in
+its transactions outside V (task8_openai_agents.dory_settings).
 
 Neither the family's files nor task 8's change. install() installs the
 family with K = 7 and points names of task8_openai_agents and of
@@ -50,6 +55,10 @@ task8_common at this module's, in this process only:
 - DORY_EXTRA holds the line's repair_mode and early_validation;
 - the business database's commits do not wait for the log's flush
   (task8_hybrid_ol.relax_durability, after each reset);
+- with arrivals_per_min the tasks arrive one by one at that rate, whatever else
+  is running (task8_hybrid_ol.open_workers), and a task's latency and deadline
+  count from its arrival; without it each worker runs its tasks one after the
+  other, all workers from the start;
 - the workers run beside a CommitProbe: a small transaction committed every
   PROBE_INTERVAL seconds, whose times say whether the database's commits
   stalled during the run (commit_probe in the run's output);
@@ -63,7 +72,8 @@ for the booking that committed, seats and fare, and the reply must name the
 charge.
 
 PostgreSQL only. The configuration comes as JSON in TASK8_SDK_ABLATION:
-{"position": 8, "line": "full"}. task8_openai_agents_ablation_method
+{"position": 8, "line": "full"}, with "arrivals_per_min": 4 for tasks that
+arrive at a rate. task8_openai_agents_ablation_method
 installs it and runs; task8_openai_agents_ablation_compare runs the
 experiment.
 """
@@ -78,7 +88,7 @@ import os
 import re
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 import sqlalchemy as sa
 
@@ -96,18 +106,22 @@ POSITIONS = (2, 4, 6, 8)  # a: the model calls after the search
 
 @dataclasses.dataclass(frozen=True)
 class Line:
-    """A bar: the program's variant (its tools) and Dory's two settings."""
+    """A bar: the program's variant (its tools) and Dory's two settings, None without Dory."""
 
     variant: str
-    early_validation: str
-    repair_mode: str = "selective_reuse"  # "lineage" in the result sets up to 2026-12
+    early_validation: str | None
+    repair_mode: str | None = "selective_reuse"  # "lineage" in the result sets up to 2026-12
 
     def dory_settings(self) -> dict[str, str]:
+        if self.early_validation is None or self.repair_mode is None:
+            return {}
         return {"repair_mode": self.repair_mode, "early_validation": self.early_validation}
 
 
 LINES = {
+    "ssi": Line("long-ssi", None, None),
     "base": Line("dory", "off"),
+    "repair": Line("dory", "repair"),
     "reduction": Line("dory-c2", "off"),
     "full": Line("dory-c2", "repair"),
 }
@@ -121,16 +135,19 @@ ALL_LINES = {**LINES, **OTHERS}
 
 @dataclasses.dataclass(frozen=True)
 class Configuration:
-    """One line at one a."""
+    """One line at one a; arrivals_per_min: the tasks arrive at that rate, None: 16 workers run theirs in turn."""
 
     position: int
     line: str
+    arrivals_per_min: float | None = None
 
     def __post_init__(self) -> None:
         if self.position not in POSITIONS:
             raise ValueError(f"position {self.position!r}: one of {', '.join(map(str, POSITIONS))}")
         if self.line not in ALL_LINES:
             raise ValueError(f"line {self.line!r}: one of {', '.join(ALL_LINES)}")
+        if self.arrivals_per_min is not None:
+            hybrid_ol.check_rate(self.arrivals_per_min)
 
     @property
     def opened_first(self) -> int:
@@ -145,7 +162,8 @@ class Configuration:
     def to_dict(self) -> dict[str, Any]:
         """What a run records of it."""
 
-        return {"position": self.position, "line": self.line, **dataclasses.asdict(self.settings)}
+        rate = {} if self.arrivals_per_min is None else {"arrivals_per_min": self.arrivals_per_min}
+        return {"position": self.position, "line": self.line, **rate, **dataclasses.asdict(self.settings)}
 
 
 def configuration_from_env(environ: Any = os.environ) -> Configuration:
@@ -153,8 +171,8 @@ def configuration_from_env(environ: Any = os.environ) -> Configuration:
     if not text:
         raise ValueError('TASK8_SDK_ABLATION is not set: a JSON object such as {"position": 8, "line": "full"}')
     given = json.loads(text)
-    if not isinstance(given, dict) or set(given) != {"position", "line"}:
-        raise ValueError(f"TASK8_SDK_ABLATION {text!r}: a JSON object with position and line")
+    if not isinstance(given, dict) or set(given) - {"arrivals_per_min"} != {"position", "line"}:
+        raise ValueError(f"TASK8_SDK_ABLATION {text!r}: a JSON object with position and line, and arrivals_per_min")
     return Configuration(**given)
 
 
@@ -241,7 +259,7 @@ def instructions(position: int) -> dict[str, str]:
 def instructions_sha256(config: Configuration) -> str:
     """The digest of what the line's agent is told, which a run records and the runner checks."""
 
-    name = {"dory": "INSTRUCTIONS", "dory-c2a": "C2A_INSTRUCTIONS", "dory-c2": "C2_INSTRUCTIONS"}
+    name = {"long-ssi": "INSTRUCTIONS", "dory": "INSTRUCTIONS", "dory-c2a": "C2A_INSTRUCTIONS", "dory-c2": "C2_INSTRUCTIONS"}
     return hashlib.sha256(instructions(config.position)[name[config.settings.variant]].encode()).hexdigest()
 
 
@@ -393,11 +411,21 @@ def probe_summary(
     }
 
 
-def run_workers(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    """task8_common.run_workers beside a commit probe."""
+def run_workers(
+    manifest: dict[str, Any],
+    execute: Callable[[dict[str, Any]], dict[str, Any]],
+    deadline: float = common.DEADLINE_SECONDS,
+    retry_units: str | None = None,
+    b_oltp: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """task8_common.run_workers beside a commit probe; with arrivals_per_min task8_hybrid_ol.open_workers."""
 
+    rate = _installed["config"].arrivals_per_min
     with CommitProbe() as probe:
-        outcome = _installed["saved"][common]["run_workers"](*args, **kwargs)
+        if rate is None:
+            outcome = _installed["saved"][common]["run_workers"](manifest, execute, deadline, retry_units, b_oltp=b_oltp)
+        else:
+            outcome = hybrid_ol.open_workers(manifest, execute, rate / 60, deadline, retry_units, b_oltp=b_oltp)
     return {**outcome, "commit_probe": probe.summary()}
 
 
@@ -481,6 +509,8 @@ def install(config: Configuration | None = None, environ: Any = os.environ) -> C
         raise ValueError("the ablation runs on PostgreSQL: unset TASK8_DATABASE_URL")
     if common.LLM.backend == "real":
         raise ValueError("the ablation runs on the LLM replay, not on a real model")
+    if os.environ.get("TASK8_OBSERVING"):
+        raise ValueError("the ablation's Long-SSI has the plain tools: unset TASK8_OBSERVING")
     family.install(HISTORY, environ={})
     names: dict[Any, dict[str, Any]] = {
         agents: {

@@ -1,0 +1,146 @@
+{
+  "method": "dory-c2",
+  "mode": "open_loop",
+  "model": "llm-replay:gpt-4o-2024-11-20",
+  "concurrency": 512,
+  "workflows_per_thread": null,
+  "skewness": 1.5,
+  "logical_workflow_count": 90,
+  "completed_count": 90,
+  "success_count": 90,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "deadline_seconds": 300.0,
+  "retry_to_deadline": true,
+  "timed_out_count": 0,
+  "wall_seconds": 130.25121179199778,
+  "latency_seconds": {
+    "mean": 14.151709823380225,
+    "p50": 12.461044661467895,
+    "p95": 27.59444004080723,
+    "p99": 34.71630935853114,
+    "max": 37.51408802997321
+  },
+  "throughput": 0.6909724582349668,
+  "total_model_calls": 532,
+  "model_calls_per_request": 5.911111111111111,
+  "loop_runs_per_request": 1.7555555555555555,
+  "place_new_order_calls": 131,
+  "model_usage": {
+    "calls": 532,
+    "model_seconds": 0.498324,
+    "seconds": 1249.296068,
+    "prompt_tokens": 2123076,
+    "cached_tokens": 1726976,
+    "completion_tokens": 73598,
+    "errors": 0,
+    "sampled_seconds": 1247.593484
+  },
+  "model_cost": {
+    "calls": 532,
+    "prompt_tokens": 2143508.9,
+    "cached_tokens": 1747001.0,
+    "completion_tokens": 74357.2,
+    "dollars": 3.918601
+  },
+  "sampled": {
+    "path": "agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json",
+    "sha256": "c493e52c4e700a753cb9965bc6dee369903995a4a93cd91e85352d5ac272e785",
+    "workload": "agent-tpcc-w1",
+    "model": "gpt-4o",
+    "served_models": [
+      "gpt-4o-2024-11-20"
+    ],
+    "dates": [
+      "2026-12-19",
+      "2026-12-21"
+    ],
+    "classes": {
+      "get_latest_order": 100,
+      "get_order_lines": 100,
+      "inspect_items": 102,
+      "place_new_order": 101,
+      "reply": 100,
+      "c2/get_latest_order": 100,
+      "c2/get_order_lines": 100,
+      "c2/inspect_items": 100,
+      "c2/place_new_order": 103,
+      "c2/reply": 105
+    },
+    "replay": "replay-1",
+    "rules": "tpcc"
+  },
+  "dory": {
+    "validates": 161,
+    "commits": 90,
+    "conflicts": 31,
+    "conflicts_outside_v": 28,
+    "timeouts_outside_v": 0,
+    "deviations": 20,
+    "repairs": 48,
+    "attempts": 90,
+    "model_runs": 532,
+    "model_reused": 0,
+    "early_repairs": 28
+  },
+  "early_validation": "repair",
+  "skip_read_only": true,
+  "dory_errors": {},
+  "observing": "c2",
+  "replies_with_the_order_id": 90,
+  "open_loop": {
+    "arrival_rate_target": 0.75,
+    "measurement_duration_s": 120.0,
+    "measurement_start_epoch": 1798632971.8034186,
+    "measurement_end_epoch": 1798633091.8034186,
+    "seed": 42,
+    "planned_arrivals": 90,
+    "submitted_arrivals": 90,
+    "missed_arrivals": 0,
+    "actual_submission_rate": 0.75,
+    "started_in_window": 90,
+    "completed_in_window": 82,
+    "successful_in_window": 82,
+    "failed_in_window": 0,
+    "goodput_in_window": 0.6833333333333333,
+    "queued_at_cutoff": 0,
+    "running_at_cutoff": 8,
+    "peak_active_in_window": 16,
+    "mean_active_in_window": 10.201022612629458,
+    "queue_wait_seconds": {
+      "mean": 0.00020448083523660898,
+      "p50": 0.00014581007417291403,
+      "p95": 0.0004545423085801303,
+      "p99": 0.000758244849275797,
+      "max": 0.001686618896201253
+    },
+    "dispatch_lag_seconds": {
+      "mean": 0.00016191764993386137,
+      "p50": 9.918026626110077e-05,
+      "p95": 0.00021520471200346946,
+      "p99": 0.0011147762625478195,
+      "max": 0.0031291069462895393
+    },
+    "end_to_end_latency_seconds": {
+      "mean": 14.152350937130137,
+      "p50": 12.461704546469264,
+      "p95": 27.59475217309081,
+      "p99": 34.71681229976239,
+      "max": 37.51443513692357
+    },
+    "drain_seconds": 10.251211791997775,
+    "transactions_in_window": {
+      "count": 1833,
+      "commits": 88,
+      "ms": {
+        "mean": 7.673371412252232,
+        "p50": 4.435728071257472,
+        "p95": 30.490185832604745,
+        "p99": 45.664229560643435,
+        "max": 186.93977501243353
+      }
+    }
+  },
+  "cohort_success_rate": 1.0,
+  "counter_scope": "all submitted workflows, including drain"
+}

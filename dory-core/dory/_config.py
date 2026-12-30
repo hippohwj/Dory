@@ -89,7 +89,8 @@ class DoryConfig:
     outside_v_statement_timeout_ms: int = 10_000
     # The wait before a private execution that met a conflict or a timeout is
     # run again, growing the same way over the whole run. Without it many
-    # workflows that want one row keep the one that has it from finishing.
+    # workflows that want one row keep the one that has it from finishing. On
+    # PostgreSQL only after a timeout: after a conflict it waits as V does.
     outside_v_lock_backoff_seconds: float = 0.2
     outside_v_lock_backoff_max_seconds: float = 4.0
     # How long to try to find out whether a V whose connection was lost at

@@ -5,8 +5,9 @@
 # premise_bench.replay_model; CALIBRATION, by default
 # results/eval-calibration-gpt-4o/task8-replay.json; a latency-only file such as
 # task8.json gives the fake model's answers held to a drawn latency), except E5,
-# whose calls take a fixed d. Every line calls dory-c2's tools; Dory is dory-c2 with early
-# validation (repair).
+# whose calls take a fixed d, and real-32, whose calls are the real model's.
+# Every line calls dory-c2's tools; Dory is dory-c2 with early validation
+# (repair).
 #
 # The sets (SET) and the lines they give:
 #
@@ -41,6 +42,20 @@
 #               four and 512 in flight were set aside: one client process is
 #               kept, 2026-12-22). PostgreSQL's max_connections must cover
 #               the workers (1044 connections for 512).
+#   real-32     e1-rate-32's requests on the real model in place of the LLM
+#               replay, a 300 s deadline, up to 256 in flight as Figure 6's
+#               long transactions have; ONE method a call (METHODS), in a
+#               directory of its own, results/eval-real-32-<set>-<method>,
+#               which must not be there yet: nothing is resumed or made
+#               again, so no call is paid twice. Set the model
+#               (TASK8_LLM_MODEL, TASK8_LLM_BASE_URL, TASK8_LLM_API_KEY) and
+#               TASK8_LLM_CALL_CAP, the most calls the run may send, HTTP
+#               retries included: past it the program calls no more.
+#               model_calls.jsonl has each call's answer, latency, tokens and
+#               retries, runs/*.model_exchanges.jsonl.gz each HTTP request
+#               and response whole
+#   real-check  2 requests of it at hotspot:0, where nothing conflicts: 10
+#               calls a method
 #   e1-skew     E1 (Figure 6 (c)(d)): 8 requests a minute (RATE=R for another
 #               point of the rate curve), hotspot:0 to 1, the same window
 #   e1-skew-64  the same at 64 requests a minute, without hotspot:0.9, which
@@ -142,7 +157,7 @@ POINT=${2:?$USAGE}
 GIVEN_METHODS=${METHODS:-}
 FIXTURES=160
 case "$POINT" in
-  e1-wide-*) export TASK8_MAX_WORKERS=256 ;;
+  e1-wide-* | real-*) export TASK8_MAX_WORKERS=256 ;;
   e1-dory-256) ;;
   e1-dory-*) export TASK8_MAX_WORKERS=256 ;;
   e8-T7 | e8-T8) if [ "$SET" != pg ]; then export TASK8_MAX_WORKERS=256; fi ;;
@@ -167,6 +182,12 @@ case "$SET ${TASK8_DATABASE_URL:-}" in
   "pg mssql"*) echo "pg runs on PostgreSQL: unset TASK8_DATABASE_URL" >&2; exit 1 ;;
   "pg "* | *" mssql"*) ;;
   *) echo "$SET runs on SQL Server: set TASK8_DATABASE_URL" >&2; exit 1 ;;
+esac
+case "$POINT" in
+  real-*)
+    : "${TASK8_LLM_MODEL:?}" "${TASK8_LLM_BASE_URL:?}" "${TASK8_LLM_API_KEY:?}" "${TASK8_LLM_CALL_CAP:?the most model calls}"
+    export TASK8_LLM_TEMPERATURE=0
+    case "$GIVEN_METHODS" in "" | *,*) echo "$POINT: METHODS, one method: the call cap is a method's" >&2; exit 1 ;; esac ;;
 esac
 CALIBRATION=${CALIBRATION:-results/eval-calibration-gpt-4o/task8-replay.json}
 export TASK8_OBSERVING=c2 TASK8_EARLY_VALIDATION=repair
@@ -193,6 +214,20 @@ case "$POINT" in
     WINDOW=$(window "$R") || exit 1
     # shellcheck disable=SC2206
     ARGS=(--stage eval-rate --arrival-rate "$(rate "$R")" $WINDOW) ;;
+  real-check | real-32)
+    EXPERIMENT=$POINT
+    SAMPLED=()
+    if [ "$POINT" = real-check ]; then
+      WINDOW="--workers 1 --requests-per-worker 2 --policies hotspot:0 --measure 3.75"
+    else
+      WINDOW=$(window 32) || exit 1
+    fi
+    DEADLINE=${DEADLINE:-300}
+    # shellcheck disable=SC2206
+    ARGS=(--stage eval-rate --arrival-rate "$(rate 32)" $WINDOW
+          --llm real --llm-model "$TASK8_LLM_MODEL" --reasoning-seconds 0)
+    OUT=${OUT:-results/eval-$EXPERIMENT-$SET-$METHODS}
+    if [ -e "$OUT" ]; then echo "$OUT is there already: a real run is not resumed" >&2; exit 1; fi ;;
   e1-high-128 | e1-high-256 | e1-high-512 | e1-high-1024)
     R=${POINT#e1-high-}
     EXPERIMENT=e1-high

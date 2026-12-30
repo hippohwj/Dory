@@ -13,15 +13,19 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
-from dory import DataCallError, DoryError, Reason
-from dory._postgresql import _ARM_GUARD, _V, _locks_rows
-from support import ALGORITHM_1, Calls, Db, data, reason, run
+from dory import DataCallError, DoryError, Reason, _postgresql
+from dory._errors import RetryableDbError
+from dory._postgresql import _ARM_AND_READ, _LOCK_TRIES, _locks_rows
+from dory._turns import Turns
+from dory._types import Call, CallKind
+from support import ALGORITHM_1, Calls, Db, Events, data, reason, run
 
 NO_WAITS = {"conflict_backoff_seconds": 0, "outside_v_lock_backoff_seconds": 0}
 
@@ -94,7 +98,24 @@ def test_a_row_that_others_write_all_the_time(pg: Db, locks: bool, settings: dic
     assert (other.committed, model.n) == (2, 1) and other.kept_out >= 1
 
 
-def test_the_locks_come_before_everything_else(pg: Db) -> None:
+@pytest.fixture(params=[True, False], ids=["one round trip", "one by one"])
+def begins(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """The statements each transaction began with; also for a driver that has
+    no pipeline to send them in."""
+    if not request.param:
+        monkeypatch.setattr(_postgresql, "_has_pipeline", lambda driver: False)
+    begun: list[list[str]] = []
+    execute_all = _postgresql._execute_all
+
+    def heard(conn: Any, statements: Any) -> Any:
+        begun.append([statement for statement, _ in statements])
+        return execute_all(conn, statements)
+
+    monkeypatch.setattr(_postgresql, "_execute_all", heard)
+    return begun
+
+
+def test_the_locks_come_before_everything_else(pg: Db, begins: list[list[str]]) -> None:
     pg.put("b", 5)
     statements: list[str] = []
 
@@ -113,14 +134,52 @@ def test_the_locks_come_before_everything_else(pg: Db) -> None:
         assert run(d, workflow) == 43
     finally:
         sa.event.remove(sa.engine.Engine, "before_cursor_execute", heard)
-    [v] = [n for n, statement in enumerate(statements) if statement == _V]
-    assert statements[v - 2].endswith("FOR UPDATE") and statements[v - 1] == _ARM_GUARD
-    kinds = [statement.split()[0] for statement in statements[v:] if pg.t("counter") in statement]
+    lock, arm = begins[-1]  # V's
+    assert lock.endswith("FOR UPDATE") and arm == _ARM_AND_READ
+    kinds = [statement.split()[0] for statement in statements if pg.t("counter") in statement][-4:]
     assert kinds == ["SELECT", "SELECT", "UPDATE", "SELECT"]  # read_b, then add_one with its lock again
 
 
-def test_a_conflict_at_the_first_lock_of_v(pg: Db) -> None:
-    """The row changes while V waits for it: V is begun again."""
+def test_the_beginning_is_one_round_trip(pg: Db, tmp_path: Path) -> None:
+    """As libpq tells it: the settings, the locks and the guard go out
+    together, and the server is asked once to answer."""
+    call = Call(0, "a", CallKind.DATA, b"", lambda: None)
+    for name in ("order", "b"):
+        call.row_locks.append((f"SELECT n FROM {pg.t('counter')} WHERE name = %(n)s FOR UPDATE", {"n": name}))
+    binding = pg.dory()._db
+    binding.rollback(binding.begin(calls=[call]))  # the connection has its guard table now
+    with binding.engine.connect() as conn:
+        pgconn = conn.connection.dbapi_connection.pgconn  # type: ignore[union-attr]
+    with open(tmp_path / "trace", "w+b") as file:
+        pgconn.trace(file.fileno())
+        tx = binding.begin(private=True, calls=[call])
+        pgconn.untrace()
+        binding.rollback(tx)
+        file.seek(0)
+        lines = [line.split(b"\t") for line in file.read().split(b"\n") if b"\tF\t" in line]
+    sent = [word for line in lines for word in (b"Execute", b"Sync", b"Query") if any(f.startswith(word) for f in line)]
+    # Before it the pool's ping, and BEGIN, which the driver ends with a Sync: nothing is locked yet then.
+    assert sent[-7:] == [b"Sync", *[b"Execute"] * 5, b"Sync"] and sent.count(b"Execute") == 6
+
+
+def test_a_connection_lost_at_the_first_lock(pg: Db) -> None:
+    """A lost connection, which the pool does not hand out again."""
+    call = Call(0, "a", CallKind.DATA, b"", lambda: None)
+    call.row_locks.append(("SELECT pg_terminate_backend(pg_backend_pid())", None))
+    binding = pg.dory()._db
+    with pytest.raises(RetryableDbError):
+        binding.begin(calls=[call])
+    assert binding.engine.pool.checkedout() == 0 and binding._turns.take(["any"], first=False, timeout=0)
+    call.row_locks.clear()
+    tx = binding.begin(calls=[call])
+    assert tx.connection.exec_driver_sql("SELECT 1").scalar() == 1
+    binding.rollback(tx)
+
+
+@pytest.mark.usefixtures("begins")
+def test_a_conflict_at_the_first_lock_of_v(pg: Db, events: Events) -> None:
+    """The row changes while V waits for it: V is begun again at once, which
+    is no failed attempt."""
     changing = threading.Event()
 
     def change() -> None:
@@ -141,9 +200,83 @@ def test_a_conflict_at_the_first_lock_of_v(pg: Db) -> None:
         reason("think", think)
         return n
 
-    assert run(pg.dory(**NO_WAITS), workflow) == 142
+    assert run(pg.dory(K=1), workflow) == 142
     other.join()
     assert pg.value("order") == 142
+    assert events.count(".*40001") == 0
+
+
+def test_the_first_lock_meets_a_conflict_every_time(pg: Db, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Then the conflict goes the usual way, and V waits."""
+    call = Call(0, "a", CallKind.DATA, b"", lambda: None)
+    call.row_locks.append((f"SELECT n FROM {pg.t('counter')} WHERE name = 'order' FOR UPDATE", {}))
+    binding, tries = pg.dory()._db, []
+
+    execute_all = _postgresql._execute_all
+
+    def write_behind_the_snapshot(conn: Any, statements: Any) -> Any:
+        tries.append(statements)
+        conn.exec_driver_sql("SELECT 1 FROM pg_catalog.pg_class LIMIT 1").close()  # the snapshot
+        pg.add("order", 1)
+        return execute_all(conn, statements)
+
+    monkeypatch.setattr(_postgresql, "_execute_all", write_behind_the_snapshot)
+    with pytest.raises(RetryableDbError) as failed:
+        binding.begin(calls=[call])
+    assert failed.value.sqlstate == "40001" and len(tries) == _LOCK_TRIES
+    assert binding.engine.pool.checkedout() == 0
+    assert binding._turns.take(["any"], first=False, timeout=0)
+
+
+def test_transactions_that_begin_with_the_same_lock_take_turns(pg: Db) -> None:
+    """While one has the row the other has not begun, and no session of the
+    server waits for a lock."""
+    call = Call(0, "a", CallKind.DATA, b"", lambda: None)
+    call.row_locks.append((f"SELECT n FROM {pg.t('counter')} WHERE name = 'order' FOR UPDATE", {}))
+    binding = pg.dory(outside_v_lock_timeout_ms=100)._db
+    v = binding.begin(calls=[call])
+    with pytest.raises(RetryableDbError) as failed:
+        binding.begin(private=True, calls=[call])
+    assert failed.value.sqlstate == "55P03" and binding.engine.pool.checkedout() == 1
+    began: list[float] = []
+
+    def second() -> None:
+        tx = binding.begin(calls=[call])
+        began.append(time.monotonic())
+        binding.rollback(tx)
+
+    thread = threading.Thread(target=second)
+    thread.start()
+    time.sleep(0.2)
+    assert pg.scalar("SELECT count(*) FROM pg_locks WHERE NOT granted") == 0 and began == []
+    ended = time.monotonic()
+    binding.commit(v)
+    thread.join(5)
+    assert began and began[0] >= ended
+
+
+def test_turns() -> None:
+    turns = Turns()
+    assert turns.take([], first=False, timeout=0)
+    assert turns.take(["a", "b"], first=False, timeout=0)
+    assert not turns.take(["b", "c"], first=False, timeout=0.01)
+    assert turns.take(["c"], first=False, timeout=0)  # nothing of a failed take is kept
+    order: list[str] = []
+
+    def wait(who: str, first: bool) -> None:
+        assert turns.take(["a"], first=first, timeout=5)
+        order.append(who)
+        turns.give_back(["a"])
+
+    threads = [threading.Thread(target=wait, args=args) for args in (("private", False), ("V", True))]
+    for thread in threads:
+        thread.start()
+        time.sleep(0.05)
+    turns.give_back(["a", "b"])
+    for thread in threads:
+        thread.join(5)
+    assert order == ["V", "private"]  # a V goes first, whoever came first
+    assert turns.take(["a", "b"], first=False, timeout=0)
 
 
 def test_a_lock_that_cannot_be_taken_any_more(pg: Db) -> None:

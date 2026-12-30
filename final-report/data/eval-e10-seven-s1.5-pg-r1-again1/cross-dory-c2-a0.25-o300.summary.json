@@ -1,0 +1,146 @@
+{
+  "method": "dory-c2",
+  "mode": "open_loop",
+  "model": "llm-replay:gpt-4o-2024-11-20",
+  "concurrency": 512,
+  "workflows_per_thread": null,
+  "skewness": 1.5,
+  "logical_workflow_count": 30,
+  "completed_count": 30,
+  "success_count": 30,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "deadline_seconds": 300.0,
+  "retry_to_deadline": true,
+  "timed_out_count": 0,
+  "wall_seconds": 127.28124889498577,
+  "latency_seconds": {
+    "mean": 15.851089719970089,
+    "p50": 13.090395530569367,
+    "p95": 27.494297536148192,
+    "p99": 58.728879238597614,
+    "max": 69.47542778612114
+  },
+  "throughput": 0.23569850437869053,
+  "total_model_calls": 186,
+  "model_calls_per_request": 6.2,
+  "loop_runs_per_request": 2.1,
+  "place_new_order_calls": 52,
+  "model_usage": {
+    "calls": 186,
+    "model_seconds": 0.300457,
+    "seconds": 426.060517,
+    "prompt_tokens": 749606,
+    "cached_tokens": 595328,
+    "completion_tokens": 23871,
+    "errors": 0,
+    "sampled_seconds": 425.558594
+  },
+  "model_cost": {
+    "calls": 186,
+    "prompt_tokens": 755889.8,
+    "cached_tokens": 612194.6,
+    "completion_tokens": 24550.1,
+    "dollars": 1.369985
+  },
+  "sampled": {
+    "path": "agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json",
+    "sha256": "c493e52c4e700a753cb9965bc6dee369903995a4a93cd91e85352d5ac272e785",
+    "workload": "agent-tpcc-w1",
+    "model": "gpt-4o",
+    "served_models": [
+      "gpt-4o-2024-11-20"
+    ],
+    "dates": [
+      "2026-12-19",
+      "2026-12-21"
+    ],
+    "classes": {
+      "get_latest_order": 100,
+      "get_order_lines": 100,
+      "inspect_items": 102,
+      "place_new_order": 101,
+      "reply": 100,
+      "c2/get_latest_order": 100,
+      "c2/get_order_lines": 100,
+      "c2/inspect_items": 100,
+      "c2/place_new_order": 103,
+      "c2/reply": 105
+    },
+    "replay": "replay-1",
+    "rules": "tpcc"
+  },
+  "dory": {
+    "validates": 126,
+    "commits": 30,
+    "conflicts": 80,
+    "conflicts_outside_v": 63,
+    "timeouts_outside_v": 0,
+    "deviations": 8,
+    "repairs": 25,
+    "attempts": 30,
+    "model_runs": 186,
+    "model_reused": 0,
+    "early_repairs": 17
+  },
+  "early_validation": "repair",
+  "skip_read_only": true,
+  "dory_errors": {},
+  "observing": "c2",
+  "replies_with_the_order_id": 30,
+  "open_loop": {
+    "arrival_rate_target": 0.25,
+    "measurement_duration_s": 120.0,
+    "measurement_start_epoch": 1798630309.1973505,
+    "measurement_end_epoch": 1798630429.1973505,
+    "seed": 42,
+    "planned_arrivals": 30,
+    "submitted_arrivals": 30,
+    "missed_arrivals": 0,
+    "actual_submission_rate": 0.25,
+    "started_in_window": 30,
+    "completed_in_window": 26,
+    "successful_in_window": 26,
+    "failed_in_window": 0,
+    "goodput_in_window": 0.21666666666666667,
+    "queued_at_cutoff": 0,
+    "running_at_cutoff": 4,
+    "peak_active_in_window": 7,
+    "mean_active_in_window": 3.8105792542512065,
+    "queue_wait_seconds": {
+      "mean": 0.0001667100004851818,
+      "p50": 0.00011539796832948923,
+      "p95": 0.00037727770395576946,
+      "p99": 0.00045887467451393614,
+      "max": 0.0004883699584752321
+    },
+    "dispatch_lag_seconds": {
+      "mean": 9.15946438908577e-05,
+      "p50": 8.583441376686096e-05,
+      "p95": 0.00014780471101403223,
+      "p99": 0.00018900006078183653,
+      "max": 0.00019720708951354027
+    },
+    "end_to_end_latency_seconds": {
+      "mean": 15.851639450450117,
+      "p50": 13.091180210467428,
+      "p95": 27.495038807869392,
+      "p99": 58.72949192664356,
+      "max": 69.47590356692672
+    },
+    "drain_seconds": 7.281248894985765,
+    "transactions_in_window": {
+      "count": 770,
+      "commits": 31,
+      "ms": {
+        "mean": 9.132502522234889,
+        "p50": 4.826932912692428,
+        "p95": 28.310238744597864,
+        "p99": 40.87825815891834,
+        "max": 181.61690491251647
+      }
+    }
+  },
+  "cohort_success_rate": 1.0,
+  "counter_scope": "all submitted workflows, including drain"
+}

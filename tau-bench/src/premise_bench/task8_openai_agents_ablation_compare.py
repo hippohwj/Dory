@@ -2,8 +2,8 @@
 Figure 8's ablation on the OpenAI Agents SDK (E7 of the Section 7 runs): its
 runner, on the functions of task8_compare and of task8_ablation_compare (the
 DBOS version's runner), neither of which changes. A run is one line
-(task8_openai_agents_ablation.LINES: base, reduction, full; OTHERS with
---lines) at one a (2, 4, 6 or 8 model calls after the search) in a process
+(task8_openai_agents_ablation.LINES: ssi, base, repair, reduction, full;
+OTHERS with --lines) at one a (2, 4, 6 or 8 model calls after the search) in a process
 of its own, on PostgreSQL. Every model call is answered by the LLM replay:
 the scripted answer, held to a latency drawn from real gpt-4o calls of its
 class (--sampled-latency FILE, results/eval-calibration-gpt-4o/
@@ -11,14 +11,18 @@ history-from-task8.json).
 
 Stages:
 
-    eval-ablation        36 runs: 16 workers x 2 tasks, hotspot:0.9, 16 OLTP
-                         threads with a mean think time of 45 s, the mix and
-                         the fine price grid of the DBOS version, a 300 s
-                         deadline; every line at every a with seeds 0-2
-    eval-ablation-smoke  the three lines at a = 2 and 8, 4 workers x 1 task
-                         with 4 OLTP threads (6 runs), to check a machine
+    eval-ablation        60 runs: 16 workers x 2 tasks, hotspot:0.9, no OLTP
+                         transactions beside them, a 300 s deadline; every
+                         line at every a with seeds 0-2
+    eval-ablation-smoke  the five lines at a = 2 and 8, 4 workers x 1 task
+                         (10 runs), to check a machine
 
---lines runs other lines in the figure's place. Order: seed by seed, a by a;
+With --arrivals-per-min R the same tasks arrive one by one, R a minute, whatever
+else is running, in place of 16 workers that begin at once: beside those a
+commit makes every other task on the date begin its search again at the same
+moment, so that the next commit always finds them at their last calls.
+
+--lines runs other lines: Figure 8 has ssi,base,repair,pushdown,early. Order: seed by seed, a by a;
 the lines of one seed and a run one after the other on one manifest, backward
 on an odd seed.
 
@@ -72,7 +76,7 @@ LAUNCHER = "premise_bench.task8_openai_agents_ablation_method"
 METHODS: dict[str, tuple[str, list[str]]] = {
     name: (LAUNCHER, ["--variant", line.variant]) for name, line in ablation.ALL_LINES.items()
 }
-ORDER = tuple(ablation.ALL_LINES)  # base, reduction, full, pushdown, early, prefix
+ORDER = tuple(ablation.ALL_LINES)  # the figure's five bars, then pushdown, early, prefix
 
 DEADLINE = 300.0  # seconds a task
 MAX_TRIES = 3  # valid runs of one configuration at most: the first and two more when it stalled
@@ -88,16 +92,30 @@ class Run:
     condition: Condition
 
     def key(self, backend: str = "fake") -> str:
-        """task8_compare's key of the condition, then a and the line: w16-h0.9-d0-r1-k45-pf-a8-full-fake."""
+        """task8_compare's key of the condition, then a and the line: w16-h0.9-d0-a8-full-fake."""
 
         return f"{self.condition.key(0.0)}-a{self.position}-{self.line}-{backend}"
 
     def configuration(self) -> ablation.Configuration:
-        return ablation.Configuration(self.position, self.line)
+        return ablation.Configuration(self.position, self.line, arrivals_of(self.condition))
 
 
-SWEEP = Condition(16, "hotspot:0.9", 2, 1.0, 45.0, "fine")
-SMOKE = Condition(4, "hotspot:0.9", 1, 1.0, 45.0, "fine")
+@dataclasses.dataclass(frozen=True)
+class Arriving(Condition):
+    """A condition whose tasks arrive at a rate: workers x requests_per_worker of them, one every 60 / rate seconds."""
+
+    arrivals_per_min: float = 4.0
+
+    def key(self, d: float) -> str:
+        return f"{super().key(d)}-o{self.arrivals_per_min:g}"
+
+
+def arrivals_of(condition: Condition) -> float | None:
+    return getattr(condition, "arrivals_per_min", None)
+
+
+SWEEP = Condition(16, "hotspot:0.9", 2)  # the agents only, no OLTP transactions beside them
+SMOKE = Condition(4, "hotspot:0.9", 1)
 SEEDS = (0, 1, 2)
 
 
@@ -116,7 +134,7 @@ STAGES = ("eval-ablation", "eval-ablation-smoke")
 
 
 def chosen_runs(args: argparse.Namespace) -> list[Run]:
-    """The stage's runs, narrowed by --lines, --positions and --seeds."""
+    """The stage's runs, narrowed by --lines, --positions and --seeds, at --arrivals-per-min when given."""
 
     lines = dbos_compare.listed(args.lines, str, "lines", ORDER)
     positions = dbos_compare.listed(args.positions, int, "positions", ablation.POSITIONS)
@@ -128,6 +146,12 @@ def chosen_runs(args: argparse.Namespace) -> list[Run]:
     ]
     if not chosen:
         raise SystemExit(f"nothing of {args.stage} is left to run")
+    if args.arrivals_per_min is not None:
+        chosen = [
+            dataclasses.replace(run, condition=Arriving(
+                **dataclasses.asdict(run.condition), arrivals_per_min=args.arrivals_per_min
+            )) for run in chosen
+        ]
     return chosen
 
 
@@ -148,7 +172,9 @@ def launcher_methods() -> Iterator[None]:
 
 
 def run_environment(llm_env: dict[str, str], run: Run) -> dict[str, str]:
-    return {**llm_env, "TASK8_SDK_ABLATION": json.dumps({"position": run.position, "line": run.line})}
+    rate = arrivals_of(run.condition)
+    given = {"position": run.position, "line": run.line, **({} if rate is None else {"arrivals_per_min": rate})}
+    return {**llm_env, "TASK8_SDK_ABLATION": json.dumps(given)}
 
 
 def expected_llm(llm: dict[str, Any]) -> dict[str, Any]:
@@ -175,10 +201,17 @@ def configuration_problems(run: Run, result: dict[str, Any], calibration: str) -
         problems.append("the run's calibration is not the one asked for")
     if result["consistency_check"]:
         problems.append(f"{len(result['consistency_check'])} inconsistent bookings or replies")
+    rate = config.arrivals_per_min
+    if rate is not None:
+        block = result.get("hybrid_ol") or {}
+        if abs(60 * block.get("rate", 0.0) - rate) > 1e-6:
+            problems.append(f"the tasks arrived at {block.get('rate')} a second, not {rate:g} a minute")
+        if block.get("waited"):
+            problems.append(f"{block['waited']} tasks waited for a worker")
     probe = result.get("commit_probe") or {}
     if probe.get("error") or not probe.get("commits"):
         problems.append(f"the commit probe: {probe.get('error') or 'no commit'}")
-    if not run.condition.b_oltp_ratio:
+    if not run.condition.b_oltp_ratio and run.condition.policy == "private":
         # Every task has a date of its own and nothing else writes: what a step read cannot change.
         moved = sum(
             (r.get("dory") or {}).get(name, 0) for r in result["records"] for name in ("deviations", "early_misses")
@@ -221,6 +254,8 @@ def run_line(
             events, manifest, (result.get("b_oltp") or {}).get("seconds")
         )
         line["commit_probe"] = result.get("commit_probe")
+        if "hybrid_ol" in result:
+            line["hybrid_ol"] = result["hybrid_ol"]
         line["replayed_dollars"] = round(
             sum((r.get("model_cost") or {}).get("dollars", 0.0) for r in result["records"]), 4
         )
@@ -421,7 +456,7 @@ def run_row(line: dict[str, Any], requests: list[dict[str, Any]], used: bool) ->
     }
 
 
-STEPS = (("base", "reduction"), ("reduction", "full"), ("base", "full"),
+STEPS = (("ssi", "base"), ("base", "repair"), ("base", "reduction"), ("reduction", "full"), ("base", "full"),
          ("base", "pushdown"), ("pushdown", "early"), ("early", "full"), ("prefix", "base"))
 
 
@@ -473,8 +508,8 @@ PAIR_COLUMNS = [
 ]
 
 GLOSSARY = (
-    "a: the model calls after the search. Lines: base, reduction (base and observation reduction), full (early "
-    "repair too, the whole of Dory). Beside them, when run: pushdown (base and predicate pushdown), early (pushdown "
+    "a: the model calls after the search. Lines: ssi (Long-SSI, with base's tools), base (Dory's protocol), repair "
+    "(base and early repair), reduction (base and observation reduction), full (both, the whole of Dory). Beside them, when run: pushdown (base and predicate pushdown), early (pushdown "
     "and early repair), prefix (base with prefix repair). Every model call is an LLM "
     "replay: a scripted answer held to a latency drawn from real gpt-4o calls of its class. Latency is a task's, "
     "from its start to its end, a timed-out task with the time it took; mean is over the runs' means, min run and "
@@ -592,6 +627,8 @@ def main() -> None:
         one.add_argument("--lines", help=f"comma-separated: {', '.join(ORDER)}")
         one.add_argument("--positions", help="comma-separated a values: 2, 4, 6, 8")
         one.add_argument("--seeds", help="comma-separated; the stage's seeds that are also given run")
+        one.add_argument("--arrivals-per-min", type=float, metavar="R",
+                         help="the tasks arrive one by one, R a minute (default: every worker begins at once)")
     run_parser.add_argument("--sampled-latency", type=Path, required=True, metavar="FILE",
                             help="the calibration of the family the calls' latencies are drawn from")
     run_parser.add_argument("--deadline", type=float, default=DEADLINE, help=f"seconds a task (default {DEADLINE:g})")

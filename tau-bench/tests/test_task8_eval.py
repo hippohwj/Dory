@@ -95,6 +95,36 @@ def test_e1_rate_points(tmp_path: Path) -> None:
         assert workers * per_worker == min(-(-max(2 * rate, 10) // 5) * 5, 160) == pytest.approx(rate * measure / 60)
 
 
+def test_the_real_model_s_points(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    model = {"TASK8_LLM_MODEL": "gpt-4o", "TASK8_LLM_BASE_URL": "http://127.0.0.1:1/v1", "TASK8_LLM_API_KEY": "secret-key",
+             "TASK8_LLM_CALL_CAP": "400", "METHODS": "dory-c2"}
+    for name, value in model.items():
+        monkeypatch.setenv(name, value)
+    arguments = command(tmp_path, "pg", "real-32")
+    assert "--sampled-latency" not in arguments and "secret-key" not in " ".join(arguments)
+    _, matrix, resolved = chosen(arguments)
+    _, replayed, _ = chosen(command(tmp_path, "pg", "e1-rate-32", METHODS="dory-c2"))
+    # e1-rate-32's requests, on the real model at its own speed, with the 300 s deadline.
+    assert (resolved.llm, resolved.llm_model, resolved.deadline) == ("real", "gpt-4o", 300.0)
+    same = ("workers", "requests_per_worker", "policies", "arrival_rates", "reasoning_seconds", "seeds", "methods")
+    assert {k: matrix[k] for k in same} == {k: replayed[k] for k in same}
+    _, matrix, resolved = chosen(command(tmp_path, "pg", "real-check"))
+    assert matrix["workers"] == [1] and matrix["requests_per_worker"] == 2 and matrix["policies"] == ["hotspot:0"]
+    assert resolved.llm == "real"
+
+    # Nothing is paid twice, and never without a cap: no run into a directory that is there, one method, a cap.
+    def refused(**env: str) -> str:
+        done = subprocess.run(["bash", str(SCRIPT), "pg", "real-32"], cwd=TAU_BENCH, capture_output=True, text=True,
+                              env={**os.environ, "PY": "echo", "OUT": str(tmp_path / "new"), **env})
+        assert done.returncode != 0 and not (tmp_path / "new.runner.log").exists()
+        return done.stderr
+
+    (tmp_path / "there").mkdir()
+    assert "not resumed" in refused(OUT=str(tmp_path / "there"))
+    assert "one method" in refused(METHODS="plain,dory-c2")
+    assert "TASK8_LLM_CALL_CAP" in refused(TASK8_LLM_CALL_CAP="")
+
+
 def test_e1_high_points(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Above 128 a minute: Plain and Dory on pg (Long-SSI with METHODS), the set's lines on 2pl and occ; 1024 request
     # fixtures and up to 256 requests in flight from one client process, in databases of their own; E1's window up to
