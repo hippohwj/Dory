@@ -1,0 +1,146 @@
+{
+  "method": "dory-c2",
+  "mode": "open_loop",
+  "model": "llm-replay:gpt-4o-2024-11-20",
+  "concurrency": 512,
+  "workflows_per_thread": null,
+  "skewness": 1.5,
+  "logical_workflow_count": 90,
+  "completed_count": 90,
+  "success_count": 90,
+  "failure_count": 0,
+  "no_order_count": 0,
+  "deadline_seconds": 300.0,
+  "retry_to_deadline": true,
+  "timed_out_count": 0,
+  "wall_seconds": 130.23775868164375,
+  "latency_seconds": {
+    "mean": 12.652972543128353,
+    "p50": 12.034788393066265,
+    "p95": 18.217639476398467,
+    "p99": 23.69785024192417,
+    "max": 28.8863687699195
+  },
+  "throughput": 0.6910438333018163,
+  "total_model_calls": 489,
+  "model_calls_per_request": 5.433333333333334,
+  "loop_runs_per_request": 1.4,
+  "place_new_order_calls": 112,
+  "model_usage": {
+    "calls": 489,
+    "model_seconds": 0.550101,
+    "seconds": 1121.584148,
+    "prompt_tokens": 1933432,
+    "cached_tokens": 1617280,
+    "completion_tokens": 60823,
+    "errors": 0,
+    "sampled_seconds": 1120.150142
+  },
+  "model_cost": {
+    "calls": 489,
+    "prompt_tokens": 1961574.0,
+    "cached_tokens": 1603867.6,
+    "completion_tokens": 65099.9,
+    "dollars": 3.550106
+  },
+  "sampled": {
+    "path": "agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json",
+    "sha256": "c493e52c4e700a753cb9965bc6dee369903995a4a93cd91e85352d5ac272e785",
+    "workload": "agent-tpcc-w1",
+    "model": "gpt-4o",
+    "served_models": [
+      "gpt-4o-2024-11-20"
+    ],
+    "dates": [
+      "2026-12-19",
+      "2026-12-21"
+    ],
+    "classes": {
+      "get_latest_order": 100,
+      "get_order_lines": 100,
+      "inspect_items": 102,
+      "place_new_order": 101,
+      "reply": 100,
+      "c2/get_latest_order": 100,
+      "c2/get_order_lines": 100,
+      "c2/inspect_items": 100,
+      "c2/place_new_order": 103,
+      "c2/reply": 105
+    },
+    "replay": "replay-1",
+    "rules": "tpcc"
+  },
+  "dory": {
+    "validates": 114,
+    "commits": 90,
+    "conflicts": 0,
+    "conflicts_outside_v": 0,
+    "timeouts_outside_v": 0,
+    "deviations": 12,
+    "repairs": 24,
+    "attempts": 90,
+    "model_runs": 489,
+    "model_reused": 0,
+    "early_repairs": 12
+  },
+  "early_validation": "repair",
+  "skip_read_only": true,
+  "dory_errors": {},
+  "observing": "c2",
+  "replies_with_the_order_id": 90,
+  "open_loop": {
+    "arrival_rate_target": 0.75,
+    "measurement_duration_s": 120.0,
+    "measurement_start_epoch": 1798633107.603395,
+    "measurement_end_epoch": 1798633227.603395,
+    "seed": 42,
+    "planned_arrivals": 90,
+    "submitted_arrivals": 90,
+    "missed_arrivals": 0,
+    "actual_submission_rate": 0.75,
+    "started_in_window": 90,
+    "completed_in_window": 82,
+    "successful_in_window": 82,
+    "failed_in_window": 0,
+    "goodput_in_window": 0.6833333333333333,
+    "queued_at_cutoff": 0,
+    "running_at_cutoff": 8,
+    "peak_active_in_window": 13,
+    "mean_active_in_window": 9.056050962176718,
+    "queue_wait_seconds": {
+      "mean": 0.00020312342482308547,
+      "p50": 0.00016383850015699863,
+      "p95": 0.0005047593498602509,
+      "p99": 0.0006164598674513399,
+      "max": 0.0007675490342080593
+    },
+    "dispatch_lag_seconds": {
+      "mean": 0.000157865305017266,
+      "p50": 0.00014945620205253363,
+      "p95": 0.0002210319391451774,
+      "p99": 0.000712377987802028,
+      "max": 0.0016459538601338863
+    },
+    "end_to_end_latency_seconds": {
+      "mean": 12.653600637935515,
+      "p50": 12.035304822493345,
+      "p95": 18.218800028297114,
+      "p99": 23.69839601937448,
+      "max": 28.88693214650266
+    },
+    "drain_seconds": 10.237758681643754,
+    "transactions_in_window": {
+      "count": 1519,
+      "commits": 86,
+      "ms": {
+        "mean": 7.137167528688594,
+        "p50": 4.307130118831992,
+        "p95": 30.515310168266247,
+        "p99": 45.41365605313328,
+        "max": 227.16283495537937
+      }
+    }
+  },
+  "cohort_success_rate": 1.0,
+  "counter_scope": "all submitted workflows, including drain"
+}

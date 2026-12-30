@@ -2,8 +2,8 @@
 Figure 8's ablation on the OpenAI Agents SDK (E7 of the Section 7 runs): its
 runner, on the functions of task8_compare and of task8_ablation_compare (the
 DBOS version's runner), neither of which changes. A run is one line
-(task8_openai_agents_ablation.LINES: base, reduction, full; OTHERS with
---lines) at one a (2, 4, 6 or 8 model calls after the search) in a process
+(task8_openai_agents_ablation.LINES: ssi, base, repair, reduction, full;
+OTHERS with --lines) at one a (2, 4, 6 or 8 model calls after the search) in a process
 of its own, on PostgreSQL. Every model call is answered by the LLM replay:
 the scripted answer, held to a latency drawn from real gpt-4o calls of its
 class (--sampled-latency FILE, results/eval-calibration-gpt-4o/
@@ -11,14 +11,13 @@ history-from-task8.json).
 
 Stages:
 
-    eval-ablation        36 runs: 16 workers x 2 tasks, hotspot:0.9, 16 OLTP
-                         threads with a mean think time of 45 s, the mix and
-                         the fine price grid of the DBOS version, a 300 s
-                         deadline; every line at every a with seeds 0-2
-    eval-ablation-smoke  the three lines at a = 2 and 8, 4 workers x 1 task
-                         with 4 OLTP threads (6 runs), to check a machine
+    eval-ablation        60 runs: 16 workers x 2 tasks, hotspot:0.9, no OLTP
+                         transactions beside them, a 300 s deadline; every
+                         line at every a with seeds 0-2
+    eval-ablation-smoke  the five lines at a = 2 and 8, 4 workers x 1 task
+                         (10 runs), to check a machine
 
---lines runs other lines in the figure's place. Order: seed by seed, a by a;
+--lines runs other lines: Figure 8 has ssi,base,repair,pushdown,early. Order: seed by seed, a by a;
 the lines of one seed and a run one after the other on one manifest, backward
 on an odd seed.
 
@@ -72,7 +71,7 @@ LAUNCHER = "premise_bench.task8_openai_agents_ablation_method"
 METHODS: dict[str, tuple[str, list[str]]] = {
     name: (LAUNCHER, ["--variant", line.variant]) for name, line in ablation.ALL_LINES.items()
 }
-ORDER = tuple(ablation.ALL_LINES)  # base, reduction, full, pushdown, early, prefix
+ORDER = tuple(ablation.ALL_LINES)  # the figure's five bars, then pushdown, early, prefix
 
 DEADLINE = 300.0  # seconds a task
 MAX_TRIES = 3  # valid runs of one configuration at most: the first and two more when it stalled
@@ -88,7 +87,7 @@ class Run:
     condition: Condition
 
     def key(self, backend: str = "fake") -> str:
-        """task8_compare's key of the condition, then a and the line: w16-h0.9-d0-r1-k45-pf-a8-full-fake."""
+        """task8_compare's key of the condition, then a and the line: w16-h0.9-d0-a8-full-fake."""
 
         return f"{self.condition.key(0.0)}-a{self.position}-{self.line}-{backend}"
 
@@ -96,8 +95,8 @@ class Run:
         return ablation.Configuration(self.position, self.line)
 
 
-SWEEP = Condition(16, "hotspot:0.9", 2, 1.0, 45.0, "fine")
-SMOKE = Condition(4, "hotspot:0.9", 1, 1.0, 45.0, "fine")
+SWEEP = Condition(16, "hotspot:0.9", 2)  # the agents only, no OLTP transactions beside them
+SMOKE = Condition(4, "hotspot:0.9", 1)
 SEEDS = (0, 1, 2)
 
 
@@ -178,7 +177,7 @@ def configuration_problems(run: Run, result: dict[str, Any], calibration: str) -
     probe = result.get("commit_probe") or {}
     if probe.get("error") or not probe.get("commits"):
         problems.append(f"the commit probe: {probe.get('error') or 'no commit'}")
-    if not run.condition.b_oltp_ratio:
+    if not run.condition.b_oltp_ratio and run.condition.policy == "private":
         # Every task has a date of its own and nothing else writes: what a step read cannot change.
         moved = sum(
             (r.get("dory") or {}).get(name, 0) for r in result["records"] for name in ("deviations", "early_misses")
@@ -421,7 +420,7 @@ def run_row(line: dict[str, Any], requests: list[dict[str, Any]], used: bool) ->
     }
 
 
-STEPS = (("base", "reduction"), ("reduction", "full"), ("base", "full"),
+STEPS = (("ssi", "base"), ("base", "repair"), ("base", "reduction"), ("reduction", "full"), ("base", "full"),
          ("base", "pushdown"), ("pushdown", "early"), ("early", "full"), ("prefix", "base"))
 
 
@@ -473,8 +472,8 @@ PAIR_COLUMNS = [
 ]
 
 GLOSSARY = (
-    "a: the model calls after the search. Lines: base, reduction (base and observation reduction), full (early "
-    "repair too, the whole of Dory). Beside them, when run: pushdown (base and predicate pushdown), early (pushdown "
+    "a: the model calls after the search. Lines: ssi (Long-SSI, with base's tools), base (Dory's protocol), repair "
+    "(base and early repair), reduction (base and observation reduction), full (both, the whole of Dory). Beside them, when run: pushdown (base and predicate pushdown), early (pushdown "
     "and early repair), prefix (base with prefix repair). Every model call is an LLM "
     "replay: a scripted answer held to a latency drawn from real gpt-4o calls of its class. Latency is a task's, "
     "from its start to its end, a timed-out task with the time it took; mean is over the runs' means, min run and "

@@ -378,7 +378,8 @@ class Exchanges:
     Every request a client made with http_client() sends, and what came
     back, one JSON line each, in the order they ended (gzip when the path
     ends in .gz): seq, the note()'s context (request, the call's class),
-    started_at (UNIX time), seconds, request_body, then status,
+    started_at (UNIX time), seconds, connect_seconds (of them, the time
+    to open the connection, 0 on one already open), request_body, then status,
     headers (KEPT_HEADERS) and response_body, or error and detail.
     Thread-safe; close() when the run ends.
     """
@@ -422,6 +423,31 @@ def _body(content: bytes) -> Any:
         return content.decode("utf-8", "replace")
 
 
+class Connecting:
+    """
+    The time a request spends opening its connection (name lookup, TCP,
+    TLS), from the HTTP package's trace events: from the first one of the
+    connection to the last; 0 on a connection already open.
+    """
+
+    def __init__(self) -> None:
+        self._began: float | None = None
+        self._ended: float | None = None
+
+    async def __call__(self, name: str, info: Any) -> None:
+        if name.startswith(("connection.connect_tcp.", "connection.start_tls.")):
+            self._ended = time.perf_counter()
+            if self._began is None:
+                self._began = self._ended
+
+    def seconds(self) -> float:
+        return 0.0 if self._began is None or self._ended is None else round(self._ended - self._began, 6)
+
+    def add_to(self, holder: dict[str, Any] | None) -> None:
+        if holder is not None:
+            holder["connect_seconds"] = round(holder.get("connect_seconds", 0.0) + self.seconds(), 6)
+
+
 class Recorder:
     """
     http_client()'s transport: the cap, the note and the exchange of each
@@ -447,6 +473,8 @@ class Recorder:
         if self.cap is not None:
             self.cap.take()
         holder = _noted.get()
+        connecting = Connecting()
+        request.extensions = {**request.extensions, "trace": connecting}
         line: dict[str, Any] = {}
         if self.exchanges is not None:
             line = {"seq": self.exchanges.next(), **(holder or {}).get("context", {}), "started_at": time.time()}
@@ -459,13 +487,16 @@ class Recorder:
             response = await self.inner.handle_async_request(request)
             await response.aread()
         except BaseException as e:
+            connecting.add_to(holder)
             if self.exchanges is not None:
-                line.update(seconds=round(time.perf_counter() - started, 6), error=type(e).__name__,
+                line.update(seconds=round(time.perf_counter() - started, 6),
+                            connect_seconds=connecting.seconds(), error=type(e).__name__,
                             detail=str(e)[:1000])
                 self.exchanges.write(line)
                 if holder is not None:
                     holder.setdefault("exchanges", []).append(line["seq"])
             raise
+        connecting.add_to(holder)
         body = _body(response.content)
         if holder is not None:
             served = body.get("model") if isinstance(body, dict) else None
@@ -473,7 +504,8 @@ class Recorder:
                 holder["served_model"] = served
         if self.exchanges is not None:
             line.update(
-                seconds=round(time.perf_counter() - started, 6), status=response.status_code,
+                seconds=round(time.perf_counter() - started, 6), connect_seconds=connecting.seconds(),
+                status=response.status_code,
                 headers={k: response.headers[k] for k in KEPT_HEADERS if k in response.headers}, response_body=body,
             )
             self.exchanges.write(line)

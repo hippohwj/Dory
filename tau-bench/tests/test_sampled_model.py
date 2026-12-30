@@ -341,9 +341,12 @@ def test_task8_keeps_a_real_call_whole(tmp_path: Path, monkeypatch: pytest.Monke
     assert (call["agreed"], call["exact"]) == (True, True) and "scripted" not in call
     assert call["answer"]["calls"] and call["answer"]["calls"][0]["name"]
     assert call["seconds"] >= call["model_seconds"] > 0
+    assert 0 < call["connect_seconds"] < call["model_seconds"]  # the new connection of the first request
     failed, answered = read_exchanges(tmp_path / "plain-x.model_exchanges.jsonl.gz")
     assert (failed["status"], answered["status"]) == (500, 200)
     assert answered["request"] == "calibration-test-1" and answered["stage"] == "lookup_user"
+    assert failed["connect_seconds"] > 0
+    assert failed["connect_seconds"] + answered["connect_seconds"] == pytest.approx(call["connect_seconds"], abs=1e-5)
     assert answered["request_body"]["messages"][0] == {"role": "system", "content": "instructions"}
     assert answered["request_body"]["temperature"] == 0
     assert "secret-key" not in gzip.open(tmp_path / "plain-x.model_exchanges.jsonl.gz", "rt").read()

@@ -18,6 +18,21 @@
 \end{figure*}
 
 % ---------------------------------------------------------------------------------------------------------
+% Figure 6 (task 8), one point on the real GPT-4o: real-gpt-4o.pdf
+% ---------------------------------------------------------------------------------------------------------
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/07/revised/real-gpt-4o.pdf}
+  \caption{\textbf{LLM replay and the real GPT-4o.} \normalfont{Figure~\ref{fig:evalnew:scale}'s point of 32
+  tasks/min at $h=0.9$, 65 requests, with each LLM call replayed (pale) and with each made to GPT-4o (full
+  color). The methods ran
+  one after the other, and a call took 2.0 to 2.4\,s on average by run against the recorded calls' 2.4\,s. (c)
+  and (d) divide all requests' tokens and cost by the succeeded ones. The time to open connections to the
+  model is left out of the latency.}}
+  \label{fig:evalnew:real-gpt-4o}
+\end{figure*}
+
+% ---------------------------------------------------------------------------------------------------------
 % Figure 6, TPC-C version: scaling-tpcc.pdf
 % ---------------------------------------------------------------------------------------------------------
 \begin{figure*}[t]
@@ -105,13 +120,14 @@
 \begin{figure}[t]
   \centering
   \includegraphics[width=\columnwidth]{figures/07/revised/ablation.pdf}
-  \caption{\textbf{Dory's optimizations, one at a time.} \normalfont{Mean latency of a booking against the
-  number of model calls after the flight search, $a$. Each bar adds one optimization to the one before it;
-  observation reduction is predicate pushdown and variable binding together. 16 workers with two tasks each at
-  $h=0.9$, beside OLTP transactions; each LLM call takes the latency of a recorded GPT-4o call. Bars are means
-  over three runs, with error bars from the lowest to the highest run. A task has a 300\,s deadline: of Base's 96
-  tasks a point, 11, 34, and 45 timed out at $a=4$, 6, and 8; they count with the time they took, so Base's bars
-  understate it there.}}
+  \caption{\textbf{Dory's protocol and optimizations.} \normalfont{Mean latency of a booking against the
+  number of model calls after the flight search, $a$: Long-SSI, Dory's protocol without optimizations
+  (Dory-Base), with early repair, with observation reduction (the model sees whether enough seats are left, not how
+  many), and with both (\sys). The first three show the model the same full results. 16 workers with two tasks each
+  at $h=0.9$; each LLM call takes the latency of a recorded GPT-4o call. Bars are means over three runs, with error
+  bars from the lowest to the highest run. A task has a 300\,s deadline; one that timed out counts with the time it
+  took, so the bars understate it: of 96 tasks a point, 24, 23, 22, and 23 of Long-SSI at $a=2$, 4, 6, and 8, and at
+  $a=6$ and 8 5 and 14 of Dory-Base and 6 and 14 with early repair.}}
   \label{fig:evalnew:ablation}
 \end{figure}
 
@@ -121,9 +137,9 @@
   \caption{\textbf{Dory's optimizations on the TPC-C agent.} \normalfont{Mean latency of a request against the
   Zipf skewness $s$ of the customers, with the bars of Figure~\ref{fig:evalnew:ablation}. 64 requests a minute
   arrive for two minutes at 8 warehouses; bars are means over three runs, with error bars from the lowest to the
-  highest run. A request has a 100\,s deadline and counts with it when it times out: of a point's 384 requests,
-  17, 85, and 148 of Base at $s=1.5$, 2, and 2.5, 5 and 40 with observation reduction at $s=2$ and 2.5, and 28 of
-  \sys at $s=2.5$.}}
+  highest run, and Long-SSI's one run. A request has a 300\,s deadline and counts with it when it times out, so
+  these bars understate the latency: of 128 requests, 15, 29, and 51 of Long-SSI at $s=1.5$, 2, and 2.5; of 384,
+  14 and 66 of Dory-Base and 10 and 58 with early repair at $s=2$ and 2.5.}}
   \label{fig:evalnew:ablation-tpcc}
 \end{figure}
 
@@ -181,8 +197,7 @@
   \caption{\textbf{New orders and TPC-C at seven points a line.} \normalfont{As Figure~\ref{fig:evalnew:fixed-tpcc},
   with Plain: OLTP at 1 to 600 transactions/s beside 45 tasks/min, and 1 to 90 tasks/min beside 300 transactions/s,
   with a 300\,s deadline. The OLTP throughput counts the transactions that committed, and panel (b) their latency.
-  Every point is one run, but \sys's at 1, 30, 45, 60, 75, and 90 tasks/min beside 300 transactions/s are the mean of
-  three.}}
+  Every point is one run, but \sys's are the mean of three.}}
   \label{fig:evalnew:seven-tpcc}
 \end{figure*}
 

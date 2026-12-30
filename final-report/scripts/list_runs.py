@@ -28,11 +28,15 @@ LINE = {("pg", "plain"): "Plain", ("pg", "nocc"): "Plain", ("pg", "long-ssi"): "
         ("occ", "long-occ-cache"): "Long-OCC + Cache", ("pg", "dory-c2"): "Dory",
         ("2pl", "dory-c2"): "Dory (2PL)", ("occ", "dory-c2"): "Dory (OCC)", ("2pl", "dory-2pl"): "Dory (2PL)",
         ("occ", "dory-occ"): "Dory (OCC)"}
-ABLATION = {"base": "Base", "reduction": "+ Observation reduction", "full": "+ Early repair (Dory)"}
-ABLATION_TPCC = {("dory", "off"): "base", ("dory-c2", "off"): "reduction", ("dory-c2", "repair"): "full"}
+ABLATION = {"ssi": "Long-SSI", "base": "Dory-Base", "repair": "Base + early repair",
+            "reduction": "Base + observation reduction", "full": "Dory (both)"}
+ABLATION_TASK8 = {"pushdown": "reduction", "early": "full"}  # as plot_eval_ablation.TASK8
+ABLATION_TPCC = {("postgres", None): "ssi", ("dory", "off"): "base", ("dory", "repair"): "repair",
+                 ("dory-c2", "off"): "reduction", ("dory-c2", "repair"): "full"}
 NOT_DRAWN = "not drawn"
 LIMIT = "each load alone, up to its limit"
 HIGH = "Table beside Figure 9"  # the T-line at 32 and 64 requests a minute, eval-e8-high-* and eval-e10-high-*
+REAL = "real GPT-4o beside Figure 6"  # one point of (a)(b) again on the real model, eval-real-32-<set>-<method>
 SEVEN = "Seven-point Figure 9"  # seven points a line, eval-e8-seven-* and eval-e10-seven-*
 
 
@@ -69,12 +73,15 @@ def task8(directory: Path, database: str, experiment: str) -> list[dict]:
         row = {"line": line, "skewness": f"h = {policy.split(':')[1]}" if ":" in policy else policy,
                "deadline_s": number(config["deadline_seconds"]), "seed": r["seed"], "run_id": r["run_id"],
                "requests": r["workers"] * r["requests_per_worker"]}
-        if experiment.startswith(("e1", "e8")):
+        if experiment.startswith(("e1", "e8", "real")):
             ol = r["hybrid_ol"]
             rate, h = number(ol["rate"] * 60), float(policy.split(":")[1])
             row |= {"tasks_per_min": rate, "requests": ol["requests"], "in_flight_limit": ol["in_flight_limit"],
                     "arrival_seconds": number(ol["requests"] / ol["rate"])}
-            if experiment in ("e1-dory", "e1-dory-h1"):
+            if experiment.startswith("real"):
+                assert r["llm"] == "real", (directory.name, r["llm"])
+                row["used_in"] = REAL
+            elif experiment in ("e1-dory", "e1-dory-h1"):
                 row["used_in"] = "Dory backends"
             elif experiment.startswith("e1"):
                 row["used_in"] = used_in_e1(experiment, line, rate, h)
@@ -95,7 +102,7 @@ def task8(directory: Path, database: str, experiment: str) -> list[dict]:
             elif experiment == "e6":
                 row |= {"calls_without_retries": r["calls_per_task"], "used_in": "Figure 7 (c)"}
             else:
-                row |= {"line": ABLATION[r["line"]], "calls_without_retries": r["history"] + 3,
+                row |= {"line": ABLATION[ABLATION_TASK8.get(r["line"], r["line"])], "calls_without_retries": r["history"] + 3,
                         "calls_after_search": r["position"], "used_in": "Figure 8"}
         rows.append(row)
     return rows
@@ -115,7 +122,7 @@ def tpcc(directory: Path, database: str, experiment: str) -> list[dict]:
         together = "oltp_rate" in r
         rate, s = number((r["agent_rate"] if together else r["rate"]) * 60), r["skewness"]
         ablation = experiment == "e7"
-        line = ABLATION[ABLATION_TPCC[r["method"], r["early_validation"]]] if ablation else LINE[database, r["method"]]
+        line = ABLATION[ABLATION_TPCC[r["method"], r.get("early_validation")]] if ablation else LINE[database, r["method"]]
         row = {"line": line, "tasks_per_min": rate, "skewness": f"s = {s:g}", "warehouses": r["warehouses"],
                "deadline_s": number(r["deadline_s"]),
                "requests": r["agent"]["planned"] if together else r["planned"], "seed": r["seed"],
@@ -142,6 +149,8 @@ def tpcc(directory: Path, database: str, experiment: str) -> list[dict]:
             where = ["Figure 6 TPC-C (a)(b)"] if one and s == 1.5 and 4 <= rate <= 128 else []
             where += ["Figure 6 TPC-C (c)(d)"] if r["warehouses"] == 8 and rate == 64 else []
             where += ["Table 3 TPC-C"] if one and s == 1.5 and rate == 32 else []
+            # Figure 8's Long-SSI bars are Figure 6's runs of the same points.
+            where += ["Figure 8 TPC-C"] if r["warehouses"] == 8 and rate == 64 and line == "Long-SSI" and s >= 1 else []
             if line.startswith("Dory") and where and one:
                 where = [w for w in where if line == "Dory"] + ["Dory backends TPC-C"]
             row["used_in"] = "; ".join(where) or NOT_DRAWN
@@ -169,7 +178,7 @@ def collect() -> list[dict]:
                 found = tpcc(directory, database, experiment)
             else:
                 found = task8(directory, database, experiment)
-            experiment = re.match(r"e\d+", experiment)[0].upper()
+            experiment = "E1" if experiment.startswith("real") else re.match(r"e\d+", experiment)[0].upper()
         assert found, f"no run read from {name}"
         rows += [{"experiment": experiment, "database": DATABASE[database], "set": name, **r} for r in found]
     return sorted(rows, key=lambda r: int(r["experiment"][1:]))
@@ -212,6 +221,8 @@ def check(rows: list[dict]) -> None:
          Counter({(r["line"].replace(" (SSI)", ""), float(r["x"])): int(r["repetitions"])
                   for r in figure("e3-backends-tpcc")}),
          Counter((r["line"], float(r["tasks_per_min"])) for r in of("Dory backends TPC-C", "E3")))
+    same("Real GPT-4o", Counter(r["run_id"] for r in figure("real-gpt-4o") if r["model"] == "real"),
+         Counter(r["run_id"] for r in rows if r["used_in"] == REAL))
     panels = {"rate": "Figure 6 TPC-C (a)(b)", "skew": "Figure 6 TPC-C (c)(d)"}
     same("Figure 6 TPC-C", Counter((panels[r["panel"]], r["line"], float(r["x"])) for r in figure("e3-scaling-tpcc")),
          Counter((w, r["line"], float(r["tasks_per_min"] if "(a)" in w else r["skewness"][4:]))
@@ -225,7 +236,7 @@ def check(rows: list[dict]) -> None:
          Counter((r["line"], r["calls_after_search"], r["seed"]) for r in rows if r["used_in"] == "Figure 8"))
     same("Figure 8 TPC-C", Counter({(ABLATION[r["line"]], float(r["skewness"])): int(r["runs"])
                                     for r in figure("ablation-tpcc")}),
-         Counter((r["line"], float(r["skewness"][4:])) for r in rows if r["used_in"] == "Figure 8 TPC-C"))
+         Counter((r["line"], float(r["skewness"][4:])) for r in rows if "Figure 8 TPC-C" in r["used_in"]))
     for name, experiment, what in (("e8-hybrid", "E8", "Figure 9"), ("e10-hybrid-tpcc", "E10", "Figure 9 TPC-C"),
                                    ("e8-hybrid-high", "E8", HIGH), ("e10-hybrid-high-tpcc", "E10", HIGH + " TPC-C"),
                                    ("e8-hybrid-seven", "E8", SEVEN), ("e10-hybrid-seven-tpcc", "E10", SEVEN + " TPC-C")):

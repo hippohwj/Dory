@@ -1,7 +1,7 @@
 #!/bin/bash
-# Figure 8's ablation (E7 of the Section 7 runs): Dory's optimizations stacked
-# one at a time on the ReAct agent of task 8's history family (K = 7), the
-# search 2, 4, 6 or 8 model calls before the end
+# Figure 8's ablation (E7 of the Section 7 runs): Long-SSI, Dory's protocol, and
+# Dory's optimizations, each alone and both, on the ReAct agent of task 8's
+# history family (K = 7), the search 2, 4, 6 or 8 model calls before the end
 # (premise_bench.task8_openai_agents_ablation_compare, which describes the
 # lines, the settings, the order and the checks). PostgreSQL only; every model
 # call is an LLM replay (HISTORY_CALIBRATION, by default
@@ -9,8 +9,8 @@
 #
 # The stages (STAGE):
 #
-#   sweep   eval-ablation: the figure's 36 runs
-#   smoke   eval-ablation-smoke: 6 short runs, to check a machine
+#   sweep   eval-ablation: the figure's 60 runs, with --lines ssi,base,repair,pushdown,early
+#   smoke   eval-ablation-smoke: 10 short runs, to check a machine
 #
 # Further arguments go to the runner (--lines, --positions, --seeds). It runs
 # in tau-bench/ (paths below are relative to it), wherever it is called from,

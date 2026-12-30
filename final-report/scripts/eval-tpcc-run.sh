@@ -43,12 +43,16 @@
 #                its ten districts at skewness 0 too. Needs N warehouses'
 #                templates (CROSS_WAREHOUSES=N python openai_agents/cross.py
 #                template --database SET)
-#   ablation     E7's TPC-C version (Figure 8): e3-w8's runs at 64/min with
-#                Dory's optimizations stacked, on pg only: base (dory, early
-#                validation off: the plain tools), reduction (dory-c2, off) and
-#                full (dory-c2, repair: the Dory of the other figures); BARS
-#                for some of them. SKEWNESS 1, 1.5, 2 and 2.5, REP 1, 2 and 3;
-#                results/eval-ablation-tpcc-s<SKEWNESS>-pg-r<REP>
+#   ablation     E7's TPC-C version (Figure 8): e3-w8's runs at 64/min, on pg
+#                only, of ssi (postgres: Long-SSI), base (dory, early
+#                validation off), repair (dory, repair), reduction (dory-c2,
+#                off) and full (dory-c2, repair: the Dory of the other
+#                figures); the first three have the plain tools. BARS for some
+#                of them. SKEWNESS 1, 1.5, 2 and 2.5, REP 1, 2 and 3;
+#                results/eval-ablation-tpcc-s<SKEWNESS>-pg-r<REP>. The runs
+#                in which a request had reached the 100 s deadline, and ssi's
+#                and repair's, are with DEADLINE=300 and OUT
+#                results/eval-ablation-tpcc-dl300-s<SKEWNESS>-pg-r<REP>
 #   e10-A1, e10-A2, e10-A3, e10-T1, e10-T3, e10-T4, e10-T5, e10-T6
 #                E10 (Figure 9): the requests and go-tpc's transactions
 #                (its standard mix) together, both open loop, for E3's
@@ -187,15 +191,17 @@ case "$EXPERIMENT" in
     done ;;
   ablation)
     rate=${E3_W_RATE:-64/min}
-    for bar in ${BARS:-base reduction full}; do
+    for bar in ${BARS:-ssi base repair reduction full}; do
       case "$bar" in
+        ssi) method=postgres early= ;;
         base) method=dory early=off ;;
+        repair) method=dory early=repair ;;
         reduction) method=dory-c2 early=off ;;
         full) method=dory-c2 early=repair ;;
-        *) echo "BARS: base, reduction or full, not $bar" >&2; exit 1 ;;
+        *) echo "BARS: ssi, base, repair, reduction or full, not $bar" >&2; exit 1 ;;
       esac
-      $PY "$HERE/cross.py" agents "$method" "$rate" --early-validation "$early" --seconds "$(seconds_of "$rate")" \
-        "${COMMON[@]}" "${E3[@]}" --out "$OUT" || exit 1
+      $PY "$HERE/cross.py" agents "$method" "$rate" ${early:+--early-validation "$early"} \
+        --seconds "$(seconds_of "$rate")" "${COMMON[@]}" "${E3[@]}" --out "$OUT" || exit 1
     done ;;
   e10-agents)
     # One invocation a rate, each with E3's window.

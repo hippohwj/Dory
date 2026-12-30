@@ -73,12 +73,13 @@ def nothing_installed():
 # The lines and the search's place
 # ============================================================
 
-def test_each_line_adds_one_thing():
-    assert list(ab.LINES) == ["base", "reduction", "full"]
+def test_the_lines_are_the_bars():
+    assert list(ab.LINES) == ["ssi", "base", "repair", "reduction", "full"]
     assert [(x.variant, x.early_validation, x.repair_mode) for x in ab.LINES.values()] == [
-        ("dory", "off", "selective_reuse"), ("dory-c2", "off", "selective_reuse"),
-        ("dory-c2", "repair", "selective_reuse"),
+        ("long-ssi", None, None), ("dory", "off", "selective_reuse"), ("dory", "repair", "selective_reuse"),
+        ("dory-c2", "off", "selective_reuse"), ("dory-c2", "repair", "selective_reuse"),
     ]
+    assert ab.LINES["ssi"].dory_settings() == {}
     assert list(ab.OTHERS) == ["pushdown", "early", "prefix"]
     assert ab.OTHERS["prefix"].dory_settings() == {"repair_mode": "prefix", "early_validation": "off"}
 
@@ -126,7 +127,7 @@ def test_the_instructions_put_the_search_where_it_is(position):
     assert len(digests) == 3  # one for the plain tools, one for dory-c2a's, one for dory-c2's
 
 
-def test_install_and_uninstall():
+def test_install_and_uninstall(monkeypatch):
     names = ("STAGES", "MAX_TURNS", "INSTRUCTIONS", "C2A_INSTRUCTIONS", "C2_INSTRUCTIONS", "fake_answer", "result_of")
     before = {name: getattr(agents, name) for name in names}
     common_before = {name: getattr(t8, name) for name in
@@ -143,6 +144,9 @@ def test_install_and_uninstall():
     with pytest.raises(ValueError):
         ab.run({}, "RUN", variant="dory-c2")  # early runs dory-c2a
     ab.uninstall()
+    monkeypatch.setenv("TASK8_OBSERVING", "c2")
+    with pytest.raises(ValueError, match="TASK8_OBSERVING"):
+        ab.install(config)  # Long-SSI would have dory-c2's tools
 
     assert {name: getattr(agents, name) for name in names} == before
     assert {name: getattr(t8, name) for name in common_before} == common_before
@@ -281,20 +285,17 @@ def test_dory_s_events_are_counted():
 
 def test_the_planned_runs():
     runs = rc.planned("eval-ablation")
-    assert len(runs) == 36 and len(set(runs)) == 36
+    assert len(runs) == 60 and len(set(runs)) == 60
     assert {(r.line, r.position, r.seed) for r in runs} == {
         (line, a, seed) for line in ab.LINES for a in ab.POSITIONS for seed in rc.SEEDS}
     # The lines of a seed and an a run one after the other, backward on an odd seed.
-    assert [r.line for r in runs[:3]] == ["base", "reduction", "full"]
+    assert [r.line for r in runs[:5]] == ["ssi", "base", "repair", "reduction", "full"]
     second = [r for r in runs if r.seed == 1]
-    assert [r.line for r in second[:3]] == ["full", "reduction", "base"]
-    assert [r.position for r in second] == [a for a in ab.POSITIONS for _ in range(3)]
+    assert [r.line for r in second[:5]] == ["full", "reduction", "repair", "base", "ssi"]
+    assert [r.position for r in second] == [a for a in ab.POSITIONS for _ in range(5)]
     assert {r.condition for r in runs} == {rc.SWEEP}
-    assert runs[0].key() == "w16-h0.9-d0-r1-k45-pf-a2-base-fake"
-    assert rc.SWEEP.b_oltp() == {
-        "ratio": 1.0, "threads": 16, "think": 45.0, "price": "fine",
-        "mix": {"seat_hold": 34, "price_change": 33, "ops_retime": 33},
-    }
+    assert runs[1].key() == "w16-h0.9-d0-a2-base-fake"
+    assert rc.SWEEP.b_oltp() is None and rc.SMOKE.b_oltp() is None
     # What a run's process is told is what the module reads, for the lines beside the figure too.
     others = rc.chosen_runs(arguments(Path("unused"), stage="eval-ablation", lines="pushdown,early,prefix"))
     assert len(others) == 36 and {r.line for r in others} == set(ab.OTHERS)
@@ -302,7 +303,7 @@ def test_the_planned_runs():
         assert ab.configuration_from_env(rc.run_environment({}, r)) == r.configuration()
         assert rc.METHODS[r.line] == (rc.LAUNCHER, ["--variant", ab.ALL_LINES[r.line].variant])
     smoke = rc.planned("eval-ablation-smoke")
-    assert len(smoke) == 6 and {r.condition.workers for r in smoke} == {4}
+    assert len(smoke) == 10 and {r.condition.workers for r in smoke} == {4}
 
 
 LLM = {"backend": "fake", "model": t8.FAKE_MODEL, "temperature": 0.0, "json_mode": True, "extra_body": {},
@@ -352,7 +353,7 @@ def test_a_run_s_checks(tmp_path):
     good = line()
     assert good["valid"] and not good["stalled"], good["problems"]
     assert (good["method"], good["line"], good["position"], good["config"]) == (
-        "early", "early", 8, "w4-h0.9-d0-r1-k45-pf-a8-early-fake")
+        "early", "early", 8, "w4-h0.9-d0-a8-early-fake")
     assert line(slowest=0.8)["stalled"] and line(slowest=0.8)["valid"]
     # A task timed out is an outcome, a failed one is not.
     records = made_up(run, manifest, "CAL")["records"]
@@ -367,14 +368,25 @@ def test_a_run_s_checks(tmp_path):
     assert "is not" in line(ablation={})["problems"][0]
     assert line(commit_probe={"commits": 0, "error": "gone"})["problems"] == ["the commit probe: gone"]
     assert line(history=1)["problems"] == ["the run had history 1, not 7"]
-    assert "b_oltp" in line(b_oltp=None)["problems"][0]
+    beside = rc.Run("early", 8, 0, rc.Condition(4, "hotspot:0.9", 1, 1.0, 45.0, "fine"))
+    assert line(beside)["valid"] and "b_oltp" in line(beside, b_oltp=None)["problems"][0]
 
-    # Private dates and no OLTP: a deviation is a bug.
+    # On one hot date the tasks' own bookings change what the others read. On private dates a deviation is a bug.
+    records = made_up(run, manifest, "CAL")["records"]
+    records[0]["dory"]["deviations"] = 2
+    assert line(records=records)["valid"]
     calm = rc.Run("full", 8, 0, rc.Condition(4, "private", 1))
     assert line(calm)["valid"]
     records = made_up(calm, manifest, "CAL")["records"]
     records[0]["dory"]["deviations"] = 2
     assert line(calm, records=records)["problems"] == ["2 deviations though nothing the tasks read was written"]
+
+    # Long-SSI: nothing of Dory's in its records, nor in what the run launched.
+    ssi = rc.Run("ssi", 8, 0, rc.SMOKE)
+    records = [{k: v for k, v in r.items() if k not in ("dory", "window")}
+               for r in made_up(ssi, manifest, "CAL")["records"]]
+    assert line(ssi, records=records, launch={})["valid"]
+    assert ssi.key() == "w4-h0.9-d0-a8-ssi-fake"
 
 
 def test_the_run_the_summary_uses():
@@ -417,7 +429,7 @@ def without_processes(replay_file: Path, monkeypatch: pytest.MonkeyPatch):
     asked: list[str] = []
     slow: list[str] = []  # the configurations whose next run stalls
     broken: list[str] = []  # and those whose next run gives no output
-    latency = {"base": 80.0, "reduction": 40.0, "full": 25.0}
+    latency = {"ssi": 90.0, "base": 80.0, "repair": 60.0, "reduction": 40.0, "full": 25.0}
 
     def run_method(method, path, run_id, d, output, timeout, deadline, calls, env, spec):
         assert compare.METHODS is rc.METHODS and d == 0.0 and deadline == 300.0 and env["TASK8_LLM"] == "fake"
@@ -430,7 +442,7 @@ def without_processes(replay_file: Path, monkeypatch: pytest.MonkeyPatch):
             broken.remove(key)
             return {"exit_code": 1, "process_seconds": 1.0, "result": None}
         manifest = json.loads(Path(path).read_text())
-        assert spec
+        assert spec is None
         run = rc.Run(config.line, config.position, manifest["seed"], rc.SMOKE)
         slowest = 0.7 if key in slow else 0.01
         if key in slow:
@@ -461,34 +473,36 @@ def jsonl(path: Path) -> list[dict]:
 
 def test_a_stage_from_the_first_run_to_the_summary(tmp_path, without_processes, capsys):
     out = tmp_path / "set"
-    stalled = "w4-h0.9-d0-r1-k45-pf-a2-reduction-fake"
+    stalled = "w4-h0.9-d0-a2-reduction-fake"
     without_processes.slow.append(stalled)
-    without_processes.broken.append("w4-h0.9-d0-r1-k45-pf-a8-reduction-fake")
-    with pytest.raises(SystemExit, match="stopped: w4-h0.9-d0-r1-k45-pf-a8-reduction-fake seed 0: no output"):
+    without_processes.broken.append("w4-h0.9-d0-a8-reduction-fake")
+    with pytest.raises(SystemExit, match="stopped: w4-h0.9-d0-a8-reduction-fake seed 0: no output"):
         rc.run(arguments(out))
     asked = list(without_processes.asked)
-    assert asked.count(f"{stalled}-s0") == 2 and len(asked) == 6  # one made again, stopped at the fifth
+    assert asked.count(f"{stalled}-s0") == 2 and len(asked) == 10  # one made again, stopped at the ninth
     with pytest.raises(SystemExit, match="holds runs"):
         rc.run(arguments(out))
     with pytest.raises(SystemExit, match="deadline_seconds"):
         rc.run(arguments(out, resume=True, deadline=100.0))
 
     rc.run(arguments(out, resume=True))
-    assert without_processes.asked[6:] == ["w4-h0.9-d0-r1-k45-pf-a8-reduction-fake-s0", "w4-h0.9-d0-r1-k45-pf-a8-full-fake-s0"]
+    assert without_processes.asked[10:] == ["w4-h0.9-d0-a8-reduction-fake-s0", "w4-h0.9-d0-a8-full-fake-s0"]
     lines = jsonl(out / "runs.jsonl")
-    assert len(lines) == 8 and sum(line["stalled"] for line in lines) == 1  # nothing made is dropped
+    assert len(lines) == 12 and sum(line["stalled"] for line in lines) == 1  # nothing made is dropped
     assert sum(not line["valid"] for line in lines) == 1
     assert len({line["manifest_sha256"] for line in lines}) == 1  # one seed, one manifest
-    assert len(jsonl(out / "requests.jsonl")) == 7 * 4
+    assert len(jsonl(out / "requests.jsonl")) == 11 * 4
 
     runs = list(csv.DictReader((out / "runs.csv").open()))
-    assert len(runs) == 8 and sum(r["used"] == "True" for r in runs) == 6
+    assert len(runs) == 12 and sum(r["used"] == "True" for r in runs) == 10
     assert [r["used"] for r in runs if r["line"] == "reduction" and r["position"] == "2"] == ["False", "True"]
     sweep = {(r["line"], r["position"]): r for r in csv.DictReader((out / "sweep.csv").open())}
-    assert len(sweep) == 6 and sweep[("base", "8")]["latency_mean_s"] == "89.5"  # 88 to 91 s
+    assert len(sweep) == 10 and sweep[("base", "8")]["latency_mean_s"] == "89.5"  # 88 to 91 s
     assert sweep[("base", "8")]["reasoning_per_request"] == "11"
     pairs = {(p["position"], p["step"], p["metric"]): p for p in csv.DictReader((out / "pairs.csv").open())}
     assert float(pairs[("8", "base -> reduction", "latency_mean_s")]["mean_difference"]) == -40.0
+    assert float(pairs[("8", "ssi -> base", "latency_mean_s")]["mean_difference"]) == -10.0
+    assert float(pairs[("8", "base -> repair", "latency_mean_s")]["mean_difference"]) == -20.0
     assert ("8", "prefix -> base", "latency_mean_s") not in pairs
     summary = (out / "summary.md").read_text()
     assert "no output" in summary and "No real model was called" in summary
@@ -496,7 +510,7 @@ def test_a_stage_from_the_first_run_to_the_summary(tmp_path, without_processes, 
 
     # Everything is there: nothing runs again.
     rc.run(arguments(out, resume=True))
-    assert len(without_processes.asked) == 8 and len(jsonl(out / "runs.jsonl")) == 8
+    assert len(without_processes.asked) == 12 and len(jsonl(out / "runs.jsonl")) == 12
     capsys.readouterr()
 
 
@@ -507,6 +521,8 @@ def test_the_figure(tmp_path, monkeypatch):
     finally:
         sys.path.pop(0)
     assert plot.CONDITION == rc.SWEEP.key(0.0) and [line for line, _, _ in plot.BARS] == list(ab.LINES)
+    behind = [plot.TASK8.get(line, line) for line in ab.LINES]  # the runner's lines, of --lines
+    assert behind == ["ssi", "base", "repair", "pushdown", "early"]
     latencies = [90.0, 100.0, 110.0]  # of the three requests of every bar
     data = tmp_path / "eval-ablation-pg"
     data.mkdir()
@@ -514,7 +530,7 @@ def test_the_figure(tmp_path, monkeypatch):
         writer = csv.DictWriter(file, fieldnames=["condition", *plot.COLUMNS, "runs", "batch_s"])
         writer.writeheader()
         for a in ab.POSITIONS:
-            for i, line in enumerate(ab.LINES):
+            for i, line in enumerate(behind):
                 writer.writerow({"condition": plot.CONDITION, "position": a, "line": line, "latency_mean_s": 100 - 20 * i,
                                  "latency_run_min_s": 90 - 20 * i, "latency_run_max_s": 110 - 20 * i,
                                  "requests": 3, "booked": 3, "runs": 1, "batch_s": 90,
@@ -522,12 +538,12 @@ def test_the_figure(tmp_path, monkeypatch):
         writer.writerow({"condition": rc.SMOKE.key(0.0), "position": 8, "line": "base", "latency_mean_s": 25})
     (data / "requests.jsonl").write_text("".join(
         json.dumps({"config": f"{plot.CONDITION}-a{a}-{line}-fake", "latency": seconds}) + "\n"
-        for a in ab.POSITIONS for line in ab.LINES for seconds in latencies))
+        for a in ab.POSITIONS for line in behind for seconds in latencies))
     monkeypatch.setattr(sys, "argv", ["plot", "--data", str(tmp_path), "--out-dir", str(tmp_path / "figures"), "task8"])
     plot.main()
     assert {p.name for p in (tmp_path / "figures").iterdir()} == {"ablation.pdf", "ablation.png", "ablation.csv"}
     drawn = list(csv.DictReader((tmp_path / "figures" / "ablation.csv").open()))
-    assert len(drawn) == 12
+    assert len(drawn) == 20
     assert {(r["booked_per_min"], float(r["success_rate"]), float(r["latency_all_p99_s"])) for r in drawn} == {
         ("2.00", 1.0, round(plot.percentile(latencies, .99), 2))}
 
@@ -540,38 +556,54 @@ def test_the_tpcc_figure(tmp_path, monkeypatch):
         sys.path.pop(0)
     assert list(plot.TPCC) == list(ab.LINES)
     # A bar is the same of Dory's settings in both workloads.
-    assert plot.TPCC == {line: (x.variant, x.early_validation) for line, x in ab.LINES.items()}
+    assert plot.TPCC == {line: (x.variant.replace("long-ssi", "postgres"), x.early_validation)
+                         for line, x in ab.LINES.items()}
 
     def run(s: float, line: str, seed: int, **changes: Any) -> dict:
         method, early = plot.TPCC[line]
-        mean = 10.0 * (3 - list(plot.TPCC).index(line)) + seed - 43
-        return {"run": f"agents-{method}-early-{early}", "method": method, "early_validation": early, "skewness": s,
-                "seed": seed, "warehouses": 8, "offered_per_min": 64.0, "deadline_s": 100.0, "planned": 128,
+        mean = 10.0 * (5 - list(plot.TPCC).index(line)) + seed - 43
+        return {"run": f"agents-{method}-early-{early}", "method": method, "skewness": s,
+                **({"early_validation": early} if early else {}),
+                "seed": seed, "warehouses": 8, "offered_per_min": 64.0, "deadline_s": 300.0, "planned": 128,
                 "submitted": 128, "succeeded": 126, "timed_out": 2, "completed_per_min": 60.0,
-                "model_calls_per_request": 5.5, "latency_capped_s": {"avg": mean, "p95": 2 * mean, "p99": 100.0},
-                "dory": {"early_repairs": 4 if early == "repair" else 0, "repairs": 9, "deviations": 5, "conflicts": 1},
+                "model_calls_per_request": 5.5, "latency_capped_s": {"avg": mean, "p95": 2 * mean, "p99": 300.0},
+                "dory": {"early_repairs": 4 if early == "repair" else 0, "repairs": 9, "deviations": 5, "conflicts": 1}
+                if early else None,
                 **changes}
 
     for s in plot.SKEWNESS:
+        # Long-SSI's bar is Figure 6's run of the point; its runs in the ablation's own sets are not read.
+        directory = tmp_path / plot.FIGURE6.format(s)
+        directory.mkdir()
+        (directory / "agents.jsonl").write_text(json.dumps(run(s, "ssi", 42)) + "\n")
         for r, seed in enumerate(plot.SEEDS, 1):
-            directory = tmp_path / f"eval-ablation-tpcc-s{s:g}-pg-r{r}"
-            directory.mkdir()
-            (directory / "agents.jsonl").write_text("".join(json.dumps(run(s, x, seed)) + "\n" for x in plot.TPCC))
+            # full's runs are older ones, with the 100 s deadline that none of their requests reached.
+            for name, lines, changes in (("", ["full"], {"deadline_s": 100.0, "succeeded": 128, "timed_out": 0}),
+                                         ("dl300-", list(plot.TPCC)[:-1], {})):
+                directory = tmp_path / f"eval-ablation-tpcc-{name}s{s:g}-pg-r{r}"
+                directory.mkdir()
+                (directory / "agents.jsonl").write_text(
+                    "".join(json.dumps(run(s, x, seed, **changes)) + "\n" for x in lines))
     monkeypatch.setattr(sys, "argv", ["plot", "--data", str(tmp_path), "--out-dir", str(tmp_path / "figures"), "tpcc"])
     plot.main()
     drawn = list(csv.DictReader((tmp_path / "figures" / "ablation-tpcc.csv").open()))
-    assert len(drawn) == 12 and [r["line"] for r in drawn[:3]] == list(plot.TPCC)
-    base = drawn[0]
-    assert (base["latency_mean_s"], base["latency_run_min_s"], base["latency_run_max_s"]) == ("30.00", "29.0", "31.0")
+    assert len(drawn) == 20 and [r["line"] for r in drawn[:5]] == list(plot.TPCC)
+    base = drawn[1]
+    assert (base["latency_mean_s"], base["latency_run_min_s"], base["latency_run_max_s"]) == ("40.00", "39.0", "41.0")
+    assert (drawn[0]["runs"], drawn[0]["requests"], drawn[0]["latency_mean_s"]) == ("1", "128", "49.00")
+    assert (drawn[0]["early_repairs"], drawn[0]["timed_out"], drawn[4]["timed_out"]) == ("0", "2", "0")
     assert (base["requests"], base["success_rate"], base["early_repairs"], drawn[2]["early_repairs"]) == (
         "384", "0.9844", "0", "12")
 
-    # Another load, or a run that is missing, is an error and not a bar.
+    # Another load, an older deadline that a request reached, or a run that is missing, is an error and not a bar.
+    (directory / "agents.jsonl").write_text(json.dumps(run(2.5, "base", 44, deadline_s=100.0)) + "\n")
+    with pytest.raises(SystemExit, match="timed out at 100 s"):
+        plot.main()
     (directory / "agents.jsonl").write_text(json.dumps(run(2.5, "base", 44, offered_per_min=32.0)) + "\n")
     with pytest.raises(SystemExit, match="figure's settings"):
         plot.main()
     (directory / "agents.jsonl").write_text("")
-    with pytest.raises(SystemExit, match="base at s = 2.5, seed 44"):
+    with pytest.raises(SystemExit, match="no run of base at s = 2.5, seed 44, repair at s = 2.5, seed 44"):
         plot.main()
 
 

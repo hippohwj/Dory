@@ -794,6 +794,8 @@ class TimedModel(Model):
             raise
         finally:
             noted.__exit__(None, None, None)
+            if self.models.real and "connect_seconds" in served:
+                usage["connect_seconds"] = served["connect_seconds"]  # of model_seconds, opening the connection
             if served.get("exchanges"):
                 usage["exchanges"] = served["exchanges"]  # the lines of the run's exchanges file
             common.trace(

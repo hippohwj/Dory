@@ -1,7 +1,7 @@
 """
-Figure 8's ablation (E7 of the Section 7 runs) on the OpenAI Agents SDK:
-Dory's optimizations stacked one at a time on the ReAct agent, with the
-flight search moved through the task.
+Figure 8's ablation (E7 of the Section 7 runs) on the OpenAI Agents SDK: the
+long transaction, Dory's protocol, and each of Dory's optimizations alone and
+both on the ReAct agent, with the flight search moved through the task.
 
 The task is experiment 2(c)'s family on the SDK at K = 7
 (task8_openai_agents_history: 11 model calls, the profile's and N = 10),
@@ -17,18 +17,23 @@ Before every reservation is open the agent cannot know which flight it
 wants, so at every a it searches the route and the date, without a flight
 number, and the booking picks the flight.
 
-The lines (LINES) are the figure's bars, each the one before it and one
-optimization more:
+The lines (LINES) are the figure's bars, in its order:
 
-    base       the plain tools: the model reads the seat counts and the fares;
-               a change is found by V, at the commit (Section 3's protocol)
-    reduction  observation reduction (5.1), predicate pushdown and variable
-               binding: dory-c2's tools, the search returns whether there are
-               seats for 2 and for 1 and whether two fares fit the budget; the
-               fare is bound unread and charged by an expression
-    full       early validation and repair (5.2): between two model calls the
-               db steps so far are checked, and repair starts at the first
-               that changed. The Dory of the other figures.
+    ssi        Long-SSI: the whole task in one SERIALIZABLE transaction, tried
+               again from the start until the deadline. The plain tools, those
+               of base, so that the two differ in the protocol alone (the
+               other figures' Long-SSI has dory-c2's tools: TASK8_OBSERVING)
+    base       Dory's protocol (Section 3) with the plain tools: the model
+               reads the seat counts and the fares; a change is found by V, at
+               the commit
+    repair     base with early validation and repair (5.2): between two model
+               calls the db steps so far are checked, and repair starts at the
+               first that changed
+    reduction  base with observation reduction (5.1), predicate pushdown and
+               variable binding: dory-c2's tools, the search returns whether
+               there are seats for 2 and for 1 and whether two fares fit the
+               budget; the fare is bound unread and charged by an expression
+    full       both. The Dory of the other figures.
 
 Three more run with --lines alone (OTHERS), none of them in the figure:
 pushdown, predicate pushdown without variable binding (dory-c2a's tools, which
@@ -36,8 +41,8 @@ return the fare); early, pushdown with early repair; and prefix, a control:
 base with repair_mode prefix, which calls the model again for everything from
 the first change on. The others reuse an answer whose request is unchanged;
 since every call of a ReAct agent reads the whole conversation, the two should
-do the same work here. Every line skips read-only db steps in its
-transactions outside V (task8_openai_agents.dory_settings).
+do the same work here. Every line of Dory skips read-only db steps in
+its transactions outside V (task8_openai_agents.dory_settings).
 
 Neither the family's files nor task 8's change. install() installs the
 family with K = 7 and points names of task8_openai_agents and of
@@ -96,18 +101,22 @@ POSITIONS = (2, 4, 6, 8)  # a: the model calls after the search
 
 @dataclasses.dataclass(frozen=True)
 class Line:
-    """A bar: the program's variant (its tools) and Dory's two settings."""
+    """A bar: the program's variant (its tools) and Dory's two settings, None without Dory."""
 
     variant: str
-    early_validation: str
-    repair_mode: str = "selective_reuse"  # "lineage" in the result sets up to 2026-12
+    early_validation: str | None
+    repair_mode: str | None = "selective_reuse"  # "lineage" in the result sets up to 2026-12
 
     def dory_settings(self) -> dict[str, str]:
+        if self.early_validation is None or self.repair_mode is None:
+            return {}
         return {"repair_mode": self.repair_mode, "early_validation": self.early_validation}
 
 
 LINES = {
+    "ssi": Line("long-ssi", None, None),
     "base": Line("dory", "off"),
+    "repair": Line("dory", "repair"),
     "reduction": Line("dory-c2", "off"),
     "full": Line("dory-c2", "repair"),
 }
@@ -241,7 +250,7 @@ def instructions(position: int) -> dict[str, str]:
 def instructions_sha256(config: Configuration) -> str:
     """The digest of what the line's agent is told, which a run records and the runner checks."""
 
-    name = {"dory": "INSTRUCTIONS", "dory-c2a": "C2A_INSTRUCTIONS", "dory-c2": "C2_INSTRUCTIONS"}
+    name = {"long-ssi": "INSTRUCTIONS", "dory": "INSTRUCTIONS", "dory-c2a": "C2A_INSTRUCTIONS", "dory-c2": "C2_INSTRUCTIONS"}
     return hashlib.sha256(instructions(config.position)[name[config.settings.variant]].encode()).hexdigest()
 
 
@@ -481,6 +490,8 @@ def install(config: Configuration | None = None, environ: Any = os.environ) -> C
         raise ValueError("the ablation runs on PostgreSQL: unset TASK8_DATABASE_URL")
     if common.LLM.backend == "real":
         raise ValueError("the ablation runs on the LLM replay, not on a real model")
+    if os.environ.get("TASK8_OBSERVING"):
+        raise ValueError("the ablation's Long-SSI has the plain tools: unset TASK8_OBSERVING")
     family.install(HISTORY, environ={})
     names: dict[Any, dict[str, Any]] = {
         agents: {
