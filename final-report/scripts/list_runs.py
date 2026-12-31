@@ -169,6 +169,8 @@ def collect() -> list[dict]:
     rows = []
     for directory in sorted(p for p in DATA.iterdir() if p.is_dir()):
         name = directory.name
+        if name.endswith("-lakebase"):  # Dory on Lakebase: in no figure or table of the report
+            continue
         database = re.search(r"-(pg|2pl|occ)(-|$)", name)[1]
         if name.startswith("eval-ablation"):
             read = tpcc(directory, database, "e7") if "-tpcc-" in name else task8(directory, database, "e7")
