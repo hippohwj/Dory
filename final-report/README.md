@@ -19,7 +19,7 @@ use the recorded latencies only).
 
 Each command with the directory in `data/` that has our runs of it. A command gives its own directory the same name, in
 `tau-bench/results/` (`eval-task8-run.sh`, `eval-ablation-run.sh`) or `agent-tpcc/results/` (`eval-tpcc-run.sh`). The scripts are in
-`scripts/`; the [repository's README](../README.md) has the same commands as blocks to copy, after what has to be installed and set.
+`scripts/`; [Experiment Reproduction](../EXPERIMENT_REPRODUCTION.md) has the same commands as blocks to copy, after what has to be set.
 Capital letters stand for the values given with a command; in a directory's name they are the same values.
 
 SET is `pg` (PostgreSQL: Plain, Long-SSI, Dory), `2pl` (SQL Server, disk-based tables with the hot rows read under

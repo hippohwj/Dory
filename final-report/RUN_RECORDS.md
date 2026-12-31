@@ -5,11 +5,11 @@ and its limits, database versions and configuration, parameters, raw results, de
 section is written from these. Commands are the scripts in `scripts/` (see [README.md](README.md)); directories are under `data/`,
 figures and tables under `figures/`; `config/runs.csv` has the settings of every run. Times are UTC.
 
-The repository's README has the commands in a short form, which gives every point its final settings at once. The tables
-below have the commands as they were run, some of them in steps: a first pass with a 100 s deadline, say, and then
+[Experiment Reproduction](../EXPERIMENT_REPRODUCTION.md) has the commands in a short form, which gives every point its
+final settings at once. The tables below have the commands as they were run, some of them in steps: a first pass with a 100 s deadline, say, and then
 the points where a request took that long again with 300 s. A run made in a directory of its own (`OUT`) was put into
 its experiment's set afterwards, so `data/` has one directory for each, with the name that the
-README's command gives it. `config/runs.csv` has each run's deadline; a TPC-C run made again with the same seed is `<run>-again<N>`.
+command there gives it. `config/runs.csv` has each run's deadline; a TPC-C run made again with the same seed is `<run>-again<N>`.
 
 ## Common to all experiments
 
@@ -182,7 +182,7 @@ model, the machines and the commit does not hold for it.
 | Item | Record |
 | --- | --- |
 | Date | 2026-12-20, 07:10 to 09:21, machine A; 8, 10 and 12 requests a minute: 2026-12-22, 13:55 to 15:11, machine A; Dory (2PL), and Dory's requests alone: 2026-12-25; Plain and Dory (PG) beside the OLTP transactions, at all eight points: 2026-12-27, 16:06 to 16:59, commit 69ca4a4, machine A; each load alone up to its limit: 2026-12-22, 11:44 to 12:27, the OLTP transactions on machine A, the requests on machine B |
-| Command | `eval-task8-run.sh SET e8-P` (P = A1, A2, A3, T1, T3, T4, T5, T6), `e8-agents-R` (R = 2, 4, 6), `e8-oltp`; `e8-agents-R` (R = 16, 32, 64, 128), `e8-oltp-limit` (`occ` a second time with `OLTP_STREAMS=300,400`); Dory (2PL) as in the README |
+| Command | `eval-task8-run.sh SET e8-P` (P = A1, A2, A3, T1, T3, T4, T5, T6), `e8-agents-R` (R = 2, 4, 6), `e8-oltp`; `e8-agents-R` (R = 16, 32, 64, 128), `e8-oltp-limit` (`occ` a second time with `OLTP_STREAMS=300,400`); Dory (2PL) as in [Experiment Reproduction](../EXPERIMENT_REPRODUCTION.md) |
 | Model | The LLM replay of task 8's calls |
 | Hardware limits | As E1; PostgreSQL's `max_connections` 1200 in the runs of the requests alone up to their limit |
 | Databases | As E1, with commits that do not wait for the log's flush on the run database; Long-OCC's OLTP transactions are natively compiled procedures; Dory (2PL) runs on Long-2PL's database with Change Tracking off. On PostgreSQL a booking locks its flight's row first: the booking tool begins with `SELECT ... FOR UPDATE` in Plain and in Dory, and Dory begins the later transactions of such a call with that statement; Long-SSI's tool has no such statement, since its snapshot is seconds old by then |
