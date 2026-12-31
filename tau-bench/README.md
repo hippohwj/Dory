@@ -549,6 +549,15 @@ methods:
 `src/premise_bench/task8_compare.py` runs them side by side. Their module
 docstrings describe every option.
 
+`results/` holds only what the final report (`../final-report`) uses: the
+recorded calls of the LLM replay (`eval-calibration-gpt-4o`) and the real
+models' call latencies behind its Figure 7 (b) (`task8-real-w30-h0.9*`).
+The result sets of the experiments before it that this file names
+(`results/task8-*`, `results/hybrid-ol-*`), their run scripts
+(`results/*-run.sh`) and their figures (`plots/task8/figures/`) are in the
+repository's history: `git checkout d7698f7 -- tau-bench/results/<name>`
+brings one back.
+
 ### Prerequisites
 
 Those of Task 7, and:
@@ -1245,8 +1254,7 @@ uv run python -m premise_bench.task8_hybrid_ol_compare run \
 ```
 
 The output directory is the one described below; the family's result
-sets are named `results/hybrid-ol-*`, since the hybrid's test reads
-every `results/task8-*` set as one of its own. Keys add the rate, the
+sets are named `results/hybrid-ol-*`. Keys add the rate, the
 OLTP threads and the think time (`w16-h0-d5-a0.4-c12-k5`; `c` closed
 loop, `t` open loop, `-t0` without OLTP, `-e60` after the rate when the
 requests enter 60 s after the release); a run line adds `hybrid_ol`

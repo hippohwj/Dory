@@ -1,1 +1,0 @@
-{"time": "2026-12-16T05:36:56Z", "template": "tpcc_cross_tpl", "database": "tpcc_cross", "warehouses": 20, "agent_rate": 0.25, "oltp_rate": 900.0, "methods": ["nocc", "postgres", "dory", "dory-c2"], "seconds": 300, "threads": 32, "skewness": 1.5, "deadline": 100.0, "model_seconds": 3.0, "max_inflight": 128, "seed": 42}

@@ -6,11 +6,13 @@
 # replayed into the request (its answer with the request's own items and IDs,
 # and its latency; --sampled-latency; CALIBRATION, by default
 # results/eval-calibration-gpt-4o/tpcc-replay.json; a latency-only file such as
-# tpcc.json gives the mock's answers held to a drawn latency). Each point is
-# run 3 times (REP 1, 2, 3), each repetition with a seed of its own (41 + REP)
-# that every line shares. Dory is dory-c2 (views and handles, early
-# validation with repair, the open loop's settings); Long-OCC + Cache has the
-# same views and handles (its runs until 2026-12-29 called the plain tools);
+# tpcc.json gives the mock's answers held to a drawn latency). A repetition
+# (REP, 1 by default) has a seed of its own (41 + REP) that every line shares:
+# the ablation has REP 1, 2 and 3, the other points REP 1, some of them run
+# again with the same seed in a directory of their own (OUT). Dory is dory-c2
+# (views and handles, early validation with repair, the open loop's settings);
+# Long-OCC + Cache has the same views and handles (its runs until 2026-12-29
+# called the plain tools);
 # the other lines call the plain tools.
 #
 # The sets (SET) and the lines they give:
@@ -23,9 +25,9 @@
 # The points (POINT):
 #
 #   e3           E3 (Figure 6 (a)(b), Table 3): the requests alone, open loop,
-#                2, 4, 8, 16, 32, 64, 128 and 256 a minute (E3_RATES), each
-#                for 2 minutes but with at least 10 requests (max(2N, 10) at
-#                N a minute: 5 minutes at 2, 2.5 at 4), a 100 s deadline from
+#                4, 8, 16, 32, 64 and 128 a minute (E3_RATES for others),
+#                each for 2 minutes but with at least 10 requests (max(2N,
+#                10) at N a minute: 2.5 minutes at 4), a 100 s deadline from
 #                the arrival, tried until then under every method, and at
 #                most 512 in flight, more than arrive in 100 s, so no request
 #                waits its turn. One client process sends them
@@ -35,12 +37,11 @@
 #                3 retries, Dory after 3 attempts of 8 validates, and 48 were
 #                in flight at most; those sets are named superseded-3retries-*
 #   e3-wN        E3 at N warehouses (1, 2, 4, 8, 16): the requests alone at
-#                E3_W_RATE (32/min by default) for E3's window, in a
+#                E3_W_RATE (64/min by default) for E3's window, in a
 #                directory of its own,
 #                results/eval-e3-wN-s<SKEWNESS>-<set>-r<REP>. Figure 6
-#                (c)(d) is e3-w8 with E3_W_RATE=64/min and SKEWNESS 0, 0.5,
-#                1, 1.5, 2 and 2.5: at one warehouse the requests overlap in
-#                its ten districts at skewness 0 too. Needs N warehouses'
+#                (c)(d) is e3-w8 with SKEWNESS 0, 0.5, 1, 1.5, 2 and 2.5: at
+#                one warehouse the requests overlap in its ten districts at skewness 0 too. Needs N warehouses'
 #                templates (CROSS_WAREHOUSES=N python openai_agents/cross.py
 #                template --database SET)
 #   ablation     E7's TPC-C version (Figure 8): e3-w8's runs at 64/min, on pg
@@ -174,8 +175,8 @@ ulimit -n $([ "$hard" = unlimited ] || [ "$hard" -gt 65536 ] && echo 65536 || ec
 start=$(date +%s)
 case "$EXPERIMENT" in
   e3)
-    # E3_RATES: some of the rates (default: all eight); one invocation a rate, its own window.
-    read -r -a RATES <<< "${E3_RATES:-2/min 4/min 8/min 16/min 32/min 64/min 128/min 256/min}"
+    # E3_RATES: other rates than Figure 6's six; one invocation a rate, its own window.
+    read -r -a RATES <<< "${E3_RATES:-4/min 8/min 16/min 32/min 64/min 128/min}"
     for method in $METHODS; do
       for rate in "${RATES[@]}"; do
         $PY "$HERE/cross.py" agents "$method" "$rate" --seconds "$(seconds_of "$rate")" "${COMMON[@]}" "${E3[@]}" \
@@ -184,7 +185,7 @@ case "$EXPERIMENT" in
     done ;;
   e3w)
     # One rate, E3's window: the warehouses (CROSS_WAREHOUSES) are the point.
-    rate=${E3_W_RATE:-32/min}
+    rate=${E3_W_RATE:-64/min}
     for method in $METHODS; do
       $PY "$HERE/cross.py" agents "$method" "$rate" --seconds "$(seconds_of "$rate")" "${COMMON[@]}" "${E3[@]}" \
         --out "$OUT" || exit 1

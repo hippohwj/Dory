@@ -1,6 +1,0 @@
-run,method,gotpc_new_order_tpm,gotpc_new_order_avg_ms,gotpc_new_order_pct_of_baseline,arrival_rate,window_seconds,submitted,missed_arrivals,succeeded,failed,no_order,success_pct,completed_in_window,successful_in_window,goodput_in_window_per_s,running_at_cutoff,queued_at_cutoff,peak_active_in_window,drain_seconds,latency_mean_s,latency_p95_s,service_latency_mean_s,queue_wait_mean_s,model_calls_per_request,dory_validates,dory_conflicts,dory_deviations,dory_repairs,dory_early_repairs,dory_early_ends,early_validation,replay_writers_only,gotpc_drain_new_order_tpm
-oltp-only,oltp-only,16474.1,6.47,100.0,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
-postgres-a1,postgres,16986.6,6.79,103.1,1.0,120.0,120,0,0,120,0,0.0,65,0,0.0,55,0,56,54.4,55.54,55.74,55.54,0.0,16.0,,,,,,,,,17904.1
-nocc-a1,nocc,16812.7,6.5,102.1,1.0,120.0,120,0,120,0,0,100.0,105,105,0.875,15,0,16,14.2,15.17,15.23,15.17,0.0,5.0,,,,,,,,,15583.8
-dory-a1,dory,15732.5,7.29,95.5,1.0,120.0,120,0,0,120,0,0.0,0,0,0.0,120,0,120,201.9,214.62,247.14,214.59,0.0,4.15,164,4,160,579,476,191,repair,False,15406.0
-dory-c2-a1,dory-c2,16687.2,7.21,101.3,1.0,120.0,120,0,4,116,0,3.3,2,2,0.016666666666666666,118,0,118,197.8,213.32,244.58,213.29,0.01,4.192,263,34,225,330,130,277,repair,False,15853.9

@@ -360,7 +360,9 @@ def test_the_fine_grid_draws_what_the_ladder_draws():
     assert steps == {1, 2, 3, 4, 5}
 
 
-K15_PRIVATE = __import__("pathlib").Path(__file__).resolve().parents[1] / "results" / "task8-b_oltp-k15-private"
+# Recorded runs these tests read: five of the earlier result sets, whose others are in the repository's history.
+DATA = __import__("pathlib").Path(__file__).resolve().parent / "data"
+K15_PRIVATE = DATA / "task8-b_oltp-k15-private"
 COMMITTED_EVENTS = sorted((K15_PRIVATE / "runs").glob("*.b_oltp_events.jsonl.gz"))
 
 
@@ -645,11 +647,8 @@ def test_the_b_oltp_stages_and_options():
 
 TAU_BENCH = __import__("pathlib").Path(__file__).resolve().parents[1]
 
-# Result sets whose summaries the current runners reproduce byte for byte
-# (task8-primary's was written by an earlier summary).
-SUMMARIZED = sorted(
-    p.parent for p in (TAU_BENCH / "results").glob("task8-*/runs.jsonl") if p.parent.name != "task8-primary"
-)
+# Result sets whose summaries the current runner reproduces byte for byte.
+SUMMARIZED = sorted(p.parent for p in DATA.glob("task8-*/runs.jsonl"))
 
 
 @pytest.mark.parametrize("directory", SUMMARIZED, ids=[p.name for p in SUMMARIZED])
@@ -657,15 +656,7 @@ def test_summarize_reproduces_the_committed_summaries(directory, tmp_path):
     from premise_bench import task8_compare as compare
 
     runs = [__import__("json").loads(t) for t in (directory / "runs.jsonl").read_text().splitlines()]
-    if "history" in runs[0]:
-        # A set of the history family (experiment 2(c)): its runner wrote the summary, by K.
-        from premise_bench import task8_history_compare as history_compare
-
-        history_compare.write_summary(
-            runs, compare.read_requests([directory]), history_compare.read_calls([directory]), tmp_path
-        )
-    else:
-        compare.write_summary(runs, compare.read_requests([directory]), tmp_path)
+    compare.write_summary(runs, compare.read_requests([directory]), tmp_path)
     assert (tmp_path / "summary.md").read_text() == (directory / "summary.md").read_text()
     assert (tmp_path / "sweep.csv").read_text() == (directory / "sweep.csv").read_text()
 
@@ -683,8 +674,7 @@ def test_summarize_keeps_two_methods_with_one_run_id_apart(tmp_path):
 
     from premise_bench import task8_compare as compare
 
-    results = TAU_BENCH / "results"
-    directories = [results / f"task8-mssql-2pl-ulock-d5-{method}" for method in ("dory", "dory-facts", "long-ssi")]
+    directories = [DATA / f"task8-mssql-2pl-ulock-d5-{method}" for method in ("dory", "dory-facts", "long-ssi")]
     copies = []
     shared = None
     for directory in directories[:2]:
@@ -713,7 +703,7 @@ def test_summarize_keeps_two_methods_with_one_run_id_apart(tmp_path):
         for row in csv.DictReader((directory / "sweep.csv").open()):
             assert {k: together[row["method"], row["workers"], row["policy"]][k] for k in row} == row
     for name in ("summary.md", "sweep.csv"):
-        assert (output / name).read_text() == (results / "task8-mssql-2pl-ulock-d5" / name).read_text()
+        assert (output / name).read_text() == (DATA / "task8-mssql-2pl-ulock-d5" / name).read_text()
 
 
 # The fields task8_compare wrote before b_oltp (2 workers, private, d 0.05,

@@ -123,9 +123,12 @@ python openai_agents/plot_cross.py ALONE OUT --database 2pl --lines long-2pl --a
 
 ## Results
 
-`results/` keeps the result data of five runs of the interference experiment
-(his settings, his mock model at 3 s a call; each directory's `config.json`
-says how it ran and `run.sh` runs it again): each run's summary and records,
+The final report's runs are in `../../final-report/data`. The sets below are
+from before it and are in the repository's history: `git checkout d7698f7 --
+agent-tpcc/openai_agents/results/<name>` brings one back.
+
+Five runs of the interference experiment (his settings, his mock model at 3 s a call; each directory's `config.json`
+says how it ran and `run.sh` runs it again) have each run's summary and records,
 and `summary.csv` and `gotpc.jsonl`, which `summarize_interference.py` wrote
 from the summaries and go-tpc's logs; the logs are not kept.
 

@@ -262,7 +262,7 @@ def test_the_eval_script_s_commands_are_cross_s(tmp_path: Path, calibration: Pat
         return [shlex.split(line)[1:] for line in done.stdout.splitlines() if line.endswith(str(tmp_path / "out"))]
 
     e3 = commands("pg", "e3")
-    rates = (2, 4, 8, 16, 32, 64, 128, 256)
+    rates = (4, 8, 16, 32, 64, 128)
     assert [c[1] for c in e3] == [m for m in ("nocc", "postgres", "dory-c2") for _ in rates]
     for argv, n in zip(e3, rates * 3):
         args = cross.parse_args(argv)
@@ -272,7 +272,7 @@ def test_the_eval_script_s_commands_are_cross_s(tmp_path: Path, calibration: Pat
         assert args.retry_to_deadline and n * args.deadline / 60 < args.max_inflight  # none waits its turn
         assert args.clients == 1
         assert args.sampled_latency == str(calibration)
-    assert [cross.parse_args(c).seconds for c in e3[:8]] == [300, 150] + [120] * 6
+    assert [cross.parse_args(c).seconds for c in e3[:6]] == [150] + [120] * 5
     # E10's points take E3's window of the agent's rate: 2.5 minutes at 4 a minute, 5 at 2, 2 at 6.
     [occ] = commands("occ", "e10-T3", rep="3")
     args = cross.parse_args(occ)
@@ -307,7 +307,7 @@ def test_e3_s_warehouse_points(tmp_path: Path, calibration: Path) -> None:
     assert [line[0] for line in lines] == ["W=8", "W=8"]
     runs = [cross.parse_args(line[2:]) for line in lines]
     assert [a.method for a in runs] == ["long-occ", "long-occ-cache"]
-    assert all(a.rates == [pytest.approx(32 / 60)] and a.seconds == 120 for a in runs)
+    assert all(a.rates == [pytest.approx(64 / 60)] and a.seconds == 120 for a in runs)
     assert subprocess.run(["bash", str(script), "pg", "e3-wx"], env=env, capture_output=True).returncode != 0
     # Without OUT a warehouse count has a directory of its own.
     assert 'OUT=${OUT:-$HERE/../results/eval-e3-w$W$SK-$SET-r$REP}' in script.read_text()

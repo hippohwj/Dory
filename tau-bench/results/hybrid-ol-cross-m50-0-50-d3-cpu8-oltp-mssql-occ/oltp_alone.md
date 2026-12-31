@@ -1,7 +1,0 @@
-| policy | loop | threads | think | seconds | offered tpm | done tpm | latency avg ms | p95 ms | row wait avg ms | failed | skipped | rows | row writes /s | E avg | E max | valid |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| hotspot:0.8 | open | 140 | 0.1 | 300.208 | 83999.994 | 76255.845 | 13251.367 | 29759.686 | 12959.525 | 0 | 0 | 4 | 912.245165 | 10946.942 | 12730.4794 | yes |
-| hotspot:0.8 | open | 200 | 0.1 | 300.991 | 120000.018 | 77651.569 | 52621.929 | 116749.789 | 47581.152 | 0 | 0 | 4 | 860.591333 | 10327.096 | 11938.2254 | yes |
-| hotspot:0.8 | open | 280 | 0.1 | 301.985 | 168000.031 | 81472.988 | 76436.152 | 169770.159 | 61818.578 | 0 | 0 | 4 | 820.50251 | 9846.0301 | 11289.1253 | yes |
-
-OLTP alone: the OLTP transactions of a configuration with no request beside them. threads: the closed loop's threads, or the open loop's streams. done tpm: transactions that ran, per minute (offered tpm: the open loop's arrivals). latency: a transaction from its start (open loop: its planned arrival) to its end; row wait: the time before it had its row. rows: the rows the requests name. row writes /s: the committed writes a second on a request's row, averaged over the requests. E: those writes times the time a request takes without conflicts (4 d): how many times a request's row changes while the request runs; avg over the requests, max the hottest row's.

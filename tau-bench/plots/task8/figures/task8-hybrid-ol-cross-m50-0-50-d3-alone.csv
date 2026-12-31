@@ -1,4 +1,0 @@
-load,baseline,offered_rate,measured_rate,rate_unit,completion_ratio,timeout_ratio,latency_mean,latency_p95,latency_p99,latency_unit,backlog_growth_per_s,unfinished,valid,run_id
-oltp,SQL Server (OCC),1000.0,999.997,TPS,1.0,,17.467,54.872,,ms,,0,True,w4-h0.8-d3-oltp-t100-k0.1-s0-20261208T041359Z
-oltp,SQL Server (OCC),1200.0,1199.643,TPS,0.9997,,127.009,706.632,,ms,,104,True,w4-h0.8-d3-oltp-t120-k0.1-s0-20261208T042009Z
-oltp,SQL Server (OCC),1400.0,1244.123,TPS,0.8887,,16303.726,37107.17,,ms,,46459,True,w4-h0.8-d3-oltp-t140-k0.1-s0-20261208T042623Z

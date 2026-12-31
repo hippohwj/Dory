@@ -1,5 +1,0 @@
-method,workers,policy,reasoning_seconds,runs,valid_runs,requests,booked,rejected,agent_error,failed,timed_out,batch_s,batch_s_min,batch_s_max,correct_per_s,latency_median_s,latency_p95_s,latency_mean_s,reasoning_per_request,db_step_executions_per_request,inconsistent,consistent_share,serialization_failures,unchanged_failures,pool_waits,booking_seconds_mean,attempt_retries_per_request,dory_validates_per_request,dory_conflicts_per_request,dory_conflicts_unchanged_per_request,dory_deviations_per_request,dory_repairs_per_request,dory_reasoning_reused_per_request,dory_max_step_executions
-long-ssi,48,hotspot:0,5.0,1,1,144,144,0,0,0,0,145.7,145.7,145.7,0.988,20.66,60.03,29.53,5.62,6.11,0,1.0,76,5,0,1.178,0.53,,,,,,,
-dory,48,hotspot:0,5.0,1,1,144,144,0,0,0,0,112.67,112.67,112.67,1.278,20.93,32.28,24.17,4.71,17.65,0,1.0,0,0,0,0.035,,1.38,0.03,0.01,0.35,0.35,0,12
-long-ssi,48,private,5.0,1,1,144,144,0,0,0,0,81.31,81.31,81.31,1.771,20.17,20.9,21.02,4.14,4.14,0,1.0,5,5,0,0.037,0.03,,,,,,,
-dory,48,private,5.0,1,1,144,144,0,0,0,0,63.25,63.25,63.25,2.277,20.29,22.15,20.73,4,14.06,0,1.0,0,0,0,0.051,,1.01,0.01,0.01,0,0,0,4

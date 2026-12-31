@@ -1,9 +1,0 @@
-method,workers,policy,reasoning_seconds,runs,valid_runs,requests,booked,rejected,agent_error,failed,timed_out,batch_s,batch_s_min,batch_s_max,correct_per_s,latency_median_s,latency_p95_s,latency_mean_s,reasoning_per_request,db_step_executions_per_request,inconsistent,consistent_share,serialization_failures,unchanged_failures,pool_waits,booking_seconds_mean,attempt_retries_per_request,dory_validates_per_request,dory_conflicts_per_request,dory_conflicts_unchanged_per_request,dory_deviations_per_request,dory_repairs_per_request,dory_reasoning_reused_per_request,dory_max_step_executions
-plain,10,hotspot:0,1.0,1,1,40,40,0,0,0,0,16.8,16.8,16.8,2.381,4.08,4.4,4.14,4,4.4,1,0.975,16,10,0,0.013,,,,,,,,
-long-ssi,10,hotspot:0,1.0,1,1,40,40,0,0,0,0,184.23,184.23,184.23,0.217,4.03,131.07,24.69,21.7,23,0,1.0,190,188,0,0.054,4.75,,,,,,,
-dory,10,hotspot:0,1.0,1,1,40,40,0,0,0,0,19.24,19.24,19.24,2.079,4.08,4.93,4.24,4.05,15.45,0,1.0,0,0,0,0.019,,1.32,0.3,0.3,0.03,0.03,0,6
-dory-facts,10,hotspot:0,1.0,1,1,40,40,0,0,0,0,17.53,17.53,17.53,2.281,4.08,4.74,4.2,4,15.45,0,1.0,0,0,0,0.022,,1.32,0.3,0.3,0.03,0.03,0.05,4
-plain,10,hotspot:1,1.0,1,1,40,40,0,0,0,0,16.77,16.77,16.77,2.385,4.08,4.36,4.14,4,4.55,36,0.1,22,0,0,0.01,,,,,,,,
-long-ssi,10,hotspot:1,1.0,1,1,40,40,0,0,0,0,183.81,183.81,183.81,0.218,4.03,130.7,24.78,18.25,23,0,1.0,190,0,0,3.553,4.75,,,,,,,
-dory,10,hotspot:1,1.0,1,1,40,40,0,0,0,0,90.93,90.93,90.93,0.44,22.4,25.11,20.28,19.75,93.45,0,1.0,0,0,0,0.04,,9.03,0.15,0,7.88,7.88,0,30
-dory-facts,10,hotspot:1,1.0,1,1,40,40,0,0,0,0,18.66,18.66,18.66,2.144,4.11,5.68,4.39,4,30.5,0,1.0,0,0,0,0.039,,2.83,0.38,0,1.45,1.45,2.9,4

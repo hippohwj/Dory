@@ -29,9 +29,9 @@ E7's task 8 version and the seven-point TPC-C sets, 5400 s in E5 and E6, and 100
 | One point of Figure 6 (a)(b) on the real GPT-4o, beside the LLM replay | `real-gpt-4o`; `real-gpt-4o-latency`, how long one call takes on each | the six methods at 32 tasks/min, h = 0.9 | `eval-real-32-SET-M`, M the method; and Figure 6's runs of the point, whose model calls are in `eval-real-32-replay-calls.csv` | `METHODS=M eval-task8-run.sh SET real-32`, with the model's name, address and key and the most calls it may make in the environment (the script's header) |
 | Success rate, task 8 and TPC-C | `success-rate` | Figure 6's four x-axes | Figure 6's | Figure 6's |
 | Table 3, task 8 and TPC-C | `table3-booking-cost`, `table3-tpcc-cost` | 32 tasks/min | Figure 6's | Figure 6's |
-| Figure 7 (a) (E5) | `sensitivity` | d = 0.1, 0.25, 0.5, 1, 2, 4, 5, 8 s | `eval-e5-SET` | `PER_WORKER=3 eval-task8-run.sh SET e5` |
-| Figure 7 (b) | `sensitivity` | measured call latency | the paper's own data, not run again | |
-| Figure 7 (c) (E6) | `sensitivity` | N = 4, 6, 8, 10 calls | `eval-e6-SET` | `PER_WORKER=3 eval-task8-run.sh SET e6` |
+| Figure 7 (a) (E5) | `sensitivity` | d = 0.1, 0.25, 0.5, 1, 2, 4, 5, 8 s | `eval-e5-SET` | `eval-task8-run.sh SET e5` |
+| Figure 7 (b) | `sensitivity` | measured call latency | the paper's own data, not run again: `tau-bench/results/task8-real-w30-h0.9-{gpt-4o-mini,gpt-4o,gpt-5-mini}` | |
+| Figure 7 (c) (E6) | `sensitivity` | N = 4, 6, 8, 10 calls | `eval-e6-SET` | `eval-task8-run.sh SET e6` |
 | Dory on SSI, 2PL and OCC | `backends` | 2, 4, 8, 16, 32, 64, 128 tasks/min at h = 0.9; in its CSV also 64/min at h = 1 | `eval-e1-dory-{2pl,occ}`, `eval-e1-rate-pg`; h = 1: `eval-e1-dory-h1-{2pl,occ}`, `eval-e1-skew-64-pg` | `eval-task8-run.sh SET e1-dory-R` for each R, `... e1-dory-h1` (`2pl`, `occ`) |
 | Dory on SSI, 2PL and OCC without the model's time | `backends-db` | the same runs: the time in the tools' SQL, and the latency less the model's time | the same | none of its own |
 | Dory on SSI, 2PL and OCC, TPC-C's requests alone | `backends-rate-tpcc` | 4, 8, 16, 32, 64, 128 tasks/min at skewness 1.5, one warehouse | `eval-e3-s1.5-pg-r1`, `eval-e3-s1.5-{2pl,occ}-dory-r1`; at 128 for Dory (2PL) also `eval-e3-s1.5-2pl-dory-r1-again{1,2}`, for Dory (SSI) and Dory (OCC) `eval-e3-dl300-s1.5-{pg,occ}-dory-r1` | `eval-tpcc-run.sh SET e3` with `METHODS=dory-2pl` (`2pl`) or `METHODS=dory-occ` (`occ`) and `OUT` naming the directory |

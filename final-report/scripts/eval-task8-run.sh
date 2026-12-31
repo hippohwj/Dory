@@ -74,18 +74,17 @@
 #               2pl and occ; on pg they are e1-rate-R's and e1-high-R's runs
 #   e1-dory-h1  the same at hotspot:1 and 64 requests a minute; on pg it is
 #               e1-skew-64's run
-#   e5          E5 (Figure 7a): closed loop, 30 workers x 1 request (one
-#               round; PER_WORKER=3 as Figure 7a's data were run),
-#               hotspot:0.9, d 0.1, 0.25, 0.5, 1, 2, 4, 5 and 8 s (DELAYS for
-#               others; no calibration),
-#               a 5400 s deadline (Long-SSI takes over 1200 s, the default,
+#   e5          E5 (Figure 7a): closed loop, 30 workers x 3 requests
+#               (PER_WORKER for another number), hotspot:0.9,
+#               d 0.1, 0.25, 0.5, 1, 2, 4, 5 and 8 s (DELAYS for others; no
+#               calibration), a 5400 s deadline (Long-SSI takes over 1200 s, the default,
 #               from d 4 s on)
 #   e6          E6 (Figure 7c): the history family
 #               (task8_openai_agents_history_compare), K = 1, 3, 5 and 7
 #               earlier reservations (N = K + 3 reasoning calls a task, the
 #               paper's x-axis 4, 6, 8 and 10; the profile's call on top), closed
-#               loop, 16 workers x 1 request (PER_WORKER=3 as Figure 7c's
-#               data were run), hotspot:0.9, a 5400 s deadline,
+#               loop, 16 workers x 3 requests (PER_WORKER for another
+#               number), hotspot:0.9, a 5400 s deadline,
 #               the calls drawn from the family's calibration
 #               (HISTORY_CALIBRATION, by default
 #               results/eval-calibration-gpt-4o/history-from-task8.json: task
@@ -135,7 +134,8 @@
 #               so that none waits its turn; on pg Long-SSI only
 #   e8-oltp-limit
 #               and the OLTP transactions alone at 1200, 1500, 2000 and 2500
-#               a second (OLTP_STREAMS, 10 a second each), 60 s each
+#               a second, on occ at 3000 and 4000 too (OLTP_STREAMS, 10 a
+#               second each), 60 s each
 #
 # It runs in tau-bench/ (paths below are relative to it), wherever it is called
 # from, with the environment of tau-bench's README, "Running Task 8"
@@ -280,13 +280,13 @@ case "$POINT" in
     EXPERIMENT=e5
     EVAL=(-m premise_bench.task8_openai_agents_compare)
     SAMPLED=()
-    ARGS=(--workers 30 --requests-per-worker "${PER_WORKER:-1}" --policies hotspot:0.9
+    ARGS=(--workers 30 --requests-per-worker "${PER_WORKER:-3}" --policies hotspot:0.9
           --reasoning-seconds "${DELAYS:-0.1,0.25,0.5,1,2,4,5,8}" --deadline 5400 --llm fake) ;;
   e6)
     EXPERIMENT=e6
     EVAL=(-m premise_bench.task8_openai_agents_history_compare)
     SAMPLED=(--sampled-latency "${HISTORY_CALIBRATION:-results/eval-calibration-gpt-4o/history-from-task8.json}")
-    ARGS=(--stage eval-complexity --requests-per-worker "${PER_WORKER:-1}") ;;
+    ARGS=(--stage eval-complexity --requests-per-worker "${PER_WORKER:-3}") ;;
   e8-A1 | e8-A2 | e8-A3 | e8-T1 | e8-T3 | e8-T4 | e8-T5 | e8-T6 | e8-T7 | e8-T8)
     EXPERIMENT=e8
     case "$POINT" in
@@ -336,7 +336,9 @@ case "$POINT" in
     COMMAND=oltp
     SAMPLED=()
     METHODS=
-    ARGS=(--stage eval-cross --oltp-durability relaxed --seconds 60 --oltp-streams "${OLTP_STREAMS:-120,150,200,250}")
+    STREAMS=120,150,200,250
+    if [ "$SET" = occ ]; then STREAMS=$STREAMS,300,400; fi
+    ARGS=(--stage eval-cross --oltp-durability relaxed --seconds 60 --oltp-streams "${OLTP_STREAMS:-$STREAMS}")
     if [ "$SET" = occ ]; then ARGS+=(--oltp-procedures); fi ;;
   e8-oltp)
     EXPERIMENT=e8-oltp
