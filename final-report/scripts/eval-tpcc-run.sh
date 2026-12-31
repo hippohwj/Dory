@@ -9,7 +9,8 @@
 # tpcc.json gives the mock's answers held to a drawn latency). A repetition
 # (REP, 1 by default) has a seed of its own (41 + REP) that every line shares:
 # the ablation has REP 1, 2 and 3, the other points REP 1, some of them run
-# again with the same seed in a directory of their own (OUT). Dory is dory-c2
+# again with the same seed in a directory of their own (OUT) and put into the
+# set afterwards. Dory is dory-c2
 # (views and handles, early validation with repair, the open loop's settings);
 # Long-OCC + Cache has the same views and handles (its runs until 2026-12-29
 # called the plain tools);
@@ -52,8 +53,7 @@
 #                of them. SKEWNESS 1, 1.5, 2 and 2.5, REP 1, 2 and 3;
 #                results/eval-ablation-tpcc-s<SKEWNESS>-pg-r<REP>. The runs
 #                in which a request had reached the 100 s deadline, and ssi's
-#                and repair's, are with DEADLINE=300 and OUT
-#                results/eval-ablation-tpcc-dl300-s<SKEWNESS>-pg-r<REP>
+#                and repair's, were made with DEADLINE=300
 #   e10-A1, e10-A2, e10-A3, e10-T1, e10-T3, e10-T4, e10-T5, e10-T6
 #                E10 (Figure 9): the requests and go-tpc's transactions
 #                (its standard mix) together, both open loop, for E3's
@@ -102,7 +102,8 @@
 # (DB_CONTAINER for pg, MSSQL_DB_CONTAINER for 2pl and occ).
 #
 # DEADLINE is a request's deadline in seconds from its arrival (default: 100);
-# give the runs with another one an OUT of their own.
+# a point that the set has already is not run again with another one: such runs
+# need an OUT of their own.
 #
 # usage: final-report/scripts/eval-tpcc-run.sh pg|2pl|occ POINT
 PY=${PY:-python}

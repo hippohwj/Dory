@@ -12,9 +12,8 @@ Long-SSI and Dory have the colors of the other figures.
 
 Task 8's data are sweep.csv of the set eval-ablation-pg, which premise_bench.
 task8_openai_agents_ablation_compare wrote, TPC-C's the lines of the sets
-eval-ablation-tpcc-s<skewness>-pg-r<repetition> and, with the 300 s deadline,
-eval-ablation-tpcc-dl300-s<...>. The runs of the first have a 100 s deadline
-that no request reached. TPC-C's Long-SSI is Figure 6's, the same point of its
+eval-ablation-tpcc-s<skewness>-pg-r<repetition>. A request's deadline is 300 s,
+or 100 s in the runs where no request took that long. TPC-C's Long-SSI is Figure 6's, the same point of its
 panels (c) and (d): one run a skewness. Every model call was answered by the LLM
 replay: a scripted answer held to a real gpt-4o call's latency in task 8, a real
 gpt-4o call's answer and latency in TPC-C. Task 8's 32 tasks arrive one every
@@ -70,7 +69,7 @@ TASK8 = {"reduction": "pushdown", "full": "early"}
 TPCC = {"ssi": ("postgres", None), "base": ("dory", "off"), "repair": ("dory", "repair"), "reduction": ("dory-c2", "off"), "full": ("dory-c2", "repair")}
 SKEWNESS = [1, 1.5, 2, 2.5]
 SEEDS = [42, 43, 44]
-FIGURE6 = "eval-e3-dl300-w8-s{:g}-pg-r1"  # Long-SSI's runs, seed 42
+FIGURE6 = "eval-e3-w8-s{:g}-pg-r1"  # Long-SSI's runs, seed 42
 TPCC_COLUMNS = ["skewness", "line", "runs", "requests", "latency_mean_s", "latency_run_min_s", "latency_run_max_s",
                 "latency_run_p95_mean_s", "latency_run_p99_mean_s", "completed_per_min", "success_rate",
                 "reasoning_per_request", "succeeded", "timed_out", "early_repairs", "repairs", "deviations",
@@ -114,7 +113,7 @@ def tpcc_points(data: Path) -> dict[tuple[float, str], dict[str, str]]:
 
     runs: dict[tuple[float, str, int], dict] = {}
     figure6 = [data / FIGURE6.format(s) / "agents.jsonl" for s in SKEWNESS]
-    for path in [*sorted(data.glob("eval-ablation-tpcc-*s*-pg-r*/agents.jsonl")), *figure6]:
+    for path in [*sorted(data.glob("eval-ablation-tpcc-s*-pg-r*/agents.jsonl")), *figure6]:
         for text in path.read_text(encoding="utf-8").splitlines():
             run = json.loads(text)
             line = next((k for k, v in TPCC.items() if v == (run["method"], run.get("early_validation"))), None)

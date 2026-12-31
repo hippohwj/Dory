@@ -1,1 +1,0 @@
-{"time": "2026-12-26T04:55:12Z", "warehouses": 1, "skip_done": true, "method": "dory-2pl", "rates": [2.1333333333333333], "seconds": 120, "skewness": 1.5, "deadline": 100.0, "model_seconds": null, "sampled_latency": "agent-tpcc/results/eval-calibration-gpt-4o/tpcc-replay.json", "max_inflight": 512, "clients": 1, "retry_to_deadline": true, "seed": 42, "stop_when_behind": false}

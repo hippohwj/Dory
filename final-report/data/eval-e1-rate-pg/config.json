@@ -106,5 +106,74 @@
     "psycopg": "3.3.6",
     "commit": null
   },
-  "pool_size": 53
+  "pool_size": 53,
+  "other_runs": [
+    {
+      "run_ids": [
+        "w26-h0.9-d0-a1.06667-t0-fake-s0-20261229T123850Z",
+        "w32-h0.9-d0-a2.13333-t0-fake-s0-20261229T125216Z",
+        "w13-h0.9-d0-a0.533333-t0-fake-s0-20261229T131938Z",
+        "w7-h0.9-d0-a0.266667-t0-fake-s0-20261229T134357Z",
+        "w4-h0.9-d0-a0.133333-t0-fake-s0-20261229T135549Z"
+      ],
+      "settings": {
+        "stage": "eval-skew",
+        "methods": [
+          "long-ssi"
+        ],
+        "workers": [
+          26
+        ],
+        "policies": [
+          "hotspot:0.25"
+        ],
+        "arrival_rates": [
+          1.066666666666667
+        ],
+        "measure": 121.875,
+        "deadline_seconds": 300.0,
+        "orders": {
+          "w26-h0.9-d0-a1.06667-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w32-h0.9-d0-a2.13333-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w13-h0.9-d0-a0.533333-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w7-h0.9-d0-a0.266667-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w4-h0.9-d0-a0.133333-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w26-h1-d0-a1.06667-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w26-h0.75-d0-a1.06667-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w26-h0.5-d0-a1.06667-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w26-h0.25-d0-a1.06667-t0-fake-s0": [
+            "long-ssi"
+          ]
+        },
+        "server": {
+          "server_version": "16.11",
+          "deadlock_timeout": "1000ms",
+          "default_transaction_isolation": "read committed",
+          "max_connections": "1200",
+          "max_pred_locks_per_page": "2",
+          "max_pred_locks_per_relation": "-2",
+          "max_pred_locks_per_transaction": "64",
+          "shared_buffers": "163848kB",
+          "synchronous_commit": "on"
+        },
+        "pool_size": 261
+      }
+    }
+  ]
 }

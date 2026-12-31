@@ -349,7 +349,8 @@ case "$POINT" in
     if [ "$SET" = occ ]; then ARGS+=(--oltp-procedures); fi ;;
   *) echo "$USAGE" >&2; exit 1 ;;
 esac
-# POLICIES and DEADLINE (seconds) take the place of the point's own; give such runs an OUT of their own.
+# POLICIES and DEADLINE (seconds) take the place of the point's own. A point that the set has already is not run again
+# with other ones: such runs need an OUT of their own.
 if [ -n "${POLICIES:-}" ]; then ARGS+=(--policies "$POLICIES"); fi
 if [ -n "${DEADLINE:-}" ]; then ARGS+=(--deadline "$DEADLINE"); fi
 OUT=${OUT:-results/eval-$EXPERIMENT-$SET}

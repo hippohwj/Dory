@@ -98,5 +98,111 @@
     "pyodbc": "5.3.0",
     "commit": null
   },
-  "pool_size": 53
+  "pool_size": 53,
+  "other_runs": [
+    {
+      "run_ids": [
+        "w32-h0.9-d0-a2.13333-t0-fake-s0-20261229T125901Z",
+        "w13-h0.9-d0-a0.533333-t0-fake-s0-20261229T132643Z"
+      ],
+      "settings": {
+        "stage": "eval-skew",
+        "workers": [
+          26
+        ],
+        "policies": [
+          "hotspot:0.5"
+        ],
+        "arrival_rates": [
+          1.066666666666667
+        ],
+        "measure": 121.875,
+        "deadline_seconds": 300.0,
+        "orders": {
+          "w32-h0.9-d0-a2.13333-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w13-h0.9-d0-a0.533333-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w26-h1-d0-a1.06667-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w26-h0.75-d0-a1.06667-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w26-h0.5-d0-a1.06667-t0-fake-s0": [
+            "long-ssi"
+          ]
+        },
+        "pool_size": 261
+      }
+    },
+    {
+      "run_ids": [
+        "w26-h0.9-d0-a1.06667-t0-fake-s0-20261228T172432Z"
+      ],
+      "settings": {
+        "stage": "eval-skew",
+        "workers": [
+          26
+        ],
+        "arrival_rates": [
+          1.066666666666667
+        ],
+        "measure": 121.875,
+        "deadline_seconds": 300.0,
+        "orders": {
+          "w26-h0.9-d0-a1.06667-t0-fake-s0": [
+            "long-ssi"
+          ]
+        },
+        "pool_size": 261
+      }
+    },
+    {
+      "run_ids": [
+        "w26-h0.9-d0-a1.06667-t0-fake-s0-20261229T065955Z"
+      ],
+      "settings": {
+        "stage": "eval-skew",
+        "workers": [
+          26
+        ],
+        "arrival_rates": [
+          1.066666666666667
+        ],
+        "measure": 121.875,
+        "deadline_seconds": 300.0,
+        "orders": {
+          "w26-h0.9-d0-a1.06667-t0-fake-s0": [
+            "long-ssi"
+          ]
+        },
+        "pool_size": 261
+      }
+    },
+    {
+      "run_ids": [
+        "w26-h0.9-d0-a1.06667-t0-fake-s0-20261229T071444Z"
+      ],
+      "settings": {
+        "stage": "eval-skew",
+        "workers": [
+          26
+        ],
+        "arrival_rates": [
+          1.066666666666667
+        ],
+        "measure": 121.875,
+        "deadline_seconds": 300.0,
+        "orders": {
+          "w26-h0.9-d0-a1.06667-t0-fake-s0": [
+            "long-ssi"
+          ]
+        },
+        "pool_size": 261
+      }
+    }
+  ]
 }

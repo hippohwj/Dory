@@ -74,9 +74,9 @@ def real_row(name: str, set_name: str, method: str) -> dict | None:
 
 def replay_row(name: str, set_name: str, method: str) -> dict:
     [(_, _, runs)] = s7.e1_runs("e1-rate", set_name, method, lambda rate, h: h == .9 and round(rate) == RATE)
-    [(source, s, r)] = runs
-    row = s7.e1_row("replay", name, RATE, source, s, method, r)
-    requests = s7.task8_requests(source, s, method, r["run_id"])
+    [r] = runs
+    row = s7.e1_row("replay", name, RATE, "e1-rate", set_name, method, r)
+    requests = s7.task8_requests("e1-rate", set_name, method, r["run_id"])
     usage = [q["model_usage"] for q in requests]
     calls = sum(u["calls"] for u in usage)
     with (s7.TASK8 / f"eval-real-{RATE}-replay-calls.csv").open() as f:

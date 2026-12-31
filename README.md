@@ -211,9 +211,9 @@ Run the booking agents while fares, seats and flight times change, varying the s
 date. Two offline checks count the wrong bookings and the rounds that no serial order explains (PostgreSQL only)
 ```bash
 cd tau-bench
-$PY -m premise_bench.task8_correctness_compare run --config main,o0,o0.25,o0.5,o0.75 --output results/task8-correctness
-$PY -m premise_bench.task8_correctness_compare run --config disjoint,serial,agents-only,retime-only \
-    --output results/task8-correctness-controls                                    # the controls
+$PY -m premise_bench.task8_correctness_compare run \
+    --config main,o0,o0.25,o0.5,o0.75,disjoint,serial,agents-only,retime-only \
+    --output my-results/task8-correctness-w16-d1         # the last four configurations are the controls
 ```
 
 ### 4. Sensitivity
@@ -287,6 +287,13 @@ for P in A1 A2 A3 T1 T3 T4 T5 T6 T7 T8; do final-report/scripts/eval-tpcc-run.sh
 for P in e10-agents e10-oltp e10-oltp-limit; do final-report/scripts/eval-tpcc-run.sh pg $P; done
 ```
 
+Check whether the agents' own skewness matters beside the transaction mix (Long-2PL)
+```bash
+for S in 0 2.5; do
+  SKEWNESS=$S OUT=results/eval-e10-s$S-2pl-r1 final-report/scripts/eval-tpcc-run.sh 2pl e10-A2
+done
+```
+
 ### 7. Dory on 2PL and OCC
 
 Run Dory on SQL Server, on the disk-based tables (`2pl`) and on the memory-optimized ones (`occ`), with the tasks of the
@@ -340,7 +347,8 @@ done
 
 ## Results and Figures
 
-The results of our runs are in `final-report/data/` and the figures drawn from them in `final-report/figures/`.
+The results of our runs are in `final-report/data/`, in directories with the names that the commands above give them, and
+the figures drawn from them in `final-report/figures/`.
 [`final-report/README.md`](final-report/README.md) says which data made each figure, and
 [`final-report/RUN_RECORDS.md`](final-report/RUN_RECORDS.md) has each experiment's settings and commands as they were run.
 The correctness experiment's results are in

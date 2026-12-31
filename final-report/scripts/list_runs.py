@@ -49,6 +49,13 @@ def number(value: float) -> float | int:
     return int(value) if value == int(value) else value
 
 
+def deadline(config: dict, run_id: str) -> float:
+    """A task 8 run's deadline: config.json names the runs put into the set afterwards, with what differs for them."""
+
+    others = [x["settings"] for x in config.get("other_runs", []) if run_id in x["run_ids"]]
+    return ({"deadline_seconds": config["deadline_seconds"]} | (others[0] if others else {}))["deadline_seconds"]
+
+
 def used_in_e1(experiment: str, line: str, rate: float, h: float) -> str:
     """Figure 6 and Table 3 (32 a minute)."""
 
@@ -71,7 +78,7 @@ def task8(directory: Path, database: str, experiment: str) -> list[dict]:
             re.fullmatch(r"\d+ failed", p) for p in r["problems"]), (directory.name, r["run_id"])
         line, policy = LINE.get((database, r["method"]), ""), r["policy"]
         row = {"line": line, "skewness": f"h = {policy.split(':')[1]}" if ":" in policy else policy,
-               "deadline_s": number(config["deadline_seconds"]), "seed": r["seed"], "run_id": r["run_id"],
+               "deadline_s": number(deadline(config, r["run_id"])), "seed": r["seed"], "run_id": r["run_id"],
                "requests": r["workers"] * r["requests_per_worker"]}
         if experiment.startswith(("e1", "e8", "real")):
             ol = r["hybrid_ol"]

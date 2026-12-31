@@ -1796,10 +1796,11 @@ def write_summary(
         lines.append("")
     warmups = sorted({row["warmup"] for row in rows if row["warmup"] is not None})
     warmup = "/".join(f"{w:g}" for w in warmups) or f"{DEFAULT_WARMUP:g}"
+    limits = sorted({r["hybrid_ol"].get("in_flight_limit") or common.MAX_WORKERS for r in runs})
     lines += [
         "The requests are open loop, sent at a fixed rate. requests: the requests of a run, which arrive "
         "rate /s a second, one every 1 / rate seconds, and start at their arrival, whatever else is running, "
-        f"as long as fewer than {common.MAX_WORKERS} are in flight; in flight max: the most that ran at once; "
+        f"as long as fewer than {' or '.join(map(str, limits))} are in flight; in flight max: the most that ran at once; "
         "waited: requests that waited for a turn (inside their latency). OLTP threads: the OLTP transactions "
         "beside them (0: none). booked, not booked (rejected, agent errors, failed, timed out) "
         "and timed out count requests; a timed-out request does not make a run invalid. completed: of the "

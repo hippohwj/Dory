@@ -621,12 +621,11 @@ def test_the_tpcc_figure(tmp_path, monkeypatch):
         (directory / "agents.jsonl").write_text(json.dumps(run(s, "ssi", 42)) + "\n")
         for r, seed in enumerate(plot.SEEDS, 1):
             # full's runs are older ones, with the 100 s deadline that none of their requests reached.
-            for name, lines, changes in (("", ["full"], {"deadline_s": 100.0, "succeeded": 128, "timed_out": 0}),
-                                         ("dl300-", list(plot.TPCC)[:-1], {})):
-                directory = tmp_path / f"eval-ablation-tpcc-{name}s{s:g}-pg-r{r}"
-                directory.mkdir()
-                (directory / "agents.jsonl").write_text(
-                    "".join(json.dumps(run(s, x, seed, **changes)) + "\n" for x in lines))
+            older = {"deadline_s": 100.0, "succeeded": 128, "timed_out": 0}
+            directory = tmp_path / f"eval-ablation-tpcc-s{s:g}-pg-r{r}"
+            directory.mkdir()
+            (directory / "agents.jsonl").write_text(
+                "".join(json.dumps(run(s, x, seed, **(older if x == "full" else {}))) + "\n" for x in plot.TPCC))
     monkeypatch.setattr(sys, "argv", ["plot", "--data", str(tmp_path), "--out-dir", str(tmp_path / "figures"), "tpcc"])
     plot.main()
     drawn = list(csv.DictReader((tmp_path / "figures" / "ablation-tpcc.csv").open()))

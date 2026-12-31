@@ -102,5 +102,100 @@
     "pyodbc": "5.3.0",
     "commit": null
   },
-  "pool_size": 53
+  "pool_size": 53,
+  "other_runs": [
+    {
+      "run_ids": [
+        "w26-h0.75-d0-a1.06667-t0-fake-s0-20261229T144752Z",
+        "w26-h0.75-d0-a1.06667-t0-fake-s0-20261229T145537Z",
+        "w26-h0.5-d0-a1.06667-t0-fake-s0-20261229T151502Z",
+        "w26-h0.5-d0-a1.06667-t0-fake-s0-20261229T152245Z",
+        "w26-h0.25-d0-a1.06667-t0-fake-s0-20261229T153235Z"
+      ],
+      "settings": {
+        "methods": [
+          "long-ssi"
+        ],
+        "policies": [
+          "hotspot:0.25"
+        ],
+        "deadline_seconds": 300.0,
+        "orders": {
+          "w26-h0.9-d0-a1.06667-t0-fake-s0": [
+            "long-cache"
+          ],
+          "w32-h0.9-d0-a2.13333-t0-fake-s0": [
+            "long-cache"
+          ],
+          "w13-h0.9-d0-a0.533333-t0-fake-s0": [
+            "long-cache"
+          ],
+          "w7-h0.9-d0-a0.266667-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w4-h0.9-d0-a0.133333-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w26-h1-d0-a1.06667-t0-fake-s0": [
+            "long-cache"
+          ],
+          "w26-h0.75-d0-a1.06667-t0-fake-s0": [
+            "long-cache"
+          ],
+          "w26-h0.5-d0-a1.06667-t0-fake-s0": [
+            "long-cache"
+          ],
+          "w26-h0.25-d0-a1.06667-t0-fake-s0": [
+            "long-ssi"
+          ]
+        },
+        "pool_size": 261
+      }
+    },
+    {
+      "run_ids": [
+        "w26-h1-d0-a1.06667-t0-fake-s0-20261229T141817Z",
+        "w26-h1-d0-a1.06667-t0-fake-s0-20261229T142606Z"
+      ],
+      "settings": {
+        "methods": [
+          "long-ssi"
+        ],
+        "policies": [
+          "hotspot:0.25"
+        ],
+        "deadline_seconds": 300.0,
+        "orders": {
+          "w26-h0.9-d0-a1.06667-t0-fake-s0": [
+            "long-cache"
+          ],
+          "w32-h0.9-d0-a2.13333-t0-fake-s0": [
+            "long-cache"
+          ],
+          "w13-h0.9-d0-a0.533333-t0-fake-s0": [
+            "long-cache"
+          ],
+          "w7-h0.9-d0-a0.266667-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w4-h0.9-d0-a0.133333-t0-fake-s0": [
+            "long-ssi"
+          ],
+          "w26-h1-d0-a1.06667-t0-fake-s0": [
+            "long-cache"
+          ],
+          "w26-h0.75-d0-a1.06667-t0-fake-s0": [
+            "long-cache"
+          ],
+          "w26-h0.5-d0-a1.06667-t0-fake-s0": [
+            "long-cache"
+          ],
+          "w26-h0.25-d0-a1.06667-t0-fake-s0": [
+            "long-ssi"
+          ]
+        },
+        "pool_size": 261
+      }
+    }
+  ]
 }

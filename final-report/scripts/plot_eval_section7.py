@@ -18,9 +18,8 @@ WHAT (all by default):
     scaling        E1, Figure 6: (a)(b) completed bookings a minute and mean
                    latency against the arrival rate (h = 0.9), (c)(d) against
                    the skewness h at 64 tasks/min (eval-e1-skew-64-*, and at
-                   h = 0.9 the rate sweep's run); the points that a request
-                   deadline of 300 s changes are eval-e1-dl300-*'s and
-                   eval-e1-wide-dl300-*'s runs, with 300 s
+                   h = 0.9 the rate sweep's run, eval-e1-rate-*); a point with
+                   several runs is their mean
     backends       Dory on each database: Figure 6 (a)(b)'s requests with
                    Dory on PostgreSQL (SSI), SQL Server with update locks
                    (2PL) and memory-optimized tables (OCC); its CSV also has
@@ -43,12 +42,8 @@ WHAT (all by default):
                    (c)(d) the same against the skewness at E3_SKEW_RATE
                    tasks/min, E3_SKEW_WAREHOUSES warehouses
                    (eval-e3-w<W>-s<S>-<set>-r<REP>); where
-                   a point has several repetitions their mean with a bar from
-                   the least to the most; a run made again alone
-                   (eval-e3-s<S>-<set>-<what>-alone-r<REP>) replaces the set's
-                   run of the same name; the points that a request deadline
-                   of 300 s changes are eval-e3-dl300-*'s runs, and Long-OCC
-                   + Cache's are all from eval-e3-dl300-*-occ-cache-r1
+                   a point has several runs their mean with a bar from the
+                   least to the most
     success-rate   the share of all requests that succeeded, of both versions of
                    Figure 6's runs: (a) task 8 against the arrival rate and (b)
                    against the skewness, (c)(d) the same for TPC-C
@@ -116,7 +111,6 @@ LINES = [
 ]
 # TPC-C's Long-OCC + Cache reading what Dory reads (dory-c2's views and handles) has a set of its own. The "occ" sets hold
 # its earlier runs, whose tools returned whole results.
-TPCC_CACHE_SET = "occ-cache"
 # Figure 9 calls Dory on PostgreSQL "Dory (PG)", beside Dory (2PL); its CSVs too.
 HYBRID_NAMES = {"Dory": "Dory (PG)"}
 HYBRID_LINES = [(HYBRID_NAMES.get(line[0], line[0]), *line[1:])
@@ -213,21 +207,14 @@ def per_minute(rate: float) -> float:
 
 def tpcc_lines(experiment: str, skewness: float, set_name: str, lines: str) -> dict[int, list[dict]]:
     """
-    Each repetition's lines of agent-tpcc/results/eval-<experiment>-s<S>-<set>-r<REP>/<lines>, the last of a run.
-    A run made again alone, in eval-<experiment>-s<S>-<set>-<what>-alone-r<REP>, takes the place of the run of
-    the same name in the set (each line's "_dir" says where it was read, for its records).
+    Each repetition's lines of eval-<experiment>-s<S>-<set>-r<REP>/<lines>, the last of a run (each line's "_dir" says
+    where it was read, for its records). A run <name>-again<N> is the run <name> made once more with the same seed.
     """
 
     out = {}
-    experiment = f"{experiment}-s{skewness:g}"
     for rep in REPS:
-        last: dict[str, dict] = {}
-        dirs = [TPCC / f"eval-{experiment}-{set_name}-r{rep}"]
-        dirs += sorted(TPCC.glob(f"eval-{experiment}-{set_name}-*-alone-r{rep}"))
-        for directory in dirs:
-            for r in jsonl(directory / lines):
-                last[r["run"]] = {**r, "_dir": directory.name}
-        out[rep] = list(last.values())
+        directory = TPCC / f"eval-{experiment}-s{skewness:g}-{set_name}-r{rep}"
+        out[rep] = list({r["run"]: {**r, "_dir": directory.name} for r in jsonl(directory / lines)}.values())
     return out
 
 
@@ -333,31 +320,26 @@ def mean_row(rows: list[dict]) -> dict:
     return out
 
 
-def e1_runs(experiment: str, set_name: str, method: str, wanted) -> list[tuple[float, float, list[tuple[str, str, dict]]]]:
+def e1_runs(experiment: str, set_name: str, method: str, wanted) -> list[tuple[float, float, list[dict]]]:
     """
-    E1's points of a method that are wanted(rate, h), as (rate, h, [(experiment, set, run)]).
-    The points that a request deadline of 300 s in place of 100 s can change are its runs
-    (eval-e1-dl300-<set>; at 64 tasks/min and h = 0.9 three, eval-e1-wide-dl300-<set>[-again<N>], the row being
-    their mean), with up to 256 requests in flight. The others are the runs with 100 s, in which no request timed out.
+    E1's points of a method that are wanted(rate, h), as (rate, h, runs): one run, but for Long-2PL's and Long-OCC's
+    at 64 tasks/min and h = 0.9, which have three with the same seed. The points where a request could take 100 s have
+    a deadline of 300 s and up to 256 requests in flight, the others 100 s and 48, which no request reached.
     """
 
-    at = {}
-    for source, repeated in ((experiment, False), ("e1-dl300", False), ("e1-wide-dl300", True)):
-        found: dict[tuple, list] = defaultdict(list)
-        for s in [set_name, *(f"{set_name}-again{n}" for n in (1, 2) if repeated)]:
-            for r in task8_runs(source, s, method):
-                rate, h = per_minute(r["hybrid_ol"]["rate"]), paper.h_of({"policy": r["policy"]})
-                if wanted(rate, h):
-                    found[round(rate), h].append((rate, h, (source, s, r)))
-        at |= {point: (runs[0][0], runs[0][1], [run for *_, run in runs]) for point, runs in found.items()}
-    return sorted(at.values(), key=lambda point: point[:2])
+    at: dict[tuple, list[dict]] = defaultdict(list)
+    for r in jsonl(TASK8 / f"eval-{experiment}-{set_name}" / "runs.jsonl"):
+        rate, h = per_minute(r["hybrid_ol"]["rate"]), paper.h_of({"policy": r["policy"]})
+        if r["method"] == method and kept(experiment, set_name, r) and wanted(rate, h):
+            at[rate, h].append(r)
+    return [(rate, h, runs) for (rate, h), runs in sorted(at.items())]
 
 
 def e1_points() -> list[dict]:
     rows = []
     for name, _, _, set_name, method, _ in LINES:
-        def row(panel: str, x: float, runs: list[tuple[str, str, dict]]) -> dict:
-            return mean_row([e1_row(panel, name, x, source, s, method, r) for source, s, r in runs])
+        def row(panel: str, x: float, runs: list[dict], experiment: str = "e1-rate") -> dict:
+            return mean_row([e1_row(panel, name, x, experiment, set_name, method, r) for r in runs])
 
         rows += [row("rate", rate, runs)
                  for rate, _, runs in e1_runs("e1-rate", set_name, method,
@@ -367,10 +349,11 @@ def e1_points() -> list[dict]:
                 if round(per_minute(r["hybrid_ol"]["rate"])) in RATES_HIGH:
                     rows.append(e1_row("rate", name, per_minute(r["hybrid_ol"]["rate"]), "e1-high", set_name, method, r))
         # The rate sweep's run at (c)(d)'s arrival rate is h = 0.9.
+        skew = f"e1-skew-{SKEW_RATE}"
+        rows += [row("skew", h, runs, skew)
+                 for _, h, runs in e1_runs(skew, set_name, method, lambda rate, h: rate == SKEW_RATE and h != .9)]
         rows += [row("skew", h, runs)
-                 for _, h, runs in (e1_runs(f"e1-skew-{SKEW_RATE}", set_name, method,
-                                            lambda rate, h: rate == SKEW_RATE and h != .9)
-                                    + e1_runs("e1-rate", set_name, method, lambda rate, h: rate == SKEW_RATE and h == .9))]
+                 for _, h, runs in e1_runs("e1-rate", set_name, method, lambda rate, h: rate == SKEW_RATE and h == .9)]
     return rows
 
 
@@ -522,31 +505,27 @@ def backends_db() -> None:
     save(fig, "backends-db")
 
 
-# Dory on each database, TPC-C's requests alone (Figure 6's TPC-C version (a)(b)): the sets and Dory's method in them.
-# A set named -dl300- has the points run again with a request deadline of 300 s, which take the place of the others' runs.
-BACKENDS_RATE_TPCC = {"Dory (SSI)": (["eval-e3-s1.5-pg-r1", "eval-e3-dl300-s1.5-pg-dory-r1"], "dory-c2"),
-                      "Dory (2PL)": (["eval-e3-s1.5-2pl-dory-r1", "eval-e3-s1.5-2pl-dory-r1-again1",
-                                      "eval-e3-s1.5-2pl-dory-r1-again2"], "dory-2pl"),
-                      "Dory (OCC)": (["eval-e3-s1.5-occ-dory-r1", "eval-e3-dl300-s1.5-occ-dory-r1"], "dory-occ")}
+# Dory on each database, TPC-C's requests alone (Figure 6's TPC-C version (a)(b)): the set and Dory's method in it.
+BACKENDS_RATE_TPCC = {"Dory (SSI)": ("eval-e3-s1.5-pg-r1", "dory-c2"),
+                      "Dory (2PL)": ("eval-e3-s1.5-2pl-dory-r1", "dory-2pl"),
+                      "Dory (OCC)": ("eval-e3-s1.5-occ-dory-r1", "dory-occ")}
 
 
 def backends_rate_tpcc_points() -> list[dict]:
     rows = []
-    for name, (sets, method) in BACKENDS_RATE_TPCC.items():
+    for name, (directory, method) in BACKENDS_RATE_TPCC.items():
         runs: dict[int, list[dict]] = defaultdict(list)
-        for directory in sets:
-            at = {per_minute(r["rate"]): {**r, "_dir": directory} for r in jsonl(TPCC / directory / "agents.jsonl")
-                  if r["method"] == method}  # the last of a run made again
-            for rate, r in at.items():
-                runs[rate] = [r] if "-dl300-" in directory else [*runs[rate], r]
+        for r in jsonl(TPCC / directory / "agents.jsonl"):
+            if r["method"] == method:
+                runs[per_minute(r["rate"])].append({**r, "_dir": directory})
         for rate in E3_RATES:
             if rate not in runs:
                 print(f"backends-rate-tpcc: {name} has no run at {rate}")
                 continue
             reps = runs[rate]
             assert all((r["warehouses"], r["skewness"]) == (1, E3_SKEWNESS) for r in reps), (name, rate)
-            records = [x for r in reps for x in tpcc_records(r, method)]
-            rows.append(e3_row("rate", name, rate, method, reps) | {
+            records = [x for r in reps for x in tpcc_records(r)]
+            rows.append(e3_row("rate", name, rate, reps) | {
                 "conflicts_per_request": round(statistics.mean(x["dory"]["conflicts"] for x in records), 3),
                 "validates_per_request": round(statistics.mean(x["dory"]["validates"] for x in records), 3),
                 "without_model_s": round(statistics.mean(x["end_to_end_latency_s"] - sum(c["seconds"] for c in x["calls"])
@@ -577,23 +556,19 @@ def backends_rate_tpcc() -> None:
     save(fig, "backends-rate-tpcc")
 
 
-# Dory on each database beside TPC-C's OLTP load (E10's A1, A2, A3): the sets and Dory's method in them.
-BACKENDS_TPCC = {"Dory (SSI)": (["eval-e10-s1.5-pg-r1", "eval-e10-s1.5-pg-r1-again1", "eval-e10-s1.5-pg-r1-again2"],
-                                "dory-c2"),
-                 "Dory (2PL)": (["eval-e10-s1.5-2pl-dory-r1", "eval-e10-s1.5-2pl-dory-r1-again1",
-                                 "eval-e10-s1.5-2pl-dory-r1-again2"], "dory-2pl"),
-                 "Dory (OCC)": (["eval-e10-s1.5-occ-dory-r1", "eval-e10-s1.5-occ-dory-r1-again1",
-                                 "eval-e10-s1.5-occ-dory-r1-again2"], "dory-occ")}
+# Dory on each database beside TPC-C's OLTP load (E10's A1, A2, A3): the set and Dory's method in it.
+BACKENDS_TPCC = {"Dory (SSI)": ("eval-e10-s1.5-pg-r1", "dory-c2"),
+                 "Dory (2PL)": ("eval-e10-s1.5-2pl-dory-r1", "dory-2pl"),
+                 "Dory (OCC)": ("eval-e10-s1.5-occ-dory-r1", "dory-occ")}
 
 
 def backends_tpcc_points() -> list[dict]:
     rows = []
-    for name, (sets, method) in BACKENDS_TPCC.items():
+    for name, (directory, method) in BACKENDS_TPCC.items():
         at: dict[int, list[tuple[dict, list[dict]]]] = defaultdict(list)
-        for d in sets:
-            for r in jsonl(TPCC / d / "cross.jsonl"):
-                if r["method"] == method and per_minute(r["agent_rate"]) == 4:
-                    at[round(r["oltp_rate"])].append((r, jsonl(TPCC / d / f"{r['run']}.records.jsonl")))
+        for r in jsonl(TPCC / directory / "cross.jsonl"):
+            if r["method"] == method and per_minute(r["agent_rate"]) == 4:
+                at[round(r["oltp_rate"])].append((r, jsonl(TPCC / directory / f"{r['run']}.records.jsonl")))
         for rate, runs in sorted(at.items()):
             requests = [x for _, records in runs for x in records]
             assert len(requests) == sum(r["agent"]["submitted"] for r, _ in runs), (name, rate)
@@ -645,18 +620,18 @@ def backends_tpcc() -> None:
 # E3: Figure 6's TPC-C version
 # ============================================================
 
-def tpcc_records(r: dict, method: str) -> list[dict]:
-    records = jsonl(TPCC / r["_dir"] / f"agents-{method}-a{r['rate']:g}.records.jsonl")
-    assert len(records) == r["submitted"], (r["_dir"], method, r["rate"])
+def tpcc_records(r: dict) -> list[dict]:
+    records = jsonl(TPCC / r["_dir"] / f"{r['run']}.records.jsonl")
+    assert len(records) == r["submitted"], (r["_dir"], r["run"])
     return records
 
 
-def e3_row(panel: str, name: str, x: float, method: str, reps: list[dict]) -> dict:
+def e3_row(panel: str, name: str, x: float, reps: list[dict]) -> dict:
     orders = [r["succeeded_per_min"] for r in reps]
     latency = [r["latency_capped_s"]["avg"] for r in reps]
     o, olo, ohi = spread(orders)
     lat, llo, lhi = spread(latency)
-    records = [x for r in reps for x in tpcc_records(r, method)]
+    records = [x for r in reps for x in tpcc_records(r)]
     return {"panel": panel, "line": name, "x": x, "warehouses": reps[0]["warehouses"], "repetitions": len(reps),
             "orders_per_min": round(o, 3), "orders_min": olo, "orders_max": ohi,
             "latency_mean_s": round(lat, 3), "latency_min_s": llo, "latency_max_s": lhi,
@@ -670,19 +645,9 @@ def e3_row(panel: str, name: str, x: float, method: str, reps: list[dict]) -> di
             "submitted": sum(r["submitted"] for r in reps)}
 
 
-def e3_long_deadline(experiment: str, k: float, set_name: str, method: str) -> dict[tuple[int, float, float], list[dict]]:
-    """The points at one skewness that were run again with a request deadline of 300 s in place of 100 s, which take the
-    place of the earlier runs: eval-e3-dl300-[w<W>-]s<S>-<set>-r1, <set>-dory for Dory. Long-OCC + Cache is in the
-    TPCC_CACHE_SET alone, all of its points with 300 s; in the other lines' other points no request timed out."""
-
-    set_name = TPCC_CACHE_SET if method == "long-occ-cache" else f"{set_name}-dory" if method == "dory-c2" else set_name
-    lines = tpcc_lines(experiment.replace("e3", "e3-dl300", 1), k, set_name, "agents.jsonl")
-    return {(r["warehouses"], r["skewness"], per_minute(r["rate"])): [{**r, "rep": rep}]
-            for rep, runs in lines.items() for r in runs if r["method"] == method}
-
-
 def e3_runs(set_name: str, method: str) -> dict[tuple[int, float, float], list[dict]]:
-    """E3's runs of a method by (warehouses, skewness, requests a minute)."""
+    """E3's runs of a method by (warehouses, skewness, requests a minute). The points where a request could take 100 s,
+    and all of Long-OCC + Cache's, have a deadline of 300 s, the others 100 s, which no request reached."""
 
     at: dict[tuple[int, float, float], list[dict]] = defaultdict(list)
     for experiment, warehouses, skews in (("e3", 1, [E3_SKEWNESS]),
@@ -693,7 +658,6 @@ def e3_runs(set_name: str, method: str) -> dict[tuple[int, float, float], list[d
                     if r["method"] == method:
                         assert r["warehouses"] == warehouses and r["skewness"] == k, (method, warehouses, k)
                         at[warehouses, k, per_minute(r["rate"])].append({**r, "rep": rep})
-            at |= e3_long_deadline(experiment, k, set_name, method)
     return at
 
 
@@ -703,8 +667,8 @@ def e3_points() -> list[dict]:
     rows = []
     for name, _, _, set_name, _, method in LINES:
         at = e3_runs(set_name, method)
-        rows += [e3_row("rate", name, x, method, reps) for x in E3_RATES if (reps := at[1, E3_SKEWNESS, x])]
-        rows += [e3_row("skew", name, k, method, reps) for k in E3_SKEWS
+        rows += [e3_row("rate", name, x, reps) for x in E3_RATES if (reps := at[1, E3_SKEWNESS, x])]
+        rows += [e3_row("skew", name, k, reps) for k in E3_SKEWS
                  if (reps := at[E3_SKEW_WAREHOUSES, k, E3_SKEW_RATE])]
     return rows
 
@@ -932,17 +896,14 @@ def calls_and_success(directory: Path, method: str, run_id: str) -> tuple[float 
 
 
 def e10_points(experiment: str = "e10", points: dict = E10_POINTS) -> list[dict]:
-    """A point's repetitions: its runs in eval-<experiment>-s<S>-<set>-r<REP> and those made again with the same seed,
-    in eval-<experiment>-s<S>-<set>-r<REP>-again<N>; the row holds their mean."""
+    """A point's runs in eval-<experiment>-s<S>-<set>-r<REP>, those made again with the same seed too (<name>-again<N>);
+    the row holds their mean."""
 
     rows = []
     for name, _, _, set_name, _, method in [*LINES, *HYBRID_EXTRA]:
         by_point: dict[str, list[dict]] = defaultdict(list)
-        if experiment == "e10-seven" and method == "long-occ-cache":
-            set_name = TPCC_CACHE_SET
-        for rep, lines in tpcc_lines(experiment, E10_SKEWNESS, set_name, "cross.jsonl").items():
-            again = sorted(TPCC.glob(f"eval-{experiment}-s{E10_SKEWNESS:g}-{set_name}-r{rep}-again*/cross.jsonl"))
-            for r in [*lines, *(r for path in again for r in jsonl(path))]:
+        for lines in tpcc_lines(experiment, E10_SKEWNESS, set_name, "cross.jsonl").values():
+            for r in lines:
                 if r["method"] != method:
                     continue
                 key = (per_minute(r["agent_rate"]), round(r["oltp_rate"]))
@@ -1136,7 +1097,7 @@ def booking_cost(rate: float | None) -> list[dict]:
         runs = [run for _, _, point in e1_runs("e1-rate", set_name, method, lambda x, h: x == rate and h == .9) for run in point]
         if not runs:
             continue
-        requests = [q for source, s, r in runs for q in task8_requests(source, s, method, r["run_id"])]
+        requests = [q for r in runs for q in task8_requests("e1-rate", set_name, method, r["run_id"])]
         calls = statistics.mean(sum(r["reasoning"].values()) for r in requests)
         total = statistics.mean(r["latency"] for r in requests)
         # the time the request spent in model calls: the LLM replay's drawn latencies, as model_calls.jsonl's
@@ -1167,7 +1128,7 @@ def booking_cost_tpcc(rate: float | None) -> list[dict]:
         # each repetition's mean, then the mean of those, as total is.
         inference = []
         for rep, r in reps:
-            records = list(jsonl(TPCC / r["_dir"] / f"agents-{method}-a{r['rate']:g}.records.jsonl"))
+            records = tpcc_records(r)
             capped = statistics.mean(min(x["end_to_end_latency_s"], r["deadline_s"]) if x.get("timed_out")
                                      else x["end_to_end_latency_s"] for x in records)
             assert len(records) == r["submitted"] and abs(capped - r["latency_capped_s"]["avg"]) < 0.01, (name, rep)
@@ -1210,11 +1171,13 @@ def tables() -> None:
     write_csv("table3-tpcc-cost", rows)
     if rows:
         n = max(r["repetitions"] for r in rows)
+        [deadline] = {r["deadline_s"] for _, _, _, set_name, _, method in LINES
+                      for r in e3_runs(set_name, method).get((1, E3_SKEWNESS, rate), []) if r["timed_out"]} or {100}
         runs = "run" if n == 1 else f"runs, averaged over {n} repetitions"
         (OUT / "table3-tpcc-cost.tex").write_text(latex_cost(
             rows, "\\textbf{New-order cost and latency at " + f"{rate:g}" + " requests/min (TPC-C).} \\normalfont{Means "
             f"over the requests of each method's {runs} at one warehouse, skewness {E3_SKEWNESS:g}; a request "
-            "that timed out counts as its 100~s deadline. Inference is the LLM replay's latency, drawn per call from "
+            f"that timed out counts as its {deadline:g}~s deadline. Inference is the LLM replay's latency, drawn per call from "
             "100 real GPT-4o calls of its kind; other time includes database work, waits, back-off, and runtime "
             "overhead.}", "tab:evalnew:tpcc-cost"))
 
