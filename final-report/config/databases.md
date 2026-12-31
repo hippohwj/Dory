@@ -8,7 +8,7 @@ machine that also runs the client; ports, names and passwords are your own.
 
 | Server | Image | CPUs | Memory | Settings |
 | --- | --- | --- | --- | --- |
-| PostgreSQL 16.11, task 8 | `postgres@sha256:6e9bbed548cc1ca776dd4685cfea9efe60d58df91186ec6bad7328fd03b388a5` | 8 | 4 GB | the image's defaults (shared_buffers 128 MB); `max_connections` 200, 600 in E1's runs of 2026-12-21 and 1200 in E8's runs of the requests alone up to their limit |
+| PostgreSQL 16.11, task 8 | `postgres@sha256:6e9bbed548cc1ca776dd4685cfea9efe60d58df91186ec6bad7328fd03b388a5` | 8 | 4 GB | the image's defaults (shared_buffers 128 MB); `max_connections` 200; 600 in E1's runs of 2026-12-21; 1200 in E1's with a 300 s deadline, in E7's and in E8's of the requests alone up to their limit; 2000 in E8's at seven points a line (`e8-seven-*`) |
 | PostgreSQL 16.11, TPC-C | the same | not limited (8) | 16 GB | the image's defaults; `max_connections` 600 |
 | SQL Server 2022 (16.0.4325.4), task 8 | `mcr.microsoft.com/mssql/server@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f` | 8 | 16 GB | Developer edition; `MSSQL_MEMORY_LIMIT_MB` 12288; recovery model SIMPLE (set on `model`) |
 | SQL Server 2022, TPC-C | the same | not limited (8) | 16 GB | the same |
@@ -30,6 +30,9 @@ docker run -d --name task8-mssql --network host --cpus 8 --memory 16g \
   -e MSSQL_IP_ADDRESS=127.0.0.1 -e MSSQL_TCP_PORT=51433 -v task8-mssql:/var/opt/mssql \
   mcr.microsoft.com/mssql/server@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f
 ```
+
+To change `max_connections` afterwards: `ALTER SYSTEM SET max_connections = 2000` and a restart of the container if it
+was made without `-c max_connections`; else make the container again with the other number (its data is in the volume).
 
 The PostgreSQL role is a superuser; the SQL Server login is a sysadmin (it creates, backs up and restores
 databases). On SQL Server, once: `ALTER DATABASE model SET RECOVERY SIMPLE`.

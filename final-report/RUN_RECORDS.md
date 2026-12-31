@@ -5,6 +5,10 @@ and its limits, database versions and configuration, parameters, raw results, de
 section is written from these. Commands are the scripts in `scripts/` (see [README.md](README.md)); directories are under `data/`,
 figures and tables under `figures/`; `config/runs.csv` has the settings of every run. Times are UTC.
 
+The repository's README has the commands in a short form, which gives every point its final settings at once. The tables
+below have the commands as they were run, some of them in steps: a first pass with a 100 s deadline, say, and then
+the points where a request took that long again with 300 s.
+
 ## Common to all experiments
 
 | Item | Record |
@@ -53,7 +57,7 @@ Every run of Dory in `data/` is of these two days, but E10's on PostgreSQL and o
 | Date | The 300 s deadline: 2026-12-28, 17:24 to 17:39, and 2026-12-29, 06:59 to 07:29 and 12:38 to 15:40, commit 34dee86. Dory on each database: 2026-12-25. Machine B |
 | Command | `METHODS=M POLICIES=hotspot:H DEADLINE=300 TASK8_MAX_WORKERS=256 eval-task8-run.sh SET P` with `OUT` naming the directory (M = long-ssi or long-cache; P = `e1-rate-R` up to 32 a minute, `e1-wide-64`, `e1-wide-128`); `eval-task8-run.sh SET e1-dory-R` (R = 2 to 128) and `e1-dory-h1`, SET 2pl and occ |
 | Model | The LLM replay of task 8's calls |
-| Hardware limits | As E1; PostgreSQL's `max_connections` 600 |
+| Hardware limits | As E1; PostgreSQL's `max_connections` 1200 |
 | Databases | As E1. Dory (2PL) runs on Long-2PL's database, Dory (OCC) on Long-OCC's |
 | Parameters | The 300 s deadline: as E1, with that deadline and up to 256 requests in flight, more than a point has, so none waits its turn: every point of the long transactions where a request had taken 100 s. (a)(b): Long-SSI and Long-OCC from 8 a minute on, Long-2PL and Long-OCC + Cache from 32 on; (c)(d): Long-SSI and Long-OCC from h = 0.25 on, the other two from 0.5 on. One run a point, but three for Long-2PL and Long-OCC at 64 a minute and h = 0.9, with the same seed and requests; one run at a time. Dory (2PL) and Dory (OCC), with a 100 s deadline: every rate of (a)(b), and h = 1 with 64 a minute, where every request wants one date |
 | Raw results | `eval-e1-dl300-{pg,2pl,occ}` (28 runs), `eval-e1-wide-dl300-{2pl,occ}` and their `-again{1,2}` (6), `eval-e1-dory-{2pl,occ}` (14), `eval-e1-dory-h1-{2pl,occ}` (2); all valid |
@@ -101,6 +105,24 @@ Every run of Dory in `data/` is of these two days, but E10's on PostgreSQL and o
 | Timed out | (a)(b), of 64, 128 and 256 requests at 32, 64 and 128 a minute: Long-SSI 0, 22 and 90; Long-2PL 9, 38 and 153; Long-OCC 1, 21 and 85; Long-OCC + Cache 0, 0 and 3. (c)(d), of 128 at s = 1, 1.5, 2 and 2.5: Long-SSI 0, 15, 29 and 51; Long-2PL 0, 20, 91 and 94; Long-OCC 0, 10, 27 and 49; Long-OCC + Cache 0, 0, 0 and 4. None of Dory's |
 | Deliverables | As E3 |
 
+## E4: Table 4, correctness under concurrent updates
+
+Not one of `data/`'s sets: its results, its figures and its table are in `tau-bench/`. What the first table says of the
+model, the machines and the commit does not hold for it.
+
+| Item | Record |
+| --- | --- |
+| Date | 2026-12-31, 08:19 to 09:50; the code of eb5fc29, but for one condition added afterwards to the note a round keeps of its searches |
+| Command | From `tau-bench/`, two at the same time: `python -m premise_bench.task8_correctness_compare run --config main,o0.25,o0 --output DIR` and the same with `--config o0.75,o0.5,disjoint,serial,agents-only,retime-only`, each with databases of its own (`TASK8_CORRECTNESS_DATABASES`); the two directories were put together afterwards |
+| Program | `task8_openai_agents.py` (openai-agents 0.24.0, Python 3.12): Plain, Long-SSI and Dory (dory-c2) with early validation, all three with dory-c2's tools |
+| Model | Scripted answers, no replay: each call takes 1 s, but for a task's first, which only looks the customer up and has no delay; 5 calls a task without retries |
+| Hardware limits | Another machine than A and B: two AMD EPYC 7473X (48 cores, 96 threads), 2 TB of memory, the client and the database on it. PostgreSQL's container 4 GB of memory, its CPUs not limited |
+| Databases | PostgreSQL 16.11, `shared_buffers` 128 MB, `max_connections` 200, full durability; every transaction SERIALIZABLE. The three methods of a configuration ran at the same time, each in a database of its own, which is made again from a template before every run |
+| Parameters | 16 threads; a run is 10 rounds of 16 tasks, one booking each (160 tasks). In a round the 16 searches and up to three seat holds, fare changes or retimings run one at a time in an order drawn in advance; then the tasks confirm and book. Budget $400: two seats up to a fare of $191, one from $209 on; the booking tool charges the fare at the time of booking. o, the share of a round's tasks on one date, is 0, 0.25, 0.5, 0.75 and 1 (`o0` to `o0.75`, and `main` for 1); seeds 0 to 4, so 5 runs and 800 tasks a method and point; deadline 300 s. Controls, one run each: `disjoint` (own dates, no updates), `serial` (one thread, 40 tasks), `agents-only` (o = 1, no updates), `retime-only` (own dates, retimings only) |
+| Raw results | `tau-bench/results/task8-correctness-w16-d1`: 87 runs, all valid, every task booked; `runs.jsonl` has each run's rounds and tasks, `manifests/` the schedules |
+| Results | At o = 1, of 800 bookings: Plain 178 wrong (22%) and a conflict cycle in all 50 rounds; Long-SSI and Dory none of either. Mean / P95 latency 4.9 / 5.4 s, 39.4 / 71.2 s and 5.9 / 7.0 s; LLM calls a task 5.00, 38.52 and 5.06. The other points: the README beside the results |
+| Deliverables | In `tau-bench/plots/task8/figures/`: `task8-correctness-correct.pdf`, `task8-correctness-llm-calls.pdf`, `task8-correctness.csv`, `task8-correctness-table.tex` |
+
 ## E5: Figure 7a
 
 | Item | Record |
@@ -135,7 +157,7 @@ Every run of Dory in `data/` is of these two days, but E10's on PostgreSQL and o
 | Command | `eval-ablation-run.sh sweep --lines L --positions A --seeds S --arrivals-per-min 5`, a run each (L of `ssi,base,repair,pushdown,early`), up to 17 at once, each in a process and a database of its own. A task is nearly always waiting for the model, so the runs do not slow each other down |
 | Model | The latencies of the recorded GPT-4o calls (`history-from-task8.json`, as E6); answers scripted |
 | Hardware limits | PostgreSQL's container 8 CPUs and 4 GB |
-| Databases | PostgreSQL, `max_connections` 1200, `shared_buffers` 160 MB, with commits that do not wait for the log's flush (synchronous_commit off) |
+| Databases | PostgreSQL, `max_connections` 1200, `shared_buffers` 128 MB, with commits that do not wait for the log's flush (synchronous_commit off) |
 | Parameters | Task 8 with seven earlier reservations (K = 7): 11 model calls a task without repairs, the profile's and the paper's N = K + 3 = 10. The flight search comes a = 2, 4, 6 or 8 model calls before the end. Open loop: 32 tasks, one every 12 s (5 a minute), whatever else is running; h = 0.9, no OLTP transactions beside them; deadline 300 s from a task's arrival. So no fare changes, and the seats only through the other tasks' bookings. The lines: Long-SSI with the plain tools; Dory-Base (`base`: the plain tools, no early validation); Base + early repair (`repair`: the plain tools, early validation); Base + observation reduction (`pushdown`: the search tells the model whether there are seats for 2 and for 1 in place of their number, and still the fare; no early validation); Dory (both) (`early`). Seeds 0 to 2; the five lines of a point and seed have the same tasks. |
 | Raw results | `eval-ablation-pg`: 60 runs, all valid; 1,864 of the 1,920 tasks booked, 56 timed out |
 | Results | Mean latency in s at a = 2, 4, 6, 8: Long-SSI 133.7, 133.7, 133.7, 131.2; Dory-Base 25.4, 28.9, 63.1, 102.2; + early repair 25.5, 25.9, 38.1, 70.2; + observation reduction 25.4 to 25.5 at all four; both 25.5 at all four. Timed out of 96: Long-SSI 13 at every a; at a = 8 Dory-Base 1 and + early repair 3; none elsewhere. A task that timed out counts with the time it took. Long-SSI's snapshot is taken by the first call, so where the search stands changes nothing: its four points are runs of their own with the same tasks and the same latencies drawn, with 455, 455, 455 and 444 serialization failures. At a = 2 a task commits at most 8.0 s after its search, before the next one searches (12 s), so nothing conflicts; at a = 4 that takes up to 13.7 s without a repair, and a task repairs 0.3 times. Early repair is faster than Dory-Base in every seed from a = 4 on, by 3.0, 25.0 and 32.0 s on average (10, 40 and 31%): at a = 8 it begins to repair 1.4 s after the seats changed, Dory-Base 8.3 s, and a task makes 30.4 model calls instead of 43.7. With observation reduction no result a model call had seen changed, so nothing was repaired, early or late, and early validation costs 0.1 s. |
@@ -245,8 +267,11 @@ Figure 9 for TPC-C from almost nothing to 90 requests a minute and 600 OLTP tran
 - E8's databases have all 8 CPUs, and Long-OCC's OLTP transactions are natively compiled procedures.
 - Lines added: Long-OCC + Cache in Figures 6, 7 and 9; Dory (2PL) in Figure 9, where Dory on PostgreSQL is called Dory (PG); for TPC-C it is in the tables and the CSV, and the figure does not draw it. Plain is drawn in the seven-point figures only.
 - Figures added: Dory on each database, for task 8 (`backends`, and `backends-db` without the model's time) and beside TPC-C's OLTP load (`backends-tpcc`).
-- Not run: Table 4 (E4) and Figure 7b (its measured calls are the paper's). E1's comparison on the same database
-  was run at h = 0.9 (the Dory backends figure), not at h = 1, which the paper's text also quotes.
+- E4 (Table 4), which the plan leaves as it was, was run again on the OpenAI Agents SDK.
+- Not run: Figure 7b (its measured calls are the paper's).
+- E1's comparison of Dory and the long transactions on the same database is there at h = 0.9 (the Dory backends figure) and,
+  at 64 a minute, at h = 1, which the paper's text also quotes (`eval-e1-dory-h1-{2pl,occ}`, `eval-e1-skew-64-pg`; in
+  `e1-backends.csv`, not drawn).
 
 ## Runs that are not in this directory
 
