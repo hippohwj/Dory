@@ -551,7 +551,9 @@ docstrings describe every option.
 
 `results/` holds only what the final report (`../final-report`) uses: the
 recorded calls of the LLM replay (`eval-calibration-gpt-4o`) and the real
-models' call latencies behind its Figure 7 (b) (`task8-real-w30-h0.9*`).
+models' call latencies behind its Figure 7 (b) (`task8-real-w30-h0.9*`);
+and the paper's correctness experiment (`task8-correctness-w16-d1`, with a
+README of its own).
 The result sets of the experiments before it that this file names
 (`results/task8-*`, `results/hybrid-ol-*`), their run scripts
 (`results/*-run.sh`) and their figures (`plots/task8/figures/`) are in the

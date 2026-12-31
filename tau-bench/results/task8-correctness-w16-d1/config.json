@@ -1,0 +1,76 @@
+{
+ "configs": {
+  "main": {
+   "threads": 16,
+   "regime": "forced-overlap",
+   "hybrid": null,
+   "runs": 5,
+   "tasks": 160
+  },
+  "o0": {
+   "threads": 16,
+   "regime": "overlap:0",
+   "hybrid": null,
+   "runs": 5,
+   "tasks": 160
+  },
+  "o0.25": {
+   "threads": 16,
+   "regime": "overlap:0.25",
+   "hybrid": null,
+   "runs": 5,
+   "tasks": 160
+  },
+  "o0.5": {
+   "threads": 16,
+   "regime": "overlap:0.5",
+   "hybrid": null,
+   "runs": 5,
+   "tasks": 160
+  },
+  "o0.75": {
+   "threads": 16,
+   "regime": "overlap:0.75",
+   "hybrid": null,
+   "runs": 5,
+   "tasks": 160
+  },
+  "disjoint": {
+   "threads": 16,
+   "regime": "disjoint",
+   "hybrid": null,
+   "runs": 1,
+   "tasks": 160
+  },
+  "serial": {
+   "threads": 1,
+   "regime": "disjoint",
+   "hybrid": null,
+   "runs": 1
+  },
+  "agents-only": {
+   "threads": 16,
+   "regime": "forced-overlap",
+   "hybrid": "none",
+   "runs": 1,
+   "tasks": 160
+  },
+  "retime-only": {
+   "threads": 16,
+   "regime": "disjoint",
+   "hybrid": "ops_retime",
+   "runs": 1,
+   "tasks": 160
+  }
+ },
+ "modes": [
+  "plain",
+  "long-ssi",
+  "dory"
+ ],
+ "first_seed": 0,
+ "reasoning_seconds": 1.0,
+ "deadline": 300.0,
+ "one_at_a_time": false,
+ "budget": 400
+}

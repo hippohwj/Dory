@@ -1,0 +1,19 @@
+\begin{table}[t]
+  \evalblue
+  \caption{\textbf{Booking correctness under concurrent updates.}
+  \normalfont{50 rounds of 16 agents booking for the same date (800 bookings per method). Each LLM call takes 1\,s.
+  $^\dagger$The 95\% Clopper--Pearson interval for the per-round probability is [0, 7.1\%].}}
+  \label{tab:evalb:correct}
+  \centering\footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+    \toprule
+    Metric & NoCC & Long-SSI & \sys \\
+    \midrule
+    Correct bookings (\%) & 78 & 100 & 100 \\
+    Invariant violations per run & 35.6 & 0.0 & 0.0 \\
+    Rounds with a conflict cycle & 50/50 & 0/50$^\dagger$ & 0/50$^\dagger$ \\
+    Latency, mean / P95 (s) & 5.8 / 6.8 & 38.0 / 69.6 & 6.1 / 7.3 \\
+    \bottomrule
+  \end{tabular*}
+\end{table}

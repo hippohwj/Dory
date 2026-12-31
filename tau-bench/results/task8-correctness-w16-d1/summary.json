@@ -1,0 +1,893 @@
+[
+ {
+  "config": "main",
+  "mode": "plain",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 178,
+  "cycle_tasks": 800,
+  "inv_per_run": 35.6,
+  "cycle_tasks_per_run": 160.0,
+  "serializable_rounds": [
+   0,
+   50
+  ],
+  "invariant_rounds": [
+   26,
+   50
+  ],
+  "clean_rounds": [
+   0,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 4.0,
+  "latency_mean": 5.8247136362054155,
+  "latency_p95": 6.777793393214234,
+  "run_seconds": 68.34706345880404
+ },
+ {
+  "config": "main",
+  "mode": "long-ssi",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   50,
+   50
+  ],
+  "invariant_rounds": [
+   50,
+   50
+  ],
+  "clean_rounds": [
+   50,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 29.14,
+  "latency_mean": 37.95046425960725,
+  "latency_p95": 69.63979247454554,
+  "run_seconds": 693.8176520960405
+ },
+ {
+  "config": "main",
+  "mode": "dory",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   50,
+   50
+  ],
+  "invariant_rounds": [
+   50,
+   50
+  ],
+  "clean_rounds": [
+   50,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 4.2225,
+  "latency_mean": 6.133405766865471,
+  "latency_p95": 7.3106218477245415,
+  "run_seconds": 70.14919536653906
+ },
+ {
+  "config": "o0",
+  "mode": "plain",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 6,
+  "cycle_tasks": 21,
+  "inv_per_run": 1.2,
+  "cycle_tasks_per_run": 4.2,
+  "serializable_rounds": [
+   33,
+   50
+  ],
+  "invariant_rounds": [
+   44,
+   50
+  ],
+  "clean_rounds": [
+   33,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 4.0,
+  "latency_mean": 5.431261466811993,
+  "latency_p95": 5.616666390956379,
+  "run_seconds": 54.823754956480116
+ },
+ {
+  "config": "o0",
+  "mode": "long-ssi",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   50,
+   50
+  ],
+  "invariant_rounds": [
+   50,
+   50
+  ],
+  "clean_rounds": [
+   50,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 4.26625,
+  "latency_mean": 4.873045822271378,
+  "latency_p95": 7.473559473780915,
+  "run_seconds": 69.75820183046162
+ },
+ {
+  "config": "o0",
+  "mode": "dory",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   50,
+   50
+  ],
+  "invariant_rounds": [
+   50,
+   50
+  ],
+  "clean_rounds": [
+   50,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 4.0075,
+  "latency_mean": 5.658902025389252,
+  "latency_p95": 6.053821596736088,
+  "run_seconds": 59.01033704634756
+ },
+ {
+  "config": "o0.25",
+  "mode": "plain",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 28,
+  "cycle_tasks": 219,
+  "inv_per_run": 5.6,
+  "cycle_tasks_per_run": 43.8,
+  "serializable_rounds": [
+   0,
+   50
+  ],
+  "invariant_rounds": [
+   33,
+   50
+  ],
+  "clean_rounds": [
+   0,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 4.0,
+  "latency_mean": 5.419113557265373,
+  "latency_p95": 5.743744008219801,
+  "run_seconds": 54.77778205722571
+ },
+ {
+  "config": "o0.25",
+  "mode": "long-ssi",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   50,
+   50
+  ],
+  "invariant_rounds": [
+   50,
+   50
+  ],
+  "clean_rounds": [
+   50,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 5.6,
+  "latency_mean": 6.532394339705352,
+  "latency_p95": 16.53114084622357,
+  "run_seconds": 175.80281595913692
+ },
+ {
+  "config": "o0.25",
+  "mode": "dory",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   50,
+   50
+  ],
+  "invariant_rounds": [
+   50,
+   50
+  ],
+  "clean_rounds": [
+   50,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 4.035,
+  "latency_mean": 5.6992334450478666,
+  "latency_p95": 6.359680593060329,
+  "run_seconds": 61.14551184233278
+ },
+ {
+  "config": "o0.5",
+  "mode": "plain",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 54,
+  "cycle_tasks": 412,
+  "inv_per_run": 10.8,
+  "cycle_tasks_per_run": 82.4,
+  "serializable_rounds": [
+   0,
+   50
+  ],
+  "invariant_rounds": [
+   36,
+   50
+  ],
+  "clean_rounds": [
+   0,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 4.0,
+  "latency_mean": 5.354781780681224,
+  "latency_p95": 5.566758685023524,
+  "run_seconds": 55.26334662279114
+ },
+ {
+  "config": "o0.5",
+  "mode": "long-ssi",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   50,
+   50
+  ],
+  "invariant_rounds": [
+   50,
+   50
+  ],
+  "clean_rounds": [
+   50,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 10.315,
+  "latency_mean": 12.669219565954991,
+  "latency_p95": 32.84222023824695,
+  "run_seconds": 347.2706446299329
+ },
+ {
+  "config": "o0.5",
+  "mode": "dory",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   50,
+   50
+  ],
+  "invariant_rounds": [
+   50,
+   50
+  ],
+  "clean_rounds": [
+   50,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 4.0675,
+  "latency_mean": 5.676761402407428,
+  "latency_p95": 6.321746950550004,
+  "run_seconds": 62.03941369913518
+ },
+ {
+  "config": "o0.75",
+  "mode": "plain",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 123,
+  "cycle_tasks": 608,
+  "inv_per_run": 24.6,
+  "cycle_tasks_per_run": 121.6,
+  "serializable_rounds": [
+   0,
+   50
+  ],
+  "invariant_rounds": [
+   29,
+   50
+  ],
+  "clean_rounds": [
+   0,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 4.0,
+  "latency_mean": 5.2909531143808275,
+  "latency_p95": 5.746599918650463,
+  "run_seconds": 56.29316561818123
+ },
+ {
+  "config": "o0.75",
+  "mode": "long-ssi",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   50,
+   50
+  ],
+  "invariant_rounds": [
+   50,
+   50
+  ],
+  "clean_rounds": [
+   50,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 17.94375,
+  "latency_mean": 22.84114858204266,
+  "latency_p95": 49.24716860570479,
+  "run_seconds": 512.8328830243088
+ },
+ {
+  "config": "o0.75",
+  "mode": "dory",
+  "runs": 5,
+  "valid": 5,
+  "tasks_per_run": 160,
+  "rounds": 50,
+  "tasks": 800,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   50,
+   50
+  ],
+  "invariant_rounds": [
+   50,
+   50
+  ],
+  "clean_rounds": [
+   50,
+   50
+  ],
+  "completed": [
+   800,
+   800
+  ],
+  "calls_per_task": 4.15375,
+  "latency_mean": 5.96444443554501,
+  "latency_p95": 7.006194900581612,
+  "run_seconds": 67.34187439735979
+ },
+ {
+  "config": "disjoint",
+  "mode": "plain",
+  "runs": 1,
+  "valid": 1,
+  "tasks_per_run": 160,
+  "rounds": 10,
+  "tasks": 160,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   10,
+   10
+  ],
+  "invariant_rounds": [
+   10,
+   10
+  ],
+  "clean_rounds": [
+   10,
+   10
+  ],
+  "completed": [
+   160,
+   160
+  ],
+  "calls_per_task": 4.0,
+  "latency_mean": 5.4761441982729595,
+  "latency_p95": 5.84261760902591,
+  "run_seconds": 55.199099373072386
+ },
+ {
+  "config": "disjoint",
+  "mode": "long-ssi",
+  "runs": 1,
+  "valid": 1,
+  "tasks_per_run": 160,
+  "rounds": 10,
+  "tasks": 160,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   10,
+   10
+  ],
+  "invariant_rounds": [
+   10,
+   10
+  ],
+  "clean_rounds": [
+   10,
+   10
+  ],
+  "completed": [
+   160,
+   160
+  ],
+  "calls_per_task": 4.05,
+  "latency_mean": 4.696909881840111,
+  "latency_p95": 4.953036994556896,
+  "run_seconds": 54.816710801329464
+ },
+ {
+  "config": "disjoint",
+  "mode": "dory",
+  "runs": 1,
+  "valid": 1,
+  "tasks_per_run": 160,
+  "rounds": 10,
+  "tasks": 160,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   10,
+   10
+  ],
+  "invariant_rounds": [
+   10,
+   10
+  ],
+  "clean_rounds": [
+   10,
+   10
+  ],
+  "completed": [
+   160,
+   160
+  ],
+  "calls_per_task": 4.0,
+  "latency_mean": 5.543259288213449,
+  "latency_p95": 5.825853890739381,
+  "run_seconds": 57.02350285463035
+ },
+ {
+  "config": "serial",
+  "mode": "plain",
+  "runs": 1,
+  "valid": 1,
+  "tasks_per_run": 40,
+  "rounds": 40,
+  "tasks": 40,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   40,
+   40
+  ],
+  "invariant_rounds": [
+   40,
+   40
+  ],
+  "clean_rounds": [
+   40,
+   40
+  ],
+  "completed": [
+   40,
+   40
+  ],
+  "calls_per_task": 4.0,
+  "latency_mean": 4.084716785349883,
+  "latency_p95": 4.095797974267043,
+  "run_seconds": 163.40625475998968
+ },
+ {
+  "config": "serial",
+  "mode": "long-ssi",
+  "runs": 1,
+  "valid": 1,
+  "tasks_per_run": 40,
+  "rounds": 40,
+  "tasks": 40,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   40,
+   40
+  ],
+  "invariant_rounds": [
+   40,
+   40
+  ],
+  "clean_rounds": [
+   40,
+   40
+  ],
+  "completed": [
+   40,
+   40
+  ],
+  "calls_per_task": 4.0,
+  "latency_mean": 4.041888555244077,
+  "latency_p95": 4.049229640606791,
+  "run_seconds": 161.69550642510876
+ },
+ {
+  "config": "serial",
+  "mode": "dory",
+  "runs": 1,
+  "valid": 1,
+  "tasks_per_run": 40,
+  "rounds": 40,
+  "tasks": 40,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   40,
+   40
+  ],
+  "invariant_rounds": [
+   40,
+   40
+  ],
+  "clean_rounds": [
+   40,
+   40
+  ],
+  "completed": [
+   40,
+   40
+  ],
+  "calls_per_task": 4.0,
+  "latency_mean": 4.105979923577979,
+  "latency_p95": 4.154474763758481,
+  "run_seconds": 164.25429878942668
+ },
+ {
+  "config": "agents-only",
+  "mode": "plain",
+  "runs": 1,
+  "valid": 1,
+  "tasks_per_run": 160,
+  "rounds": 10,
+  "tasks": 160,
+  "inv": 0,
+  "cycle_tasks": 160,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 160.0,
+  "serializable_rounds": [
+   0,
+   10
+  ],
+  "invariant_rounds": [
+   10,
+   10
+  ],
+  "clean_rounds": [
+   0,
+   10
+  ],
+  "completed": [
+   160,
+   160
+  ],
+  "calls_per_task": 4.0,
+  "latency_mean": 5.848138009966351,
+  "latency_p95": 6.823791554989293,
+  "run_seconds": 68.59209023602307
+ },
+ {
+  "config": "agents-only",
+  "mode": "long-ssi",
+  "runs": 1,
+  "valid": 1,
+  "tasks_per_run": 160,
+  "rounds": 10,
+  "tasks": 160,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   10,
+   10
+  ],
+  "invariant_rounds": [
+   10,
+   10
+  ],
+  "clean_rounds": [
+   10,
+   10
+  ],
+  "completed": [
+   160,
+   160
+  ],
+  "calls_per_task": 26.5,
+  "latency_mean": 35.13443812643527,
+  "latency_p95": 66.09069304026198,
+  "run_seconds": 661.9808593639173
+ },
+ {
+  "config": "agents-only",
+  "mode": "dory",
+  "runs": 1,
+  "valid": 1,
+  "tasks_per_run": 160,
+  "rounds": 10,
+  "tasks": 160,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   10,
+   10
+  ],
+  "invariant_rounds": [
+   10,
+   10
+  ],
+  "clean_rounds": [
+   10,
+   10
+  ],
+  "completed": [
+   160,
+   160
+  ],
+  "calls_per_task": 4.0,
+  "latency_mean": 6.158183096285211,
+  "latency_p95": 6.932239796221254,
+  "run_seconds": 70.52359974198043
+ },
+ {
+  "config": "retime-only",
+  "mode": "plain",
+  "runs": 1,
+  "valid": 1,
+  "tasks_per_run": 160,
+  "rounds": 10,
+  "tasks": 160,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   10,
+   10
+  ],
+  "invariant_rounds": [
+   10,
+   10
+  ],
+  "clean_rounds": [
+   10,
+   10
+  ],
+  "completed": [
+   160,
+   160
+  ],
+  "calls_per_task": 4.0,
+  "latency_mean": 5.414930833509425,
+  "latency_p95": 5.598964138678275,
+  "run_seconds": 54.759168395772576
+ },
+ {
+  "config": "retime-only",
+  "mode": "long-ssi",
+  "runs": 1,
+  "valid": 1,
+  "tasks_per_run": 160,
+  "rounds": 10,
+  "tasks": 160,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   10,
+   10
+  ],
+  "invariant_rounds": [
+   10,
+   10
+  ],
+  "clean_rounds": [
+   10,
+   10
+  ],
+  "completed": [
+   160,
+   160
+  ],
+  "calls_per_task": 4.29375,
+  "latency_mean": 4.847126995713916,
+  "latency_p95": 7.450662143807858,
+  "run_seconds": 68.34452155511826
+ },
+ {
+  "config": "retime-only",
+  "mode": "dory",
+  "runs": 1,
+  "valid": 1,
+  "tasks_per_run": 160,
+  "rounds": 10,
+  "tasks": 160,
+  "inv": 0,
+  "cycle_tasks": 0,
+  "inv_per_run": 0.0,
+  "cycle_tasks_per_run": 0.0,
+  "serializable_rounds": [
+   10,
+   10
+  ],
+  "invariant_rounds": [
+   10,
+   10
+  ],
+  "clean_rounds": [
+   10,
+   10
+  ],
+  "completed": [
+   160,
+   160
+  ],
+  "calls_per_task": 4.0,
+  "latency_mean": 5.77512314452324,
+  "latency_p95": 6.001588302059099,
+  "run_seconds": 59.743208821862936
+ }
+]
