@@ -1,6 +1,6 @@
 # Running the refund example on PostgreSQL
 
-`refund_agent.py` is the refund agent of design §5, the case of DBOS's reliable-refunds-langchain demo, written as a LangGraph graph that Dory runs. `../../dory-dbos/examples/` has the same agent written for DBOS; the case and the model are the same. This page runs it on PostgreSQL and shows what to look at.
+`refund_agent.py` is the refund agent of design §5, the case of DBOS's reliable-refunds-langchain demo, written as a LangGraph graph that Dory runs. `../../dory-openai-agents/examples/` has the same case written for the OpenAI Agents SDK. This page runs it on PostgreSQL and shows what to look at.
 
 ## The graph
 

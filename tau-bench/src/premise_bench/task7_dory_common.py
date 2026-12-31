@@ -1,7 +1,7 @@
 """
-What the two Dory versions of task 7 share: task7_dory.py (dory-dbos) and
-task7_langgraph.py (dory-langgraph). Neither DBOS nor LangGraph is imported
-here.
+What Dory on task 7 needs beside its agent framework, whose version is
+task7_langgraph.py (dory-langgraph); LangGraph is not imported here. Task 8
+uses its server, status and event functions.
 
 The workload is that of task7_isos.py and task7_dbos_cc.py: the same
 candidates, the same three reasoning pauses, the same interference
@@ -145,7 +145,7 @@ def reset_from_template(template: str) -> None:
     The configured database as db.json has it, faster than
     prepare_airline_database(): a copy of template, which is
     materialized the first time. Nothing may be connected to the
-    database: run it before Dory or DBOS connects.
+    database: run it before Dory connects.
     """
 
     database = POSTGRES_ODBC_CONFIG["database"]
@@ -619,18 +619,16 @@ def workflow_statuses(database_url: str, tenant_id: str) -> dict[str, str]:
 
 def count_dory_events() -> DoryEvents:
     """
-    Once Dory runs (after DBOS.launch() for dory-dbos): the "dory"
-    logger at DEBUG for the counts. A host's own handlers still
+    Once Dory runs: the "dory" logger at DEBUG for the counts. A host's own handlers still
     show Dory's records at DORY_LOG_LEVEL (INFO by default).
     """
 
     dory_logger = logging.getLogger("dory")
-    # Again each time: DBOS.destroy() puts the level back.
     dory_logger.setLevel(logging.DEBUG)
     for handler in dory_logger.handlers:
         if isinstance(handler, DoryEvents):
             return handler
-    for handler in dory_logger.handlers:  # DBOS's, added at launch
+    for handler in dory_logger.handlers:  # the application's own
         handler.setLevel(
             os.environ.get("DORY_LOG_LEVEL", "INFO").upper()
         )

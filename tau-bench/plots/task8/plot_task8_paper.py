@@ -9,8 +9,8 @@ a dashed y grid, PDF and PNG.
 Methods, as the paper names them: Dory (the benchmark's dory-facts, BLUE,
 the proposed system: its confirmation call sees only whether seats
 suffice), Dory-Full-History (the benchmark's dory, GREEN: every call sees
-the whole history), Long-SSI (PURPLE) and Plain (ORANGE, plain DBOS without
-isolation). Throughput is committed tasks per minute (correct_per_s x 60): tasks
+the whole history), Long-SSI (PURPLE) and Plain (ORANGE, each tool call a
+transaction of its own). Throughput is committed tasks per minute (correct_per_s x 60): tasks
 (requests) the business check finds no problem with, per minute of the batch.
 
 The data are the committed results in tau-bench/results/:
@@ -246,7 +246,7 @@ def bar_figure(rows, groups, group_of, y, name, xlabel, ylabel, logy=False, ylim
 
 def breakdown(directory: str, method: str, config: str) -> dict[str, float]:
     """Mean seconds per task (request) of one run, config w<workers>-h<h>: reasoning
-    calls, waiting on the seat row's lock (long-ssi's failed UPDATEs), DBOS's
+    calls, waiting on the seat row's lock (long-ssi's failed UPDATEs), the
     back-off between attempts, and the rest (database steps, Dory's validation and
     the runtime)."""
 
@@ -315,7 +315,7 @@ def latency_breakdown_figure(directory: str, configs: list[str], ticks: list[str
 def time_breakdown(directory: str, method: str, config: str) -> dict[str, float]:
     """Mean seconds per task of one run (config w<workers>-h<h>), in three parts that add up to
     its latency: LLM calls (every execution, long-ssi's aborted attempts and Dory's repairs
-    included), waiting (long-ssi blocked on the seat row's lock, plus DBOS's back-off before a
+    included), waiting (long-ssi blocked on the seat row's lock, plus the back-off before a
     rerun) and the rest (database steps, Dory's validation and the runtime)."""
 
     path = glob.glob(str(RESULTS / directory / "runs" / f"{method}-{config}-d5-s0-*.json.gz"))

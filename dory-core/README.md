@@ -109,7 +109,6 @@ A new framework needs only a new adapter, and a new database only a new binding.
 
 | Framework | Adapter |
 | --- | --- |
-| DBOS | `../dory-dbos`, `dbos/_dory_adapter.py` |
 | LangGraph | `../dory-langgraph`, `dory_langgraph/_adapter.py` |
 | OpenAI Agents SDK | `../dory-openai-agents`, `dory_openai_agents/_adapter.py` |
 | τ²-bench | `../dory-tau2`, `dory_tau2/_adapter.py` |
@@ -159,4 +158,4 @@ Dory order-7 committed in attempt 2
 DORY_TEST_DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:PORT/DB PYTHONPATH=$PWD python -m pytest -q tests
 ```
 
-The database must be disposable, and one test process uses it at a time. `DORY_TEST_MSSQL_URL` adds SQL Server. `test_interface.py` has the three operations and the application's sessions; `test_protocol.py` follows Algorithm 1; `test_private.py` has the private transactions and `skip_read_only`; `test_row_locks.py` the rows a Data call locks on PostgreSQL, and the turns for them; `test_savepoints.py` PostgreSQL's savepoints and checks in few messages; `test_unchanged_run.py` a V that skips the glue code, and when it does not; `test_codec.py` the form in which requests and results are kept; `test_step.py` a durable framework's step and crashes; `test_once.py` the workflow ID and cancelling; `test_variables.py` variables; `test_waits.py` the waits and `max_concurrent_validates`; `test_lost_connection.py` a V whose connection goes before its COMMIT; `test_mssql.py` what only SQL Server shows. The adapters have tests of their own.
+The database must be disposable, and one test process uses it at a time. `DORY_TEST_MSSQL_URL` adds SQL Server. `test_interface.py` has the three operations and the application's sessions; `test_protocol.py` follows Algorithm 1; `test_private.py` has the private transactions and `skip_read_only`; `test_row_locks.py` the rows a Data call locks on PostgreSQL, and the turns for them; `test_savepoints.py` PostgreSQL's savepoints and checks in few messages; `test_unchanged_run.py` a V that skips the glue code, and when it does not; `test_codec.py` the form in which requests and results are kept; `test_step.py` a durable framework's step and crashes; `test_once.py` the workflow ID and cancelling; `test_variables.py` variables; `test_waits.py` the waits and `max_concurrent_validates`; `test_lost_connection.py` a V whose connection goes, before its COMMIT or at it; `test_savepoint_ssi.py` that what a failed call read still counts for PostgreSQL; `test_fake_llm.py` the chat completions server of the tests and examples; `test_mssql.py` what only SQL Server shows. The adapters have tests of their own.

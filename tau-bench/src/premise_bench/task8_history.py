@@ -9,19 +9,15 @@ N = K + 3 reasoning calls; K = 1 is task 8 itself.
 
 This module changes no task 8 file. install(K) points task8_common's
 names at the family's in the running process only (the way dory_tau2
-runs inside tau2 without changing it), and the method modules
-(task8_isos, task8_dbos_cc, task8_dory), which call common.task8_body,
-common.run_on_dbos and the rest by name, run the family unchanged.
-task8_history_method installs and then runs one of them;
-task8_history_compare runs the experiment. With K = 1 install leaves task
+runs inside tau2 without changing it). task8_openai_agents_history runs the
+family's methods on it, and task8_history_compare the experiment. With K = 1 install leaves task
 8's body, prompts and fixtures as they are and only records more.
 
 What install(K) points where:
 
 - always: model_completion and llm_client, so that each model call's
   trace event also holds cached_tokens (the prompt tokens the API served
-  from its prompt cache) when the API reports them; run_on_dbos, so that
-  the run records history (K);
+  from its prompt cache) when the API reports them;
 - K > 1: task8_body (history_body: the lookup loop, then task 8's
   search, decision, booking and reply), STAGES (with review_history),
   SYSTEM_PROMPT, STAGE_PROMPTS and PROMPT_SHA256 (the family's prompts;
@@ -45,7 +41,7 @@ From tau-bench/, a model check before a sweep (the business database is
 reset; every request is rolled back):
 
     TASK8_LLM=real TASK8_LLM_MODEL=gpt-4o TASK8_LLM_BASE_URL=... TASK8_LLM_API_KEY=... \\
-        PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+        PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m premise_bench.task8_history model-check --history 7 --requests 4
 """
 
@@ -61,6 +57,7 @@ import os
 import re
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -83,7 +80,7 @@ _TASK8 = {
     for name in (
         "task8_body", "STAGES", "SYSTEM_PROMPT", "STAGE_PROMPTS", "PROMPT_SHA256",
         "scripted_answer", "parse_answer", "prepare_business_database", "business_check",
-        "model_completion", "llm_client", "run_on_dbos",
+        "model_completion", "llm_client",
     )
 }
 
@@ -627,12 +624,6 @@ def model_completion(stage: str, history: list[list[Any]], usage: dict[str, Any]
             usage["cached_tokens"] = holder["cached_tokens"]
 
 
-def run_on_dbos(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    """task 8's run, recording the family's K (history)."""
-
-    return {**_TASK8["run_on_dbos"](*args, **kwargs), "history": _installed["history"]}
-
-
 # ============================================================
 # The test seam: one booking right after the first search
 # ============================================================
@@ -658,7 +649,7 @@ def booking_args(req: dict[str, Any]) -> dict[str, Any]:
 
 
 def book_directly(req: dict[str, Any]) -> dict[str, Any]:
-    """req's booking, committed in a SERIALIZABLE transaction of its own (no DBOS)."""
+    """req's booking, committed in a SERIALIZABLE transaction of its own."""
 
     from sqlalchemy.orm import Session
 
@@ -677,7 +668,10 @@ def book_once_after_search(req: dict[str, Any]) -> Callable[..., None]:
     def hook(request_id: str | None = None, **info: Any) -> None:
         if not done:
             done.append(True)
-            book_directly(req)
+            # In a thread of its own, as another program would: Dory refuses the run's own thread a session on its
+            # database outside a Data call.
+            with ThreadPoolExecutor(max_workers=1) as other:
+                other.submit(book_directly, req).result()
 
     return hook
 
@@ -711,7 +705,6 @@ def install(history: int | None = None, environ: Any = os.environ) -> None:
     names: dict[str, Any] = {
         "model_completion": model_completion,
         "llm_client": llm_client,
-        "run_on_dbos": run_on_dbos,
     }
     if history > 1:
         names.update({
@@ -764,7 +757,7 @@ def model_check(
     """
     task8_common.model_check for the family: the configured model (LLM) on
     the first requests of a private manifest with K reservations each, one
-    at a time and without DBOS, in each view; every request's tool calls
+    at a time, in each view; every request's tool calls
     in one SERIALIZABLE transaction, rolled back. Each line also lists the
     request's model calls (stage, time, tokens), for the call times per
     stage.
@@ -841,7 +834,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     check_parser = commands.add_parser(
         "model-check",
-        help="run requests of the family through the configured model (TASK8_LLM_*), without DBOS, rolled back",
+        help="run requests of the family through the configured model (TASK8_LLM_*), rolled back",
     )
     check_parser.add_argument("--history", type=int, required=True, help="K, the reservations each customer holds")
     check_parser.add_argument("--requests", type=int, default=4, help="requests per view (default 4)")

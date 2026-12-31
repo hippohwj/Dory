@@ -366,22 +366,16 @@ def test_dory_c2_opens_the_reservations_then_searches_books_and_replies_on_the_h
 
 @pytest.fixture
 def installed_runner(monkeypatch: pytest.MonkeyPatch):
-    """The runner's tables on copies, so the other tests' runners are left as they are."""
+    """The runner's stages on a copy, so the other tests' runners are left as they are."""
 
-    monkeypatch.setattr(history_compare, "METHODS", dict(history_compare.METHODS))
     monkeypatch.setattr(history_compare, "STAGES", dict(history_compare.STAGES))
-    monkeypatch.setattr(history_compare, "EXACT_CALLS", history_compare.EXACT_CALLS)
-    monkeypatch.setattr(history_compare, "CALLS_BEYOND_K", history_compare.CALLS_BEYOND_K)
-    monkeypatch.setattr(history_compare, "UNCOUNTED_STAGES", history_compare.UNCOUNTED_STAGES)
-    monkeypatch.setattr(compare, "PROTECTED", compare.PROTECTED)
-    monkeypatch.setattr(compare, "METHODS", compare.METHODS)
     runner.install()
 
 
 def stage_matrix(stage: str, **given: Any) -> tuple[dict, argparse.Namespace]:
     args = argparse.Namespace(
         stage=stage, histories=None, workers=None, policies=None, reasoning_seconds=None, seeds=None,
-        requests_per_worker=None, methods=",".join(runner.VARIANTS), llm=None, llm_model=None,
+        requests_per_worker=None, methods=",".join(history_compare.METHODS), llm=None, llm_model=None,
         llm_base_url=None, deadline=None, **given,
     )
     resolved = history_compare.resolved(args)
@@ -389,8 +383,8 @@ def stage_matrix(stage: str, **given: Any) -> tuple[dict, argparse.Namespace]:
 
 
 def test_the_runner_s_tables(installed_runner):
-    assert set(history_compare.METHODS) == set(runner.VARIANTS)
-    assert history_compare.METHODS["dory-c2"] == (runner.LAUNCHER, ["--variant", "dory-c2"])
+    assert history_compare.METHODS["dory-c2"] == (
+        "premise_bench.task8_openai_agents_history_method", ["--variant", "dory-c2"])
     assert history_compare.CALLS_BEYOND_K == 3 and history_compare.EXACT_CALLS == ("plain",)
     assert history_compare.UNCOUNTED_STAGES == ("lookup_user",)
     assert {"long-cache", "dory-c2"} <= set(compare.PROTECTED)

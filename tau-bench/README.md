@@ -530,24 +530,32 @@ The database is reset to the airline fixture before each experiment run.
 
 Task 8 runs many customers' requests at once. Each customer asks the
 agent to book the same flight as an earlier trip (ORD→PHL on HAT271) on
-a new date, for two passengers if both fit the $500 budget. A request
-makes four database tool calls (`get_user_details`,
-`get_reservation_details`, `search_direct_flight`, `book_reservation`)
-and four reasoning calls (`pick_history`, `search_params`,
-`confirm_booking`, `final_response`). The same requests run under four
-methods:
+a new date, for two passengers if both fit the $500 budget. The
+agent is a program of the OpenAI Agents SDK
+(`src/premise_bench/task8_openai_agents.py`): a request makes four
+database tool calls (`get_user_details`, `get_reservation_details`,
+`search_direct_flight`, `book_reservation`) and five model calls
+(`lookup_user`, `pick_history`, `search_params`, `confirm_booking`,
+`final_response`). The same agent runs under these methods
+(`--variant`):
 
-| method | module | how a request runs |
-|---|---|---|
-| `plain` | `premise_bench.task8_isos` | DBOS; each tool call is a SERIALIZABLE transaction of its own |
-| `long-ssi` | `premise_bench.task8_dbos_cc` | DBOS; the whole request is one SERIALIZABLE transaction, run again after a serialization failure |
-| `dory` | `premise_bench.task8_dory --variant dory` | Dory on DBOS (`../dory-dbos`) |
-| `dory-facts` | `premise_bench.task8_dory --variant dory-facts` | Dory on DBOS; the reasoning calls after the search see only the facts it decides on (the price, whether the seats suffice) |
+| method | how a request runs |
+|---|---|
+| `plain` | the SDK alone; each tool call is a SERIALIZABLE transaction of its own |
+| `long-ssi` | the whole request is one SERIALIZABLE transaction, run again after a serialization failure |
+| `long-cache` | `long-ssi` with a cache in front of the model: a request seen before is answered at once |
+| `dory` | on Dory (`../dory-openai-agents`); every model call reads the tools' whole results |
+| `dory-c2a` | `dory` with predicate pushdown: the model reads the fare and whether the seats suffice |
+| `dory-c2` | `dory` with predicate pushdown and opaque variable binding: the model reads conditions, and the fare is filled in when the booking commits. The report's Dory |
+
+`TASK8_OBSERVING=c2` gives `plain` and `long-ssi` the tools of `dory-c2`.
 
 `src/premise_bench/task8_common.py` holds what the methods share
 (fixtures, manifests, tools, the model, the checks), and
-`src/premise_bench/task8_compare.py` runs them side by side. Their module
-docstrings describe every option.
+`src/premise_bench/task8_compare.py` runs them side by side
+(`task8_openai_agents_compare` with the fake model as its default). Their
+module docstrings describe every option. The versions on DBOS, which this
+program replaced, are in the history up to b766982.
 
 `results/` holds only what the final report (`../final-report`) uses: the
 recorded calls of the LLM replay (`eval-calibration-gpt-4o`) and the real
@@ -566,23 +574,22 @@ Those of Task 7, and:
 
 - PostgreSQL 16 or later.
 - A role that can create databases: Task 8 creates its business
-  database, its fixture template and a fresh DBOS system database for
-  every run.
+  database and its fixture template.
 - At least 116 usable connections (`max_connections` minus
   `superuser_reserved_connections`): two pools of 53 for up to 48
   workers, plus 10.
-- This repository's DBOS and Dory in place of the `dbos` package from
-  PyPI. From `tau-bench/`, after `uv sync` (which removes them again):
+- This repository's Dory. From `tau-bench/`, after `uv sync` (which
+  removes them again):
 
 ```bash
-uv pip install -e ../dory-core -e ../dory-dbos
+uv pip install -e ../dory-core -e ../dory-openai-agents -e ../toolspec
 ```
 
 ### Configure
 
 The server is the one the `TAU2_POSTGRES_*` variables name, as for
-Task 7. Task 8 picks its own databases, so `TAU2_POSTGRES_DATABASE` and
-`DBOS_SYSTEM_DATABASE_URL` are not used:
+Task 7. Task 8 picks its own databases, so `TAU2_POSTGRES_DATABASE` is
+not used:
 
 ```bash
 export TAU2_DB_BACKEND=postgres
@@ -594,7 +601,7 @@ export TAU2_POSTGRES_PASSWORD='<postgres-password>'
 export TAU2_POSTGRES_MAINTENANCE_DATABASE=postgres
 
 export TASK8_DATABASE=tau2_task8   # the default; its template is tau2_task8_template
-export PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core
+export PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec
 ```
 
 ### Check the Environment and Build the Fixtures
@@ -604,7 +611,7 @@ uv run python -m premise_bench.task8_common check-env
 uv run python -m premise_bench.task8_common build-template
 ```
 
-`check-env` prints each check (dory-dbos's `dbos`, the ODBC driver, the
+`check-env` prints each check (the ODBC driver, the
 server's version, the role, the connections) and fails if one fails.
 `build-template` loads db.json, adds Task 8's flight dates, customers and
 physical design, and keeps the result as the template that every run
@@ -639,9 +646,7 @@ uv run python -m premise_bench.task8_compare run \
 - `--reasoning-seconds`: d, the time one reasoning call takes.
 - `--seeds`: one manifest per seed and configuration, which every method
   runs.
-- `--methods`: a subset of `plain,long-ssi,dory,dory-facts`.
-- `--calls 3`: three reasoning calls per request, without
-  `final_response`.
+- `--methods`: a subset of the methods above.
 - `--resume`: keep the runs already complete in `--output` and run the
   rest.
 
@@ -690,14 +695,13 @@ environment:
 | `TASK8_LLM_TIMEOUT` | `120` | seconds per HTTP request |
 | `TASK8_LLM_MAX_RETRIES` | `3` | retries after a connection error, 429 or 5xx, within the request's deadline |
 
-A real model's calls cost money. A request makes 4 calls (3 with
-`--calls 3`), and more when long-ssi runs it again or Dory repairs it, so
-a run makes at least 4 × workers × requests per worker calls for each
-method, seed and configuration (8 per method, 32 for the four methods,
-in the example above), plus retries.
+A real model's calls cost money. A request makes 5 calls, and more when
+long-ssi runs it again or Dory repairs it, so a run makes at least 5 ×
+workers × requests per worker calls for each method, seed and
+configuration, plus retries.
 
-Before a sweep, check the model on a few requests, without DBOS and with
-every booking rolled back:
+Before a sweep, check the model on a few requests, with every booking
+rolled back:
 
 ```bash
 TASK8_LLM=real TASK8_LLM_MODEL=gpt-4o-mini \
@@ -749,9 +753,7 @@ uv run python -m premise_bench.task8_compare run --stage b_oltp-private \
 
 The b_oltp stages run 3 requests per worker and d = 5 s, as the v5
 results did, and a 300 s deadline: a request that keeps failing ends as
-timed out instead of holding its worker (the v5 results and
-`results/task8-b_oltp-k15-*` ran with 5400 s, `results/task8-b_oltp-dl-run.sh 600`
-with 600 s; `--requests-per-worker` and
+timed out instead of holding its worker (`--requests-per-worker` and
 `--deadline` override them). The think time is 15 s, TPC-C Payment's keying time (3 s)
 and mean think time (12 s) as one exponential wait. The hottest row's λd
 (λ: b_oltp's writes per second on a request's row; d: one reasoning
@@ -779,33 +781,6 @@ errors, failed, timed out), the booked share (booked ÷ requests) and
 timed-out columns and a b_oltp table (stale fares, b_oltp tpm, latency,
 lock waits, the hottest row's λd).
 
-The skew stage has also run on a real model, as the hybrid Task 8 (the
-agents with b_oltp beside them): gpt-4o, 16 workers and 16 b_oltp
-threads, d = 0, a 100 s deadline, hotspot:0 to hotspot:1.
-`results/task8-hybrid-real-gpt-4o-dl100-run.sh METHOD CAP [OUT]` runs one
-method, one point per invocation, and stops between two points when the
-method's model calls could pass CAP, a run is not valid or the model's
-API keeps failing (`results/task8-hybrid-real-gpt-4o-dl100-check.py`).
-Each method has a directory of its own, named by the database and the
-transaction protocol,
-`results/task8-hybrid-real-gpt-4o-dl100-skew-<database>-<protocol>`:
-
-| directory ends in | database | protocol | method |
-|---|---|---|---|
-| `-pg-plain` | PostgreSQL | none around the request | `plain` |
-| `-pg-long-ssi` | PostgreSQL | Long-SSI | `long-ssi` |
-| `-mssql-long-2pl` | SQL Server, the seat rows read under update locks | Long-2PL | `long-ssi` |
-| `-mssql-long-occ` | SQL Server, memory-optimized tables | Long-OCC | `long-ssi` |
-
-Each holds the set's final data: config, manifests, `runs.jsonl`,
-`requests.jsonl`, `model_calls.jsonl`, the summary and `sweep.csv`, and
-its `runs/` directory (each run's records and b_oltp's transactions) as
-one archive, `runs.tar.gz`. `plots/task8/plot_task8_hybrid_real.py` draws
-them by skewness, one line per protocol: tasks booked, LLM calls per
-task, the tasks' average and P95 latency (a task that timed out counts
-as its 100 s deadline), b_oltp's throughput and its average and P95
-latency.
-
 ### Run the Hybrid Open Loop (hybrid-ol)
 
 hybrid-ol is the hybrid above (the agents with the OLTP transactions
@@ -813,8 +788,8 @@ beside them) with the agents' requests open loop: they are sent at a
 fixed rate, a fixed number per unit of time, whether the ones before them
 have ended or not. The OLTP transactions beside them are closed loop, as
 in the hybrid, or open loop too. It is a family of its own, in new files
-(`src/premise_bench/task8_hybrid_ol.py`, `task8_hybrid_ol_method.py`,
-`task8_hybrid_ol_compare.py`); the closed-loop hybrid, its stages and its
+(`src/premise_bench/task8_hybrid_ol.py`, `task8_hybrid_ol_compare.py`;
+its methods are the final report's, `task8_eval_method.py`); the closed-loop hybrid, its stages and its
 results are not changed.
 
 - **Requests.** The manifest is Task 8's (workers × requests per worker
@@ -1173,18 +1148,6 @@ command takes it too). The set's name has `proc` before the processors
 (`results/hybrid-ol-cross-m50-0-50-d3-proc-cpu8-o1200-r1-mssql-occ`).
 In the sweep's plot script below such a set takes the place of its
 line's other runs at that rate (the table's `oltp_procedures` column).
-`FACTS=1` (the sets `pg`, `2pl` and `occ`) runs the long transaction
-with a prompt cache and `dory-facts`' facts, the method `long-ssi-facts`
-(`premise_bench.task8_long_cache_compare` in place of the runner); the
-set's name ends in `-facts`
-(`results/hybrid-ol-cross-m50-0-50-d3-cpu8-o700-r1-mssql-occ-facts`),
-and `PROCEDURES=1` goes with `occ` there too. The cross's plot script
-draws such sets as the lines Long-SSI-prompt-cache, Long-2PL-prompt-cache
-and Long-OCC-prompt-cache: its figures keep the five other lines, and
-where `-facts` sets hold points of the cross the same figures with all
-eight lines come beside them (`...-prompt-cache-a-line` and so on; a
-prompt-cache line dashed with filled markers, in Figure 3 a panel under
-its long transaction's, in Figure 4 filled markers at every point).
 `plots/task8/plot_task8_hybrid_ol_oltp_sweep.py` draws a sweep of the
 OLTP rate at 4 requests a minute, the sets
 `results/hybrid-ol-cross-m50-0-50-d3-o<RATE>-r<REP>-<set>` by default
@@ -1200,21 +1163,7 @@ out of the latency figures, and one where no task succeeded is left out
 of the LLM calls' figure. A set run on more
 processors (`cpu<N>` in its name) gives points of its line like any
 other (the table's `cpus` column says how many); a set with `proc` in
-its name takes the place of its line's other runs at that rate. The
-`-facts` sets give the lines Long-SSI-prompt-cache, Long-2PL-prompt-cache
-and Long-OCC-prompt-cache, each in its long transaction's color and marker
-shape, dashed with filled markers: the five figures above have the five
-other lines, and where such sets exist the same five figures with all
-eight lines come beside them (`...-d3-prompt-cache-*`); the table has
-every line. The set
-`2pl-dory` runs Dory's `dory-facts` on SQL Server with the seat rows
-read under update locks, the plot script's line dory(2PL). With
-relaxed durability on SQL Server's disk-based tables a run leaves Change
-Tracking off, since SQL Server makes every transaction that writes a
-tracked table wait for the log's flush whatever the database's setting;
-Dory then counts its validations instead of reading the progress, with
-limits that contention does not reach, and the run's line has
-`"change_tracking": false` in `hybrid_ol`.
+its name takes the place of its line's other runs at that rate.
 
 The OLTP transactions alone at the settings of the sweep and the cross
 with no price change, at eight processors, are their baseline: the
@@ -1282,16 +1231,15 @@ fails there, since Dory has no savepoint to undo the step with.
 
 ### Run on SQL Server
 
-Task 8 also runs with SQL Server in place of PostgreSQL, for the business
-database and for DBOS's system database: `long-ssi`, `dory` and
-`dory-facts` (`plain` has not been run there; b_oltp has, beside
-`long-ssi`). It needs SQL
-Server 2022 or later, Microsoft's ODBC Driver 18 with `pyodbc`, and a
-login that may create, back up, restore and drop databases.
+Task 8 also runs with SQL Server in place of PostgreSQL: `long-ssi`,
+`long-cache` and the Dory methods (`plain` has not been run there). It
+needs SQL Server 2022 or later, Microsoft's ODBC Driver 18 with
+`pyodbc`, and a login that may create, back up, restore and drop
+databases.
 
 ```bash
 export TASK8_DATABASE_URL='mssql+pyodbc://<user>:<password>@<host>:<port>/master?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=yes'
-export PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core
+export PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec
 ```
 
 With `TASK8_DATABASE_URL` set, every command above works as it does on
@@ -1303,8 +1251,6 @@ differs:
 - db.json's tables are created in T-SQL and loaded straight from db.json.
   The template is a backup of the built database, restored before each
   run; a copy stays as the template database for the checks.
-- The runs of the Dory methods turn on Change Tracking, which Dory reads
-  to tell whether others committed; `long-ssi` runs without it.
 - The request deadline is the driver's query timeout, in whole seconds.
 - SQL Server's errors are reported under the codes Task 8 already counts:
   a deadlock victim (1205) as 40P01, a lock timeout (1222) as 55P03.
@@ -1333,204 +1279,21 @@ requests apart, so `long-ssi` meets false conflicts even at hotspot:0: a
 booking first looks its ID up in the empty `booking_audit`, which locks the
 gap every other booking inserts into.
 
-`results/task8-mssql-2pl-d5` holds those runs: `long-ssi`, `dory` and
-`dory-facts` at d = 5 s with 3 requests per worker, in the concurrency
-sweep (hotspot:0.9, 1-48 workers), the skew sweep (30 workers,
-hotspot:0-1) and two more points at 16 workers.
-`results/task8-mssql-2pl-d5-run.sh` runs them, and
-`plots/task8/plot_task8_paper.py M1 M2` draws the average latency of the
-two sweeps, with `long-ssi` as Long-2PL. Up to 16 workers the batch times
-are within 20% of PostgreSQL's (`results/task8-d5-v5-concurrency`). From 32
-workers on, lock waits make `long-ssi` slower than on PostgreSQL: 2236 s at
-32 workers (1732 s on PostgreSQL), 4050 s at 48 (2620 s), and 2332 s at
-hotspot:1 with 30 workers (1850 s). `dory` is within 7% of PostgreSQL at
-every point (48 workers: 1390 s against 1306 s). `dory-facts` is within 12%
-at every point but 48 workers (143 s against 97 s): there the searches share
-the hot row's lock and the bookings deadlock (340 deadlock victims in that
-run). It makes 4 reasoning calls per request throughout. All 39 runs are
-valid. The `dory` and `dory-facts` runs were made with Dory's wait after a
-lock timeout outside V (described with the update locks below); without it
-they took 1788 s and 441 s at 48 workers and 1098 s and 232 s at 32.
+Two settings change how SQL Server runs the transactions; each has a
+business database of its own:
 
-`TASK8_MSSQL_TABLES=memory` runs the same methods on memory-optimized tables
-(In-Memory OLTP), which SQL Server runs under its optimistic protocol
-instead of locks: nothing waits, a transaction reads as of its start, and
-what it read is checked when it commits. They are a database of their own
-(`tau2_task8_occ` unless `TASK8_DATABASE` names one), so the disk-based
-database and its template stay as they are; `check-env`, `build-template`
-and `task8_compare` work as above with the variable set, and
-`results/task8-mssql-occ-d5-run.sh` runs the 39 runs again there. What
-differs (`task8_mssql.py` has the details):
-
-- Each table is `<name>_m` behind a view `<name>` that asks for
-  SERIALIZABLE (`WITH (SERIALIZABLE)`), so the tools' SQL is unchanged. SQL
-  Server takes SERIALIZABLE for these tables only as such a table hint and
-  refuses it on the session, so the long transaction runs with the session
-  at READ COMMITTED, and Dory, which notices the tables, leaves the session
-  at its default.
-- Conflicts are the engine's checks, reported as 40001: a row written since
-  the transaction began fails the statement at once (41302), a row read
-  that has changed or a row that has appeared in a range read fails COMMIT
-  (41305, 41325).
-- Change Tracking does not see these tables, so Dory counts validations and
-  deviations instead of asking whether others committed; the run sets both
-  limits to a million, out of the way.
-- These tables have no savepoints. A db step's error that is not a conflict
-  fails the Dory workflow there; task 8's steps raise none.
-
-`plot_task8_paper.py M3 M4` draws these runs' figures, with `long-ssi` as
-Long-OCC.
-
-`results/task8-mssql-occ-d5` holds those runs, all 39 valid. The batch times
-are close to PostgreSQL's, whose SERIALIZABLE is optimistic too: `dory`
-within 1% at every point but hotspot:0 and hotspot:0.25 with 30 workers,
-where it is faster (72 s against 82 s, 213 s against 224 s), and `long-ssi`
-8-17% slower from 8 workers on (48 workers: 2873 s against 2620 s), because
-a request that loses fails at once at its booking and starts again before
-the winner has committed, so that attempt is lost too. Against the
-disk-based tables, at the contended points with 30 workers or more
-`long-ssi` is faster by 13-29% from hotspot:0.5 on (48 workers: 2873 s
-against 4050 s) and `dory` by up to 5% (48 workers: 1316 s against 1390 s).
-`dory-facts` is faster at every point from 8 workers on: by up to 10%, and
-by more at 32 workers (68 s against 81 s), at hotspot:0.9 with 30 workers
-(70 s against 84 s) and at 48 workers (74 s against 143 s). At hotspot:0
-`long-ssi` takes half the time (109 s against 213 s at 30 workers), having
-no key-range locks to meet, and at 8 workers it is slower (472 s against
-354 s). `dory` makes as many reasoning calls as on PostgreSQL (65.3 per
-request at 48 workers) and `dory-facts` 4.
-
-`dory-facts` takes 61-74 s at every point, more where more requests want
-the hot date: with 30 workers 62 s at hotspot:0, 65 s at hotspot:0.5 and
-69-70 s at hotspot:0.9 and hotspot:1, and 74 s with 48 workers. The set's
-`dory` and `dory-facts` runs were made with Dory's wait after a conflict
-outside V (next paragraphs); `long-ssi` does not go through Dory. The
-PostgreSQL results are from before that wait.
-
-Without that wait `dory-facts` took 61-112 s, and not in the order of the
-contention: hotspot:0.9 took 112 s at 30 workers and 107 s at 32, and
-hotspot:1 at 30 workers 65 s. With nothing waiting, requests that reach
-validate together tried again at once, and a booking step outside V writes
-the hot row in a transaction that is rolled back, which fails every other
-update of that row meanwhile (41302). In most rounds the requests still
-committed one per 0.15 s; in some they fell into retrying at full speed
-(the workers' one Python process at 1.7 cores, statements ten times as
-slow), and the hot date committed one booking per 0.8-2 s until the round
-was through. Of five runs each with 30 workers, those at hotspot:0.9 took
-65, 66, 81, 112 and 115 s and those at hotspot:1 65-71 s.
-
-Dory now waits after a conflict outside V as it does after a lock timeout
-(`outside_v_lock_backoff_seconds`, one count for both: 0.2 s after a
-request's first such error, doubling up to 4 s with each further one); a
-deadlock victim is still tried again at once. The count goes on until the
-request commits. In the wait's first version a transaction outside V that
-ran through started it again, and that was not enough at 48 workers: four
-runs of the point took 98, 148, 75 and 187 s. In the slow ones the first
-round, where the 41 requests for the hot date reach validate at the same
-moment, still retried at full speed and ended after 57-146 s instead of
-33-35 s. A booking that runs through outside V does not mean the request
-can commit: the validate after it failed again, without a wait, and the
-next error counted as a first one, so the waits stayed at their shortest (a
-request's errors came 0.6 s apart). With the count kept, tried first in a
-copy of the code, three runs of the point took 75, 74 and 73 s, and three
-runs each with 30 workers 67-71 s at hotspot:0.9 and 70-74 s at hotspot:1,
-as with the first version (68-74 s and 70-73 s). In the set's runs
-`dory-facts` has 839 conflicts in its 13 runs (5,836 without the wait) and
-`dory` 742 (1,930); `dory`'s batch times are within 1% of those without the
-wait at every point but hotspot:0 and hotspot:0.25 with 30 workers (72 s
-against 82 s, 213 s against 234 s).
-
-`TASK8_MSSQL_UPDATE_LOCKS=1`, with the disk-based tables, has the seat rows
-read under update locks: `flight_dates` becomes a view on its table,
-`flight_dates_rows`, `WITH (UPDLOCK)`, in a database of its own
-(`tau2_task8_ulock` unless `TASK8_DATABASE` names one), so the tools' SQL is
-unchanged. Under lock-based SERIALIZABLE the searches of a date share their
-locks on its seat row and keep them to the end of their transactions, so of
-the requests that then book, none can take the exclusive lock: the hot
-date's conflicts in `results/task8-mssql-2pl-d5` are such deadlocks. With
-the update lock taken at the search, later requests wait there instead; the
-transaction, its isolation level and what it reads stay as they are.
-
-`results/task8-mssql-2pl-ulock-d5-run.sh` runs the 39 runs again with it:
-the three methods at the same time, each in a business database and a
-result directory of its own (`results/task8-mssql-2pl-ulock-d5-<method>`),
-with their one summary in `results/task8-mssql-2pl-ulock-d5`;
-`plot_task8_paper.py M5 M6` draws the figures. All runs are valid.
-`long-ssi` now commits one booking of the hot date per about 10 s, which is
-`dory`'s pace, with 4-6 reasoning calls per request: at 48 workers it takes
-1319 s (4050 s without the update locks) against `dory`'s 1307 s.
-At hotspot:0 `long-ssi` still takes 177 s with 30 workers (213 s): the
-deadlocks left are on key-range locks (`booking_audit`'s gap, and the range
-a waiting request's read of its reservation holds where a booking inserts).
-
-`dory-facts` takes 61-76 s at every point (71 s at 32 workers, 76 s at 48).
-The set's `dory` and `dory-facts` runs were made with Dory's wait after a
-lock timeout outside V (below); `long-ssi` does not go through Dory.
-
-Without that wait `dory-facts` took 61-89 s up to 32 workers and was not
-stable at 48. The set's run then took 453 s, with 18,075 lock timeouts; the
-same configuration run four more times took 88, 107, 314 and 299 s (924,
-1016, 12,758 and 12,595 lock timeouts), the last of them beside the other
-two methods as in the set, the others alone. Every run was valid, booked its
-144 requests and made 4 reasoning calls per request. In the slow runs the
-requests timed out on locks and tried again through the whole run, and the
-hot date committed one booking per 1.8-3.4 s (median) instead of one per
-0.3-0.4 s. None of these runs is in the repository.
-
-The cause was a retry storm that kept itself going. A transaction outside V
-gave up a lock wait after 200 ms, ran its earlier steps again and tried at
-once, and after two timeouts Dory validated the memo as far as it got; a
-validate waits for the hot row without a limit, also one whose memo is
-incomplete and cannot commit. The 48 workers are threads of one Python
-process, which the retries saturated (1.7 cores, bound by the interpreter
-lock; SQL Server used one core of its 96), so whoever held the hot row was
-slow to give it back: a committing validate kept it for 150-330 ms instead
-of 17 ms, longer than the 200 ms of everyone waiting outside V, who then
-timed out and tried again. Every run began in the storm, because the first
-round's 41 requests for the hot date reach the search within one second; a
-run that committed enough of them in the next seconds got out, the others
-stayed in until the workers finished. Of ten runs of this configuration three
-took 88-107 s and six 229-515 s, and one was stopped after 25 minutes: its 7
-requests for other dates had committed in the first 32 s and nothing after
-them. Up to 32 workers the runs showed no storm (1-6 validates per request;
-63 at 48 workers).
-
-Dory now waits after a lock timeout outside V before it tries again
-(`outside_v_lock_backoff_seconds`: 0.2 s after a request's first lock
-timeout or conflict outside V, doubling up to 4 s with each further one,
-until the request commits). The set's 26 Dory runs made with it are all
-valid: `dory-facts` takes 76 s at 48 workers and has 860 lock timeouts in
-its 13 runs (19,845 without the wait), and `dory`'s batch times are within
-1% of those without the wait at every point but three, which have little
-contention (30 workers: 85 s against 75 s at hotspot:0 and 226 s against
-216 s at hotspot:0.25; 16 workers at hotspot:0: 74 s against 83 s), with
-1307 s against 1314 s at 48 workers. A 2 s lock timeout instead of the
-wait, tried in a copy of the code, gave 264 and 268 s. In the wait's first
-version a transaction outside V that ran through started the count again
-(the memory-optimized tables' paragraphs above say why that was changed);
-with it `dory-facts` took 83 s at 48 workers in the set and 81, 81 and
-101 s in three more runs (369-597 lock timeouts), against 77, 76 and 78 s
-(139-148) with the count kept.
-
-The Dory runs of `results/task8-mssql-2pl-d5`, the set without the update
-locks, were made with the wait too (26 runs, all valid): `dory-facts` takes
-81 s at 32 workers (232 s without the wait) and 143 s at 48 (441 s), `dory`
-914 s (1098 s) and 1390 s (1788 s), and the set's lock timeouts fell from
-42,371 to 2,563 (`dory`) and from 30,356 to 2,091 (`dory-facts`). With the
-wait's first version the 48-worker runs took 332 s and 1510 s.
-
-Running the methods at the same time does not change the numbers: `long-ssi`
-at 30 workers and hotspot:0, run alone twice afterwards, had a mean latency
-of 39.9 s and 39.7 s, against 40.3 s in the set (its batch time, which ends
-with the slowest request, was 155 s and 164 s against 177 s), and `long-ssi`
-and `dory` at 16 workers and hotspot:0.9, run again at the same time before
-the wait, took 451 s and 455 s (463 s and 458 s in the set then).
+- `TASK8_MSSQL_UPDATE_LOCKS=1`: the seat rows are read under update locks
+  (a view with `UPDLOCK`), so two requests that want one row wait for each
+  other instead of deadlocking. `long-ssi` there is the report's Long-2PL.
+- `TASK8_MSSQL_TABLES=memory`: memory-optimized tables, SQL Server's
+  optimistic protocol. `long-ssi` there is the report's Long-OCC.
 
 ### Experiment Output
 
 An output directory holds:
 
 - `config.json`: the matrix, each seed's method order, the server's
-  settings, the versions and DBOS's retry policy;
+  settings and the versions;
 - `manifests/`, `runs/` (each method process's records with their
   traces, gzipped) and `logs/`;
 - `runs.jsonl`: one line per run (outcome counts, the checks, pools, and
@@ -1546,7 +1309,7 @@ An output directory holds:
 
 A run is valid when every request has a record, none failed or timed
 out, the business check passes (each booking is valid and the seats add
-up), the protected methods (`long-ssi`, `dory`, `dory-facts`) pass the
+up), the protected methods (all but `plain`) pass the
 consistency check (each booking was made on the seats its search saw),
 and pool waits stay under 1% of the requests' latency.
 
@@ -1557,9 +1320,7 @@ that need PostgreSQL skip without `TAU2_POSTGRES_HOST`. Run each file in
 a process of its own:
 
 ```bash
-for t in tests/test_task8.py tests/test_task8_plain.py tests/test_task8_ssi.py \
-         tests/test_task8_dory.py tests/test_task8_compare.py tests/test_task8_cross.py \
-         tests/test_task8_b_oltp.py; do
+for t in tests/test_task8*.py; do
   uv run python -m pytest -q "$t"
 done
 ```

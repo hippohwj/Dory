@@ -1,4 +1,4 @@
-"""comparison.md for a run of the task-7 workload: the three Dory methods
+"""comparison.md for a run of the task-7 workload: the Dory methods
 reported in the style of the earlier AoD report (branch hack-result,
 tau-bench/aod-results/postgres-onepair-10s-20261002T135345Z/comparison.md):
 its metrics, tables and figures. It reads only the run's JSON files, so
@@ -15,6 +15,7 @@ from typing import Any, Optional
 
 from .workload import FOREGROUND, TYPES
 
+# dory-dbos: only in the runs of 2026-10-26 (results/).
 LABELS = {"dory-tau2": "dory-tau2", "dory-dbos": "dory-dbos", "dory-langgraph": "dory-langgraph"}
 COLORS = {"dory-tau2": "#DD8452", "dory-dbos": "#55A868", "dory-langgraph": "#8172B3"}
 HOW = {

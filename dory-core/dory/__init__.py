@@ -19,7 +19,7 @@ Section 6.1:
 It imports no agent framework. An adapter integrates one framework: it wraps
 the framework's run loop, model calls and database tools into the three
 operations (the OpenAI Agents SDK: dory_openai_agents; LangGraph:
-dory_langgraph; DBOS: dbos/_dory_adapter.py in dory-dbos).
+dory_langgraph).
 
 What stands beside it, for adapters:
 

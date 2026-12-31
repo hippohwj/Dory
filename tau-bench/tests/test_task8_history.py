@@ -1,6 +1,6 @@
 """
 Experiment 2(c)'s task family (task8_history), its launcher
-(task8_history_method) and its runner (task8_history_compare):
+(task8_openai_agents_history_method) and its runner (task8_history_compare):
 
 - without a database: the manifests (K = 1 is task 8's, sha256
   included), the other reservations, the scripted answers and the
@@ -14,17 +14,17 @@ Experiment 2(c)'s task family (task8_history), its launcher
   and the family's model check on the fake model;
 - each method through the launcher, as its own process, with one booking
   committed right after the search: long-ssi calls everything before the
-  booking again, dory the two calls after the search, dory-facts and
+  booking again, dory the call after the search, dory-c2 and
   plain nothing;
 - the runner on a small matrix with the fake model: every run valid and
   marked with its K, model calls and the summary by K, and --resume.
 
 The database tests need the server connect_db() uses (TAU2_POSTGRES_*),
-the method and runner tests dory-dbos and dory-core on PYTHONPATH too;
+the method and runner tests dory-openai-agents and dory-core on PYTHONPATH too;
 they use their own database, TASK8_DATABASE (tau2_task8_test). From
 tau-bench/:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m pytest -q tests/test_task8_history.py
 """
 
@@ -286,7 +286,7 @@ def test_a_wrong_review_ends_the_request_before_it_books(scripted):
 
 PATCHED = ("task8_body", "STAGES", "SYSTEM_PROMPT", "STAGE_PROMPTS", "PROMPT_SHA256", "scripted_answer",
            "parse_answer", "prepare_business_database", "business_check", "model_completion",
-           "llm_client", "run_on_dbos", "INJECTIONS")
+           "llm_client", "INJECTIONS")
 
 
 def test_install_changes_task8_only_while_installed():
@@ -481,19 +481,25 @@ def test_the_model_check_on_the_fake_model(fake_llm, database):
 def needs_methods():
     if not os.environ.get("TAU2_POSTGRES_HOST"):
         pytest.skip("needs TAU2_POSTGRES_HOST")
-    pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
-    pytest.importorskip("dory")
+    pytest.importorskip("dory_openai_agents", reason="needs dory-openai-agents")
+
+
+def executions(before: int, confirm: int, final: int) -> dict[str, int]:
+    """Each stage's executions: the ones before the search `before` times each, then confirm_booking, final_response."""
+
+    first = ("lookup_user", "pick_history", "review_history_1", "review_history_2", "search_params")
+    return {**{stage: before for stage in first}, "confirm_booking": confirm, "final_response": final}
 
 
 AFTER_SEARCH = {
     # every call before the booking twice: the first attempt failed at it
-    "long-ssi": {"pick_history": 2, "review_history": 4, "search_params": 2, "confirm_booking": 2, "final_response": 1},
-    # the two calls after the search again; the reviews are claimed
-    "dory": {"pick_history": 1, "review_history": 2, "search_params": 1, "confirm_booking": 2, "final_response": 2},
-    # nothing again: the facts did not change
-    "dory-facts": {"pick_history": 1, "review_history": 2, "search_params": 1, "confirm_booking": 1, "final_response": 1},
+    "long-ssi": executions(2, 2, 1),
+    # the call after the search again: early validation finds the change before the booking
+    "dory": executions(1, 2, 1),
+    # nothing again: what its model read of the search did not change
+    "dory-c2": executions(1, 1, 1),
     # no concurrency control: nothing again
-    "plain": {"pick_history": 1, "review_history": 2, "search_params": 1, "confirm_booking": 1, "final_response": 1},
+    "plain": executions(1, 1, 1),
 }
 
 
@@ -505,15 +511,14 @@ def test_a_booking_after_the_search(database, tmp_path, method):
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps(manifest))
     out = tmp_path / "out.json"
-    variant = ["--variant", method] if method.startswith("dory") else []
     env = {
         **os.environ, "TASK8_HISTORY": "3", "TASK8_REASONING_SECONDS": "0.05", "TASK8_LLM": "scripted",
         "TASK8_HISTORY_BOOK_AFTER_SEARCH": json.dumps(extra),
     }
     done = subprocess.run(
-        [sys.executable, "-m", "premise_bench.task8_history_method", "--method", method,
+        [sys.executable, "-m", "premise_bench.task8_openai_agents_history_method", "--variant", method,
          "--manifest", str(path), "--run-id", f"test-{uuid.uuid4().hex[:8]}", "--out", str(out),
-         "--deadline", "300", *variant],
+         "--deadline", "300"],
         cwd=TAU_BENCH, env=env, capture_output=True, text=True, timeout=600,
     )
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
@@ -533,7 +538,10 @@ def test_a_booking_after_the_search(database, tmp_path, method):
         assert result["consistency_check"][0]["search_seats"] == t8.TARGET_SEATS
     else:
         assert result["consistency_check"] == []
-        assert record["search_seats"] == t8.TARGET_SEATS - 2
+        if method == "dory-c2":  # what its call read of the search
+            assert record["search_facts"]["seats_for_2"] is True
+        else:
+            assert record["search_seats"] == t8.TARGET_SEATS - 2
 
 
 # ============================================================
@@ -545,6 +553,7 @@ def runner(output: Path, *extra: str) -> subprocess.CompletedProcess:
         [sys.executable, "-m", "premise_bench.task8_history_compare", "run",
          "--histories", "1,3", "--workers", "2", "--policies", "hotspot:1", "--reasoning-seconds", "0.05",
          "--seeds", "0", "--requests-per-worker", "2", "--llm", "fake", "--deadline", "300",
+         "--methods", "plain,long-ssi,dory,dory-c2",
          "--output", str(output), *extra],
         cwd=TAU_BENCH, env={**os.environ, "TASK8_LLM": "scripted"}, capture_output=True, text=True, timeout=1800,
     )
@@ -569,7 +578,7 @@ def test_every_run_is_valid_and_marked_with_its_k(output):
     assert len(runs) == 8
     assert all(r["valid"] for r in runs), [r["problems"] for r in runs if not r["valid"]]
     assert {(r["method"], r["history"], r["calls_per_task"], r["config"]) for r in runs} == {
-        (m, k, k + 3, f"w2-h1-d0.05-k{k}-fake") for m in ("plain", "long-ssi", "dory", "dory-facts") for k in (1, 3)
+        (m, k, k + 3, f"w2-h1-d0.05-k{k}-fake") for m in ("plain", "long-ssi", "dory", "dory-c2") for k in (1, 3)
     }
     config = json.loads((output / "config.json").read_text())
     assert config["histories"] == [1, 3]
@@ -585,10 +594,11 @@ def test_requests_and_model_calls_carry_k(output):
 
     assert len(requests) == 8 * 4 and {r["history"] for r in requests} == {1, 3}
     by_k = {k: Counter(c["stage"] for c in calls if c["history"] == k) for k in (1, 3)}
-    assert "review_history" not in by_k[1] and by_k[3]["review_history"] >= 4 * 4 * 2
+    assert not any(stage.startswith("review_history") for stage in by_k[1])
+    assert by_k[3]["review_history_1"] >= 4 * 4 and by_k[3]["review_history_2"] >= 4 * 4
     for r in requests:
-        if r["method"] in ("plain", "dory-facts"):
-            assert sum(r["reasoning"].values()) == r["history"] + 3
+        if r["method"] in ("plain", "dory-c2"):
+            assert sum(r["reasoning"].values()) == r["history"] + 3 + 1  # lookup_user, which N does not count
 
 
 def test_the_summary_is_by_k(output):
@@ -597,7 +607,7 @@ def test_the_summary_is_by_k(output):
     summary = (output / "summary.md").read_text()
 
     assert [(r["method"], r["history"]) for r in rows] == [
-        (m, str(k)) for k in (1, 3) for m in ("plain", "long-ssi", "dory", "dory-facts")
+        (m, str(k)) for k in (1, 3) for m in ("plain", "long-ssi", "dory-c2", "dory")
     ]
     assert all(r["valid_runs"] == "1" for r in rows)
     assert "| K | N |" in summary and "Invalid runs" not in summary

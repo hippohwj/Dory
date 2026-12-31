@@ -4,8 +4,7 @@ all.
 
 The program is the SDK's: an agent, three @function_tool tools that each run
 their SQL in a transaction of their own, on SQLAlchemy sessions, and a run
-of the agent. The SDK hosts Dory here beside DBOS and LangGraph, not through
-them; dory-dbos and dory-langgraph have the same case written for them. Two
+of the agent. dory-langgraph has the same case written for LangGraph. Two
 things make a run of the agent one Dory workflow: the three tools, which use
 the business database, are marked @db_step, and the agent is run with a
 DoryRunner (dory_runner) in place of the SDK's Runner, with the request's

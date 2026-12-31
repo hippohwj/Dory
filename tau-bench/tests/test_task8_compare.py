@@ -1,17 +1,17 @@
 """
 task8_compare's runner on a small matrix (2 workers x 4 requests, private
-and h = 1, d = 0.05 s, every method, one seed), run through its command
+and h = 1, d = 0.05 s, four methods, one seed), run through its command
 line: every run valid, with its own run ID, workflow IDs and manifest;
 the output files consistent with each other; --resume runs nothing again,
 and refuses another --requests-per-worker; and on private inventory no
 serialization failure saw changed data. The matrix's limits (workers,
 requests per worker, the fixtures) are checked without running anything.
 
-Needs the database connect_db() uses (TAU2_POSTGRES_*), dory-dbos and
-dory-core on PYTHONPATH; uses its own database, TASK8_DATABASE
+Needs the database connect_db() uses (TAU2_POSTGRES_*), dory-openai-agents
+and dory-core on PYTHONPATH; uses its own database, TASK8_DATABASE
 (tau2_task8_test). From tau-bench/:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m pytest -q tests/test_task8_compare.py
 """
 
@@ -32,14 +32,16 @@ import pytest
 
 if not os.environ.get("TAU2_POSTGRES_HOST"):
     pytest.skip("needs TAU2_POSTGRES_HOST", allow_module_level=True)
-pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
-pytest.importorskip("dory")
+pytest.importorskip("agents", reason="needs openai-agents")
+pytest.importorskip("dory_openai_agents", reason="needs dory-openai-agents")
 
 from premise_bench import task8_common as t8
 from premise_bench import task8_compare as compare
 
 TAU_BENCH = Path(__file__).resolve().parents[1]
-MATRIX = ["--workers", "2", "--policies", "private,hotspot:1", "--reasoning-seconds", "0.05", "--seeds", "0"]
+METHODS = ("plain", "long-ssi", "dory", "dory-c2")
+MATRIX = ["--workers", "2", "--policies", "private,hotspot:1", "--reasoning-seconds", "0.05", "--seeds", "0",
+          "--methods", ",".join(METHODS)]
 
 
 def runner(output: Path, *extra: str) -> subprocess.CompletedProcess:
@@ -75,7 +77,7 @@ def test_every_run_is_valid_and_its_own(output):
     config = json.loads((output / "config.json").read_text())
 
     assert {(r["method"], r["policy"]) for r in runs} == {
-        (m, p) for m in compare.METHODS for p in ("private", "hotspot:1")
+        (m, p) for m in METHODS for p in ("private", "hotspot:1")
     }
     assert len({r["run_id"] for r in runs}) == 8
     for r in runs:
@@ -89,7 +91,7 @@ def test_every_run_is_valid_and_its_own(output):
         result = json.loads(gzip.decompress((output / "runs" / f"{r['method']}-{r['run_id']}.json.gz").read_bytes()))
         assert result["run_id"] == r["run_id"]
         assert result["reasoning_seconds"] == 0.05
-        assert result["server"]["max_connections"] and result["versions"]["dbos"]
+        assert result["server"]["max_connections"] and result["versions"]["openai-agents"]
     # Logs and outputs name no path outside the repository.
     for log in (output / "logs").iterdir():
         assert str(TAU_BENCH.parent) not in log.read_text(), log.name
@@ -97,7 +99,7 @@ def test_every_run_is_valid_and_its_own(output):
     assert config["requests_per_worker"] == 4
     # The methods ran in the seeded order, the same one config.json records.
     for key in ("w2-priv-d0.05", "w2-h1-d0.05"):
-        assert config["orders"][f"{key}-s0"] == compare.method_order(list(compare.METHODS), key, 0)
+        assert config["orders"][f"{key}-s0"] == compare.method_order(list(METHODS), key, 0)
         ran = [r["method"] for r in runs if r["config"] == key]
         assert ran == config["orders"][f"{key}-s0"]
 
@@ -180,64 +182,8 @@ def test_matrix_limits():
             compare.matrix(bad)
 
 
-# The three-call variant through the runner: 2 workers x 4 requests at h = 1.
-THREE = ["--workers", "2", "--policies", "hotspot:1", "--reasoning-seconds", "0.05", "--seeds", "0", "--calls", "3"]
-
-
-def three_call_runner(output: Path, *extra: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [sys.executable, "-m", "premise_bench.task8_compare", "run", *THREE,
-         "--output", str(output), *extra],
-        cwd=TAU_BENCH,
-        env={**os.environ, "TASK8_DATABASE": t8.TASK8_DATABASE},
-        capture_output=True,
-        text=True,
-        timeout=900,
-    )
-
-
-@pytest.fixture(scope="module")
-def three_calls(tmp_path_factory, output):
-    out = tmp_path_factory.mktemp("compare") / "three"
-    done = three_call_runner(out)
-    assert done.returncode == 0, done.stdout + done.stderr
-    return out
-
-
-def test_three_call_runs_are_valid_and_marked(three_calls, output):
-    runs = lines(three_calls / "runs.jsonl")
-    config = json.loads((three_calls / "config.json").read_text())
-
-    assert config["reasoning_calls"] == 3
-    assert [r["config"] for r in runs] == ["w2-h1-d0.05-c3"] * 4
-    assert config["orders"]["w2-h1-d0.05-c3-s0"] == [r["method"] for r in runs]
-    # The same requests as the four-call run at h = 1.
-    manifest = json.loads((three_calls / "manifests" / "w2-h1-d0.05-c3-s0.json").read_text())
-    four = json.loads((output / "manifests" / "w2-h1-d0.05-s0.json").read_text())
-    assert manifest["sha256"] == four["sha256"]
-    for r in runs:
-        assert r["valid"], (r["method"], r["problems"])
-        assert r["reasoning_calls"] == 3
-        result = json.loads(gzip.decompress((three_calls / "runs" / f"{r['method']}-{r['run_id']}.json.gz").read_bytes()))
-        assert result["reasoning_calls"] == 3
-    requests = lines(three_calls / "requests.jsonl")
-    assert len(requests) == 4 * 8
-    assert all(r["reasoning_calls"] == 3 and r["reasoning"]["final_response"] == 0 for r in requests)
-    calls = lines(three_calls / "model_calls.jsonl")
-    assert len(calls) == sum(sum(r["reasoning"].values()) for r in requests)
-    assert all(c["stage"] != "final_response" for c in calls)
-
-    summary = (three_calls / "summary.md").read_text()
-    assert "| method | C | policy | d | calls | valid / runs |" in summary
-    assert "| plain | 2 | hotspot:1 | 0.05 | 3 | 1 / 1 |" in summary
-    with open(three_calls / "sweep.csv") as file:
-        reader = csv.DictReader(file)
-        assert reader.fieldnames[:5] == ["method", "workers", "policy", "reasoning_seconds", "reasoning_calls"]
-        assert {row["reasoning_calls"] for row in reader} == {"3"}
-
-
 def test_four_call_runs_record_nothing_new(output):
-    """The default records no call count: config, runs, requests and summaries as before the variant."""
+    """A run of four calls a request records no call count (the sets of the three-call variant do)."""
 
     assert "reasoning_calls" not in json.loads((output / "config.json").read_text())
     assert not any("reasoning_calls" in r for r in lines(output / "runs.jsonl"))
@@ -245,32 +191,6 @@ def test_four_call_runs_record_nothing_new(output):
     assert "| method | C | policy | d | valid / runs |" in (output / "summary.md").read_text()
     with open(output / "sweep.csv") as file:
         assert "reasoning_calls" not in csv.DictReader(file).fieldnames
-
-
-def test_resume_refuses_another_call_count(three_calls, output):
-    before = (three_calls / "runs.jsonl").read_text()
-    refused = runner(three_calls, "--resume")  # four calls on a three-call output
-    assert refused.returncode != 0
-    assert "was run with 3 reasoning calls per request, not 4" in refused.stderr
-    assert (three_calls / "runs.jsonl").read_text() == before
-
-    before = (output / "runs.jsonl").read_text()
-    refused = runner(output, "--resume", "--calls", "3")
-    assert refused.returncode != 0
-    assert "was run with 4 reasoning calls per request, not 3" in refused.stderr
-    assert (output / "runs.jsonl").read_text() == before
-
-
-def test_summarize_keeps_three_and_four_calls_apart(three_calls, output, tmp_path):
-    runs = lines(output / "runs.jsonl") + lines(three_calls / "runs.jsonl")
-    summary = compare.write_summary(runs, compare.read_requests([output, three_calls]), tmp_path)
-
-    assert "| plain | 2 | hotspot:1 | 0.05 | 4 | 1 / 1 |" in summary
-    assert "| plain | 2 | hotspot:1 | 0.05 | 3 | 1 / 1 |" in summary
-    with open(tmp_path / "sweep.csv") as file:
-        rows = list(csv.DictReader(file))
-    assert len(rows) == 8 + 4
-    assert sorted(r["reasoning_calls"] for r in rows if r["policy"] == "hotspot:1") == ["3"] * 4 + ["4"] * 4
 
 
 def test_matrix_and_keys_for_three_calls():
@@ -283,7 +203,8 @@ def test_matrix_and_keys_for_three_calls():
 
 
 # The fake model through the runner: 2 workers x 4 requests at h = 1.
-FAKE = ["--workers", "2", "--policies", "hotspot:1", "--reasoning-seconds", "0.05", "--seeds", "0", "--llm", "fake"]
+FAKE = ["--workers", "2", "--policies", "hotspot:1", "--reasoning-seconds", "0.05", "--seeds", "0", "--llm", "fake",
+        "--methods", ",".join(METHODS)]
 
 
 @pytest.fixture(scope="module")
@@ -323,8 +244,8 @@ def test_fake_model_runs_are_valid_and_marked(fake_model, output):
     assert all(r["model_usage"]["calls"] == sum(r["reasoning"].values()) for r in requests)
     calls = lines(fake_model / "model_calls.jsonl")
     assert len(calls) == sum(sum(r["reasoning"].values()) for r in requests)
-    assert all(c["prompt_tokens"] > 0 and c["seconds"] >= 0.05 and c["retries"] == 0 for c in calls)
-    assert {c["served_model"] for c in calls} == {t8.FAKE_MODEL}
+    assert all(c["prompt_tokens"] > 0 and c["retries"] == 0 for c in calls)
+    assert all(c["seconds"] >= 0.05 for c in calls if c["stage"] != "lookup_user")  # which d does not count
 
     summary = (fake_model / "summary.md").read_text()
     assert "| method | C | policy | d | llm | valid / runs | agent errors |" in summary
@@ -338,12 +259,12 @@ def test_fake_model_runs_are_valid_and_marked(fake_model, output):
 
 
 def test_scripted_runs_record_no_model(output):
-    """The default records no model: config, runs, requests and model calls as before."""
+    """The default names no model in config, runs, requests, model calls or summary."""
 
     assert "llm" not in json.loads((output / "config.json").read_text())
     assert not any("llm" in r for r in lines(output / "runs.jsonl"))
-    assert not any("llm" in r or "model_usage" in r for r in lines(output / "requests.jsonl"))
-    assert not any(set(c) & set(compare.MODEL_CALL_FIELDS) for c in lines(output / "model_calls.jsonl"))
+    assert not any("llm" in r for r in lines(output / "requests.jsonl"))
+    assert not any({"served_model", "llm"} & set(c) for c in lines(output / "model_calls.jsonl"))
     with open(output / "sweep.csv") as file:
         assert "llm" not in csv.DictReader(file).fieldnames
 

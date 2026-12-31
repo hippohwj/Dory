@@ -665,3 +665,52 @@ def test_the_run_script(tmp_path):
     refused = subprocess.run(["bash", str(script), "sweep"], cwd=TAU_BENCH, capture_output=True, text=True,
                              env={**environ, "TASK8_DATABASE_URL": "mssql+pyodbc://host/db"})
     assert refused.returncode == 1 and "PostgreSQL" in refused.stderr
+
+
+# ============================================================
+# A request's exposure window
+# ============================================================
+
+def test_the_window_of_the_committing_v():
+    # A repair that claimed the search: the window starts at the earlier run's observation.
+    events = [("run", 0.0), ("search", 1.0), ("run", 4.0), ("commit", 9.0)]
+    assert ab.window(events) == {"search_at": 1.0, "commit_at": 9.0, "seconds": 8.0, "search_missed": False}
+    # V failed at COMMIT once, then committed; the search ran again in between.
+    events = [("run", 0.0), ("search", 1.0), ("commit", 3.0), ("run", 3.5), ("search", 4.0), ("commit", 6.0)]
+    assert ab.window(events)["search_at"] == 4.0
+    # An early miss counts only in the run whose V committed.
+    assert ab.window([("run", 0), ("search", 1), ("search_miss", 2), ("commit", 5)])["search_missed"] is True
+    assert ab.window([("run", 0), ("search", 1), ("search_miss", 2), ("run", 3), ("commit", 5)])["search_missed"] is False
+    assert ab.window([("run", 0.0), ("search", 1.0)]) is None
+    assert ab.window([("run", 0.0), ("commit", 1.0)]) is None
+
+
+def fare(row: str, end: float, price_from: int, price_to: int, outcome: str = "committed") -> dict:
+    return {"kind": "price_change", "row": row, "end": end, "outcome": outcome,
+            "price_from": price_from, "price_to": price_to}
+
+
+def test_the_writes_inside_a_window():
+    record = {"window": {"search_at": 10.0, "commit_at": 20.0, "seconds": 10.0, "search_missed": False}}
+    events = [
+        fare("2024-08-04", 9.0, 170, 174),                      # before the search
+        fare("2024-08-04", 12.0, 174, 177),
+        fare("2024-08-05", 13.0, 160, 161),                     # another row
+        fare("2024-08-04", 14.0, 177, 180, outcome="failed"),   # not committed
+        fare("2024-08-04", 18.0, 177, 174),
+        fare("2024-08-04", 21.0, 174, 176),                     # after V's commit
+        {"kind": "seat_hold", "row": "2024-08-04", "end": 15.0, "outcome": "committed"},
+        {"kind": "ops_retime", "row": "2024-08-04", "end": 16.0, "outcome": "committed"},
+    ]
+    assert rc.window_fields(record, "2024-08-04", events) == {
+        "window_seconds": 10.0, "search_missed": False, "window_fare_changes": 2,
+        "window_fare_returned": True, "window_seat_holds": 1,
+    }
+    assert rc.window_fields(record, "2024-08-04", events[:2])["window_fare_returned"] is False
+    assert rc.window_fields(record, "2024-08-04", [])["window_fare_returned"] is False
+    without = rc.window_fields(record, "2024-08-04", None)  # no b_oltp
+    assert without["window_seconds"] == 10.0 and without["window_fare_changes"] is None
+    assert rc.window_fields({}, "2024-08-04", events)["window_seconds"] is None
+    manifest = {"requests": [{"date": "2024-08-04"}] * 3 + [{"date": "2024-08-05"}]}
+    assert rc.hot_row(manifest) == "2024-08-04"
+    assert rc.hot_fare_rate(events, manifest, 30.0) == round(4 / 30, 6)

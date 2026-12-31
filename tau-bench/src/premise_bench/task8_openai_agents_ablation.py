@@ -62,10 +62,9 @@ task8_common at this module's, in this process only:
 - the workers run beside a CommitProbe: a small transaction committed every
   PROBE_INTERVAL seconds, whose times say whether the database's commits
   stalled during the run (commit_probe in the run's output);
-- Dory's events are also counted as the ablation of the DBOS version counts
-  them (EVENT_PATTERNS), and each record gets its exposure window
-  (task8_ablation.window: from the search's last run outside V to the
-  commit).
+- Dory's events are also counted by kind (EVENT_PATTERNS), and each record
+  gets its exposure window (window: from the search's last run outside V to
+  the commit).
 
 consistency_check, for the method's process: what the search read must hold
 for the booking that committed, seats and fare, and the reply must name the
@@ -93,7 +92,6 @@ from typing import Any, Callable
 import sqlalchemy as sa
 
 import dory
-from premise_bench import task8_ablation as dbos_ablation
 from premise_bench import task8_common as common
 from premise_bench import task8_history as history
 from premise_bench import task8_hybrid_ol as hybrid_ol
@@ -476,10 +474,76 @@ def wrong_replies(booked: list[dict[str, Any]], charged: dict[str, Any]) -> list
 
 
 # ============================================================
+# The exposure window
+# ============================================================
+
+# The Dory events of a workflow the window needs, each kept with its time
+# since the barrier's release (the clock of the trace and of b_oltp's events).
+TIMELINE = {
+    "run": re.compile(r" (SPECULATE|REPAIR) run the function"),
+    "search": re.compile(r" (SPECULATE|REPAIR) run outside V \d+:\S*search_direct_flight"),
+    "search_miss": re.compile(r" early miss \d+:\S*search_direct_flight"),
+    "commit": re.compile(r" VALIDATE commit$"),
+}
+
+
+class Timeline(logging.Handler):
+    """Per workflow, the TIMELINE events in their order, each with its time since the release."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.DEBUG)
+        self.events: dict[str, list[tuple[str, float]]] = {}
+
+    def emit(self, record: logging.LogRecord) -> None:
+        message = record.getMessage()
+        if not message.startswith("Dory "):
+            return
+        for name, pattern in TIMELINE.items():
+            if pattern.search(message):
+                at = common._since_release()
+                if at is not None:
+                    # handle() holds the handler's lock while emit() runs.
+                    self.events.setdefault(message.split(" ", 2)[1], []).append((name, at))
+                return
+
+    def of(self, workflow_id: str) -> list[tuple[str, float]]:
+        with self.lock:
+            return list(self.events.get(workflow_id, []))
+
+
+def window(events: list[tuple[str, float]]) -> dict[str, Any] | None:
+    """
+    The committing V's exposure window: from the search's last run outside
+    V before V's commit (the observation that V validated: a run that
+    claimed the search kept the earlier run's) to that commit. search_missed:
+    an early check in the committing run found the search changed (only
+    with early_validation observe; repair would have ended that run), so V
+    matched only because the value came back. None: no commit, or no search
+    before it.
+    """
+
+    commits = [i for i, (name, _) in enumerate(events) if name == "commit"]
+    if not commits:
+        return None
+    end = commits[-1]
+    searches = [i for i in range(end) if events[i][0] == "search"]
+    if not searches:
+        return None
+    start = searches[-1]
+    run = max((i for i in range(end) if events[i][0] == "run"), default=-1)
+    return {
+        "search_at": events[start][1],
+        "commit_at": events[end][1],
+        "seconds": round(events[end][1] - events[start][1], 6),
+        "search_missed": any(events[i][0] == "search_miss" for i in range(run + 1, end)),
+    }
+
+
+# ============================================================
 # Install, and a run
 # ============================================================
 
-# Dory's events counted besides AgentDoryEvents' own, as task8_ablation counts the DBOS version's.
+# Dory's events counted besides AgentDoryEvents' own.
 EVENT_PATTERNS = {
     "reasoning_claimed": r" REPAIR claim \d+:model:\S*(:|$)",
     "early_checks": r" (SPECULATE|REPAIR) early check \d+:",
@@ -563,7 +627,7 @@ def run(
     if variant != config.settings.variant:
         raise ValueError(f"{config.line} runs {config.settings.variant}, not {variant}")
     logger = logging.getLogger("dory")
-    timeline = dbos_ablation.Timeline()
+    timeline = Timeline()
     logger.addHandler(timeline)
     try:
         result = family.run(manifest, run_id, deadline, variant, b_oltp)
@@ -572,5 +636,5 @@ def run(
     for record in result["records"]:
         # The workflow's ID as task8_openai_agents.run makes it.
         events = timeline.of(f"task8-{variant}-{run_id}-{record['request_id']}")
-        record["window"] = dbos_ablation.window(events)
+        record["window"] = window(events)
     return {**result, "ablation": {**config.to_dict(), "instructions_sha256": instructions_sha256(config)}}

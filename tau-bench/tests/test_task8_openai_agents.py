@@ -24,7 +24,7 @@ The program is written as dory-openai-agents' example is (build, dory_runner).
   tools, and plain's handle keeping its own transaction's fare;
 - the runner (task8_openai_agents_compare): a small matrix, every run valid.
 
-The methods run in this process (no DBOS, so several can). On PostgreSQL
+The methods run in this process, so several can. On PostgreSQL
 they need the database connect_db() uses (TAU2_POSTGRES_*); with
 TASK8_DATABASE_URL naming a SQL Server they run there instead. Either way
 they use a database of their own, TASK8_DATABASE (tau2_task8_agents_test),
@@ -32,7 +32,7 @@ and its template, which they build the first time. On SQL Server's locks a
 booking cannot commit while a long transaction has read its row, so that
 case is left out there. From tau-bench/:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-dbos:../dory-core:../toolspec \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m pytest -q tests/test_task8_openai_agents.py
 """
 

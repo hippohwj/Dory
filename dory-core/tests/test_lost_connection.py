@@ -1,28 +1,30 @@
-"""The network goes while V is open, before its COMMIT. The server may keep V's
-session, and with it every lock V took, on which the next V would wait. Dory
-ends that session (PostgreSQL) before the next V, or repair, begins.
+"""The network goes while V is open. The server may keep V's session, and with it
+every lock V took, on which the next V would wait. Dory ends that session
+(PostgreSQL) before the next V, or repair, begins. When it goes at V's COMMIT,
+ending the session also tells whether V has committed.
 
 The tests take the connection away from the driver alone: its socket is
-replaced by a closed one, and the server's end stays open. What becomes of a
-connection lost at COMMIT is in dory-dbos/tests/test_resolving.py.
+replaced by a closed one, and the server's end stays open.
 """
 
 from __future__ import annotations
 
 import os
 import socket
+import uuid
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql.psycopg import PGDialect_psycopg
 from sqlalchemy.orm import Session
 
 import dory
 from dory import DoryError, Reason
-from dory._binding import DatabaseBinding
+from dory._binding import CommitOutcomeUnknown, DatabaseBinding
 from dory._postgresql import PostgreSQLBinding
-from support import ALGORITHM_1, Calls, Db, Events, data, reason, run
+from support import ALGORITHM_1, Calls, Db, Events, data, reason, run, run_once
 
 
 class Network:
@@ -217,3 +219,78 @@ def test_a_v_that_kept_its_connection_is_only_rolled_back(
     monkeypatch.setattr(PostgreSQLBinding, "_end_session", lambda self, v: asked.append(v))
     assert run(db.dory(**SETTINGS), Workflow(db)) == 8
     assert len(network.vs) == 3 and asked == []
+
+
+# --- at COMMIT ---------------------------------------------------------------------
+
+
+def cut_at_commit(network: Network, monkeypatch: pytest.MonkeyPatch, reaches: bool) -> None:
+    """The network goes at the first V's COMMIT, which reaches the server or not."""
+    commit = PGDialect_psycopg.do_commit
+
+    def cuts(self: Any, connection: Any) -> None:
+        if len(network.vs) == 1 and not network.kept and network.vs[0].active:
+            if reaches:
+                commit(self, connection)
+            network.cut()
+            connection.execute("SELECT 1")  # raises what the driver says of a lost connection
+        commit(self, connection)
+
+    monkeypatch.setattr(PGDialect_psycopg, "do_commit", cuts)
+
+
+@pytest.mark.parametrize("reaches", [True, False])
+def test_the_connection_goes_at_commit(
+    db: Db, network: Network, monkeypatch: pytest.MonkeyPatch, events: Events, reaches: bool
+) -> None:
+    """Dory ends the session, which commits V if it ran COMMIT and rolls it
+    back otherwise. Not committed, V runs again on the same trace."""
+    cut_at_commit(network, monkeypatch, reaches)
+    workflow = Workflow(db, asks=False)
+    workflow.llm = Calls()
+    assert run(db.dory(**SETTINGS), workflow) == 10
+    assert len(network.kept) == 1 and sessions(db, network.vs[0]) == 0
+    assert events.count("VALIDATE commit acknowledgement lost: resolving") == 1
+    assert len(network.vs) == (1 if reaches else 2)
+    assert workflow.llm.n == 1 and db.value("order") == 42
+
+
+@pytest.mark.parametrize("reaches", [True, False])
+def test_the_outcome_stays_unknown(
+    db: Db, network: Network, monkeypatch: pytest.MonkeyPatch, reaches: bool
+) -> None:
+    """The database cannot be asked either: UNKNOWN_OUTCOME. The same workflow
+    ID again returns the output that committed, or commits it once."""
+    commit, tries = DatabaseBinding.commit, []
+
+    def lost(self: DatabaseBinding, v: Any) -> None:
+        tries.append(v)
+        if len(tries) > 1:
+            return commit(self, v)
+        if reaches:
+            commit(self, v)
+        else:
+            self.rollback(v)
+        raise CommitOutcomeUnknown("gone")
+
+    monkeypatch.setattr(DatabaseBinding, "commit", lost)
+    monkeypatch.setattr(PostgreSQLBinding, "has_committed", lambda self, v: None)
+    find, asked = dory.Once.find, []
+
+    def unreachable(self: dory.Once, workflow_id: str) -> Any:
+        asked.append(workflow_id)
+        if len(tries) == 1 and "again" not in asked:
+            raise sa.exc.OperationalError("SELECT", None, ConnectionError("gone"), connection_invalidated=True)
+        return find(self, workflow_id)
+
+    monkeypatch.setattr(dory.Once, "find", unreachable)
+    once, workflow = dory.Once(db.dory(**SETTINGS)), Workflow(db, asks=False)
+    workflow_id = f"w-{uuid.uuid4().hex[:8]}"
+    workflow.llm = Calls()
+    with pytest.raises(DoryError) as failed:
+        run_once(once, workflow_id, workflow)
+    assert failed.value.reason is Reason.UNKNOWN_OUTCOME
+    asked.append("again")
+    assert run_once(once, workflow_id, workflow) == 10
+    assert db.value("order") == 42
+    assert workflow.llm.n == (1 if reaches else 2)  # without a durable framework's steps

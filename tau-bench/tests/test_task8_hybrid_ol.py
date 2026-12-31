@@ -1,6 +1,5 @@
 """
-hybrid-ol (premise_bench.task8_hybrid_ol, task8_hybrid_ol_method,
-task8_hybrid_ol_compare): the hybrid Task 8 with the agents' requests open
+hybrid-ol (premise_bench.task8_hybrid_ol, task8_hybrid_ol_compare): the hybrid Task 8 with the agents' requests open
 loop, and the OLTP transactions beside them open loop too or closed loop.
 
 Without a database:
@@ -40,7 +39,7 @@ tau2_task8_hybrid_ol_test) whose template they build the first time:
 
 From tau-bench/:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m pytest -q tests/test_task8_hybrid_ol.py
 """
 
@@ -75,7 +74,6 @@ from premise_bench import task8_common as t8
 from premise_bench import task8_compare as compare
 from premise_bench import task8_hybrid_ol as ol
 from premise_bench import task8_hybrid_ol_compare as ol_compare
-from premise_bench import task8_hybrid_ol_method as ol_method
 from premise_bench import task8_oltp_process as oltp_process
 
 TAU_BENCH = Path(__file__).resolve().parents[1]
@@ -598,7 +596,7 @@ def test_install_replaces_run_workers_in_this_process_and_uninstall_puts_it_back
         assert t8.run_workers is ol.run_workers and ol._installed["oltp"] == "open"
         with pytest.raises(RuntimeError, match="already installed at rate 80"):
             ol.install(1.0)
-        # What run_on_dbos calls: task 8's signature, the installed rate.
+        # What a method calls: task 8's signature, the installed rate.
         outcome = t8.run_workers(MANIFEST, lambda req: t8.ended(req, "booked", ""), 5.0, None, b_oltp=None)
         assert outcome["hybrid_ol"]["rate"] == 80.0 and len(outcome["records"]) == 8
     finally:
@@ -1046,19 +1044,6 @@ def test_a_run_too_short_to_judge_is_not_judged():
     assert (few["arrived"], few["completion"], few["backlog"]["slope"], few["pass"]) == (8, 1.0, None, None)
 
 
-def test_the_launcher_takes_the_method_out_of_the_arguments():
-    assert ol_method.split_method(["--method", "dory-facts", "--manifest", "m.json", "--variant", "dory-facts"]) == (
-        "dory-facts", ["--manifest", "m.json", "--variant", "dory-facts"]
-    )
-    assert ol_method.split_method(["--out", "o.json", "--method=plain"]) == ("plain", ["--out", "o.json"])
-    for bad in (["--manifest", "m.json"], ["--method", "saga"], ["--method"]):
-        with pytest.raises(SystemExit, match="--method: one of plain, long-ssi, dory, dory-facts"):
-            ol_method.split_method(bad)
-    # The modules are the ones task8_compare runs the methods with.
-    assert {m: ol_method.MODULES[m] for m in compare.METHODS} == {m: compare.METHODS[m][0] for m in compare.METHODS}
-    assert {m: v[1][2:] for m, v in ol_compare.METHODS.items()} == {m: compare.METHODS[m][1] for m in compare.METHODS}
-
-
 # ============================================================
 # The runner's stages, options and keys
 # ============================================================
@@ -1079,7 +1064,7 @@ def test_stages_and_options():
     skew = chosen("--stage", "hybrid-ol-skew")
     assert skew == {
         "stage": None,
-        "methods": ["plain", "long-ssi", "dory", "dory-facts"],
+        "methods": ["plain", "long-ssi", "long-cache", "dory-c2"],
         "workers": [16],
         "policies": ["hotspot:0", "hotspot:0.25", "hotspot:0.5", "hotspot:0.75", "hotspot:0.9", "hotspot:1"],
         "reasoning_seconds": [5.0],
@@ -1106,10 +1091,10 @@ def test_stages_and_options():
 
     # The command line's over the stage's: the rate is a setting like any other.
     swept = chosen("--stage", "hybrid-ol-skew", "--arrival-rate", "0.4,0.8,1.6", "--policies", "hotspot:1",
-                   "--oltp-streams", "32", "--oltp-think", "7.5", "--methods", "plain,dory-facts")
+                   "--oltp-streams", "32", "--oltp-think", "7.5", "--methods", "plain,dory-c2")
     assert swept["arrival_rates"] == [0.4, 0.8, 1.6] and swept["policies"] == ["hotspot:1"]
     assert swept["oltp"] == {"loop": "open", "streams": [32], "think": 7.5, "mix": tb.DEFAULT_MIX}
-    assert swept["methods"] == ["plain", "dory-facts"]
+    assert swept["methods"] == ["plain", "dory-c2"]
 
     # Without a stage: the streams default to the workers, the think time to 15 s.
     free = chosen("--workers", "4,8", "--policies", "private", "--arrival-rate", "2")
@@ -1182,8 +1167,8 @@ def test_the_capacity_stages_and_grids():
 
     # Any other grid from the command line: more rates, more thread counts, the run without OLTP among them.
     more = chosen("--stage", "hybrid-ol-grid", "--arrival-rate", "0.35,0.45", "--oltp-streams", "0,20,28",
-                  "--warmup", "60", "--pass-backlog-growth", "0.01", "--methods", "dory-facts")
-    assert (more["arrival_rates"], more["oltp"]["streams"], more["methods"]) == ([0.35, 0.45], [0, 20, 28], ["dory-facts"])
+                  "--warmup", "60", "--pass-backlog-growth", "0.01", "--methods", "dory-c2")
+    assert (more["arrival_rates"], more["oltp"]["streams"], more["methods"]) == ([0.35, 0.45], [0, 20, 28], ["dory-c2"])
     assert more["feasibility"] == {"warmup": 60.0, "completion": 0.99, "backlog_growth": 0.01}
     opened = chosen("--stage", "hybrid-ol-grid", "--oltp-loop", "open")
     assert opened["oltp"]["loop"] == "open"
@@ -1219,7 +1204,7 @@ def test_keys_carry_the_rate_the_streams_and_the_think_time():
     with ol_compare.launcher_methods():
         assert compare.METHODS is ol_compare.METHODS
     assert compare.METHODS is not ol_compare.METHODS
-    assert all(module == "premise_bench.task8_hybrid_ol_method" for module, _ in ol_compare.METHODS.values())
+    assert all(module == "premise_bench.task8_eval_method" for module, _ in ol_compare.METHODS.values())
 
 
 # ============================================================
@@ -1378,14 +1363,14 @@ def test_a_run_without_oltp():
 
 def grid_lines() -> tuple[list[dict], list[dict], list[dict]]:
     """
-    A grid of 2 rates x (no OLTP, 4 and 12 threads) for two methods. dory-facts keeps up everywhere.
+    A grid of 2 rates x (no OLTP, 4 and 12 threads) for two methods. dory-c2 keeps up everywhere.
     long-ssi keeps up without OLTP, and with 4 threads at 0.2 /s only: at 0.4 /s its backlog grows, and with
     12 threads half its requests time out. Alone, 4 threads do 48 a minute and 12 do 144.
     """
 
-    tpm = {("dory-facts", 4): 46.0, ("dory-facts", 12): 138.0, ("long-ssi", 4): 44.0, ("long-ssi", 12): 120.0}
+    tpm = {("dory-c2", 4): 46.0, ("dory-c2", 12): 138.0, ("long-ssi", 4): 44.0, ("long-ssi", 12): 120.0}
     lines, requests = [], []
-    for method in ("long-ssi", "dory-facts"):
+    for method in ("long-ssi", "dory-c2"):
         for rate in (0.2, 0.4):
             for streams in (0, 4, 12):
                 behaviour: dict = {}
@@ -1468,25 +1453,25 @@ def test_the_summary_has_each_methods_grid_and_feasible_range(tmp_path):
         "Feasible range: 160 requests, hotspot:0, d 5, OLTP closed loop, think 5 s",
         # Where the methods part: the methods that pass at each point.
         "| passing: rate /s | no OLTP | 4 threads | 12 threads |",
-        "| 0.2 | all | all | dory-facts |",
-        "| 0.4 | all | dory-facts | dory-facts |",
+        "| 0.2 | all | all | dory-c2 |",
+        "| 0.4 | all | dory-c2 | dory-c2 |",
         "| long-ssi: rate /s | no OLTP | 4 threads | 12 threads |",
         "| 0.2 | pass | pass, 44 tpm | FAIL, 50% completed, backlog +0/s |",
-        "| dory-facts: rate /s | no OLTP | 4 threads | 12 threads |",
+        "| dory-c2: rate /s | no OLTP | 4 threads | 12 threads |",
         "| 0.4 | pass | pass, 46 tpm | pass, 138 tpm |",
         # At each rate: the most OLTP done a minute among the passing points.
         "| method | rate /s | passing / points | most OLTP done tpm, passing | at threads |",
         "| long-ssi | 0.2 | 2 / 3 | 44 | 4 |",
         "| long-ssi | 0.4 | 1 / 3 | only without OLTP |  |",
-        "| dory-facts | 0.2 | 3 / 3 | 138 | 12 |",
-        "| dory-facts | 0.4 | 3 / 3 | 138 | 12 |",
+        "| dory-c2 | 0.2 | 3 / 3 | 138 | 12 |",
+        "| dory-c2 | 0.4 | 3 / 3 | 138 | 12 |",
         # At each thread count: the largest passing rate, and the largest with the OLTP throughput kept.
         "| method | OLTP threads | passing / points | largest passing rate /s | with OLTP at 95% of alone |",
         "| long-ssi | no OLTP | 2 / 2 | 0.4 |  |",
         "| long-ssi | 4 | 1 / 2 | 0.2 | no feasible point |",  # 44 of 48 a minute is under 95%
         "| long-ssi | 12 | 0 / 2 | no feasible point | no feasible point |",
-        "| dory-facts | 4 | 2 / 2 | 0.4 | 0.4 |",
-        "| dory-facts | 12 | 2 / 2 | 0.4 | 0.4 |",
+        "| dory-c2 | 4 | 2 / 2 | 0.4 | 0.4 |",
+        "| dory-c2 | 12 | 2 / 2 | 0.4 | 0.4 |",
         "OLTP alone",
         "The requests are open loop, sent at a fixed rate.",
         "OLTP, closed loop: threads that each think",
@@ -1506,7 +1491,7 @@ def test_the_summary_has_each_methods_grid_and_feasible_range(tmp_path):
     assert (point["b_oltp_tpm"], point["oltp_alone_tpm"], point["oltp_share"]) == ("44.0", "48.0", "0.917")
     assert (point["oltp_loop"], point["exposure_mean"], point["warmup"], point["judged_requests"]) == ("closed", "1.0", "40.0", "152")
     assert at[("long-ssi", "0.2", "12")]["pass"] == "FAIL" and at[("long-ssi", "0.2", "12")]["timed_out"] == "80"
-    assert at[("dory-facts", "0.4", "0")]["oltp_loop"] == "" and at[("dory-facts", "0.4", "0")]["pass"] == "pass"
+    assert at[("dory-c2", "0.4", "0")]["oltp_loop"] == "" and at[("dory-c2", "0.4", "0")]["pass"] == "pass"
 
     # Without the OLTP-alone runs: no share of them.
     plain = ol_compare.write_summary(lines, requests, tmp_path)
@@ -1627,7 +1612,7 @@ def test_relaxed_durability_is_set_after_the_databases_reset(monkeypatch):
     ramp = {"rates": [20, 60], "seconds": 0.1}  # 2 and 6 requests: MANIFEST's 8
     ol.install(environ={ol.RATE_ENV: "80", ol.DURABILITY_ENV: "relaxed", ol.RAMP_ENV: json.dumps(ramp)})
     try:
-        # What run_on_dbos calls: task 8's reset, then the setting, before the run connects.
+        # What a method calls: task 8's reset, then the setting, before the run connects.
         assert t8.prepare_business_database is ol.prepare_business_database
         t8.prepare_business_database(MANIFEST)
         assert calls == ["reset", "relax"]
@@ -2212,11 +2197,11 @@ def test_the_warm_up_counts_from_the_first_arrival():
 def enter_lines() -> tuple[list[dict], list[dict]]:
     """
     Two methods at 0.4 requests/s with 12 OLTP threads, the requests from 60 s on: beside long-ssi the OLTP
-    transactions do a fifth of what they did alone, beside dory-facts as much.
+    transactions do a fifth of what they did alone, beside dory-c2 as much.
     """
 
     lines, requests = [], []
-    for method, beside in (("long-ssi", 28.0), ("dory-facts", 139.0)):
+    for method, beside in (("long-ssi", 28.0), ("dory-c2", 139.0)):
         phases = {
             "alone": {"seconds": 60.0, "done": 140, "tpm": 140.0},
             "requests": {"seconds": 397.5, "done": round(beside * 397.5 / 60), "tpm": beside},
@@ -2320,7 +2305,7 @@ def test_the_summary_of_requests_that_enter_after_the_release(tmp_path):
     for words in (
         "| requests from s | tpm before | tpm with requests | of before |",
         "| long-ssi | hotspot:0 | 0.4 | closed | 12 | 5.0 | 28.0 | 60.0 | 140.0 | 28.0 | 0.2 |",
-        "| dory-facts | hotspot:0 | 0.4 | closed | 12 | 5.0 | 139.0 | 60.0 | 140.0 | 139.0 | 0.993 |",
+        "| dory-c2 | hotspot:0 | 0.4 | closed | 12 | 5.0 | 139.0 | 60.0 | 140.0 | 139.0 | 0.993 |",
         "requests from s: the first request arrives this many seconds after the release",
         "requests that arrived 40 s after the first or later",
     ):
@@ -2330,7 +2315,7 @@ def test_the_summary_of_requests_that_enter_after_the_release(tmp_path):
     with open(tmp_path / "sweep.csv") as file:
         rows = list(csv.DictReader(file))
     assert [(r["method"], r["first_arrival"], r["oltp_before_tpm"], r["oltp_of_before"]) for r in rows] == [
-        ("long-ssi", "60.0", "140.0", "0.2"), ("dory-facts", "60.0", "140.0", "0.993"),
+        ("long-ssi", "60.0", "140.0", "0.2"), ("dory-c2", "60.0", "140.0", "0.993"),
     ]
 
     # Beside a grid's runs: rows of their own, and the grids hold only the runs from the release.
@@ -2352,7 +2337,7 @@ def test_the_timeline_file(tmp_path):
     (run / "runs").mkdir(parents=True)
     (run / "runs.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
     (run / "requests.jsonl").write_text("".join(json.dumps(r) + "\n" for r in requests))
-    # 2 a second while they are alone; beside the requests long-ssi's do one every 2 s, dory-facts' as before.
+    # 2 a second while they are alone; beside the requests long-ssi's do one every 2 s, dory-c2' as before.
     for line, gap in zip(lines, (2.0, 0.5)):
         events = [{"end": 0.25 + 0.5 * k, "outcome": "committed"} for k in range(120)]
         events += [{"end": 60.25 + gap * k, "outcome": "committed"} for k in range(int(410 / gap))]
@@ -2368,8 +2353,8 @@ def test_the_timeline_file(tmp_path):
     assert (first["policy"], first["reasoning_seconds"], first["arrival_rate"], first["first_arrival"],
             first["last_arrival"]) == ("hotspot:0", 5.0, 0.4, 60.0, 457.5)
     assert (first["oltp_loop"], first["oltp_streams"], first["oltp_think"], first["step"]) == ("closed", 12, 5.0, 5.0)
-    by_method = {m: [r for r in rows if r["method"] == m] for m in ("long-ssi", "dory-facts")}
-    for method, beside in (("long-ssi", 2.5), ("dory-facts", 10)):
+    by_method = {m: [r for r in rows if r["method"] == m] for m in ("long-ssi", "dory-c2")}
+    for method, beside in (("long-ssi", 2.5), ("dory-c2", 10)):
         mine = by_method[method]
         assert [r["second"] for r in mine] == [5.0 * k for k in range(95)]
         assert [r["oltp_done"] for r in mine[:12]] == [10] * 12
@@ -2511,8 +2496,8 @@ KEY = "w2-priv-d0.2-a5-t2-k0.5"
 # transaction runs with the OLTP transactions beside it: a Dory request whose booking is rejected after a
 # price change fails there (no savepoints, so UNSUPPORTED), under the closed loop as under this one.
 MATRIX_METHODS = (
-    ["long-ssi"] if MEMORY else ["long-ssi", "dory", "dory-facts"] if MSSQL
-    else ["plain", "long-ssi", "dory", "dory-facts"]
+    ["long-ssi"] if MEMORY else ["long-ssi", "dory-c2"] if MSSQL
+    else ["plain", "long-ssi", "dory-c2"]
 )
 
 
@@ -2533,7 +2518,7 @@ def jsonl(path) -> list[dict]:
 
 @pytest.fixture(scope="module")
 def matrix_run(database, tmp_path_factory):
-    pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
+    pytest.importorskip("dory_openai_agents", reason="needs dory-openai-agents")
     out = tmp_path_factory.mktemp("hybrid_ol") / "matrix"
     done = runner_command(out, "run", *MATRIX, "--methods", ",".join(MATRIX_METHODS))
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
@@ -2694,7 +2679,7 @@ NONE_KEY = "w2-priv-d0.2-a5-t0"
 
 @pytest.fixture(scope="module")
 def grid_run(database, tmp_path_factory):
-    pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
+    pytest.importorskip("dory_openai_agents", reason="needs dory-openai-agents")
     out = tmp_path_factory.mktemp("hybrid_ol_closed") / "grid"
     alone = runner_command(out, "oltp", *GRID, "--oltp-streams", "0,2", "--seconds", "3")
     assert alone.returncode == 0, alone.stdout[-3000:] + alone.stderr[-3000:]
@@ -2818,7 +2803,7 @@ ENTER_KEY = "w2-priv-d0.2-a5-e6-c2-k0.05"
 
 @needs_database
 def test_requests_enter_after_the_oltp_transactions_ran_alone(database, tmp_path):
-    pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
+    pytest.importorskip("dory_openai_agents", reason="needs dory-openai-agents")
     out = tmp_path / "enter"
     methods = MATRIX_METHODS[-2:]  # two methods are enough to see the same arrivals under each
     done = runner_command(
@@ -2888,7 +2873,7 @@ ENTER_OPEN_KEY = "w2-priv-d0.2-a5-e6-t2-k0.05"
 
 @needs_database
 def test_requests_enter_beside_open_loop_oltp_transactions(database, tmp_path):
-    pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
+    pytest.importorskip("dory_openai_agents", reason="needs dory-openai-agents")
     out = tmp_path / "enter-open"
     alone = runner_command(out, "oltp", *OPEN, "--seconds", "8")
     assert alone.returncode == 0, alone.stdout[-3000:] + alone.stderr[-3000:]
@@ -2929,7 +2914,7 @@ def test_requests_enter_beside_open_loop_oltp_transactions(database, tmp_path):
 
 @needs_database
 def test_requests_on_a_ramp_with_relaxed_durability(database, tmp_path):
-    pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
+    pytest.importorskip("dory_openai_agents", reason="needs dory-openai-agents")
     out = tmp_path / "climb"
     # 4, 8 and 12 requests in levels of 4 s, each on a date of its own; a request takes 0.8 s.
     done = runner_command(

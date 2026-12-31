@@ -1,6 +1,6 @@
 # Dory in LangGraph
 
-A LangGraph graph runs here as one database transaction: each invoke commits once, at its end, or not at all. LangGraph hosts Dory beside DBOS and not through it. LangGraph is not changed, and nothing of another framework is used.
+A LangGraph graph runs here as one database transaction: each invoke commits once, at its end, or not at all. LangGraph is not changed.
 
 The adapter, `dory_langgraph/_adapter.py`, is the only place where LangGraph's data meets the core (`../dory-core`), and contains no protocol logic. It has the three steps of Section 6.2 of the paper "Observational Equivalence for Agent Workflows", one for each operation of the core:
 

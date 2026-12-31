@@ -22,7 +22,7 @@ from . import trace, workload
 from .context import Run
 from .evaluation import evaluate
 
-METHODS = ("dory-tau2", "dory-dbos", "dory-langgraph")
+METHODS = ("dory-tau2", "dory-langgraph")
 TAU2_REVISION = "0c69df456a96aa76a1162591574dad9c427a34d7"
 
 
@@ -31,10 +31,6 @@ def method_of(name: str) -> Any:
         from .core import CoreMethod
 
         return CoreMethod()
-    if name == "dory-dbos":
-        from .dbos_app import DbosMethod
-
-        return DbosMethod()
     if name == "dory-langgraph":
         from .langgraph_app import LangGraphMethod
 

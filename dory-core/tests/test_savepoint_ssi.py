@@ -1,9 +1,9 @@
-"""P0: the second premise of design §4.8 on PostgreSQL 16.
+"""A premise of the core on PostgreSQL.
 
-A db step that fails in V is rolled back to its savepoint, and its error is
-its result. That is correct only if the reads the step made before the
+A Data call that fails in V is rolled back to its savepoint, and its error is
+its result. That is correct only if the reads the call made before the
 rollback still count as V's SIREAD dependencies: otherwise a concurrent
-transaction could change what the step read and both could commit.
+transaction could change what the call read and both could commit.
 
 Each case builds the classic write skew. V reads x (how depends on the case)
 and writes y; a concurrent transaction T reads y and writes x. When V's read
@@ -18,6 +18,8 @@ from typing import Callable, Optional
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
+
+from support import Db
 
 
 def _sqlstate(exc: BaseException) -> Optional[str]:
@@ -40,8 +42,8 @@ def read_in_savepoint_rolled_back(conn: Connection, schema: str) -> None:
 
 
 def read_in_savepoint_then_error(conn: Connection, schema: str) -> None:
-    """The case Dory relies on: a db step reads, then fails, and V rolls back
-    to the step's savepoint."""
+    """The case Dory relies on: a Data call reads, then fails, and V rolls back
+    to the call's savepoint."""
     sp = conn.begin_nested()
     read_x_in_v(conn, schema)
     with pytest.raises(sa.exc.DBAPIError) as info:
@@ -67,9 +69,11 @@ CASES: dict[str, tuple[Callable[[Connection, str], None], bool]] = {
 
 
 @pytest.mark.parametrize("case", list(CASES))
-def test_reads_before_rollback_to_savepoint_still_conflict(
-    engine: sa.Engine, schema: str, case: str
-) -> None:
+def test_reads_before_rollback_to_savepoint_still_conflict(db: Db, case: str) -> None:
+    if db.backend != "postgresql":
+        pytest.skip("PostgreSQL's predicate locks")
+    engine, schema = db.engine, db.schema
+    assert schema is not None
     read_x, conflict_expected = CASES[case]
     with engine.begin() as conn:
         conn.exec_driver_sql(f"CREATE TABLE {schema}.x (k text PRIMARY KEY, v int)")

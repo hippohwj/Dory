@@ -10,7 +10,7 @@ dependencies = []
 
 [project.optional-dependencies]
 # The tests: jsonschema for the declared output schemas; test_pushdown.py
-# also needs dory-core and dory-dbos on the path and a PostgreSQL database.
+# also needs dory-core on the path and a PostgreSQL database.
 test = ["pytest", "jsonschema>=4"]
 
 [build-system]

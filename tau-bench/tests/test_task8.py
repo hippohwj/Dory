@@ -7,7 +7,7 @@ loader) and use their own database, TASK8_DATABASE (tau2_task8_test), whose
 template is built from db.json once and kept. connect_db() reads its
 database once per process, so run this file on its own:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m pytest -q tests/test_task8.py
 """
 
@@ -645,7 +645,7 @@ def manifest_request(n: int, policy: str = "private") -> dict:
 
 
 def direct_db(engine, after=None):
-    """Each tool call in its own SERIALIZABLE transaction, committed; no DBOS."""
+    """Each tool call in its own SERIALIZABLE transaction, committed; no agent framework."""
 
     def db(name, **args):
         with serializable(engine) as session:
@@ -1328,17 +1328,6 @@ def test_tool_retries_compare_a_transaction_with_its_rerun():
     assert summary["pool_waits"] == {"count": 1, "seconds": 0.25}
 
 
-def test_dory_conflicts_without_a_deviation_are_unchanged():
-    from premise_bench.task8_dory import conflicts_unchanged
-
-    order = [
-        "attempts", "validates", "conflicts", "validates", "deviations", "repairs",  # changed
-        "validates", "conflicts", "validates", "commits",                          # unchanged
-    ]
-    assert conflicts_unchanged(order) == 1
-    assert conflicts_unchanged(["validates", "conflicts", "validates", "conflicts", "validates", "commits"]) == 2
-
-
 def test_runner_configurations_and_orders():
     from premise_bench import task8_compare as compare
 
@@ -1350,4 +1339,3 @@ def test_runner_configurations_and_orders():
     assert sorted(first) == sorted(methods)
     assert first == compare.method_order(methods, "w10-h1-d1", 0)
     assert len({tuple(compare.method_order(methods, "w10-h1-d1", s)) for s in range(10)}) > 1
-    assert len(t8.system_database_name("dory-facts", "w40-h0.9-d1-s0-20261101T013256Z-" + "x" * 40)) == 63

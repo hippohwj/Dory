@@ -1,11 +1,10 @@
 """The task-7 contention experiment (dory_tau2.task7): the scripted model plays
 the reference's conversation, Dory's events become the reference's metrics,
-and on PostgreSQL the three Dory methods run a small version of the
+and on PostgreSQL the two Dory methods run a small version of the
 workload, commit every workflow, pass the correctness checks and get a report.
 
-The PostgreSQL test needs dory-dbos, dory-langgraph and toolspec importable too:
-PYTHONPATH=$PWD/../dory-dbos:$PWD:$PWD/../dory-langgraph:$PWD/../toolspec (the
-vendored dbos first).
+The PostgreSQL test needs dory-langgraph and toolspec importable too:
+PYTHONPATH=$PWD:$PWD/../dory-langgraph:$PWD/../toolspec.
 """
 
 from __future__ import annotations
@@ -67,9 +66,6 @@ def test_dory_events_become_the_reference_metrics() -> None:
 
 def test_all_methods_run_the_workload(pg_url: str, pg_schema: str, tmp_path: Path) -> None:
     pytest.importorskip("dory_langgraph")
-    dbos = pytest.importorskip("dbos")
-    if not hasattr(dbos, "_dory_adapter") and not (Path(dbos.__file__).parent / "_dory_adapter.py").exists():
-        pytest.skip("the dbos package is not dory-dbos")
     from dory_tau2._store import Store
     from dory_tau2.task7 import experiment, report
 
@@ -95,6 +91,6 @@ def test_all_methods_run_the_workload(pg_url: str, pg_schema: str, tmp_path: Pat
     finally:
         engine.dispose()
     text = report.write(tmp_path).read_text()
-    for label in ("dory-tau2", "dory-dbos", "dory-langgraph"):
+    for label in ("dory-tau2", "dory-langgraph"):
         assert f"| {label} | Foreground |" in text
     assert (tmp_path / "figures" / "03_aborted_transaction_time.png").exists()

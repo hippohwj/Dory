@@ -4,8 +4,7 @@ benchmark, with each request an SDK agent whose model chooses the tools it
 calls.
 
 The data, the four database tools' SQL, the deadline, both checks and the
-records are task8_common's, unchanged. What differs from the DBOS versions
-(task8_isos, task8_dbos_cc, task8_dory) is the request: not the fixed body
+records are task8_common's, unchanged. The request is not the fixed body
 task8_body, but an agent with four function tools, run by the SDK's run
 loop. With the scripted model a request is five model calls and four tool
 calls, about 4d without conflicts:
@@ -16,14 +15,12 @@ calls, about 4d without conflicts:
     model (confirm_booking)  -> book_reservation         the hot write
     model (final_response)   -> the reply
 
-The first model call is the one more than the DBOS versions make, where
-code reads the profile. Here every database read and write of a request is
-a tool the model calls, so that with Dory all of them are steps of the
-run's workflow. That call only chooses the tool, which a model answers
-fast, so it is not made to last d as the four reasoning calls are: a
-request takes about as long as a DBOS request, and counts one model call
-more. A model that decides not to book replies in its fourth call. No DBOS
-runs here.
+The first model call is the one more than task8_body makes, where code
+reads the profile. Here every database read and write of a request is a
+tool the model calls, so that with Dory all of them are steps of the run's
+workflow. That call only chooses the tool, which a model answers fast, so
+it is not made to last d as the four reasoning calls are. A model that
+decides not to book replies in its fourth call.
 
 Methods (--variant):
 
@@ -69,16 +66,17 @@ context=request, workflow_id=...). The marks do nothing in a run of the
 SDK's own Runner, and with Dory the tools' sessions run in Dory's
 transaction. Two things the tools have beside the example's: a retry
 (@retried), since the program run by the SDK's Runner must run a
-transaction again after a serialization failure, as DBOS does (with Dory a
+transaction again after a serialization failure (with Dory a
 conflict goes to Dory and never reaches it); and they raise their errors
 (failure_error_function=None), where the SDK's default hands the model a
 message about them.
 
-Both baselines wait before a retry as DBOS does (RETRY_*: 1 ms, times 1.5,
-up to 2 s, no jitter) and begin each tool transaction with the request's
+Both baselines wait before a retry (RETRY_*: 1 ms, times 1.5, up to 2 s,
+no jitter) and begin each tool transaction with the request's
 deadline (plain on its engine, with_deadline; long-ssi with
 enforce_deadline()); Dory has the request's deadline as its
-deadline_seconds, and the other limits of task8_dory.
+deadline_seconds, and limits that never end a request before it
+(dory_settings).
 
 The model: TASK8_LLM real asks the model of TASK8_LLM_* ; anything else
 starts dory.FakeLLMServer in this process, which answers from the
@@ -135,10 +133,10 @@ earlier answer with no model call and no latency; its records count the
 hits (cache_hits, by stage).
 
 A run (run()) resets the business database, runs the manifest in
-task8_common.run_workers and returns what run_on_dbos returns; in place of
-DBOS's workflow statuses it gives Dory's (dory_meta.completion; ERROR for a
-workflow that did not commit), or for the baselines how each request ended
-in this process. With dory-c2a
+task8_common.run_workers and returns the records with the run's facts and
+each workflow's status: Dory's (dory_meta.completion; ERROR for a workflow
+that did not commit), or for the baselines how each request ended in this
+process. With dory-c2a
 and dory-c2 its records carry search_facts, the flight's row of what the
 search read, in place of search_seats, and the method's process checks
 consistency on those facts (consistency_check). From tau-bench/:
@@ -231,17 +229,22 @@ EARLY_VALIDATION = os.environ.get("TASK8_EARLY_VALIDATION") or None
 # Where a real model's exchanges go: beside the method's output when it runs as a method process (__main__).
 EXCHANGES: Path | None = None
 
-# The baselines' wait before a retry: DBOS's (dbos/_datasource.py), no jitter.
+# The baselines' wait before a retry, no jitter.
 RETRY_INITIAL_SECONDS = 0.001
 RETRY_BACKOFF = 1.5
 RETRY_MAX_SECONDS = 2.0
 
-# As task8_dbos_cc: memory-optimized tables take SERIALIZABLE as a table hint.
+# Memory-optimized tables take SERIALIZABLE as a table hint (task8_mssql.py).
 ISOLATION = "READ COMMITTED" if common.MSSQL_MEMORY else "SERIALIZABLE"
 
-# As task8_dory: see there why SQL Server needs them.
+# On SQL Server, whose SERIALIZABLE is lock-based, Dory's transactions outside
+# V hold real locks and can deadlock with each other and with a V, and the
+# server's deadlock monitor may take seconds to notice. A transaction outside
+# V costs milliseconds to run again, so it gives up a lock wait after this
+# long (Dory's default is 2 s) and whoever it stood in the way of goes on.
 MSSQL_OUTSIDE_V_LOCK_TIMEOUT_MS = 200
-K = 1_000_000  # as task8_dory's
+# Dory's attempts to commit a request: its deadline ends it first.
+K = 1_000_000
 
 INSTRUCTIONS = """\
 You are an airline agent. The customer gives their user ID and asks for a \
@@ -344,7 +347,7 @@ _F = TypeVar("_F", bound=Callable[..., str])
 def retried(function: _F) -> _F:
     """
     The tool's transaction again, alone, after a serialization failure,
-    with DBOS's waits (RETRY_*): what the program does for itself when the
+    after a wait (RETRY_*): what the program does for itself when the
     SDK's Runner runs it. Every try is counted. With Dory a conflict goes
     to Dory and never reaches this loop.
     """
@@ -1188,7 +1191,7 @@ class Program:
 
 
 def dory_settings(deadline: float) -> dict[str, Any]:
-    """Dory's settings for a run, as task8_dory's: limits that never end a request before its deadline."""
+    """Dory's settings for a run, with limits that never end a request before its deadline."""
 
     return {
         "tenant_id": "task8",
@@ -1217,8 +1220,7 @@ def dory_runner(engine: sa.Engine, deadline: float) -> DoryRunner:
 def with_deadline(engine: sa.Engine) -> sa.Engine:
     """
     The program's engine for plain: every transaction on it begins as
-    task8_common.enforce_deadline begins a tool transaction of the DBOS
-    versions (DeadlineExceeded when no time is left; else its statements
+    task8_common.enforce_deadline begins a tool transaction (DeadlineExceeded when no time is left; else its statements
     are cancelled, 57014, at the request's deadline). The deadline is the
     benchmark's, not the program's, so it is set here and not in the tools.
     With Dory the tools' SQL runs on Dory's connections, not on this engine,
@@ -1347,8 +1349,8 @@ class Long:
 class AgentDoryEvents(DoryEvents):
     """
     DoryEvents for this host, whose model steps are named model:<model>,
-    keeping per workflow the order of the events too (as task8_dory's
-    OrderedDoryEvents), for the validate conflicts that saw no change.
+    keeping per workflow the order of the events too, for the validate
+    conflicts that saw no change.
     """
 
     PATTERNS = {
@@ -1582,12 +1584,12 @@ def run(
         **({"observing": observing} if observing else {}),
         **({"sampled": sampled_model.describe(sampler.calibration)} if sampler is not None else {}),
         **({"sampled": replay.describe()} if replay is not None else {}),
-        # As run_on_dbos: only a model other than the scripted one is recorded.
+        # Only a model other than the scripted one is recorded.
         **({"llm": common.llm_record()} if common.LLM.backend != "scripted" else {}),
         "deadline_seconds": deadline,
         "server": common.server_settings(),
         "versions": versions(),
-        "dbos_retry": {
+        "baseline_retry": {
             "initial_seconds": RETRY_INITIAL_SECONDS,
             "backoff": RETRY_BACKOFF,
             "max_seconds": RETRY_MAX_SECONDS,

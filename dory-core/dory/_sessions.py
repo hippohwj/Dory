@@ -35,7 +35,7 @@ Two more:
 
     sql_session()   the transaction itself as a session (ControlledSession),
                     for an adapter whose framework gives its functions a
-                    session (DBOS's datasource, a LangGraph node)
+                    session (a LangGraph node)
     guarded()       around a workflow's function: the application's sessions
                     on Dory's database are refused outside its Data calls
                     (assumption A2), since their work would be committed at

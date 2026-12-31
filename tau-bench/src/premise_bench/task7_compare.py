@@ -1,8 +1,7 @@
 """
 Runs the task 7 versions one after another, unchanged, and compares them:
 task7_isos (one transaction per tool call), task7_dbos_cc (one SERIALIZABLE
-transaction around the workflow), and Dory on DBOS (task7_dory) and on
-LangGraph (task7_langgraph).
+transaction around the workflow), and Dory on LangGraph (task7_langgraph).
 
 Each version runs in its own process as `python -u -m premise_bench.<name>`
 and resets the database itself. The runner reads its output as it comes:
@@ -21,11 +20,11 @@ both reservations of every candidate,
     none       both still economy and not cancelled
     partial    anything else: some of the workflow's writes stayed
 
-and it times each workflow; the Dory versions add what Dory did.
+and it times each workflow; the Dory version adds what Dory did.
 
 From tau-bench/, with the official dbos and LangGraph installed and
-dory-dbos, dory-langgraph, dory-core and toolspec next to tau-bench (only
-the Dory versions get them on their path):
+dory-langgraph, dory-core and toolspec next to tau-bench (only the Dory
+version gets them on its path):
 
     PYTHONPATH=src:external/tau2-bench/src \\
         python -m premise_bench.task7_compare --runs 3 --output task7-compare
@@ -56,13 +55,11 @@ TAU_BENCH = Path(__file__).resolve().parents[2]
 METHODS = {
     "isos": "premise_bench.task7_isos",
     "dbos_cc": "premise_bench.task7_dbos_cc",
-    "dory": "premise_bench.task7_dory",
     "langgraph": "premise_bench.task7_langgraph",
 }
 
-# What each Dory version adds to PYTHONPATH, from --dory-root.
+# What the Dory version adds to PYTHONPATH, from --dory-root.
 DORY_PATHS = {
-    "dory": ("dory-dbos", "dory-core"),
     "langgraph": ("dory-langgraph", "dory-core", "toolspec"),
 }
 
@@ -462,7 +459,7 @@ def main() -> None:
         "--dory-root",
         type=Path,
         default=TAU_BENCH.parent,
-        help="the directory with dory-dbos, dory-langgraph, dory-core and toolspec",
+        help="the directory with dory-langgraph, dory-core and toolspec",
     )
     parser.add_argument(
         "--summarize",

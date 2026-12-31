@@ -1,6 +1,6 @@
 """
 Task 7 with Dory on LangGraph (dory-langgraph), beside task7_isos.py and
-task7_dbos_cc.py; task7_dory.py is the same on DBOS.
+task7_dbos_cc.py.
 
 The workload is theirs (task7_dory_common.py). Each candidate's workflow
 is one invoke of an ordinary StateGraph, in the order of

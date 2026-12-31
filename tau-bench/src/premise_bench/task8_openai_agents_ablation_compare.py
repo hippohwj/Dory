@@ -1,7 +1,6 @@
 """
 Figure 8's ablation on the OpenAI Agents SDK (E7 of the Section 7 runs): its
-runner, on the functions of task8_compare and of task8_ablation_compare (the
-DBOS version's runner), neither of which changes. A run is one line
+runner, on the functions of task8_compare, which does not change. A run is one line
 (task8_openai_agents_ablation.LINES: ssi, base, repair, reduction, full;
 OTHERS with --lines) at one a (2, 4, 6 or 8 model calls after the search) in a process
 of its own, on PostgreSQL. Every model call is answered by the LLM replay:
@@ -58,19 +57,21 @@ import argparse
 import contextlib
 import csv
 import dataclasses
+import gzip
 import json
 import os
+import re
 import statistics
+from collections import Counter
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
 from premise_bench import sampled_model
-from premise_bench import task8_ablation_compare as dbos_compare
 from premise_bench import task8_common as common
 from premise_bench import task8_compare as compare
 from premise_bench import task8_history as history
 from premise_bench import task8_openai_agents_ablation as ablation
-from premise_bench.task8_ablation_compare import Condition
+from premise_bench.task8_b_oltp import DEFAULT_MIX
 
 LAUNCHER = "premise_bench.task8_openai_agents_ablation_method"
 METHODS: dict[str, tuple[str, list[str]]] = {
@@ -80,6 +81,39 @@ ORDER = tuple(ablation.ALL_LINES)  # the figure's five bars, then pushdown, earl
 
 DEADLINE = 300.0  # seconds a task
 MAX_TRIES = 3  # valid runs of one configuration at most: the first and two more when it stalled
+
+MODEL_CALL_FIELDS = (*compare.MODEL_CALL_FIELDS, "cached_tokens", "rate_limited", "retry_wait_seconds")
+
+
+@dataclasses.dataclass(frozen=True)
+class Condition:
+    """What every run of a stage shares: the agents' workers, policy and tasks, and b_oltp."""
+
+    workers: int
+    policy: str
+    requests_per_worker: int = 2
+    b_oltp_ratio: float = 0.0
+    think: float | None = None
+    price: str = "ladder"
+
+    def b_oltp(self) -> dict[str, Any] | None:
+        """task8_compare's run-line b_oltp settings (ratio, threads, think, mix; price in fine mode)."""
+
+        if not self.b_oltp_ratio:
+            return None
+        return {
+            "ratio": self.b_oltp_ratio,
+            "threads": round(self.b_oltp_ratio * self.workers),
+            "think": self.think,
+            "mix": dict(DEFAULT_MIX),
+            **({"price": "fine"} if self.price == "fine" else {}),
+        }
+
+    def key(self, d: float) -> str:
+        """task8_compare's key without the model, then -pf for the fine grid: w16-h0.9-d0-r1-k28-pf."""
+
+        key = compare.config_key(self.workers, self.policy, d, 4, "scripted", self.b_oltp_ratio, self.think)
+        return f"{key}-pf" if self.b_oltp_ratio and self.price == "fine" else key
 
 
 @dataclasses.dataclass(frozen=True)
@@ -133,12 +167,25 @@ def planned(stage: str, lines: Sequence[str] = tuple(ablation.LINES)) -> list[Ru
 STAGES = ("eval-ablation", "eval-ablation-smoke")
 
 
+def listed(text: str | None, kind: type, name: str, allowed: tuple[Any, ...] | None = None) -> tuple[Any, ...] | None:
+    if text is None:
+        return None
+    try:
+        values = tuple(kind(v) for v in text.split(","))
+    except ValueError:
+        raise SystemExit(f"--{name} {text!r}: comma-separated values")
+    for value in values:
+        if allowed is not None and value not in allowed:
+            raise SystemExit(f"--{name}: {value!r} is not one of {', '.join(map(str, allowed))}")
+    return values
+
+
 def chosen_runs(args: argparse.Namespace) -> list[Run]:
     """The stage's runs, narrowed by --lines, --positions and --seeds, at --arrivals-per-min when given."""
 
-    lines = dbos_compare.listed(args.lines, str, "lines", ORDER)
-    positions = dbos_compare.listed(args.positions, int, "positions", ablation.POSITIONS)
-    seeds = dbos_compare.listed(args.seeds, int, "seeds")
+    lines = listed(args.lines, str, "lines", ORDER)
+    positions = listed(args.positions, int, "positions", ablation.POSITIONS)
+    seeds = listed(args.seeds, int, "seeds")
     chosen = [
         run for run in planned(args.stage, lines or tuple(ablation.LINES))
         if (positions is None or run.position in positions)
@@ -156,8 +203,82 @@ def chosen_runs(args: argparse.Namespace) -> list[Run]:
 
 
 # ============================================================
+# b_oltp's events and the windows
+# ============================================================
+
+def events_path(output: Path, line: dict[str, Any]) -> Path:
+    return output / "runs" / f"{line['method']}-{line['run_id']}.b_oltp_events.jsonl.gz"
+
+
+def read_events(output: Path, line: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """A run's b_oltp transactions (None: it ran without b_oltp)."""
+
+    path = events_path(output, line)
+    if not line.get("b_oltp") or not path.exists():
+        return None
+    with gzip.open(path, "rt") as file:
+        return [json.loads(text) for text in file]
+
+
+def fare_changes(events: list[dict[str, Any]], row: str) -> list[dict[str, Any]]:
+    """The committed price_change transactions on a row, in the order they committed."""
+
+    changes = [
+        e for e in events
+        if e["kind"] == "price_change" and e["outcome"] == "committed" and e["row"] == row
+    ]
+    return sorted(changes, key=lambda e: e["end"])
+
+
+def hot_row(manifest: dict[str, Any]) -> str:
+    """The date most of the manifest's requests want (the hot row at hotspot:h)."""
+
+    return Counter(req["date"] for req in manifest["requests"]).most_common(1)[0][0]
+
+
+def hot_fare_rate(events: list[dict[str, Any]] | None, manifest: dict[str, Any], seconds: float | None) -> float | None:
+    """The hot row's committed fare changes per second while b_oltp ran."""
+
+    if events is None or not seconds:
+        return None
+    return round(len(fare_changes(events, hot_row(manifest))) / seconds, 6)
+
+
+def window_fields(record: dict[str, Any], date: str, events: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """
+    A request's measured exposure window (the record's window, from Dory's
+    timeline) with the fare changes and seat holds b_oltp committed on its
+    row inside it, and whether the fare came back to the value the search
+    saw.
+    """
+
+    window = record.get("window")
+    fields: dict[str, Any] = {
+        "window_seconds": window["seconds"] if window else None,
+        "search_missed": window["search_missed"] if window else None,
+        "window_fare_changes": None,
+        "window_fare_returned": None,
+        "window_seat_holds": None,
+    }
+    if window is None or events is None:
+        return fields
+    inside = [e for e in fare_changes(events, date) if window["search_at"] < e["end"] <= window["commit_at"]]
+    fields["window_fare_changes"] = len(inside)
+    fields["window_fare_returned"] = bool(inside) and inside[0]["price_from"] == inside[-1]["price_to"]
+    fields["window_seat_holds"] = sum(
+        1 for e in events
+        if e["kind"] == "seat_hold" and e["outcome"] == "committed" and e["row"] == date
+        and window["search_at"] < e["end"] <= window["commit_at"]
+    )
+    return fields
+
+
+# ============================================================
 # A run and its line
 # ============================================================
+
+TIMED_OUT = re.compile(r"\d+ timed_out")
+LINE_KEYS = ("stage", "agent", "line", "position", "condition", "injection", "history")
 
 @contextlib.contextmanager
 def launcher_methods() -> Iterator[None]:
@@ -238,19 +359,19 @@ def run_line(
         expected_llm(llm), run.condition.b_oltp(),
     )
     line.update({
-        # The names task8_ablation_compare's metrics read; its agent is the ReAct agent here too.
+        # The names metrics() reads; the agent is a ReAct agent.
         "stage": stage, "agent": "react", "line": run.line, "position": run.position,
         "condition": run.condition.key(0.0), "injection": None, "history": ablation.HISTORY,
         "config": run.key(llm["backend"]),
     })
-    problems = [p for p in line["problems"] if not dbos_compare.TIMED_OUT.fullmatch(p)]
+    problems = [p for p in line["problems"] if not TIMED_OUT.fullmatch(p)]
     result = ran["result"]
     if result is not None:
         # task8_compare counts these for the lines it protects; configuration_problems does for every line here.
         problems = [p for p in problems if not p.endswith("inconsistent bookings")]
         problems += configuration_problems(run, result, calibration)
-        events = dbos_compare.read_events(output, line)
-        line["hot_fare_changes_per_s"] = dbos_compare.hot_fare_rate(
+        events = read_events(output, line)
+        line["hot_fare_changes_per_s"] = hot_fare_rate(
             events, manifest, (result.get("b_oltp") or {}).get("seconds")
         )
         line["commit_probe"] = result.get("commit_probe")
@@ -263,6 +384,34 @@ def run_line(
     line["problems"] = problems
     line["valid"] = not problems
     return line
+
+
+def request_lines(line: dict[str, Any], result: dict[str, Any], output: Path) -> list[dict[str, Any]]:
+    """task8_compare's request lines with the cell's fields and each request's window."""
+
+    manifest = json.loads((output / "manifests" / f"{line['condition']}-s{line['seed']}.json").read_text())
+    dates = {req["request_id"]: req["date"] for req in manifest["requests"]}
+    events = read_events(output, line)
+    records = {r["request_id"]: r for r in result["records"]}
+    return [
+        {**l, **{k: line[k] for k in LINE_KEYS},
+         **window_fields(records[l["request_id"]], dates.get(l["request_id"]), events)}
+        for l in compare.request_lines(line, result)
+    ]
+
+
+def model_call_lines(line: dict[str, Any], result: dict[str, Any]) -> list[dict[str, Any]]:
+    """One line per reasoning execution: task8_compare's fields, cached tokens, 429s and retry waits."""
+
+    keys = {k: line[k] for k in ("method", "run_id", "config", "line", "position", "seed")}
+    return [
+        {**keys, "request_id": record["request_id"], "stage": e["stage"],
+         "start": e["start"], "seconds": e["seconds"],
+         **{k: e[k] for k in MODEL_CALL_FIELDS if k in e}}
+        for record in result["records"]
+        for e in record["trace"]
+        if e["kind"] == "reason"
+    ]
 
 
 def tries(lines: list[dict[str, Any]], key: str, seed: int) -> list[dict[str, Any]]:
@@ -360,7 +509,7 @@ def run(args: argparse.Namespace) -> None:
     })
     config_path.write_text(json.dumps(config, indent=2))
 
-    lines = dbos_compare.read_runs([output]) if (output / "runs.jsonl").exists() else []
+    lines = read_runs([output]) if (output / "runs.jsonl").exists() else []
     stopped = None
     files = {name: open(output / name, "a") for name in ("runs.jsonl", "requests.jsonl", "model_calls.jsonl")}
     try:
@@ -378,7 +527,7 @@ def run(args: argparse.Namespace) -> None:
     finally:
         for f in files.values():
             f.close()
-    print(write_summary(lines, dbos_compare.read_requests([output]), dbos_compare.read_calls([output]), output))
+    print(write_summary(lines, read_requests([output]), read_calls([output]), output))
     if stopped:
         raise SystemExit(f"stopped: {stopped}")
     left = [f"{r.key(llm['backend'])}-s{r.seed}" for r in chosen if not tries(lines, r.key(llm["backend"]), r.seed)]
@@ -414,16 +563,133 @@ def make_run(
             one.line, path, run_id, 0.0, output, timeout, args.deadline, 4, run_environment(llm_env, one), spec
         )
     line = run_line(args.stage, one, run_id, manifest, ran, llm, calibration, output)
-    dbos_compare.write_run(files, line, ran["result"], output)
+    write_run(files, line, ran["result"], output)
     probe = line.get("commit_probe") or {}
     print(f"  {compare.run_report(line)}; slowest commit {probe.get('max_seconds')} s"
           f"{', STALLED' if line['stalled'] else ''}", flush=True)
     return line
 
 
+def write_run(files: dict[str, Any], line: dict[str, Any], result: dict[str, Any] | None, output: Path) -> None:
+    files["runs.jsonl"].write(json.dumps(line) + "\n")
+    if result is not None:
+        for l in request_lines(line, result, output):
+            files["requests.jsonl"].write(json.dumps(l) + "\n")
+        for l in model_call_lines(line, result):
+            files["model_calls.jsonl"].write(json.dumps(l) + "\n")
+    for f in files.values():
+        f.flush()
+
+
 # ============================================================
 # Summaries
 # ============================================================
+
+def read_runs(directories: list[Path]) -> list[dict[str, Any]]:
+    return [
+        json.loads(text)
+        for directory in directories
+        for text in (directory / "runs.jsonl").read_text().splitlines()
+    ]
+
+
+def read_requests(directories: list[Path]) -> list[dict[str, Any]]:
+    """Each directory's requests.jsonl; where it is left out, the same lines rebuilt from runs.jsonl and runs/."""
+
+    requests = []
+    for directory in directories:
+        path = directory / "requests.jsonl"
+        if path.exists():
+            requests += [json.loads(text) for text in path.read_text().splitlines()]
+            continue
+        for text in (directory / "runs.jsonl").read_text().splitlines():
+            line = json.loads(text)
+            if (directory / "runs" / f"{line['method']}-{line['run_id']}.json.gz").exists():
+                requests += request_lines(line, compare.load_result(directory, line), directory)
+    return requests
+
+
+def read_calls(directories: list[Path]) -> list[dict[str, Any]]:
+    return [
+        json.loads(text)
+        for directory in directories
+        if (directory / "model_calls.jsonl").exists()
+        for text in (directory / "model_calls.jsonl").read_text().splitlines()
+    ]
+
+
+def injection_slug(run: dict[str, Any]) -> str:
+    injection = run.get("injection")
+    return f"{injection['point']}/{injection['write']}" if injection else ""
+
+
+def per_request(requests: list[dict[str, Any]], name: str) -> float | None:
+    return compare.rounded(compare.mean([(r.get("dory") or {}).get(name, 0) for r in requests]))
+
+
+def latency_fields(requests: list[dict[str, Any]]) -> dict[str, Any]:
+    """y over all tasks (a timed-out task counts as its latency, about the deadline) and over booked tasks."""
+
+    every = [r["latency"] for r in requests]
+    booked = [r["latency"] for r in requests if r["outcome"] == "booked"]
+    by_task = {
+        n: [r["latency"] for r in requests if r.get("task_number") == n]
+        for n in sorted({r.get("task_number") for r in requests if r.get("task_number") is not None})
+    }
+    return {
+        "latency_all_mean_s": compare.rounded(compare.mean(every)),
+        "latency_all_p95_s": compare.rounded(compare.quantile(every, 0.95)),
+        "latency_all_max_s": compare.rounded(max(every, default=None)),
+        "latency_booked_mean_s": compare.rounded(compare.mean(booked)),
+        # task_number counts from 0: task 1 is each worker's first.
+        **{f"latency_task{n + 1}_mean_s": compare.rounded(compare.mean(v)) for n, v in by_task.items()},
+    }
+
+
+def metrics(runs: list[dict[str, Any]], requests: list[dict[str, Any]], calls: list[dict[str, Any]]) -> dict[str, Any]:
+    """One cell of a condition over its runs: task8_compare's metrics and the ablation's."""
+
+    first = runs[0]
+    row: dict[str, Any] = {
+        "condition": first["condition"],
+        "injection": injection_slug(first),
+        "agent": first["agent"],
+        "line": first["line"],
+        "position": first["position"],
+        "seeds": ",".join(str(s) for s in sorted({r["seed"] for r in runs})),
+        **compare.metrics(runs, requests),
+        **latency_fields(requests),
+    }
+    for name in ("reasoning_first_runs", "reasoning_reruns", "reasoning_reused", "reasoning_claimed",
+                 "validates", "repairs", "deviations", "early_checks", "early_misses", "early_repairs",
+                 "db_outside_v"):
+        row[f"{name}_per_request"] = per_request(requests, name)
+    row["rate_limited"] = sum(c.get("rate_limited", 0) for c in calls)
+    row["retry_wait_s"] = compare.rounded(sum(c.get("retry_wait_seconds", 0.0) for c in calls), 3)
+    reported = [c for c in calls if "cached_tokens" in c]
+    prompt = sum(c.get("prompt_tokens", 0) for c in reported)
+    row["cached_prompt_share"] = compare.rounded(sum(c["cached_tokens"] for c in reported) / prompt if prompt else None, 3)
+    windows = [r for r in requests if r.get("window_seconds") is not None and r["outcome"] in ("booked", "rejected")]
+    changes = [r["window_fare_changes"] for r in windows if r.get("window_fare_changes") is not None]
+    row["window_s"] = compare.rounded(compare.mean([r["window_seconds"] for r in windows]))
+    row["window_fare_changes"] = compare.rounded(compare.mean(changes), 3)
+    row["window_fare_changed_share"] = compare.rounded(
+        sum(1 for n in changes if n) / len(changes) if changes else None, 3
+    )
+    row["window_fare_returned"] = sum(1 for r in windows if r.get("window_fare_returned"))
+    row["window_seat_holds"] = compare.rounded(compare.mean(
+        [r["window_seat_holds"] for r in windows if r.get("window_seat_holds") is not None]
+    ), 3)
+    row["search_missed_commits"] = sum(1 for r in windows if r.get("search_missed"))
+    rates = [r["hot_fare_changes_per_s"] for r in runs if r.get("hot_fare_changes_per_s") is not None]
+    rate = compare.mean(rates)
+    # A call's whole time (d included, with a scripted or fake model), as a window measures it.
+    seconds = compare.mean([c["seconds"] for c in calls])
+    row["call_seconds"] = compare.rounded(seconds, 3)
+    row["hot_fare_changes_per_s"] = compare.rounded(rate, 4)
+    row["x_planned"] = compare.rounded(rate * first["position"] * seconds if rate is not None and seconds else None, 2)
+    return row
+
 
 def run_row(line: dict[str, Any], requests: list[dict[str, Any]], used: bool) -> dict[str, Any]:
     """runs.csv's row: one run by itself."""
@@ -574,7 +840,7 @@ def write_summary(
         ids = [(line["method"], line["run_id"]) for line in group]
         means = [compare.mean([r["latency"] for r in of_run[i]]) for i in ids]
         rows.append({
-            **dbos_compare.metrics(group, [r for i in ids for r in of_run[i]],
+            **metrics(group, [r for i in ids for r in of_run[i]],
                                    [c for i in ids for c in calls_of.get(i, [])]),
             "latency_mean_s": compare.rounded(compare.mean(means)),
             "latency_run_min_s": compare.rounded(min(means)),
@@ -604,8 +870,8 @@ def write_summary(
 
 def summarize(args: argparse.Namespace) -> None:
     print(write_summary(
-        dbos_compare.read_runs(args.directories), dbos_compare.read_requests(args.directories),
-        dbos_compare.read_calls(args.directories), args.output,
+        read_runs(args.directories), read_requests(args.directories),
+        read_calls(args.directories), args.output,
     ))
 
 

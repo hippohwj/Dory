@@ -13,7 +13,7 @@ The settings and pure functions need nothing; the rest needs the server
 connect_db() uses (TAU2_POSTGRES_*) and uses its own database,
 TASK8_DATABASE (tau2_task8_test). From tau-bench/:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m pytest -q tests/test_task8_b_oltp.py
 """
 
@@ -586,7 +586,7 @@ def matrix_args(**overrides):
     import argparse
 
     args = {"stage": None, "workers": "16", "policies": "private", "reasoning_seconds": "5", "seeds": "0",
-            "methods": "plain,long-ssi,dory,dory-facts", "requests_per_worker": None}
+            "methods": "plain,long-ssi,dory,dory-c2", "requests_per_worker": None}
     return argparse.Namespace(**{**args, **overrides})
 
 
@@ -657,7 +657,8 @@ def test_summarize_reproduces_the_committed_summaries(directory, tmp_path):
 
     runs = [__import__("json").loads(t) for t in (directory / "runs.jsonl").read_text().splitlines()]
     compare.write_summary(runs, compare.read_requests([directory]), tmp_path)
-    assert (tmp_path / "summary.md").read_text() == (directory / "summary.md").read_text()
+    # But for the note's words on what a database step of plain is, which these runs, on DBOS, say in DBOS's.
+    assert (tmp_path / "summary.md").read_text() == (directory / "summary.md").read_text().replace("DBOS rerun", "rerun")
     assert (tmp_path / "sweep.csv").read_text() == (directory / "sweep.csv").read_text()
 
 
@@ -703,11 +704,12 @@ def test_summarize_keeps_two_methods_with_one_run_id_apart(tmp_path):
         for row in csv.DictReader((directory / "sweep.csv").open()):
             assert {k: together[row["method"], row["workers"], row["policy"]][k] for k in row} == row
     for name in ("summary.md", "sweep.csv"):
-        assert (output / name).read_text() == (DATA / "task8-mssql-2pl-ulock-d5" / name).read_text()
+        assert (output / name).read_text() == (
+            DATA / "task8-mssql-2pl-ulock-d5" / name).read_text().replace("DBOS rerun", "rerun")
 
 
-# The fields task8_compare wrote before b_oltp (2 workers, private, d 0.05,
-# every method, the scripted model), per file and per method.
+# The fields task8_compare writes without b_oltp (2 workers, private, d 0.05,
+# four methods, the scripted model), per file and per method.
 BEFORE_B_OLTP = {
     "config": {"deadline_seconds", "methods", "orders", "policies", "pool_size", "reasoning_seconds",
                "requests_per_worker", "seeds", "server", "stage", "versions", "workers"},
@@ -715,9 +717,10 @@ BEFORE_B_OLTP = {
              "manifest_sha256", "method", "outcomes", "policy", "pool_wait_seconds", "pools", "problems",
              "process_seconds", "reasoning_seconds", "requests_per_worker", "run_id", "seed", "system_database",
              "valid", "workers"},
-    "model_calls": {"config", "method", "request_id", "run_id", "seconds", "seed", "stage", "start"},
+    "model_calls": {"cached_tokens", "completion_tokens", "config", "method", "model_seconds", "prompt_tokens",
+                    "request_id", "retries", "run_id", "seconds", "seed", "stage", "start"},
 }
-_REQUEST = {"booking", "business_correct", "config", "db_errors", "detail", "end", "latency", "method", "outcome",
+_REQUEST = {"booking", "business_correct", "config", "db_errors", "detail", "end", "latency", "method", "model_usage", "outcome",
             "policy", "pool_waits", "reasoning", "reasoning_seconds", "reply", "request_id", "run_id",
             "search_seats", "seed", "start", "target_group", "task_number", "tool_attempts", "tool_seconds",
             "worker_id", "workers", "workflow_status"}
@@ -725,19 +728,21 @@ BEFORE_B_OLTP_REQUESTS = {
     "plain": _REQUEST | {"serialization_failures", "tool_retries"},
     "long-ssi": _REQUEST | {"attempts", "serialization_failures"},
     "dory": _REQUEST | {"dory"},
-    "dory-facts": _REQUEST | {"dory"},
+    "dory-c2": _REQUEST | {"dory", "observing", "search_facts"},
 }
-_RESULT = {"batch_seconds", "business_check", "consistency_check", "dbos_retry", "deadline_seconds",
+_RESULT = {"batch_seconds", "business_check", "consistency_check", "baseline_retry", "deadline_seconds", "framework", "lookup_seconds",
            "manifest_sha256", "method", "pools", "reasoning_seconds", "records", "run_id", "server",
            "system_database", "versions", "workflows"}
 BEFORE_B_OLTP_RESULTS = {"plain": _RESULT, "long-ssi": _RESULT, "dory": _RESULT | {"launch"},
-                         "dory-facts": _RESULT | {"launch"}}
+                         "dory-c2": _RESULT | {"launch", "observing"}}
 BEFORE_B_OLTP_CSV = [
     "method", "workers", "policy", "reasoning_seconds", "runs", "valid_runs", "requests", "booked", "rejected",
     "agent_error", "failed", "timed_out", "batch_s", "batch_s_min", "batch_s_max", "correct_per_s",
     "latency_median_s", "latency_p95_s", "latency_mean_s", "reasoning_per_request",
     "db_step_executions_per_request", "inconsistent", "consistent_share", "serialization_failures",
-    "unchanged_failures", "pool_waits", "booking_seconds_mean", "attempt_retries_per_request",
+    "unchanged_failures", "pool_waits", "booking_seconds_mean", "prompt_tokens_per_request",
+    "completion_tokens_per_request", "tokens_per_request", "model_seconds_per_call", "model_retries", "model_errors",
+    "attempt_retries_per_request",
     "dory_validates_per_request", "dory_conflicts_per_request", "dory_conflicts_unchanged_per_request",
     "dory_deviations_per_request", "dory_repairs_per_request", "dory_reasoning_reused_per_request",
     "dory_max_step_executions",
@@ -749,7 +754,8 @@ def compare_run(output, *options: str, timeout: float = 1200):
     import sys
 
     return subprocess.run(
-        [sys.executable, "-m", "premise_bench.task8_compare", "run", *options, "--output", str(output)],
+        [sys.executable, "-m", "premise_bench.task8_compare", "run", *options, "--methods", ",".join(BEFORE_B_OLTP_REQUESTS),
+         "--output", str(output)],
         cwd=TAU_BENCH,
         env={**os.environ, "TASK8_DATABASE": t8.TASK8_DATABASE},
         capture_output=True,
@@ -766,7 +772,7 @@ def jsonl(path) -> list[dict]:
 
 @pytest.fixture(scope="module")
 def without_b_oltp(database, tmp_path_factory):
-    pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
+    pytest.importorskip("dory_openai_agents", reason="needs dory-openai-agents")
     out = tmp_path_factory.mktemp("b_oltp") / "without"
     done = compare_run(out, "--workers", "2", "--requests-per-worker", "1", "--policies", "private",
                        "--reasoning-seconds", "0.05", "--seeds", "0")
@@ -809,7 +815,7 @@ def test_without_b_oltp_the_output_has_the_fields_it_had(without_b_oltp):
 
 @pytest.fixture(scope="module")
 def with_b_oltp(database, tmp_path_factory):
-    pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
+    pytest.importorskip("dory_openai_agents", reason="needs dory-openai-agents")
     out = tmp_path_factory.mktemp("b_oltp") / "with"
     done = compare_run(out, "--workers", "2", "--requests-per-worker", "2", "--policies", "hotspot:1",
                        "--reasoning-seconds", "0.2", "--seeds", "0", "--deadline", "300",
@@ -890,18 +896,11 @@ def test_resume_keeps_b_oltp_runs_apart_and_refuses_other_settings(with_b_oltp):
 # ============================================================
 
 PROBE = r'''
-import importlib, json, sys, uuid
-from premise_bench import b_oltp, task8_b_oltp as tb, task8_common as t8
+import json, sys, uuid
+from premise_bench import b_oltp, task8_b_oltp as tb, task8_common as t8, task8_openai_agents as agents
 
 method, kind, params = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
-module, variant = {
-    "plain": ("premise_bench.task8_isos", None),
-    "long-ssi": ("premise_bench.task8_dbos_cc", None),
-    "dory": ("premise_bench.task8_dory", "dory"),
-    "dory-facts": ("premise_bench.task8_dory", "dory-facts"),
-}[method]
 t8.reset_business_database()
-run_module = importlib.import_module(module)
 manifest = t8.make_manifest(1, "hotspot:1", seed=0, requests_per_worker=1)
 date = manifest["requests"][0]["date"]
 workload = tb.Task8Workload(manifest)
@@ -922,10 +921,10 @@ def after_search(request_id):
 t8.INJECTIONS["after_search"] = after_search
 t8.RECORD_SEARCH_PRICE = True
 run_id = "probe-" + uuid.uuid4().hex[:8]
-result = run_module.run(manifest, run_id, variant=variant) if variant else run_module.run(manifest, run_id)
+result = agents.run(manifest, run_id, variant=method)
 result["injected"] = done
 result["business_check"] = t8.business_check(t8.TASK8_DATABASE, manifest, result["records"], held=dict(workload.held))
-result["consistency_check"] = t8.consistency_check(t8.TASK8_DATABASE, result["records"])
+result["consistency_check"] = agents.consistency_check(t8.TASK8_DATABASE, result["records"])
 print("RESULT " + json.dumps(result, default=str))
 '''
 
@@ -956,15 +955,15 @@ def probe(method: str, kind: str) -> dict:
 
 @needs_database
 @pytest.mark.parametrize("kind", list(KIND_PARAMS))
-@pytest.mark.parametrize("method", ["plain", "long-ssi", "dory", "dory-facts"])
+@pytest.mark.parametrize("method", ["plain", "long-ssi", "dory", "dory-c2"])
 def test_each_kind_affects_each_method_as_designed(database, method, kind):
     """5.5's table: plain sees stale seats (seat_hold) or pays a stale fare
     (price_change); long-ssi reruns its attempt for all three, ops_retime a
     false conflict; dory repairs after seat_hold and price_change;
-    dory-facts commits after seat_hold, whose facts stay, and repairs after
-    price_change; ops_retime changes nothing dory's search returns."""
+    dory-c2 commits after all three, since two seats are free and two fares
+    within the budget as before; ops_retime changes nothing dory's search returns."""
 
-    pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos")
+    pytest.importorskip("dory_openai_agents", reason="needs dory-openai-agents")
     result = probe(method, kind)
     assert result["injected"] == ["committed"]
     record = result["records"][0]
@@ -975,7 +974,7 @@ def test_each_kind_affects_each_method_as_designed(database, method, kind):
         "final_response": record["reasoning"]["final_response"],
     }
     once = {"confirm_booking": 1, "final_response": 1}
-    twice = {"confirm_booking": 2, "final_response": 2}
+    again = {"confirm_booking": 2, "final_response": 1}  # early validation finds the change before the booking
 
     if method == "plain":
         assert record["serialization_failures"]["total"] == 0
@@ -990,16 +989,17 @@ def test_each_kind_affects_each_method_as_designed(database, method, kind):
         return
 
     assert record["outcome"] == "booked" and result["consistency_check"] == []
-    assert record["search_price"] == (191 if kind == "price_change" else 174)
-    assert record["search_seats"] == (398 if kind == "seat_hold" else 400)
+    if method != "dory-c2":  # whose record has search_facts, what its call read
+        assert record["search_price"] == (191 if kind == "price_change" else 174)
+        assert record["search_seats"] == (398 if kind == "seat_hold" else 400)
     if method == "long-ssi":
         assert record["tool_attempts"]["attempt"] == 2
         assert record["serialization_failures"]["total"] == 1
         return
     dory = record["dory"]
-    # dory-facts after seat_hold: the facts (price, seats for 2 and for 1), all its model reads, did not change.
-    if kind == "ops_retime" or (method, kind) == ("dory-facts", "seat_hold"):
+    # dory-c2: what its model reads (seats for 2 and for 1, two fares within the budget) did not change.
+    if kind == "ops_retime" or method == "dory-c2":
         assert (dory["validates"], dory["repairs"], dory["deviations"]) == (1, 0, 0)
         assert redone == once
     else:
-        assert dory["repairs"] >= 1 and redone == twice
+        assert dory["repairs"] >= 1 and redone == again

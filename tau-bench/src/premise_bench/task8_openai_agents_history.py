@@ -4,8 +4,7 @@ Experiment 2(c)'s task family (task8_history) on the OpenAI Agents SDK
 most recent flight from ORD to PHL and holds K earlier reservations, whose
 IDs alone the profile lists, so the agent opens them one at a time before
 it searches and books. With the fake model a request is K + 4 model calls,
-the profile's and N = K + 3 reasoning calls (the paper's N, as the DBOS
-family's), each named by how many tool results it is sent:
+the profile's and N = K + 3 reasoning calls (the paper's N), each named by how many tool results it is sent:
 
     model (lookup_user)           -> get_user_details
     model (pick_history)          -> get_reservation_details, the first ID listed

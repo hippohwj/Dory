@@ -17,7 +17,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--database-url", default=os.environ.get("DORY_TAU2_DATABASE_URL"),
                      help="a PostgreSQL database (default: $DORY_TAU2_DATABASE_URL)")
     run.add_argument("--template", default="tau2_airline", help="the schema with τ²'s airline tables")
-    run.add_argument("--methods", nargs="+", default=None, help="default: dory-tau2 dory-dbos dory-langgraph")
+    run.add_argument("--methods", nargs="+", default=None, help="default: dory-tau2 dory-langgraph")
     run.add_argument("--output", default=None, help="a new directory (default: results/task7-<time>)")
     run.add_argument("--workers", type=int, default=16)
     run.add_argument("--scripted-delay", type=float, default=10.0)

@@ -1,9 +1,8 @@
 """
 The Section 7 runs of task 8 (E1: Figure 6 and Table 3; E8: Figure 9) on
-the OpenAI Agents SDK: hybrid-ol's runner (task8_hybrid_ol_compare),
-unchanged, with its methods replaced in this process by the program on the
-SDK (task8_openai_agents, each started through task8_eval_method, which
-installs hybrid-ol's open loop) and three stages of its own. The runner's
+the OpenAI Agents SDK: hybrid-ol's runner (task8_hybrid_ol_compare) and its
+methods (task8_openai_agents, each started through task8_eval_method, which
+installs hybrid-ol's open loop) with three stages of its own. The runner's
 outputs, keys, validity rules and measured window are hybrid-ol's.
 
 Methods, and the paper's lines they give with the database the run
@@ -58,12 +57,7 @@ from __future__ import annotations
 import os
 import sys
 
-from premise_bench import task8_compare as compare
 from premise_bench import task8_hybrid_ol_compare as hybrid_ol_compare
-
-LAUNCHER = "premise_bench.task8_eval_method"
-VARIANTS = ("plain", "long-ssi", "long-cache", "dory-c2")
-METHODS: dict[str, tuple[str, list[str]]] = {v: (LAUNCHER, ["--variant", v]) for v in VARIANTS}
 
 # E1: the requests alone, open loop. The x axis is the arrival rate; no OLTP transaction.
 OPEN = {
@@ -103,12 +97,9 @@ def take(argv: list[str], name: str) -> tuple[str | None, list[str]]:
 
 
 def install() -> None:
-    """The methods and stages in the runner's tables, in this process."""
+    """The stages in the runner's table, in this process."""
 
-    hybrid_ol_compare.METHODS.clear()
-    hybrid_ol_compare.METHODS.update(METHODS)
     hybrid_ol_compare.STAGES.update(STAGES)
-    compare.PROTECTED = tuple(dict.fromkeys((*compare.PROTECTED, "long-cache", "dory-c2")))
 
 
 def main() -> None:

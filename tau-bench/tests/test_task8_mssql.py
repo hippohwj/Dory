@@ -1,8 +1,7 @@
 """
 Task 8 on SQL Server (premise_bench/task8_mssql.py): the template and its
 restore, the tools' SQL, the request deadline, each protected method
-booking every request with the business database and DBOS's system database
-both on SQL Server, and b_oltp there: its three transactions, a conflict
+booking every request there, and b_oltp there: its three transactions, a conflict
 with another transaction retried, and the long transaction's run with
 b_oltp beside it.
 
@@ -173,15 +172,8 @@ def test_the_deadline_cancels_a_statement(t8: Any, session: Any) -> None:
     assert session.connection().connection.dbapi_connection.timeout == 0
 
 
-@pytest.mark.parametrize(
-    "module, variant, method",
-    [
-        ("task8_dbos_cc", None, "long-ssi"),
-        ("task8_dory", "dory", "dory"),
-        ("task8_dory", "dory-facts", "dory-facts"),
-    ],
-)
-def test_a_method_books_every_request(t8: Any, tmp_path: Path, module: str, variant: str | None, method: str) -> None:
+@pytest.mark.parametrize("method", ["long-ssi", "dory", "dory-c2"])
+def test_a_method_books_every_request(t8: Any, tmp_path: Path, method: str) -> None:
     """Two workers, two requests each, on one flight: a run of the method in
     its own process, as task8_compare runs it."""
 
@@ -189,11 +181,9 @@ def test_a_method_books_every_request(t8: Any, tmp_path: Path, module: str, vari
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
     out = tmp_path / "result.json"
     command = [
-        sys.executable, "-m", f"premise_bench.{module}", "--manifest", str(tmp_path / "manifest.json"),
+        sys.executable, "-m", "premise_bench.task8_openai_agents", "--variant", method, "--manifest", str(tmp_path / "manifest.json"),
         "--run-id", f"mssql-{os.getpid()}", "--out", str(out), "--deadline", "300",
     ]
-    if variant is not None:
-        command += ["--variant", variant]
     ran = subprocess.run(
         command, env={**os.environ, "TASK8_REASONING_SECONDS": "0.2"}, capture_output=True, text=True, timeout=600
     )
@@ -207,7 +197,7 @@ def test_a_method_books_every_request(t8: Any, tmp_path: Path, module: str, vari
     assert result["server"]["server"] == "SQL Server"
     if method != "long-ssi":
         limits = result["launch"]["dory_limits"]
-        # A transaction outside V gives up a lock wait early there (task8_dory.py),
+        # A transaction outside V gives up a lock wait early there (task8_openai_agents.py),
         # and then waits before it tries again, as long as Dory does by default.
         assert limits["outside_v_lock_timeout_ms"] == 200
         assert limits["outside_v_lock_backoff_seconds"] == 0.2
@@ -366,7 +356,7 @@ def test_b_oltp_retries_a_conflict(t8: Any, oltp: Any) -> None:
 
 def test_the_long_transaction_runs_with_b_oltp(t8: Any, tmp_path: Path) -> None:
     """Four workers, two requests each, hotspot:0.9, with four b_oltp
-    threads beside them: the run of task8_dbos_cc in its own process, as
+    threads beside them: long-ssi's run in its own process, as
     task8_compare runs it with --b-oltp-ratio 1."""
 
     manifest = t8.make_manifest(4, "hotspot:0.9", 0, 2)
@@ -375,7 +365,8 @@ def test_the_long_transaction_runs_with_b_oltp(t8: Any, tmp_path: Path) -> None:
     spec = {"threads": 4, "think": 2.0, "mix": {"seat_hold": 34, "price_change": 33, "ops_retime": 33}}
     ran = subprocess.run(
         [
-            sys.executable, "-m", "premise_bench.task8_dbos_cc", "--manifest", str(tmp_path / "manifest.json"),
+            sys.executable, "-m", "premise_bench.task8_openai_agents", "--variant", "long-ssi",
+            "--manifest", str(tmp_path / "manifest.json"),
             "--run-id", f"mssql-oltp-{os.getpid()}", "--out", str(out), "--deadline", "120",
             "--b-oltp", json.dumps(spec),
         ],

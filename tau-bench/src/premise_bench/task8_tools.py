@@ -18,8 +18,8 @@ design: the Claude Doc "Dory Optimizations and Ablation Design", tab
 install(variant) builds task8_common.TOOLS from a variant, each tool
 traced as today (task8_common._traced: a "tool" event with the result's
 digest), in this process only; every method looks its tools up there
-when it calls them, so plain, long-ssi, dory and dory-facts all run the
-variant's tools. For a reduced call it also traces a "tool_raw" event
+when it calls them, so plain, long-ssi and dory all run the variant's
+tools. For a reduced call it also traces a "tool_raw" event
 with the raw result's digest beside the returned one (toolspec's hooks):
 across a request's executions of the search, these show when the seats
 changed and the flags did not. uninstall() puts today's table back.
@@ -28,7 +28,7 @@ The tools look task8_common's functions up when they run, so a family
 that replaces them (none does today) still gets its own. Run with
 ../toolspec on the path, beside the others:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core:../toolspec
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec
 """
 
 from __future__ import annotations

@@ -1,12 +1,11 @@
 """
-Experiment 2(c)'s runner: the four methods on task8_history's family, K
+Experiment 2(c)'s runner: the methods on task8_history's family, K
 = 1, 3, 5, 7 reservations (N = K + 3 reasoning calls per task), built on
 task8_compare's functions. For each K, seed and configuration one
 manifest (task8_history.make_manifest) serves every method; each method
-runs in a process of its own through task8_history_method (which
-installs the family, K from TASK8_HISTORY, and runs the method's
-unchanged module), in the order task8_compare would run it. No task 8
-file changes.
+runs in a process of its own through task8_openai_agents_history_method
+(which installs the family, K from TASK8_HISTORY), in the order task8_compare
+would run it. No task 8 file changes.
 
 The complexity stage is the design's: gpt-4o (--llm real, the base URL and
 key in TASK8_LLM_BASE_URL and TASK8_LLM_API_KEY), d 0 (the model's own
@@ -15,7 +14,7 @@ time), 16 workers, hotspot:0.9, 3 tasks per worker, seed 0, deadline
 --requests-per-worker, --llm and --llm-model override it (the tests run a
 small matrix with the fake model). From tau-bench/:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m premise_bench.task8_history_compare run --stage complexity \\
         --output results/task8-real-complexity-w16-h0.9-gpt-4o
 
@@ -27,7 +26,7 @@ history (K) and calls_per_task (N), and model_calls.jsonl also each
 call's cached_tokens when the API reported them. A run is valid when
 task8_compare's checks pass and also: it ran with K reservations and the
 family's prompts, no request ended as agent_error, and every completed
-request of plain and dory-facts made exactly K + 3 reasoning calls.
+request of plain made exactly K + 3 reasoning calls.
 --resume keeps the complete runs and runs the rest; summarize
 re-aggregates one or more output directories, by K and method.
 """
@@ -49,10 +48,8 @@ from premise_bench import task8_history
 
 # method -> (module, its command-line arguments): every method through the launcher.
 METHODS: dict[str, tuple[str, list[str]]] = {
-    "plain": ("premise_bench.task8_history_method", ["--method", "plain"]),
-    "long-ssi": ("premise_bench.task8_history_method", ["--method", "long-ssi"]),
-    "dory": ("premise_bench.task8_history_method", ["--method", "dory", "--variant", "dory"]),
-    "dory-facts": ("premise_bench.task8_history_method", ["--method", "dory-facts", "--variant", "dory-facts"]),
+    variant: ("premise_bench.task8_openai_agents_history_method", ["--variant", variant])
+    for variant in ("plain", "long-ssi", "long-cache", "dory-c2", "dory")
 }
 
 STAGES: dict[str, dict[str, Any]] = {
@@ -70,12 +67,12 @@ STAGES: dict[str, dict[str, Any]] = {
 }
 
 # The methods that never call a model again: their completed requests make exactly K + CALLS_BEYOND_K calls.
-EXACT_CALLS = ("plain", "dory-facts")
-# A task's reasoning calls beyond its K reviews of reservations: N = K + 3.
+EXACT_CALLS = ("plain",)
+# N = K + 3, the paper's: pick_history and review_history_1 .. K - 1 (K calls), then search_params,
+# confirm_booking and final_response.
 CALLS_BEYOND_K = 3
-# Model calls a task makes that N does not count (task8_openai_agents_history's runner: the first call,
-# which only asks for the profile).
-UNCOUNTED_STAGES: tuple[str, ...] = ()
+# Model calls a task makes that N does not count: the first, which only asks for the profile.
+UNCOUNTED_STAGES: tuple[str, ...] = ("lookup_user",)
 
 MODEL_CALL_FIELDS = (*compare.MODEL_CALL_FIELDS, "cached_tokens")
 
@@ -89,7 +86,7 @@ def config_key(history: int, workers: int, policy: str, d: float, backend: str) 
 
 @contextlib.contextmanager
 def launcher_methods() -> Iterator[None]:
-    """task8_compare.run_method starting the methods through task8_history_method, in this process only."""
+    """task8_compare.run_method starting the methods through their launcher, in this process only."""
 
     saved = compare.METHODS
     compare.METHODS = METHODS

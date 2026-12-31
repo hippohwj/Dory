@@ -9,18 +9,14 @@ reasoning call. run takes a stage's matrix (--stage, the design's stages)
 or one of its own (--workers, --policies, --reasoning-seconds, --seeds). For each seed, and each configuration in
 it, one manifest (task8_common.make_manifest) serves every method; the
 methods run in an order the seed and configuration shuffle, each in a
-process of its own through its command line (task8_isos, task8_dbos_cc,
-task8_dory), which resets the business database from the template, runs
-on a fresh DBOS system database, and checks the result. From tau-bench/:
+process of its own through its command line (task8_openai_agents), which
+resets the business database from the template, runs the manifest and checks
+the result. task8_openai_agents_compare is this runner with the fake model as
+its default. From tau-bench/:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m premise_bench.task8_compare run --stage pilot \\
         --output results/task8-pilot
-
---calls 3 runs the three-call variant (TASK8_REASONING_CALLS=3: no
-final_response call); its configuration keys end in -c3 and its config,
-runs and requests record reasoning_calls. The default, 4, records nothing
-new.
 
 --llm picks the model behind the reasoning calls (task8_common's
 TASK8_LLM): scripted (the default, every result so far), fake (the
@@ -53,7 +49,7 @@ its worker (5400 s for the v5 results and task8-b_oltp-k15-*, 600 s on
 on the command line, --requests-per-worker and --deadline override them.
 
 --resume keeps the runs already complete in --output and runs the rest;
-it refuses a --requests-per-worker, --calls, model or b_oltp setting other
+it refuses a --requests-per-worker, model or b_oltp setting other
 than the one --output was run with. summarize re-aggregates the runs of one or more
 output directories; a calls column appears when a three-call run is among
 them, llm, agent error, token and model time columns when a run with
@@ -63,14 +59,13 @@ b_oltp is.
 An output directory holds:
 
     config.json        the matrix, the methods' order per seed and
-                       configuration, the server settings, versions and
-                       DBOS's retry policy
+                       configuration, the server settings and versions
     manifests/         each manifest
     runs/              each method process's whole output (gzipped JSON:
                        its records with their traces)
     logs/              each method process's output
     runs.jsonl         one line per run: configuration, outcome counts,
-                       checks, pools, the system database's workflows and
+                       checks, pools, the workflows' records and
                        whether the run is valid
     requests.jsonl     one line per logical request: its record without
                        the trace (attempts, errors, reasoning executions,
@@ -79,10 +74,9 @@ An output directory holds:
     summary.md, sweep.csv
                        per method and configuration, over its seeds
 
-A run is valid when every request has a record and a workflow in the
-run's own system database, none failed or timed out, the business check
-passes, the protected methods (long-ssi, dory, dory-facts) pass the
-consistency check, and pool waits are under 1% of the requests' latency.
+A run is valid when every request has a record and, with Dory, a committed
+workflow of the run's own, none failed or timed out, the business check
+passes, the protected methods (PROTECTED) pass the consistency check, and pool waits are under 1% of the requests' latency.
 """
 
 from __future__ import annotations
@@ -109,12 +103,10 @@ TAU_BENCH = Path(__file__).resolve().parents[2]
 
 # method -> (module, its command-line arguments)
 METHODS: dict[str, tuple[str, list[str]]] = {
-    "plain": ("premise_bench.task8_isos", []),
-    "long-ssi": ("premise_bench.task8_dbos_cc", []),
-    "dory": ("premise_bench.task8_dory", ["--variant", "dory"]),
-    "dory-facts": ("premise_bench.task8_dory", ["--variant", "dory-facts"]),
+    variant: ("premise_bench.task8_openai_agents", ["--variant", variant])
+    for variant in ("plain", "long-ssi", "long-cache", "dory", "dory-c2a", "dory-c2")
 }
-PROTECTED = ("long-ssi", "dory", "dory-facts")
+PROTECTED = ("long-ssi", "long-cache", "dory", "dory-c2a", "dory-c2")
 
 # The design's stages. The sensitivity cases are the defaults until the
 # stage is run. Each sweeps SWEPT; the b_oltp stages also sweep b_oltp's
@@ -359,9 +351,9 @@ def run_line(
     if len(records) != len(manifest["requests"]):
         problems.append(f"{len(records)} records for {len(manifest['requests'])} requests")
     if system["missing"] or system["unexpected"] or system["found"] != system["expected"]:
-        problems.append(f"system database: {system}")
+        problems.append(f"workflows: {system}")
     if None in result["workflows"].values():
-        problems.append("a workflow without a DBOS status")
+        problems.append("a workflow without a status")
     # With b_oltp a timed-out request is a result to report, not a broken run.
     for outcome in ("failed",) if b_oltp else ("failed", "timed_out"):
         if outcomes[outcome]:
@@ -1065,7 +1057,7 @@ def write_summary(
         "no problem with, per second of the batch. Latency: booked and rejected "
         "requests, start to end, retries and waits included. reasoning / req: "
         "reasoning executions (a call Dory reused is not one). db steps / req: "
-        "tool executions (plain: each DBOS rerun; long-ssi: each attempt; Dory: "
+        "tool executions (plain: each rerun; long-ssi: each attempt; Dory: "
         "prepare, repair, re-executions inside later db steps and validate's "
         "replays). 40001s: serialization failures (plain: tool transactions, "
         "long-ssi: whole attempts); unchanged: those whose retry returned the "
@@ -1126,9 +1118,6 @@ def main() -> None:
     run_parser.add_argument("--seeds", help="comma-separated")
     run_parser.add_argument("--requests-per-worker", type=int,
                             help="requests each worker runs in sequence (default 4, or the stage's)")
-    run_parser.add_argument("--calls", type=int, choices=common.CALL_COUNTS, default=4,
-                            help="reasoning calls per request: 4 (task 8, the default) or 3 "
-                                 "(the three-call variant, without final_response)")
     run_parser.add_argument("--llm", choices=common.LLM_BACKENDS,
                             help="the model behind the reasoning calls: scripted (the default, or "
                                  "TASK8_LLM), fake (dory.FakeLLMServer) or real")

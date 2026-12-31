@@ -12,9 +12,8 @@ Everything of it is in new files; the hybrid as it was (b_oltp.py,
 task8_b_oltp.py, task8_common.run_workers, task8_compare and its b_oltp
 stages) is not changed and runs as before. install() points
 task8_common.run_workers at this module's in the running process only, as
-task8_history and task8_correctness do; task8_hybrid_ol_method installs
-and then runs a method's unchanged module, and task8_hybrid_ol_compare is
-the runner.
+task8_history and task8_correctness do; task8_eval_method installs and
+then runs a method, and task8_hybrid_ol_compare is the runner.
 
 The agents' requests
 

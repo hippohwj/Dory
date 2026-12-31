@@ -1,10 +1,10 @@
-"""Procedure pushdown through Dory (dory-dbos, PostgreSQL).
+"""Procedure pushdown through Dory (dory-core, PostgreSQL).
 
 An order needs the next order ID, which every order takes from one
 counter row. Another allocation commits between speculate and V.
 
-- Uncombined: a db step returns the ID, a model call reads it, and a db
-  step inserts the order with it. The allocation in V returns
+- Uncombined: a Data call returns the ID, a model call reads it, and a Data
+  call inserts the order with it. The allocation in V returns
   the next ID: a deviation, and repair calls the model again.
 - Combined: one procedure tool allocates the ID and inserts the order, and
   returns the item and a status but no ID. V runs it again on current
@@ -26,8 +26,10 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.orm import Session
 
 from conftest import Business
+from dory import Dory, Once
 from toolspec import ToolCall, ToolSpec, add_listener
 
 
@@ -108,47 +110,36 @@ def committed_orders(business: Business) -> dict[int, str]:
         return dict(conn.exec_driver_sql(f"SELECT id, item FROM {business.prefix}orders").all())
 
 
-def run(workflow: Any) -> tuple[str, Any]:
-    from dbos import SetWorkflowID
-
+def run(dory: Dory, workflow: Any) -> tuple[str, Any]:
     wid = f"pushdown-{uuid.uuid4().hex[:8]}"
-    with SetWorkflowID(wid):
-        return wid, workflow()
+    return wid, Once(dory, "toolspec-test").run(wid, "tea", workflow)
 
 
-def test_uncombined_the_model_reads_the_id_and_runs_again(
-    dory_dbos: None, business: Business, events: Events
-) -> None:
-    from dbos import DBOS, SQLAlchemyDatasource
-
+def test_uncombined_the_model_reads_the_id_and_runs_again(business: Business, dory: Dory, events: Events) -> None:
     tools = order_tools(business)
-    ds = SQLAlchemyDatasource.create(business.url)
     calls: Counter[str] = Counter()
 
-    @ds.transaction()
     def allocate_order_id() -> int:
-        return tools["allocate"](ds.sql_session())
+        with Session(business.engine) as session, session.begin():
+            return tools["allocate"](session)
 
-    @ds.transaction()
     def insert_order(order_id: int, item: str) -> None:
-        tools["insert"](ds.sql_session(), order_id=order_id, item=item)
+        with Session(business.engine) as session, session.begin():
+            tools["insert"](session, order_id=order_id, item=item)
 
-    @DBOS.step(dory=True)
     def confirm(order_id: int) -> str:
         calls["confirm"] += 1
         if calls["confirm"] == 1:
             other_allocation(business)
         return f"order {order_id} confirmed"
 
-    @DBOS.workflow(dory=True)
-    def order_tea() -> str:
-        order_id = allocate_order_id()
-        note = confirm(order_id)
-        insert_order(order_id, "tea")
+    def order_tea(item: str) -> str:
+        order_id = dory.data_call({}, allocate_order_id)
+        note = dory.reason_call({"order_id": order_id}, lambda: confirm(order_id), name="confirm")
+        dory.data_call({"order_id": order_id, "item": item}, lambda: insert_order(order_id, item), name="insert_order")
         return note
 
-    DBOS.launch()
-    wid, note = run(order_tea)
+    wid, note = run(dory, order_tea)
     assert note == "order 101 confirmed"
     assert calls["confirm"] == 2  # the model read the ID, which changed
     story = events.of(wid)
@@ -158,35 +149,28 @@ def test_uncombined_the_model_reads_the_id_and_runs_again(
     assert committed_orders(business) == {100: "coffee", 101: "tea"}
 
 
-def test_combined_the_procedure_keeps_the_id_and_v_matches(
-    dory_dbos: None, business: Business, events: Events
-) -> None:
-    from dbos import DBOS, SQLAlchemyDatasource
-
+def test_combined_the_procedure_keeps_the_id_and_v_matches(business: Business, dory: Dory, events: Events) -> None:
     tools = order_tools(business)
-    ds = SQLAlchemyDatasource.create(business.url)
     calls: Counter[str] = Counter()
     seen: list[ToolCall] = []
 
-    @ds.transaction()
     def place_order(item: str) -> dict[str, str]:
-        return tools["place"](ds.sql_session(), item=item)
+        with Session(business.engine) as session, session.begin():
+            return tools["place"](session, item=item)
 
-    @DBOS.step(dory=True)
     def confirm(placed: dict[str, str]) -> str:
         calls["confirm"] += 1
         if calls["confirm"] == 1:
             other_allocation(business)
         return f"{placed['item']} {placed['status']}"
 
-    @DBOS.workflow(dory=True)
-    def order_tea() -> str:
-        return confirm(place_order("tea"))
+    def order_tea(item: str) -> str:
+        placed = dory.data_call({"item": item}, lambda: place_order(item), name="place_order")
+        return dory.reason_call(placed, lambda: confirm(placed), name="confirm")
 
-    DBOS.launch()
     remove = add_listener(seen.append)
     try:
-        wid, note = run(order_tea)
+        wid, note = run(dory, order_tea)
     finally:
         remove()
     assert note == "tea placed"

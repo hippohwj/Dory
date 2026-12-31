@@ -11,7 +11,7 @@ database goes away.
 From tau-bench/, beside a task8_compare run (stop it with SIGTERM or
 Ctrl-C):
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m premise_bench.task8_locks sample --output results/RUN/locks.jsonl
 
     ... python -m premise_bench.task8_locks summarize results/RUN/locks.jsonl

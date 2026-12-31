@@ -1,9 +1,8 @@
 """
 Experiment 2(c) on the OpenAI Agents SDK (E6 of the Section 7 runs: Figure
-7 (c)): task8_history_compare's runner, unchanged, with its methods
-replaced in this process by the program on the SDK
+7 (c)): task8_history_compare's runner and methods
 (task8_openai_agents_history_method, which installs the family with K from
-TASK8_HISTORY) and stages of its own. Outputs, keys (-k<K>), validity rules
+TASK8_HISTORY) with stages of its own. Outputs, keys (-k<K>), validity rules
 and the summary by K are task8_history_compare's. N is the paper's, K + 3
 reasoning calls a task (Figure 7 (c)'s x-axis, 4, 6, 8 and 10); a task on
 the SDK makes one model call more, the first, which only asks for the
@@ -54,18 +53,8 @@ from __future__ import annotations
 import os
 import sys
 
-from premise_bench import task8_compare as compare
 from premise_bench import task8_history_compare as history_compare
 from premise_bench.task8_eval_compare import take
-
-LAUNCHER = "premise_bench.task8_openai_agents_history_method"
-VARIANTS = ("plain", "long-ssi", "long-cache", "dory-c2", "dory")
-METHODS: dict[str, tuple[str, list[str]]] = {v: (LAUNCHER, ["--variant", v]) for v in VARIANTS}
-
-# N = K + 3, the paper's: pick_history and review_history_1 .. K - 1 (K calls), then search_params,
-# confirm_booking and final_response. The profile's call, lookup_user, comes on top and N does not count it.
-CALLS_BEYOND_K = 3
-UNCOUNTED_STAGES = ("lookup_user",)
 
 STAGES = {
     "eval-complexity": {
@@ -93,16 +82,9 @@ STAGES = {
 
 
 def install() -> None:
-    """The methods, stages and call count in task8_history_compare's tables, in this process."""
+    """The stages in task8_history_compare's table, in this process."""
 
-    history_compare.METHODS.clear()
-    history_compare.METHODS.update(METHODS)
-    compare.METHODS = METHODS  # the matrix checks the methods against task8_compare's table
     history_compare.STAGES.update(STAGES)
-    history_compare.EXACT_CALLS = ("plain",)
-    history_compare.CALLS_BEYOND_K = CALLS_BEYOND_K
-    history_compare.UNCOUNTED_STAGES = UNCOUNTED_STAGES
-    compare.PROTECTED = tuple(dict.fromkeys((*compare.PROTECTED, "long-cache", "dory-c2a", "dory-c2")))
 
 
 def value(argv: list[str], name: str) -> str | None:

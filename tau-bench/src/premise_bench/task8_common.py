@@ -1,15 +1,12 @@
 """
-What the task 8 benchmark versions share: plain DBOS (task8_isos.py), one
-long SERIALIZABLE transaction on DBOS (task8_dbos_cc.py) and Dory on DBOS
-(task8_dory.py), each running the same task 8 request (book the same flight
-as an earlier trip) in concurrent workers. The task 8 design doc describes
-the experiment.
+What the task 8 benchmark's methods share (task8_openai_agents.py: a
+transaction a tool call, one long SERIALIZABLE transaction, and Dory), each
+running the same task 8 request (book the same flight as an earlier trip) in
+concurrent workers. The task 8 design doc describes the experiment.
 
 So far this module holds:
 
-- check-env: the dbos package must be dory-dbos's (every method imports it,
-  Dory is enabled only for the Dory method), dory and tau2's airline tools
-  must import, psqlODBC must be installed (the colleague's AirlineTools
+- check-env: dory and tau2's airline tools must import, psqlODBC must be installed (the colleague's AirlineTools
   import pyodbc), and the PostgreSQL server that connect_db() uses
   (TAU2_POSTGRES_*) must be recent enough, let the role create databases
   and allow enough connections for MAX_WORKERS (48) workers.
@@ -19,7 +16,7 @@ So far this module holds:
   reservation on HAT271, $500 certificate), then the physical design
   (PHYSICAL_DESIGN: indexes and row layout chosen so that SSI's predicate
   locks do not make unrelated requests conflict), saved as a template
-  database before any DBOS or Dory launch, so it holds no execution
+  database before Dory has run on it, so it holds no execution
   records.
 - The manifest: which group each request books on, for a policy
   (private, hotspot:h or zipf:theta) and a seed.
@@ -31,11 +28,11 @@ So far this module holds:
 - The request deadline: request_deadline() sets it for the calling
   thread, enforce_deadline() applies it to a transaction of plain or
   long-ssi.
-- The workflow: task8_body, the same eight steps for every method (four
+- The workflow as fixed code: task8_body, the request's eight steps (four
   tool calls, four reasoning calls), and the reasoning call
   (reasoning_call): it answers from its inputs alone, the accumulated
   history, and takes at least REASONING_SECONDS (TASK8_REASONING_SECONDS);
-  facts_view is dory-facts' projection of the search. REASONING_CALLS
+  facts_view is a projection of the search to the facts the booking needs. REASONING_CALLS
   (TASK8_REASONING_CALLS, 4 by default) set to 3 gives the three-call
   variant, without the final_response call.
 - The model behind the reasoning calls (LLM, from TASK8_LLM and the other
@@ -46,13 +43,12 @@ So far this module holds:
   (the same prompts to any OpenAI-compatible model). task8_body checks
   every answer but final_response's against the scripted one (agrees): a
   model that answers otherwise ends the request as agent_error, before it
-  books anything. model-check runs requests through the configured model
-  without DBOS, every booking rolled back.
+  books anything. model-check runs requests through the configured model,
+  every booking rolled back.
 - The checks: business_check (the bookings are valid) and
   consistency_check (each booking was made on the inventory its search
   saw).
-- Runs: a fresh DBOS system database per run, and run_workers, the
-  worker harness every method uses (a start barrier, each worker's
+- Runs: run_workers, the worker harness every method uses (a start barrier, each worker's
   requests in sequence, the request deadline, one record per request).
   INJECTIONS is a test seam: a hook for after_search or booking_snapshot
   runs there, and nothing does in a measured run.
@@ -65,7 +61,7 @@ So far this module holds:
 The business database is TASK8_DATABASE (tau2_task8); its template is
 <TASK8_DATABASE>_template. From tau-bench/:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m premise_bench.task8_common check-env [--write FILE]
     ... python -m premise_bench.task8_common build-template [--force]
     ... python -m premise_bench.task8_common manifest --workers 40 \\
@@ -176,8 +172,7 @@ FIXTURE_VERSION = 5
 # requests in flight); the pools and the connections needed follow it.
 MAX_WORKERS = int(os.environ.get("TASK8_MAX_WORKERS", "48"))
 
-# Each pool a run opens (Dory's or the datasource's business pool, and
-# DBOS's system database pool) gets a connection per worker plus this many.
+# Each pool a run opens gets a connection per worker plus this many.
 POOL_MARGIN = 5
 
 # Connections for psql, the audit and the template reset.
@@ -452,15 +447,6 @@ def check_env() -> tuple[bool, dict[str, Any]]:
                 "detail": f"{type(e).__name__}: {e}",
             })
 
-    def dbos_package() -> str:
-        import dbos
-
-        importlib.import_module("dbos._dory_adapter")
-        version = importlib.metadata.version("dbos")
-        if "+dory" not in version:
-            raise RuntimeError(f"dbos {version} is not dory-dbos's")
-        return f"dbos {version} from {Path(dbos.__file__).parent.parent.name}"
-
     def dory_package() -> str:
         import dory
 
@@ -479,7 +465,6 @@ def check_env() -> tuple[bool, dict[str, Any]]:
             raise RuntimeError(f"driver {driver!r} not in {pyodbc.drivers()}")
         return f"pyodbc {pyodbc.version}, driver {driver!r}"
 
-    check("dbos is dory-dbos's", dbos_package)
     check("dory imports", dory_package)
     check("tau2's airline tools import", airline_tools)
     check("psqlODBC driver installed", odbc_driver)
@@ -807,7 +792,7 @@ def build_template(force: bool = False) -> bool:
     """
     Build TASK8_TEMPLATE unless one of FIXTURE_VERSION is kept: db.json
     through the colleague's loader (ODBC) into TASK8_DATABASE, the task 8
-    fixtures on top, then a copy as the template. No DBOS or Dory has run on
+    fixtures on top, then a copy as the template. Dory has not run on
     it. True when it was built.
     """
 
@@ -862,7 +847,7 @@ def build_template(force: bool = False) -> bool:
 
 
 def reset_business_database() -> None:
-    """TASK8_DATABASE as the template has it. Run it before DBOS or Dory connects."""
+    """TASK8_DATABASE as the template has it. Run it before Dory connects."""
 
     if MSSQL:
         from premise_bench import task8_mssql
@@ -985,7 +970,7 @@ _deadline: contextvars.ContextVar[float | None] = contextvars.ContextVar(
 
 
 class DeadlineExceeded(Exception):
-    """The request's deadline has passed. Not a database error, so DBOS does not retry it."""
+    """The request's deadline has passed. Not a database error, so it is not retried."""
 
 
 @contextlib.contextmanager
@@ -1008,8 +993,8 @@ def time_remaining() -> float | None:
 
 def enforce_deadline(session: Any) -> None:
     """
-    At the start of each tool transaction of plain and long-ssi (DBOS's
-    reruns included): DeadlineExceeded when no time is left, else every
+    At the start of each tool transaction of plain and long-ssi (reruns
+    included): DeadlineExceeded when no time is left, else every
     later statement of the transaction is cancelled (57014) at the
     deadline. Dory enforces its own deadline (deadline_seconds).
     """
@@ -1557,7 +1542,7 @@ _tool_attempts: Counter[tuple[str, str]] = Counter()
 
 
 def count_tool_attempt(tool: str) -> None:
-    """One more transaction attempt of a tool call (DBOS's reruns included)."""
+    """One more transaction attempt of a tool call (reruns included)."""
 
     request_id = _current_request.get()
     if request_id is not None:
@@ -1655,7 +1640,7 @@ def search_facts(found: list[dict[str, Any]], flight_number: str) -> dict[str, A
 
 def facts_view(history: list[list[Any]]) -> list[list[Any]]:
     """
-    dory-facts only: the search entry reduced to search_facts. Before the
+    The search entry reduced to search_facts. Before the
     search there is no search entry, so the first two calls see what
     dory's see.
     """
@@ -2154,8 +2139,8 @@ class AgentError(Exception):
     """A reasoning call answered something its inputs do not support."""
 
 
-# Dory settings an installed experiment adds to task8_dory.dory_settings()
-# (task8_ablation: repair_mode and early_validation). Empty otherwise.
+# Dory settings an installed experiment adds to task8_openai_agents.dory_settings()
+# (task8_openai_agents_ablation: repair_mode and early_validation). Empty otherwise.
 DORY_EXTRA: dict[str, Any] = {}
 
 # True while a run with b_oltp runs (run_workers): task8_body then also
@@ -2173,7 +2158,7 @@ def task8_body(
     """
     One task 8 request, the same for every method: db(name, **args) runs
     one database tool, reason(stage, history) one reasoning call, and view
-    decides what a reasoning call sees (only dory-facts passes another).
+    decides what a reasoning call sees (full_view unless another is given).
     With REASONING_CALLS 3 there is no final_response call: the reply is
     the text it would give, written here from the history.
 
@@ -2419,7 +2404,7 @@ def consistency_check(database: str, results: list[dict[str, Any]]) -> list[dict
     """
     The booked requests whose search saw different inventory from the one
     their booking changed: search_seats != the audit's seats_before. It must
-    find none for long-ssi, dory and dory-facts; plain may have some.
+    find none for long-ssi and dory; plain may have some.
 
     With b_oltp the records carry search_price, and a booking whose price
     (the audit's charge / passengers: task 8 buys no insurance and no bags)
@@ -2470,13 +2455,9 @@ _instrumented = [False]
 
 
 def _role(database: str | None) -> str | None:
-    """business, system (a run's DBOS system database), or the database's name."""
+    """business, or the database's name."""
 
-    if database == TASK8_DATABASE:
-        return "business"
-    if database is not None and database.startswith("dbos_task8_"):
-        return "system"
-    return database
+    return "business" if database == TASK8_DATABASE else database
 
 
 def install_instrumentation() -> None:
@@ -2484,7 +2465,7 @@ def install_instrumentation() -> None:
     In this process, once: every database error with a SQLSTATE becomes a
     db_error trace event of the request that met it, also one raised at
     COMMIT (SQLAlchemy reports it through the same handle_error event, with
-    no statement), so a rerun inside DBOS's loop keeps its code; and every
+    no statement), so a method's own rerun keeps its code; and every
     checkout from a QueuePool is watched: its pool's peak of checked-out
     connections, and a pool_wait event when all of the pool's connections
     were out, so the checkout had to wait.
@@ -2635,7 +2616,7 @@ def attempts_of(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def tool_retries_of(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
-    plain: each tool transaction DBOS ran again after a serialization
+    plain: each tool transaction run again after a serialization
     failure, and whether the failed execution saw the same as its rerun.
     A failure at COMMIT belongs to the tool execution before it, one at a
     statement to the execution it ends.
@@ -2762,7 +2743,7 @@ def versions() -> dict[str, str | None]:
     """
 
     found: dict[str, str | None] = {}
-    for name in ("dbos", "dory", "sqlalchemy", "psycopg", *(("pyodbc",) if MSSQL else ())):
+    for name in ("dory", "sqlalchemy", "psycopg", *(("pyodbc",) if MSSQL else ())):
         try:
             found[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
@@ -2790,80 +2771,9 @@ def versions() -> dict[str, str | None]:
     return found
 
 
-def dbos_retry_policy() -> dict[str, float]:
-    """DBOS's backoff between reruns of a transaction after a serialization failure."""
-
-    from dbos import _datasource
-
-    return {
-        "initial_wait_seconds": _datasource._INITIAL_RETRY_WAIT_SECONDS,
-        "backoff_factor": _datasource._RETRY_BACKOFF_FACTOR,
-        "max_wait_seconds": _datasource._MAX_RETRY_WAIT_SECONDS,
-    }
-
-
-def system_database_workflows(url: str, expected: set[str]) -> dict[str, Any]:
-    """Whether a run's system database holds exactly its own workflow IDs."""
-
-    engine = sa.create_engine(url)
-    try:
-        with engine.connect() as conn:
-            found = set(conn.scalars(sa.text("SELECT workflow_uuid FROM dbos.workflow_status")))
-    finally:
-        engine.dispose()
-    return {
-        "expected": len(expected),
-        "found": len(found),
-        "missing": sorted(expected - found)[:10],
-        "unexpected": sorted(found - expected)[:10],
-    }
-
-
 # ============================================================
 # Runs
 # ============================================================
-
-def system_database_name(method: str, run_id: str) -> str:
-    """dbos_task8_<method>_<run ID>; a digest ends a name past PostgreSQL's 63 bytes."""
-
-    name = re.sub(r"[^a-z0-9_]", "_", f"dbos_task8_{method}_{run_id}".lower())
-    if len(name) <= 63:
-        return name
-    return f"{name[:54]}_{hashlib.sha256(name.encode()).hexdigest()[:8]}"
-
-
-def create_system_database(method: str, run_id: str) -> str:
-    """A fresh, empty DBOS system database for one run; its URL."""
-
-    name = system_database_name(method, run_id)
-    if MSSQL:
-        from premise_bench import task8_mssql
-
-        return task8_mssql.create_system_database(name)
-    admin = admin_engine()
-    try:
-        with admin.connect() as conn:
-            conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
-            conn.execute(sa.text(f'CREATE DATABASE "{name}"'))
-    finally:
-        admin.dispose()
-    return database_url(name)
-
-
-def drop_system_database(url: str) -> None:
-    name = sa.make_url(url).database
-    if MSSQL:
-        from premise_bench import task8_mssql
-
-        task8_mssql.drop_system_database(str(name))
-        return
-    admin = admin_engine()
-    try:
-        with admin.connect() as conn:
-            conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
-    finally:
-        admin.dispose()
-
 
 def sqlstate(error: BaseException) -> str | None:
     orig = getattr(error, "orig", None)
@@ -3058,93 +2968,6 @@ def run_workers(
     return outcome
 
 
-def run_on_dbos(
-    method: str,
-    datasource: Any,
-    manifest: dict[str, Any],
-    run_id: str,
-    execute: Callable[[dict[str, Any]], dict[str, Any]],
-    workflow_id: Callable[[dict[str, Any]], str],
-    deadline: float = DEADLINE_SECONDS,
-    dbos_config: dict[str, Any] | None = None,
-    on_launch: Callable[[], dict[str, Any] | None] | None = None,
-    record_extra: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
-    retry_units: str | None = None,
-    b_oltp: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """
-    One run of a method on DBOS in this process: reset the business
-    database (prepare_business_database: the template, and the manifest's
-    starting seats if it has any), migrate the datasource's tables on it, launch DBOS on a fresh
-    system database (dbos_config adds Dory's settings for the Dory methods),
-    run the manifest in run_workers (with b_oltp beside it when given),
-    then destroy DBOS and drop the system
-    database. The business database is left as the run ended, for
-    business_check and consistency_check.
-
-    on_launch runs right after DBOS.launch() and may return what the run
-    should record (the Dory methods: the runtime's effective limits);
-    record_extra(req) adds fields to that request's record after the run
-    (the Dory methods: Dory's event counts). Returns run_workers' records,
-    batch duration and pools, each workflow's DBOS status, whether the
-    system database held exactly the run's workflow IDs, and the run's
-    facts: server settings, versions, DBOS's retry policy, the reasoning
-    delay, the model (llm_record, unless scripted) and the deadline.
-    """
-
-    from dbos import DBOS
-
-    prepare_business_database(manifest)
-    datasource.engine.dispose()
-    datasource.run_migrations()
-    system_url = create_system_database(method, run_id)
-    try:
-        DBOS(config={
-            "name": f"task8-{method}",
-            "system_database_url": system_url,
-            "sys_db_pool_size": POOL_SIZE,
-            "log_level": os.environ.get("DBOS_LOG_LEVEL", "WARNING"),
-            **(dbos_config or {}),
-        })
-        DBOS.launch()
-        try:
-            launched = on_launch() if on_launch is not None else None
-            outcome = run_workers(manifest, execute, deadline, retry_units, b_oltp=b_oltp)
-            if launched:
-                outcome["launch"] = launched
-            outcome["workflows"] = {}
-            requests = {req["request_id"]: req for req in manifest["requests"]}
-            for req in manifest["requests"]:
-                status = DBOS.get_workflow_status(workflow_id(req))
-                outcome["workflows"][req["request_id"]] = None if status is None else status.status
-            if record_extra is not None:
-                for record in outcome["records"]:
-                    record.update(record_extra(requests[record["request_id"]]))
-        finally:
-            DBOS.destroy()
-            datasource.engine.dispose()
-        outcome["system_database"] = system_database_workflows(
-            system_url, {workflow_id(req) for req in manifest["requests"]}
-        )
-    finally:
-        drop_system_database(system_url)
-    return {
-        "method": method,
-        "run_id": run_id,
-        "manifest_sha256": manifest.get("sha256"),
-        "reasoning_seconds": REASONING_SECONDS,
-        # Only the three-call variant records its call count.
-        **({"reasoning_calls": REASONING_CALLS} if REASONING_CALLS != 4 else {}),
-        # Only a model other than the scripted one is recorded.
-        **({"llm": llm_record()} if LLM.backend != "scripted" else {}),
-        "deadline_seconds": deadline,
-        "server": server_settings(),
-        "versions": versions(),
-        "dbos_retry": dbos_retry_policy(),
-        **outcome,
-    }
-
-
 def method_cli(
     method: str,
     run: Callable[..., dict[str, Any]],
@@ -3153,7 +2976,7 @@ def method_cli(
 ) -> None:
     """
     A method module's command line: run a manifest, write the records and
-    both checks. With variants (task8_dory: dory, dory-facts), --variant
+    both checks. With variants (task8_openai_agents.VARIANTS), --variant
     picks one and is passed to run as variant=.
 
     --b-oltp SPEC (a JSON object: threads, think, mix) runs b_oltp beside
@@ -3334,8 +3157,8 @@ VIEWS = {"full": full_view, "facts": facts_view}
 def model_check(requests: int = 4, views: tuple[str, ...] = tuple(VIEWS)) -> list[dict[str, Any]]:
     """
     The configured model (LLM) on the first requests of a private
-    manifest, one at a time and without DBOS, in each view (full: what
-    plain, long-ssi and dory's calls see; facts: dory-facts'). Each
+    manifest, one at a time, in each view (full: everything returned so
+    far; facts: facts_view's projection of the search). Each
     request's tool calls run in one SERIALIZABLE transaction that is rolled
     back, so the business database (reset from the template first) is
     unchanged. One line per request and view: its outcome (an agent_error
@@ -3420,7 +3243,7 @@ def main() -> None:
 
     check_parser = commands.add_parser(
         "model-check",
-        help="run requests through the configured model (TASK8_LLM_*), without DBOS, rolled back",
+        help="run requests through the configured model (TASK8_LLM_*), rolled back",
     )
     check_parser.add_argument("--requests", type=int, default=4, help="requests per view (default 4)")
     check_parser.add_argument("--views", default=",".join(VIEWS), help="comma-separated: full, facts")

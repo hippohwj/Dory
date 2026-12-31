@@ -5,9 +5,8 @@ them closed loop (the hybrid's threads) or open loop too
 (task8_hybrid_ol), built on task8_compare's functions. For each seed and
 configuration one manifest (task8_common.make_manifest, task 8's own)
 serves every method; each method runs in a process of its own through
-task8_hybrid_ol_method (which installs the family, the arrival rate from
-TASK8_HYBRID_OL_RATE and the OLTP loop from TASK8_HYBRID_OL_OLTP, and
-runs the method's unchanged module), in the order task8_compare would run
+task8_eval_method (which installs the family, the arrival rate from
+TASK8_HYBRID_OL_RATE and the OLTP loop from TASK8_HYBRID_OL_OLTP), in the order task8_compare would run
 it. No task 8 file changes, and task8_compare's b_oltp stages (both loads
 closed loop) run as before.
 
@@ -170,7 +169,7 @@ A real model takes about 7 s a request (gpt-4o), so its runs give the
 rate themselves (--llm real --reasoning-seconds 0 --arrival-rate 2.3).
 From tau-bench/:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m premise_bench.task8_hybrid_ol_compare oltp --stage hybrid-ol-cal-oltp \\
         --output results/hybrid-ol-capacity
 
@@ -271,10 +270,8 @@ from premise_bench.task8_b_oltp import DEFAULT_MIX, KINDS
 
 # method -> (module, its command-line arguments): every method through the launcher.
 METHODS: dict[str, tuple[str, list[str]]] = {
-    "plain": ("premise_bench.task8_hybrid_ol_method", ["--method", "plain"]),
-    "long-ssi": ("premise_bench.task8_hybrid_ol_method", ["--method", "long-ssi"]),
-    "dory": ("premise_bench.task8_hybrid_ol_method", ["--method", "dory", "--variant", "dory"]),
-    "dory-facts": ("premise_bench.task8_hybrid_ol_method", ["--method", "dory-facts", "--variant", "dory-facts"]),
+    variant: ("premise_bench.task8_eval_method", ["--variant", variant])
+    for variant in ("plain", "long-ssi", "long-cache", "dory-c2")
 }
 
 # What the first stages share with the hybrid's closed-loop stages (task8_compare.B_OLTP_FIXED) and its think time.
@@ -400,7 +397,7 @@ def ramp_id(ramp: dict[str, Any] | None, durability: str = "full") -> tuple:
 
 @contextlib.contextmanager
 def launcher_methods() -> Iterator[None]:
-    """task8_compare.run_method starting the methods through task8_hybrid_ol_method, in this process only."""
+    """task8_compare.run_method starting the methods through their launcher, in this process only."""
 
     saved = compare.METHODS
     compare.METHODS = METHODS

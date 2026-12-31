@@ -5,7 +5,7 @@
 # databases.md says how they were made.
 
 ROOT=$(pwd)
-export PYTHONPATH=$ROOT/tau-bench/src:$ROOT/tau-bench/external/tau2-bench/src:$ROOT/dory-openai-agents:$ROOT/dory-core:$ROOT/toolspec:$ROOT/dory-dbos
+export PYTHONPATH=$ROOT/tau-bench/src:$ROOT/tau-bench/external/tau2-bench/src:$ROOT/dory-openai-agents:$ROOT/dory-core:$ROOT/toolspec
 export PY='<a Python 3.12 with requirements.txt>'
 export VM_TYPE='<the machine type, for environment.json>'          # Standard_D8s_v4 in the runs
 

@@ -12,7 +12,7 @@ dependencies = [
 
 [project.optional-dependencies]
 postgresql = ["psycopg[binary]>=3.1"]
-# python -m dory_tau2.task7: also dory-dbos (../dory-dbos, the dbos package with Dory) and dory-langgraph
+# python -m dory_tau2.task7: also dory-langgraph (../dory-langgraph)
 task7 = ["psycopg[binary]>=3.1", "openai", "langchain-openai", "langgraph>=1.2,<1.3", "matplotlib"]
 
 [build-system]

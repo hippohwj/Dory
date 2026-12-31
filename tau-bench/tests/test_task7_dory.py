@@ -1,15 +1,14 @@
-"""The two Dory versions of task 7 on PostgreSQL, task7_dory (dory-dbos)
-and task7_langgraph (dory-langgraph): one candidate's workflow at a time,
-with no interference, then with a change committed during one of its
-reasoning pauses.
+"""
+Dory on task 7 on PostgreSQL, task7_langgraph (dory-langgraph): one
+candidate's workflow at a time, with no interference, then with a change
+committed during one of its reasoning pauses.
 
 Needs the database connect_db() uses (TAU2_POSTGRES_*, through psqlODBC)
-and dory-core; each version is skipped without dory-dbos or dory-langgraph
-on the path. The tests use their own database, TASK7_TEST_DATABASE
-(tau2_airline_dory_test), copied for each version from a template that is
-materialized from db.json once and kept.
+and dory-core; skipped without dory-langgraph on the path. The tests use
+their own database, TASK7_TEST_DATABASE (tau2_airline_dory_test), copied
+from a template that is materialized from db.json once and kept.
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-langgraph:../dory-core:../toolspec \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-langgraph:../dory-core:../toolspec \\
         python -m pytest -q tests/test_task7_dory.py
 """
 
@@ -33,11 +32,8 @@ TEMPLATE = f"{DATABASE}_template"
 
 
 @pytest.fixture(scope="module")
-def common(tmp_path_factory):
+def common():
     os.environ["TAU2_POSTGRES_DATABASE"] = DATABASE
-    os.environ["DBOS_SYSTEM_DATABASE_URL"] = (
-        f"sqlite:///{tmp_path_factory.mktemp('dbos')}/system.sqlite"
-    )
     os.environ["TASK7_REASONING_SECONDS"] = "0.3"
     os.environ.pop("TASK7_DORY_DATABASE_URL", None)
 
@@ -51,31 +47,20 @@ def common(tmp_path_factory):
     return task7_dory_common
 
 
-@pytest.fixture(scope="module", params=["dbos", "langgraph"])
-def task7(request, common):
-    """One version: run(workflow_id, candidate) on a fresh database."""
-    if request.param == "dbos":
-        pytest.importorskip("dbos._dory_adapter", reason="needs dory-dbos, not the official dbos")
-        common.reset_from_template(TEMPLATE)
-        from dbos import DBOS
+@pytest.fixture(scope="module")
+def task7(common):
+    """run(workflow_id, candidate) on a fresh database."""
+    pytest.importorskip("dory_langgraph")
+    common.reset_from_template(TEMPLATE)
+    from premise_bench import task7_langgraph
 
-        from premise_bench import task7_dory
-
-        DBOS.launch()
-        yield SimpleNamespace(name="dbos", run=task7_dory.run, events=common.count_dory_events())
-        DBOS.destroy(destroy_registry=True)
-    else:
-        pytest.importorskip("dory_langgraph")
-        common.reset_from_template(TEMPLATE)
-        from premise_bench import task7_langgraph
-
-        runtime, graph = task7_langgraph.start()
-        yield SimpleNamespace(
-            name="langgraph",
-            run=lambda workflow_id, candidate: task7_langgraph.run_candidate(graph, workflow_id, candidate),
-            events=common.count_dory_events(),
-        )
-        runtime.destroy()
+    runtime, graph = task7_langgraph.start()
+    yield SimpleNamespace(
+        name="langgraph",
+        run=lambda workflow_id, candidate: task7_langgraph.run_candidate(graph, workflow_id, candidate),
+        events=common.count_dory_events(),
+    )
+    runtime.close()
 
 
 @pytest.fixture(scope="module")
@@ -154,12 +139,16 @@ def test_no_interference(common, task7, candidates, business):
     assert counts["reasoning_runs"] == 3
 
 
-def test_baggage_change_is_repaired_and_reasoning_reused(common, task7, candidates, business, monkeypatch):
-    """A change outside the decision's facts during the upgrade pause:
-    validate finds the first read changed, repair reads and upgrades again
-    and reuses both reasoning steps after the read, and the workflow commits."""
+def test_a_baggage_change_costs_no_reasoning(common, task7, candidates, business, monkeypatch):
+    """A change outside the decision's facts during the upgrade pause: no
+    reasoning request has it, so V commits on the current data with the
+    recorded reasoning, and nothing is repaired."""
     candidate = candidates[1]
     first, second = candidate["reservation_ids"]
+    with business.connect() as conn:
+        before = conn.execute(
+            sa.text("SELECT total_baggages FROM reservations WHERE reservation_id = :id"), {"id": first}
+        ).scalar_one()
 
     def change():
         with business.connect() as conn:
@@ -179,15 +168,19 @@ def test_baggage_change_is_repaired_and_reasoning_reused(common, task7, candidat
         first: ("business", "cancelled"),
         second: ("business", "cancelled"),
     }
-    assert counts["deviations"] >= 1 and counts["repairs"] >= 1
+    with business.connect() as conn:
+        bags = conn.execute(
+            sa.text("SELECT total_baggages FROM reservations WHERE reservation_id = :id"), {"id": first}
+        ).scalar_one()
+    assert bags == before + 1  # the other's change stays
+    assert counts["deviations"] == 0
     assert counts["reasoning_runs"] == 3
-    assert counts["reasoning_reused"] == 2
     assert counts["commits"] == 1
 
 
 def test_seats_gone_after_the_first_upgrade_leaves_nothing(common, task7, candidates, business, monkeypatch):
     """No business seats left on the first reservation's flight after its
-    upgrade was prepared: the upgrade fails when validate replays it, and
+    upgrade ran outside V: the upgrade fails when it runs again, and
     none of the workflow's writes stay (task7_isos would keep the first
     upgrade)."""
     candidate = candidates[2]
@@ -215,10 +208,9 @@ def test_seats_gone_after_the_first_upgrade_leaves_nothing(common, task7, candid
     result, counts = run(task7, candidate)
 
     assert isinstance(result, Exception)
-    assert "BUSINESS_ERROR" in str(result)
-    assert "Not enough seats" in str(result.detail)
+    assert "Not enough seats" in str(result)
     assert reservations(business, [first, second]) == {
         first: ("economy", None),
         second: ("economy", None),
     }
-    assert counts["deviations"] >= 1
+    assert counts["commits"] == 0

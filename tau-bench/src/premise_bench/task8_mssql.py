@@ -15,7 +15,6 @@ imported. task8_common.py calls into this module where the two differ:
 - errors: SQL Server's error number, filed under the SQLSTATEs the
   benchmark already counts (a deadlock victim, 1205, as 40P01);
 - the environment check and the server settings recorded with a run;
-- a run's DBOS system database;
 - b_oltp's statements that are PostgreSQL's own (B_OLTP_SQL).
 
 Strings are NVARCHAR, the type pyodbc sends a str as: against a VARCHAR key
@@ -37,7 +36,7 @@ checked when it commits. What changes with it:
   takes SERIALIZABLE for these tables only as a table hint and refuses it
   on the session (41333). So the tools' and the checks' SQL stays as it is,
   and the long transaction runs with the session at READ COMMITTED
-  (task8_dbos_cc.py); Dory leaves the session alone by itself there;
+  (task8_openai_agents.ISOLATION); Dory leaves the session alone by itself there;
 - the template is built in autocommit, since these tables' DDL is refused
   inside a transaction, and the DDL the builder runs is rewritten on the way
   (memory_ddl); task8_fixture, which has no key, stays on disk;
@@ -62,8 +61,8 @@ SERIALIZABLE for every transaction stay as they are.
 
     TASK8_DATABASE_URL='mssql+pyodbc://USER:PASSWORD@HOST:PORT/master?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=yes'
 
-The URL's database name is not used: the databases are TASK8_DATABASE, its
-template's backup and each run's system database, as on PostgreSQL.
+The URL's database name is not used: the databases are TASK8_DATABASE and its
+template, as on PostgreSQL.
 """
 
 from __future__ import annotations
@@ -653,7 +652,7 @@ def build_template(
     Build the template unless one of this fixture version is kept: db.json
     into a new database, the task 8 fixtures on top (add_fixtures:
     task8_common.add_task8_fixtures), then a backup of it, and the backup
-    restored as the template database. No DBOS or Dory has run on it. True
+    restored as the template database. Dory has not run on it. True
     when it was built.
     """
 
@@ -742,36 +741,6 @@ def schemas(database: str) -> list[str]:
 
 
 # ============================================================
-# A run's DBOS system database
-# ============================================================
-
-def create_system_database(name: str) -> str:
-    """
-    A fresh, empty database for one run; its URL. Readers do not wait for
-    writers in it (READ_COMMITTED_SNAPSHOT), as on PostgreSQL.
-    """
-
-    admin = admin_engine()
-    try:
-        with admin.connect() as conn:
-            drop_database(conn, name)
-            conn.exec_driver_sql(f"CREATE DATABASE {quote(name)}")
-            conn.exec_driver_sql(f"ALTER DATABASE {quote(name)} SET READ_COMMITTED_SNAPSHOT ON")
-    finally:
-        admin.dispose()
-    return database_url(name)
-
-
-def drop_system_database(name: str) -> None:
-    admin = admin_engine()
-    try:
-        with admin.connect() as conn:
-            drop_database(conn, name)
-    finally:
-        admin.dispose()
-
-
-# ============================================================
 # The environment and what a run records of it
 # ============================================================
 
@@ -836,16 +805,6 @@ def check_env(workers: int, needed_connections: int) -> tuple[bool, dict[str, An
         except Exception as e:
             checks.append({"check": name, "passed": False, "detail": f"{type(e).__name__}: {e}"})
 
-    def dbos_package() -> str:
-        import dbos
-
-        importlib.import_module("dbos._dory_adapter")
-        importlib.import_module("dbos._sys_db_mssql")
-        version = importlib.metadata.version("dbos")
-        if "+dory" not in version:
-            raise RuntimeError(f"dbos {version} is not dory-dbos's")
-        return f"dbos {version} from {Path(dbos.__file__).parent.parent.name}"
-
     def dory_package() -> str:
         import dory
 
@@ -863,7 +822,6 @@ def check_env(workers: int, needed_connections: int) -> tuple[bool, dict[str, An
             raise RuntimeError(f"driver {driver!r} not in {pyodbc.drivers()}")
         return f"pyodbc {pyodbc.version}, driver {driver!r}"
 
-    check("dbos is dory-dbos's, with SQL Server support", dbos_package)
     check("dory imports, with SQL Server support", dory_package)
     check("tau2's airline tools import", airline_tools)
     check("SQL Server ODBC driver installed", odbc_driver)
