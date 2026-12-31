@@ -347,9 +347,9 @@ done
 
 ## Results and Figures
 
-The results of our runs are in `final-report/data/`, in directories with the names that the commands above give them, and
-the figures drawn from them in `final-report/figures/`.
-[`final-report/README.md`](final-report/README.md) says which data made each figure, and
+The results of our runs are in `final-report/data/` and the figures drawn from them in `final-report/figures/`.
+[`final-report/README.md`](final-report/README.md) lists each command with the directory of its raw results and says which
+data made each figure, and
 [`final-report/RUN_RECORDS.md`](final-report/RUN_RECORDS.md) has each experiment's settings and commands as they were run.
 The correctness experiment's results are in
 [`tau-bench/results/task8-correctness-w16-d1`](tau-bench/results/task8-correctness-w16-d1/README.md).
