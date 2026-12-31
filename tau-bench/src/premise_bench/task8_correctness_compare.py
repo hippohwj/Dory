@@ -1,7 +1,7 @@
 """
 The Task8_correctness experiment: every mode (task8_correctness_method's
-plain, long-ssi, dory) on the same manifests, checked by
-task8_correctness.analyze.
+plain, long-ssi, dory, on the OpenAI Agents SDK) on the same manifests,
+checked by task8_correctness.analyze.
 
 A configuration fixes the threads, the regime, which hybrid transactions
 the rounds get and how many tasks a run is; its run i is the manifest of
@@ -11,9 +11,13 @@ customers, and the database is reset between runs). The modes run at the same ti
 its own (<TASK8_CORRECTNESS_DATABASES, default tau2_task8_cx>_<mode>, with
 its template, built when missing), so within a mode no more than the
 configuration's threads ever run tasks; --one-at-a-time runs the modes one
-after another instead. The reasoning calls are the scripted model's, d
-seconds each (1 by default: the conflicts are placed by the round's order,
-so d changes how long a run takes, not what it finds).
+after another instead. A task is five model calls, answered by the scripted
+model (dory.FakeLLMServer in the mode's process): the first only looks the
+customer up and is not held to d, the four others take d seconds each (1 by
+default: the conflicts are placed by the round's order, so d changes how
+long a run takes, not what it finds). The three modes call the same tools,
+and Dory runs with early validation (mode_environment), as in the final
+report's experiments.
 
 run writes, under --output: manifests/, runs/ (each mode's output,
 gzipped), logs/, analysis/ (analyze's verdicts per run), runs.jsonl (one
@@ -22,7 +26,7 @@ the checks again from manifests/ and runs/ alone (every run in runs.jsonl:
 its line, its file in analysis/, then the summary); summarize writes
 summary.md again from runs.jsonl. From tau-bench/:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m premise_bench.task8_correctness_compare run \\
         --config main --runs 1 --output results/task8-correctness-test
     ... python -m premise_bench.task8_correctness_compare analyze \\
@@ -74,6 +78,8 @@ CONFIGS: dict[str, dict[str, Any]] = {
 
 DATABASES = os.environ.get("TASK8_CORRECTNESS_DATABASES", "tau2_task8_cx")
 MODE_LABELS = {"plain": "Plain", "long-ssi": "Long-SSI", "dory": "Dory"}
+# The final report's: the tools with views and handles in every mode, and Dory's early validation.
+SETTINGS = {"TASK8_OBSERVING": "c2", "TASK8_EARLY_VALIDATION": "repair"}
 
 
 def database_of(mode: str) -> str:
@@ -81,10 +87,12 @@ def database_of(mode: str) -> str:
 
 
 def mode_environment(mode: str, d: float) -> dict[str, str]:
-    """The environment a mode's processes run in: its database, the scripted model at d."""
+    """The environment a mode's processes run in: its database, the scripted model at d, SETTINGS."""
 
+    unset = ("TASK8_LLM", "TASK8_SAMPLED_LATENCY", "TASK8_LOOKUP_SECONDS")
     return {
-        **{k: v for k, v in os.environ.items() if not k.startswith("TASK8_LLM")},
+        **{k: v for k, v in os.environ.items() if not k.startswith(unset)},
+        **SETTINGS,
         "TASK8_DATABASE": database_of(mode),
         "TASK8_REASONING_SECONDS": f"{d:g}",
         "TASK8_REASONING_CALLS": "4",
@@ -189,6 +197,7 @@ def run_line(
         "valid": not why,
         "why": why,
         **analysis["totals"],
+        "inconsistent": len(result["consistency_check"]),
         "rounds_detail": analysis["rounds"],
         "tasks_detail": [
             {k: task[k] for k in ("round", "outcome", "on_cycle", "violation",
@@ -199,7 +208,7 @@ def run_line(
 
 
 def new_run_id(config: str, mode: str, seed: int) -> str:
-    """The configuration, the mode, the seed and the UTC start time (a mode's DBOS system database is named by it)."""
+    """The configuration, the mode, the seed and the UTC start time."""
 
     now = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     return f"cx-{config}-{mode}-s{seed}-{now}"
@@ -235,6 +244,7 @@ def run(args: argparse.Namespace) -> None:
         "first_seed": args.first_seed, "reasoning_seconds": args.reasoning_seconds,
         "deadline": args.deadline, "one_at_a_time": args.one_at_a_time,
         "tasks": correctness.RUN_TASKS, "budget": correctness.BUDGET,
+        "framework": "openai-agents", "methods": {m: MODES[m] for m in modes}, "settings": SETTINGS,
     }, indent=1))
 
     lock = threading.Lock()

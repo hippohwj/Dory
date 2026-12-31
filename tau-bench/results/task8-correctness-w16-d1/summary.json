@@ -27,10 +27,10 @@
    800,
    800
   ],
-  "calls_per_task": 4.0,
-  "latency_mean": 5.8247136362054155,
-  "latency_p95": 6.777793393214234,
-  "run_seconds": 68.34706345880404
+  "calls_per_task": 5.0,
+  "latency_mean": 4.943923324419884,
+  "latency_p95": 5.388721187319606,
+  "run_seconds": 53.31037071123719
  },
  {
   "config": "main",
@@ -60,10 +60,10 @@
    800,
    800
   ],
-  "calls_per_task": 29.14,
-  "latency_mean": 37.95046425960725,
-  "latency_p95": 69.63979247454554,
-  "run_seconds": 693.8176520960405
+  "calls_per_task": 38.52,
+  "latency_mean": 39.36489271992818,
+  "latency_p95": 71.15941849290392,
+  "run_seconds": 713.9798656826839
  },
  {
   "config": "main",
@@ -93,10 +93,10 @@
    800,
    800
   ],
-  "calls_per_task": 4.2225,
-  "latency_mean": 6.133405766865471,
-  "latency_p95": 7.3106218477245415,
-  "run_seconds": 70.14919536653906
+  "calls_per_task": 5.06,
+  "latency_mean": 5.886461327681318,
+  "latency_p95": 7.0172035173513,
+  "run_seconds": 61.5600688489154
  },
  {
   "config": "o0",
@@ -126,10 +126,10 @@
    800,
    800
   ],
-  "calls_per_task": 4.0,
-  "latency_mean": 5.431261466811993,
-  "latency_p95": 5.616666390956379,
-  "run_seconds": 54.823754956480116
+  "calls_per_task": 5.0,
+  "latency_mean": 4.870467866670806,
+  "latency_p95": 5.219269071891904,
+  "run_seconds": 50.57229055929929
  },
  {
   "config": "o0",
@@ -159,10 +159,10 @@
    800,
    800
   ],
-  "calls_per_task": 4.26625,
-  "latency_mean": 4.873045822271378,
-  "latency_p95": 7.473559473780915,
-  "run_seconds": 69.75820183046162
+  "calls_per_task": 5.33875,
+  "latency_mean": 5.136064108362189,
+  "latency_p95": 7.820008019683883,
+  "run_seconds": 72.74488338660449
  },
  {
   "config": "o0",
@@ -192,10 +192,10 @@
    800,
    800
   ],
-  "calls_per_task": 4.0075,
-  "latency_mean": 5.658902025389252,
-  "latency_p95": 6.053821596736088,
-  "run_seconds": 59.01033704634756
+  "calls_per_task": 5.0,
+  "latency_mean": 5.878550078407861,
+  "latency_p95": 6.322847910365089,
+  "run_seconds": 61.274861642718314
  },
  {
   "config": "o0.25",
@@ -225,10 +225,10 @@
    800,
    800
   ],
-  "calls_per_task": 4.0,
-  "latency_mean": 5.419113557265373,
-  "latency_p95": 5.743744008219801,
-  "run_seconds": 54.77778205722571
+  "calls_per_task": 5.0,
+  "latency_mean": 4.854842329897219,
+  "latency_p95": 5.157657018210739,
+  "run_seconds": 50.60865218807012
  },
  {
   "config": "o0.25",
@@ -258,10 +258,10 @@
    800,
    800
   ],
-  "calls_per_task": 5.6,
-  "latency_mean": 6.532394339705352,
-  "latency_p95": 16.53114084622357,
-  "run_seconds": 175.80281595913692
+  "calls_per_task": 7.125,
+  "latency_mean": 6.867514666977804,
+  "latency_p95": 16.915914440061897,
+  "run_seconds": 180.20429613403977
  },
  {
   "config": "o0.25",
@@ -291,10 +291,10 @@
    800,
    800
   ],
-  "calls_per_task": 4.035,
-  "latency_mean": 5.6992334450478666,
-  "latency_p95": 6.359680593060329,
-  "run_seconds": 61.14551184233278
+  "calls_per_task": 5.0,
+  "latency_mean": 5.91791029101354,
+  "latency_p95": 6.383921291027218,
+  "run_seconds": 61.58009939752519
  },
  {
   "config": "o0.5",
@@ -324,10 +324,10 @@
    800,
    800
   ],
-  "calls_per_task": 4.0,
-  "latency_mean": 5.354781780681224,
-  "latency_p95": 5.566758685023524,
-  "run_seconds": 55.26334662279114
+  "calls_per_task": 5.0,
+  "latency_mean": 4.846721547039924,
+  "latency_p95": 5.208852421492338,
+  "run_seconds": 51.05083895418793
  },
  {
   "config": "o0.5",
@@ -357,10 +357,10 @@
    800,
    800
   ],
-  "calls_per_task": 10.315,
-  "latency_mean": 12.669219565954991,
-  "latency_p95": 32.84222023824695,
-  "run_seconds": 347.2706446299329
+  "calls_per_task": 13.4,
+  "latency_mean": 13.13089482460753,
+  "latency_p95": 33.41595118860714,
+  "run_seconds": 354.5529534805566
  },
  {
   "config": "o0.5",
@@ -390,10 +390,10 @@
    800,
    800
   ],
-  "calls_per_task": 4.0675,
-  "latency_mean": 5.676761402407428,
-  "latency_p95": 6.321746950550004,
-  "run_seconds": 62.03941369913518
+  "calls_per_task": 5.0,
+  "latency_mean": 5.837863513355842,
+  "latency_p95": 6.23596507050097,
+  "run_seconds": 60.82016048803926
  },
  {
   "config": "o0.75",
@@ -423,10 +423,10 @@
    800,
    800
   ],
-  "calls_per_task": 4.0,
-  "latency_mean": 5.2909531143808275,
-  "latency_p95": 5.746599918650463,
-  "run_seconds": 56.29316561818123
+  "calls_per_task": 5.0,
+  "latency_mean": 4.864878851104295,
+  "latency_p95": 5.249805357679724,
+  "run_seconds": 51.96700768154115
  },
  {
   "config": "o0.75",
@@ -456,10 +456,10 @@
    800,
    800
   ],
-  "calls_per_task": 17.94375,
-  "latency_mean": 22.84114858204266,
-  "latency_p95": 49.24716860570479,
-  "run_seconds": 512.8328830243088
+  "calls_per_task": 23.59125,
+  "latency_mean": 23.58704961943673,
+  "latency_p95": 50.34482971457764,
+  "run_seconds": 524.9890532942488
  },
  {
   "config": "o0.75",
@@ -489,10 +489,10 @@
    800,
    800
   ],
-  "calls_per_task": 4.15375,
-  "latency_mean": 5.96444443554501,
-  "latency_p95": 7.006194900581612,
-  "run_seconds": 67.34187439735979
+  "calls_per_task": 5.03625,
+  "latency_mean": 5.853720635937061,
+  "latency_p95": 6.418007498933003,
+  "run_seconds": 61.36078860349953
  },
  {
   "config": "disjoint",
@@ -522,10 +522,10 @@
    160,
    160
   ],
-  "calls_per_task": 4.0,
-  "latency_mean": 5.4761441982729595,
-  "latency_p95": 5.84261760902591,
-  "run_seconds": 55.199099373072386
+  "calls_per_task": 5.0,
+  "latency_mean": 4.914778597810073,
+  "latency_p95": 5.285985348792747,
+  "run_seconds": 51.06479576881975
  },
  {
   "config": "disjoint",
@@ -555,10 +555,10 @@
    160,
    160
   ],
-  "calls_per_task": 4.05,
-  "latency_mean": 4.696909881840111,
-  "latency_p95": 4.953036994556896,
-  "run_seconds": 54.816710801329464
+  "calls_per_task": 5.0625,
+  "latency_mean": 4.84282010999741,
+  "latency_p95": 5.080198090616614,
+  "run_seconds": 57.4108682833612
  },
  {
   "config": "disjoint",
@@ -588,10 +588,10 @@
    160,
    160
   ],
-  "calls_per_task": 4.0,
-  "latency_mean": 5.543259288213449,
-  "latency_p95": 5.825853890739381,
-  "run_seconds": 57.02350285463035
+  "calls_per_task": 5.0,
+  "latency_mean": 5.9107837727176955,
+  "latency_p95": 6.3515776372514665,
+  "run_seconds": 61.51359303295612
  },
  {
   "config": "serial",
@@ -621,10 +621,10 @@
    40,
    40
   ],
-  "calls_per_task": 4.0,
-  "latency_mean": 4.084716785349883,
-  "latency_p95": 4.095797974267043,
-  "run_seconds": 163.40625475998968
+  "calls_per_task": 5.0,
+  "latency_mean": 4.056514624506235,
+  "latency_p95": 4.066496794251725,
+  "run_seconds": 162.27845464460552
  },
  {
   "config": "serial",
@@ -654,10 +654,10 @@
    40,
    40
   ],
-  "calls_per_task": 4.0,
-  "latency_mean": 4.041888555244077,
-  "latency_p95": 4.049229640606791,
-  "run_seconds": 161.69550642510876
+  "calls_per_task": 5.0,
+  "latency_mean": 4.044645158736967,
+  "latency_p95": 4.058807565644384,
+  "run_seconds": 161.80070462077856
  },
  {
   "config": "serial",
@@ -687,10 +687,10 @@
    40,
    40
   ],
-  "calls_per_task": 4.0,
-  "latency_mean": 4.105979923577979,
-  "latency_p95": 4.154474763758481,
-  "run_seconds": 164.25429878942668
+  "calls_per_task": 5.0,
+  "latency_mean": 4.135451961378567,
+  "latency_p95": 4.158041438320652,
+  "run_seconds": 165.4383504288271
  },
  {
   "config": "agents-only",
@@ -720,10 +720,10 @@
    160,
    160
   ],
-  "calls_per_task": 4.0,
-  "latency_mean": 5.848138009966351,
-  "latency_p95": 6.823791554989293,
-  "run_seconds": 68.59209023602307
+  "calls_per_task": 5.0,
+  "latency_mean": 4.901925914944149,
+  "latency_p95": 5.386251615686342,
+  "run_seconds": 53.11936863139272
  },
  {
   "config": "agents-only",
@@ -753,10 +753,10 @@
    160,
    160
   ],
-  "calls_per_task": 26.5,
-  "latency_mean": 35.13443812643527,
-  "latency_p95": 66.09069304026198,
-  "run_seconds": 661.9808593639173
+  "calls_per_task": 35.0,
+  "latency_mean": 36.545421489392176,
+  "latency_p95": 67.58636060864664,
+  "run_seconds": 682.0301301693544
  },
  {
   "config": "agents-only",
@@ -786,10 +786,10 @@
    160,
    160
   ],
-  "calls_per_task": 4.0,
-  "latency_mean": 6.158183096285211,
-  "latency_p95": 6.932239796221254,
-  "run_seconds": 70.52359974198043
+  "calls_per_task": 5.0,
+  "latency_mean": 5.781988601607736,
+  "latency_p95": 6.154183593578637,
+  "run_seconds": 60.1634910274297
  },
  {
   "config": "retime-only",
@@ -819,10 +819,10 @@
    160,
    160
   ],
-  "calls_per_task": 4.0,
-  "latency_mean": 5.414930833509425,
-  "latency_p95": 5.598964138678275,
-  "run_seconds": 54.759168395772576
+  "calls_per_task": 5.0,
+  "latency_mean": 4.878094751376193,
+  "latency_p95": 5.327341852430254,
+  "run_seconds": 50.523858930915594
  },
  {
   "config": "retime-only",
@@ -852,10 +852,10 @@
    160,
    160
   ],
-  "calls_per_task": 4.29375,
-  "latency_mean": 4.847126995713916,
-  "latency_p95": 7.450662143807858,
-  "run_seconds": 68.34452155511826
+  "calls_per_task": 5.3875,
+  "latency_mean": 5.187976886250544,
+  "latency_p95": 7.980689137242733,
+  "run_seconds": 72.9400769630447
  },
  {
   "config": "retime-only",
@@ -885,9 +885,9 @@
    160,
    160
   ],
-  "calls_per_task": 4.0,
-  "latency_mean": 5.77512314452324,
-  "latency_p95": 6.001588302059099,
-  "run_seconds": 59.743208821862936
+  "calls_per_task": 5.0,
+  "latency_mean": 5.838941265537869,
+  "latency_p95": 6.361705686245113,
+  "run_seconds": 60.85530358739197
  }
 ]

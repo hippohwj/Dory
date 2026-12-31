@@ -1,34 +1,35 @@
 """
 One mode of Task8_correctness in this process: task8_correctness.install(),
-then the method's unchanged module as its command line runs it (python -m
-premise_bench.task8_isos ...), with the arguments that follow.
-task8_correctness_compare starts it the way task8_compare starts the
-method modules. The modes:
+then task8_openai_agents' command line with the mode's method and the
+arguments that follow. task8_correctness_compare starts it the way
+task8_compare starts the method modules. The modes, and their methods of
+task8_openai_agents:
 
-    plain     task8_isos
-    long-ssi  task8_dbos_cc
-    dory      task8_dory's dory-facts
+    plain     plain
+    long-ssi  long-ssi
+    dory      dory-c2
+
+As in the final report's experiments, the three call the same tools, with
+views and handles (TASK8_OBSERVING=c2 for plain and long-ssi), and Dory
+runs with early validation; task8_correctness_compare sets both.
 
 From tau-bench/:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+    TASK8_OBSERVING=c2 PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m premise_bench.task8_correctness_method --mode dory \\
         --manifest manifest.json --run-id RUN --out results.json
 """
 
 from __future__ import annotations
 
-import runpy
 import sys
 
+from premise_bench import task8_common as common
 from premise_bench import task8_correctness
+from premise_bench import task8_openai_agents as agents
 
-# mode -> the module that runs it and the arguments it adds
-MODES = {
-    "plain": ("premise_bench.task8_isos", []),
-    "long-ssi": ("premise_bench.task8_dbos_cc", []),
-    "dory": ("premise_bench.task8_dory", ["--variant", "dory-facts"]),
-}
+# mode -> the method (--variant) of task8_openai_agents that runs it
+MODES = {"plain": "plain", "long-ssi": "long-ssi", "dory": "dory-c2"}
 
 
 def split_mode(argv: list[str]) -> tuple[str, list[str]]:
@@ -50,10 +51,11 @@ def split_mode(argv: list[str]) -> tuple[str, list[str]]:
 
 def main() -> None:
     mode, rest = split_mode(sys.argv[1:])
-    module, extra = MODES[mode]
     task8_correctness.install()
-    sys.argv = [module, *rest, *extra]
-    runpy.run_module(module, run_name="__main__", alter_sys=True)
+    # As task8_openai_agents does when it runs as the method process.
+    common.consistency_check = task8_correctness.consistency_check
+    sys.argv = [sys.argv[0], *rest, "--variant", MODES[mode]]
+    common.method_cli("agents", agents.run, __doc__.splitlines()[1], variants=agents.VARIANTS)
 
 
 if __name__ == "__main__":

@@ -68,9 +68,21 @@
   "long-ssi",
   "dory"
  ],
+ "runs": null,
  "first_seed": 0,
  "reasoning_seconds": 1.0,
  "deadline": 300.0,
  "one_at_a_time": false,
- "budget": 400
+ "tasks": 40,
+ "budget": 400,
+ "framework": "openai-agents",
+ "methods": {
+  "plain": "plain",
+  "long-ssi": "long-ssi",
+  "dory": "dory-c2"
+ },
+ "settings": {
+  "TASK8_OBSERVING": "c2",
+  "TASK8_EARLY_VALIDATION": "repair"
+ }
 }

@@ -1,6 +1,6 @@
 """
-Task8_correctness: task 8 arranged so that a method's isolation can be
-judged. Every task is treated as one transaction from its first read to
+Task8_correctness: task 8 on the OpenAI Agents SDK (task8_openai_agents),
+arranged so that a method's isolation can be judged. Every task is treated as one transaction from its first read to
 its booking, and two checks run on a run's records afterwards: whether
 the tasks and hybrid's transactions are conflict-serializable, and whether
 every booking keeps the customer's invariant. No fault is injected.
@@ -42,15 +42,16 @@ runs the same rounds. A transaction placed before a task's search leaves
 that task's reads fresh (a long transaction, whose snapshot is older, is
 still hit); one placed after it makes the task's search stale.
 
-This module changes no task 8 file. install() points task8_common's
-names at the family's in the running process only, as task8_history does:
-task8_body (the gates around task 8's own body), run_workers (the rounds),
-TOOLS (the search and the booking also record which version of the
-HAT271 row they read and wrote, PostgreSQL's xmin, read in the same
-transaction; the booking charges the fare of the moment), business_check
-(the seats hybrid holds) and RECORD_SEARCH_PRICE. task8_correctness_method installs
-and runs an unchanged method module; task8_correctness_compare runs the
-experiment.
+This module changes no task 8 file. install() points names at the
+family's in the running process only, as task8_openai_agents_history does.
+Of task8_openai_agents: HOOKS, the run's hooks (the gate: a run stops
+before its first search and goes on after it, GateHooks). Of task8_common:
+run_workers (the rounds), TOOLS (the search and the booking also record
+which version of the HAT271 row they read and wrote, PostgreSQL's xmin,
+read in the same transaction; the booking charges the fare of the moment),
+business_check (the seats hybrid holds) and RECORD_SEARCH_PRICE.
+task8_correctness_method installs and runs a method of task8_openai_agents;
+task8_correctness_compare runs the experiment.
 
 The checks (analyze) read only a run's output:
 
@@ -88,6 +89,7 @@ import sqlalchemy as sa
 
 from premise_bench import task8_b_oltp
 from premise_bench import task8_common as common
+from premise_bench import task8_openai_agents as agents
 
 
 BUDGET = 400
@@ -110,7 +112,7 @@ TASK_WRITES = ("seats",)
 # task 8's own, kept before install replaces them.
 _TASK8 = {
     name: getattr(common, name)
-    for name in ("task8_body", "run_workers", "TOOLS", "business_check", "RECORD_SEARCH_PRICE")
+    for name in ("run_workers", "TOOLS", "business_check", "RECORD_SEARCH_PRICE")
 }
 
 
@@ -456,10 +458,22 @@ class RoundGate:
 
     def after_search(self, request_id: str, searched: bool) -> None:
         with self.cond:
-            if searched:
+            if searched and request_id not in self.done:  # not a later search of a request that gave its turn up
                 self.searched.add(request_id)
             self.done.add(request_id)
             self.cond.notify_all()
+
+    def begins(self, request_id: str) -> None:
+        """
+        The request's agent starts, for the first time or again: a first
+        search that had its turn and did not return (a long transaction
+        aborted in it) has given the turn up.
+        """
+
+        with self.cond:
+            if request_id in self.claimed and request_id not in self.done:
+                self.done.add(request_id)
+                self.cond.notify_all()
 
     def wait_finished(self) -> None:
         with self.cond:
@@ -526,47 +540,55 @@ _run: list[_Run | None] = [None]
 # The task, the tools and the harness
 # ============================================================
 
-def correctness_body(
-    req: dict[str, Any],
-    db: Callable[..., Any],
-    reason: Callable[[str, list[list[Any]]], dict[str, Any]],
-    view: Callable[[list[list[Any]]], list[list[Any]]] = common.full_view,
-) -> dict[str, Any]:
+class GateHooks(agents.Hooks):
     """
-    task 8's body behind the round's gate: the request's first search
+    The run's hooks with the round's gate: the request's first search
     waits for its turn in the round's order and, once made, for the order
-    to be done; no booking is made before that either. Every later
-    execution (a rerun, a repair) goes straight through.
+    to be done; no booking is made before that either. Every later search
+    (a long transaction's next attempt, a repair) goes straight through,
+    and so do the hooks in V. They wait outside the tools, so plain and
+    Dory hold no transaction open meanwhile; a long transaction is open
+    anyway. A request runs alone on its thread's event loop, which the wait
+    holds up. Outside a run of the family they are task 8's.
     """
 
-    run = _run[0]
-    gate = None if run is None else run.gate_of(req["request_id"])
-    if gate is None:
-        return _TASK8["task8_body"](req, db, reason, view)
-    request_id = req["request_id"]
+    @staticmethod
+    def _gate(context: Any) -> tuple[RoundGate | None, str]:
+        request_id = context.context["request_id"]
+        run = _run[0]
+        return (None if run is None else run.gate_of(request_id)), request_id
 
-    def gated(name: str, **args: Any) -> Any:
-        if name == "search_direct_flight" and gate.claim(request_id):
-            gate.before_search(request_id)
-            searched = False
-            try:
-                found = db(name, **args)
-                searched = True
-            finally:
-                gate.after_search(request_id, searched)
+    async def on_agent_start(self, context: Any, agent: Any) -> None:
+        gate, request_id = self._gate(context)
+        if gate is not None:
+            gate.begins(request_id)
+        await super().on_agent_start(context, agent)
+
+    async def on_tool_start(self, context: Any, agent: Any, tool: Any) -> None:
+        gate, request_id = self._gate(context)
+        if gate is not None:
+            if tool.name == "search_direct_flight" and gate.claim(request_id):
+                gate.before_search(request_id)
+            elif tool.name == "book_reservation":
+                gate.wait_finished()
+        await super().on_tool_start(context, agent, tool)
+
+    async def on_tool_end(self, context: Any, agent: Any, tool: Any, result: Any) -> None:
+        gate, request_id = self._gate(context)
+        if gate is not None and tool.name == "search_direct_flight":
+            gate.after_search(request_id, True)
             gate.wait_finished()
-            return found
-        if name == "book_reservation":
-            gate.wait_finished()
-        return db(name, **args)
-
-    return _TASK8["task8_body"](req, gated, reason, view)
+        await super().on_tool_end(context, agent, tool, result)
 
 
-def recorded_search(session: Any, origin: str, destination: str, date: str) -> list[dict[str, Any]]:
+def recorded_search(
+    session: Any, origin: str, destination: str, date: str, flight_number: str | None = None
+) -> list[dict[str, Any]]:
     """task 8's search, and which version of the HAT271 row its transaction sees."""
 
-    found = _TASK8["TOOLS"]["search_direct_flight"](session, origin=origin, destination=destination, date=date)
+    found = _TASK8["TOOLS"]["search_direct_flight"](
+        session, origin=origin, destination=destination, date=date, flight_number=flight_number
+    )
     row = row_version(session, date)
     if row is not None:
         common.trace(
@@ -650,6 +672,21 @@ def business_check(
 
 
 _held: list[dict[str, int] | None] = [None]
+
+
+def consistency_check(database: str, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    task8_openai_agents' consistency check at this family's budget: the
+    bookings whose search read something else than the booking found, or
+    whose reply names another charge, by the audit table and not by the
+    run's records. Plain's are its stale bookings; the others have none.
+    """
+
+    saved, common.BUDGET = common.BUDGET, BUDGET
+    try:
+        return agents.consistency_check(database, results)
+    finally:
+        common.BUDGET = saved
 
 
 def run_workers(
@@ -804,12 +841,11 @@ _installed: dict[str, Any] = {"on": False, "saved": {}}
 
 
 def install() -> None:
-    """Point task8_common's names at the family's, in this process only; uninstall() puts task 8's back."""
+    """Point task 8's names at the family's, in this process only; uninstall() puts task 8's back."""
 
     if _installed["on"]:
         raise RuntimeError("already installed")
     names: dict[str, Any] = {
-        "task8_body": correctness_body,
         "run_workers": run_workers,
         "TOOLS": {
             **common.TOOLS,
@@ -822,12 +858,15 @@ def install() -> None:
     _installed["saved"]["RECORD_SEARCH_PRICE"] = common.RECORD_SEARCH_PRICE
     for name, value in names.items():
         setattr(common, name, value)
+    _installed["hooks"], agents.HOOKS = agents.HOOKS, GateHooks()
     _installed["on"] = True
 
 
 def uninstall() -> None:
     for name, value in _installed["saved"].items():
         setattr(common, name, value)
+    if _installed["on"]:
+        agents.HOOKS = _installed["hooks"]
     _installed["saved"] = {}
     _installed["on"] = False
     _held[0] = None
@@ -854,7 +893,7 @@ def accepted_execution(record: dict[str, Any]) -> dict[str, Any] | None:
     booking), "read": the search's read}. The read is the one made in the
     booking's transaction when there is one (long-ssi's committed attempt,
     Dory's committed V), else the last one (plain: every tool call is a
-    transaction of its own, and its last execution is the one DBOS kept).
+    transaction of its own, and its last execution is the one that committed).
     """
 
     if record["outcome"] not in ("booked", "rejected"):

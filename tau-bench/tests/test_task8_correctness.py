@@ -1,6 +1,6 @@
 """
-Task8_correctness (task8_correctness) and its launcher
-(task8_correctness_method):
+Task8_correctness (task8_correctness), on the OpenAI Agents SDK, and its
+launcher (task8_correctness_method):
 
 - without a database: the manifest (a run's tasks whatever the threads,
   the rounds, their hybrid transactions and orders from the seed), the
@@ -8,38 +8,47 @@ Task8_correctness (task8_correctness) and its launcher
   (one after another, a read overwritten and read again, ops_retime
   alone, versions against the order of the log), the accepted execution,
   the invariant, the totals of a hand-written run, the Clopper-Pearson
-  interval, and install() and uninstall();
+  interval, install() and uninstall(), and the round's gate through the
+  run's hooks (the order as drawn, a search that fails and is made again);
 - each mode through the launcher, as its own process, on one round of two
   tasks with a fare change placed after both searches and, in another
   run, before them: plain books at a fare the customer did not confirm,
   long-ssi and dory book what the new fare asks for; every mode does the
   round's order as it was drawn and books only once the order is done.
 
-The method tests need the server connect_db() uses (TAU2_POSTGRES_*) and
-dory-dbos and dory-core on PYTHONPATH; they use their own database,
-TASK8_DATABASE (tau2_task8_test). From tau-bench/:
+The method tests need the server connect_db() uses (TAU2_POSTGRES_*); they
+use their own database, TASK8_DATABASE (tau2_task8_test). From tau-bench/:
 
-    PYTHONPATH=src:external/tau2-bench/src:../dory-dbos:../dory-core \\
+    PYTHONPATH=src:external/tau2-bench/src:../dory-openai-agents:../dory-core:../toolspec \\
         python -m pytest -q tests/test_task8_correctness.py
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
 import subprocess
 import sys
+import threading
+import time
 import uuid
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 os.environ.setdefault("TASK8_DATABASE", "tau2_task8_test")
 
 import pytest
 
+pytest.importorskip("agents")
+pytest.importorskip("dory_openai_agents")
+
 from premise_bench import task8_common as common
 from premise_bench import task8_correctness as cx
+from premise_bench import task8_correctness_compare as compare
+from premise_bench import task8_openai_agents as agents
 
 TAU_BENCH = Path(__file__).resolve().parents[1]
 
@@ -316,37 +325,97 @@ def test_analyze_counts_what_a_hand_written_run_holds() -> None:
 
 
 def test_install_changes_task8_only_while_installed() -> None:
-    names = ("task8_body", "run_workers", "TOOLS", "business_check", "RECORD_SEARCH_PRICE")
+    names = ("run_workers", "TOOLS", "business_check", "RECORD_SEARCH_PRICE")
     before = {name: getattr(common, name) for name in names}
+    hooks = agents.HOOKS
     with cx.installed():
-        assert common.task8_body is cx.correctness_body and common.run_workers is cx.run_workers
+        assert common.run_workers is cx.run_workers and isinstance(agents.HOOKS, cx.GateHooks)
         assert common.TOOLS["book_reservation"] is cx.recorded_book
         assert common.TOOLS["get_user_details"] is before["TOOLS"]["get_user_details"]
         with pytest.raises(RuntimeError):
             cx.install()
-    assert {name: getattr(common, name) for name in names} == before
+    assert {name: getattr(common, name) for name in names} == before and agents.HOOKS is hooks
 
 
-def test_outside_a_run_the_body_is_task8s() -> None:
-    calls = []
+# ============================================================
+# The round's gate, through the run's hooks
+# ============================================================
 
-    def task8_body(req, db, reason, view=common.full_view):
-        calls.append((req, db))
-        return {"outcome": "booked"}
+SEARCH, BOOK = SimpleNamespace(name="search_direct_flight"), SimpleNamespace(name="book_reservation")
 
-    saved = cx._TASK8["task8_body"]
-    cx._TASK8["task8_body"] = task8_body
-    try:
-        db = object()
-        assert cx.correctness_body({"request_id": "request_0001"}, db, None) == {"outcome": "booked"}
-        assert calls == [({"request_id": "request_0001"}, db)]  # no gate: the tools as given
-    finally:
-        cx._TASK8["task8_body"] = saved
+
+def test_outside_a_run_the_hooks_wait_for_nothing() -> None:
+    hooks, context = cx.GateHooks(), SimpleNamespace(context={"request_id": "request_0001"})
+    asyncio.run(hooks.on_agent_start(context, None))
+    for tool in (SEARCH, BOOK):
+        asyncio.run(hooks.on_tool_start(context, None, tool))
+        asyncio.run(hooks.on_tool_end(context, None, tool, "[]"))
+
+
+def test_the_gate_keeps_the_rounds_order_when_a_search_is_made_again(monkeypatch) -> None:
+    """
+    Three tasks; b's first search fails and its run starts again (a long
+    transaction aborted in it). The searches and the hybrid transaction
+    come in the drawn order, b's turn is given up, its second search and
+    everyone's booking wait for nobody but the order's end.
+    """
+
+    log: list[str] = []
+    hybrid = SimpleNamespace(commit=lambda *a: log.append("hybrid") or {"t": 0.0})
+    spec = {"round": 0, "conflicting": [{}],
+            "order": [["search", "b"], ["search", "c"], ["hybrid", 0], ["search", "a"]]}
+    gate = cx.RoundGate(spec, hybrid)
+    monkeypatch.setattr(cx, "_run", [SimpleNamespace(gate_of=lambda request_id: gate)])
+    hooks = cx.GateHooks()
+
+    def task(name: str, fails: int = 0) -> None:
+        context = SimpleNamespace(context={"request_id": name})
+        for attempt in range(fails + 1):
+            asyncio.run(hooks.on_agent_start(context, None))
+            asyncio.run(hooks.on_tool_start(context, None, SEARCH))
+            log.append(f"search {name}{attempt}")
+            if attempt < fails:
+                time.sleep(0.05)
+                continue
+            asyncio.run(hooks.on_tool_end(context, None, SEARCH, "[]"))
+            asyncio.run(hooks.on_tool_start(context, None, BOOK))
+            assert gate.finished
+            log.append(f"book {name}")
+
+    gate.start()
+    threads = [threading.Thread(target=task, args=args, daemon=True) for args in (("a",), ("b", 1), ("c",))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+        assert not thread.is_alive()
+    first = [entry for entry in log if entry in ("search a0", "search b0", "search c0", "hybrid")]
+    assert first == ["search b0", "search c0", "hybrid", "search a0"]
+    assert min(log.index(f"book {name}") for name in "abc") > log.index("search a0")
+    assert [(i["item"], i.get("request_id"), i.get("searched")) for i in gate.report()["order"]] == [
+        ("search", "b", False), ("search", "c", True), ("hybrid", None, None), ("search", "a", True)]
+
+
+def test_the_modes_run_the_reports_methods_on_the_scripted_model(monkeypatch) -> None:
+    monkeypatch.setenv("TASK8_LLM", "real")
+    monkeypatch.setenv("TASK8_SAMPLED_LATENCY", "replay.jsonl.gz")
+    for mode, variant in {"plain": "plain", "long-ssi": "long-ssi", "dory": "dory-c2"}.items():
+        assert compare.MODES[mode] == variant and variant in agents.VARIANTS
+        env = compare.mode_environment(mode, 1.0)
+        assert (env["TASK8_OBSERVING"], env["TASK8_EARLY_VALIDATION"], env["TASK8_REASONING_SECONDS"]) == ("c2", "repair", "1")
+        assert not any(name.startswith(("TASK8_LLM", "TASK8_SAMPLED")) for name in env)
 
 
 # ============================================================
 # Each mode on one round, as its own process
 # ============================================================
+
+@pytest.fixture(scope="module")
+def template() -> None:
+    """The template of the tests' database, built when it is missing."""
+
+    common.build_template()
+
 
 def one_round(placed: str) -> dict:
     """
@@ -371,8 +440,6 @@ def one_round(placed: str) -> dict:
 def run_mode(tmp_path: Path, mode: str, manifest: dict) -> tuple[dict, dict]:
     """The mode on the manifest in a process of its own: its output and analyze's verdicts."""
 
-    pytest.importorskip("dbos")
-    pytest.importorskip("dory")
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps(manifest))
     out = tmp_path / f"{mode}.json"
@@ -380,7 +447,8 @@ def run_mode(tmp_path: Path, mode: str, manifest: dict) -> tuple[dict, dict]:
         [sys.executable, "-m", "premise_bench.task8_correctness_method", "--mode", mode,
          "--manifest", str(path), "--run-id", f"cx-test-{uuid.uuid4().hex[:8]}", "--out", str(out),
          "--deadline", "120"],
-        cwd=TAU_BENCH, env={**os.environ, "TASK8_REASONING_SECONDS": "0.05"},
+        cwd=TAU_BENCH,
+        env={**compare.mode_environment(mode, 0.05), "TASK8_DATABASE": os.environ["TASK8_DATABASE"]},
         capture_output=True, text=True, timeout=600,
     )
     assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-4000:]
@@ -398,7 +466,7 @@ def the_round_went_as_drawn(result: dict, manifest: dict) -> None:
     assert all(i.get("searched", True) for i in done["order"])
     bookings = [e for r in result["records"] for e in r["trace"] if e["kind"] == "cx_book"]
     assert bookings and all(e["t"] >= done["finished"] for e in bookings)
-    # The order began only when both tasks had made their two calls before the search, ...
+    # The order began only when both tasks had made the calls before the search, ...
     first_calls = [
         [e for e in r["trace"] if e["kind"] == "reason" and e["stage"] in ("pick_history", "search_params")][:2]
         for r in result["records"]
@@ -420,7 +488,7 @@ AFTER = {
 
 @needs_database
 @pytest.mark.parametrize("mode", list(AFTER))
-def test_a_fare_change_after_the_searches(tmp_path, mode) -> None:
+def test_a_fare_change_after_the_searches(template, tmp_path, mode) -> None:
     manifest = one_round("after")
     result, analysis = run_mode(tmp_path, mode, manifest)
     the_round_went_as_drawn(result, manifest)
@@ -430,34 +498,36 @@ def test_a_fare_change_after_the_searches(tmp_path, mode) -> None:
     assert totals["outcomes"] == {"booked": 2} and totals["rejected"] == 0
     assert all(t["fare_changed_after_search"] for t in analysis["tasks"])
     assert [(t["passengers"], t["charged"]) for t in analysis["tasks"]] == [booking, booking]
+    assert len(result["consistency_check"]) == inv  # by the audit table, at the family's budget
     if mode == "plain":  # two fares at $209: not the amount confirmed, over the budget, one passenger too many
         assert all(t["violation"] == ["amount", "budget", "passengers"] for t in analysis["tasks"])
     calls = [t["reasoning_calls"] for t in analysis["tasks"]]
     if mode == "plain":
-        assert calls == [4, 4]
+        assert calls == [5, 5]
     elif mode == "dory":
-        assert calls == [6, 6]  # the two calls after the search, again
+        assert calls == [6, 6]  # the decision again, before anything was booked
     else:
-        assert min(calls) >= 7  # at least one whole attempt lost: its three calls before the booking
+        assert min(calls) >= 9  # at least one whole attempt lost: its four calls before the booking
 
 
 @needs_database
 @pytest.mark.parametrize("mode", list(AFTER))
-def test_a_fare_change_before_the_searches(tmp_path, mode) -> None:
+def test_a_fare_change_before_the_searches(template, tmp_path, mode) -> None:
     manifest = one_round("before")
     result, analysis = run_mode(tmp_path, mode, manifest)
     the_round_went_as_drawn(result, manifest)
     totals = analysis["totals"]
     assert (totals["inv"], totals["rejected"], totals["completed"]) == (0, 0, 2)
+    assert result["consistency_check"] == []
     assert [(t["passengers"], t["charged"]) for t in analysis["tasks"]] == [(1, 209), (1, 209)]
     assert not any(t["fare_changed_after_search"] for t in analysis["tasks"])
     calls = [t["reasoning_calls"] for t in analysis["tasks"]]
     if mode == "long-ssi":
         # Its transactions began before the change: both attempts are lost, though neither read a stale fare.
-        assert min(calls) >= 7 and totals["cycle_tasks"] == 0
+        assert min(calls) >= 9 and totals["cycle_tasks"] == 0
     elif mode == "dory":
-        assert calls == [4, 4] and totals["cycle_tasks"] == 0
+        assert calls == [5, 5] and totals["cycle_tasks"] == 0
     else:
         # Both searched before either booked: the seats alone order them both ways.
-        assert calls == [4, 4] and totals["cycle_tasks"] == 2
+        assert calls == [5, 5] and totals["cycle_tasks"] == 2
 
