@@ -34,6 +34,9 @@ docker run -d --name task8-mssql --network host --cpus 8 --memory 16g \
 The PostgreSQL role is a superuser; the SQL Server login is a sysadmin (it creates, backs up and restores
 databases). On SQL Server, once: `ALTER DATABASE model SET RECOVERY SIMPLE`.
 
+Microsoft's registry no longer serves the SQL Server image the runs used under that digest (checked 2026-12-31).
+`mcr.microsoft.com/mssql/server:2022-CU28-GDR1-ubuntu-22.04` is the closest one it has; no run was made on it.
+
 ## What the run scripts set themselves
 
 The scripts make each run's database again from a template before every run, and set on that database only:

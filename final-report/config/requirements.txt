@@ -1,5 +1,5 @@
 # Python 3.12.4 and the packages the runs used that their code imports or that talk to a database or the replay.
-# This repository's own packages (dory-core, dory-openai-agents, toolspec, dory-dbos) come from PYTHONPATH, and
+# This repository's own packages (dory-core, dory-openai-agents, toolspec) come from PYTHONPATH, and
 # tau2 1.0.1 from tau-bench/external/tau2-bench.
 SQLAlchemy==2.1.6
 psycopg[binary]==3.3.6
@@ -18,3 +18,14 @@ psutil==7.2.2
 python-dotenv==1.2.4
 PyYAML==6.0.3
 tenacity==9.2.1
+# Imported by the benchmark code and tau2 as well; the runs' own versions were not recorded, these were tried since.
+addict==2.4.0
+croniter==8.0.1
+deepdiff==9.3.0
+docstring_parser==0.18.0
+greenlet==3.5.6
+mysql-connector-python==26.10.0
+rich==15.0.0
+toml==0.10.2
+# The plot scripts.
+matplotlib==3.11.2

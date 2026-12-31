@@ -1,177 +1,303 @@
-# AoD Refund DAG Demo
+# Dory
 
-## Run and test
+Dory: Think Outside the Transaction: Practical Serializable Transactional Protection for Act-on-Data Agents
 
-Requires **Python 3.10+** with **SQLite 3.37+**. Uses only the standard library; `RefundModel` is a scripted model substitute, so no API key is required. Run from the directory containing `AoD_Refund_DAG_Demo.py`:
+Dory runs an agent's whole workflow, its LLM calls and its database work, like one serializable database transaction,
+and holds no transaction open while the model thinks. It runs the agent speculatively and records the LLM's responses,
+then executes the database work again in one short transaction that takes the recorded responses. If a prompt has
+changed by then, it repairs the workflow from that LLM call on and validates again.
 
+## System Requirements
+- OS: Linux (the experiments ran with 8 processors and 32 GB of memory)
+- Python ≥ 3.10; 3.12 for the experiments
+- Databases:
+  - PostgreSQL 16
+  - SQL Server 2022, for the 2PL and OCC experiments
+- Agent framework: OpenAI Agents SDK (`openai-agents`) 0.24 or 0.25. There is an adapter for LangGraph 1.2 too
+- For the experiments: Docker, psqlODBC, Microsoft ODBC Driver 18 for SQL Server, `psql`
+
+## Install Dependencies
+
+Create a virtual environment
 ```bash
-# Run the refund, branch-change, and live-read demonstrations.
-python3 AoD_Refund_DAG_Demo.py
-
-# Run all correctness checks.
-python3 AoD_Refund_DAG_Demo.py --test
-
-# Optional: retain business databases in a fresh directory.
-python3 AoD_Refund_DAG_Demo.py --directory ./my_new_demo
+python3 -m venv .venv && . .venv/bin/activate
 ```
 
-**Verified: 28 tests pass.** Coverage includes live reads, buffered writes, exact cache matching, selective repair, changed branches, predicate changes, writer exclusion, atomic rollback, and duplicate prevention.
-
-The first demonstration prepares a $400 refund, observes another transaction's $400 refund against a $500 cap, repairs at L2, and commits $100. `--directory` retains only business databases; execution graphs, caches, and continuations remain in RAM.
-
-## Core method
-
-The agent executes speculatively against current committed data plus its own buffered writes, while an in-memory DAG records dependencies and caches retain computed results. Final validation replays the driver inside a protected transaction with a **new empty buffer**, reruns SQL in execution order, and reuses LLM responses only when their complete reconstructed requests match. An LLM cache miss saves the continuation, required graph nodes, and local buffer; the transaction rolls back, repair resumes outside it, and final replay is retried. A successful replay flushes its own writes and commits them atomically with the workflow receipt; no database image or retained snapshot is required.
-
-The prototype uses SQLite `BEGIN IMMEDIATE` to exclude competing writers during final replay and publication. Serializable protection must cover the replay's reads, including predicates and absent rows, and its writes; speculative observations themselves may span different committed states.
-
-```mermaid
-flowchart TD
-    P["Prepare using live reads and local writes"] --> V["Final replay with an empty buffer"]
-    V -->|"Missing LLM response"| S["Save local state and roll back"]
-    S --> R["Resume missing call outside transaction"]
-    R -->|"Retry within budget"| V
-    V -->|"Replay completes"| F["Flush writes and check invariant"]
-    F -->|"Pass"| C["Commit writes and receipt"]
-    F -->|"Failure"| E["Roll back and raise"]
-    V -->|"Other execution error"| E
+Install Dory and its adapter for the OpenAI Agents SDK
+```bash
+pip install -e dory-core -e toolspec -e dory-openai-agents
 ```
 
-## Architecture and Core components
-
-![Architecture](figures/AoD_Method_Architecture.png)
-
-| Component | Responsibility |
-| --- | --- |
-| Agent driver | Advances the agent loop and selects operations from model responses |
-| `Runtime` | Executes one attempt and records its dependencies and local effects |
-| `Store` | Shares DAG nodes, cached values, and recovery state across attempts |
-| `BufferedSQL` / `WriteBuffer` | Implements live reads with local changes and deferred writes |
-| `Engine` | Coordinates preparation, protected replay, repair, and atomic commit |
-
-### 1. Agent driver
-
-**Interfaces:** `agent_driver(rt, frame=None)` runs from the beginning or a saved continuation and returns an output `Ref`. Registered pure helpers build requests, decode replies, select SQL calls, and append observations to history.
-
-**Core data:** workflow `spec` contains initial messages, model configuration, allowed tables, code version, and turn limit. Local `history`, `config`, `request`, and `reply` are references to recorded values; `turn` identifies the model-call slot.
-
-**How it works:** each turn builds a request, saves a continuation, calls `rt.llm(("agent_loop@1", turn), request)`, and decodes the response. Within `rt.control(decision)`, it returns when no calls remain or executes the selected SQL through `rt.sql()` and appends observations to history. The graph grows as this program runs; SQL choices come from the response, with no predefined refund graph.
-
-### 2. Runtime
-
-**Interfaces:** `Runtime(store, spec, db, model, cache_only=..., mode=...)` creates one attempt.
-
-| Method | Behavior |
-| --- | --- |
-| `input(value)` / `output(ref)` | Record initial values / the final output; return a `Ref` |
-| `pure(impl, *args)` | Resolve inputs, reuse or compute a deterministic result, and record a node |
-| `llm(slot, request)` | Reuse an exact response; on a miss, call the model or raise `NeedsLLM` |
-| `sql(call_ref)` | Read or stage a write and return a tool-observation `Ref` |
-| `control(ref)` | Add control dependencies to operations within the scope |
-| `continuation(...)` / `resume(state)` | Capture / restore driver and attempt working state |
-| `flush()` | Publish buffered commands inside the final transaction |
-
-**Core data:**
-
-| Fields | Purpose |
-| --- | --- |
-| `attempt`, `position` | Identify this execution and each operation's position |
-| `controls`, `last_db` | Track active control dependencies and the preceding SQL operation |
-| `used_slots` | Prevent duplicate logical LLM slots within an attempt |
-| `buffer`, `_sql_session` | Hold local changes and the adapter that overlays them on live reads |
-| `writes`, `effect_nodes` | Describe staged writes and identify their DAG nodes |
-| `frame` | Save the turn, history/config/request IDs, counters, slots, and preceding effects |
-
-**How it works:** `_record()` adds the attempt, operation position, and active controls, then delegates node creation to `Store.record()`. `Ref` arguments supply data edges; `control()` supplies control edges; consecutive SQL operations supply conservative order edges. Cache hits create new nodes linked to current inputs. `cache_only=True` prohibits new model calls while still allowing pure computation and SQL.
-
-```mermaid
-flowchart TD
-    D["Decoded decision"] -->|"Data and control"| Q["Selected SQL call"]
-    Q -->|"Data"| O["SQL observation"]
-    D -->|"Control"| O
-    P["Previous SQL observation"] -->|"Order"| O
+Install what the experiments need: the packages, the ODBC drivers and go-tpc with our open-loop patches (built with
+Go 1.25, or in Docker without it)
+```bash
+pip install -r final-report/config/requirements.txt
+sudo apt-get install -y unixodbc odbc-postgresql postgresql-client     # and msodbcsql18, from Microsoft's repository
+sh agent-tpcc/openai_agents/go-tpc-open/build.sh .venv/bin/go-tpc-open
 ```
 
-The driver saves `frame` immediately **before** each LLM invocation, so repair can retry the missing slot. `resume()` restores the local buffer, retained node membership, counters, slots, and prior effects; the driver retrieves the saved request and continues. These are explicit continuation boundaries, not arbitrary Python-stack checkpoints.
+## Use Dory in an Agent
 
-### 3. Store
-
-**Interfaces:**
-
-| Group | Methods |
-| --- | --- |
-| Workflow and attempt lifecycle | `register`, `load`, `begin`, `end`, `release`, `close` |
-| Recording and graph access | `record`, `ref`, `nodes_for`, `ancestors`, `descendants` |
-| Memo lookup | `lookup`, `lookup_pure` |
-| Repair | `plan_repair`, `capture_resume`, `retain_resume`, `complete_repair` |
-
-**Core data:** ordinary in-memory dictionaries and sets.
-
-| Structure | Contents |
-| --- | --- |
-| `workflows` | Workflow ID → immutable specification |
-| `nodes`, `children` | Node ID → immutable node; parent ID → child IDs |
-| `attempts` | Attempt ID → mode, status, active node IDs, output root |
-| `llm_memo`, `pure_memo` | Exact invocation → immutable saved value |
-| `resume_states` | Resume ID → continuation, repair plan, and local `BufferState` |
-
-A `Node` stores its implementation, argument recipe, output, status, and data/control/order parents. A `Ref` exposes its node ID and a copy of its value. Frozen mappings/tuples protect saved values from application mutation.
-
-**How it works:** `record()` checks dependency membership, creates the node, updates the children index and active-node set, and optionally inserts a cache entry. Memo keys are:
+Mark the tools that use the database with `@db_step`, and run the agent with a `DoryRunner` in place of the SDK's
+`Runner`. Everything else stays the SDK's.
 
 ```python
-# LLM: one saved sample per logical slot and exact request.
-(spec["id"], spec["code"], encode(slot), encode(request))
+from agents import Agent, function_tool
+from dory_openai_agents import DoryRunner, db_step
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
 
-# Pure computation: same implementation and resolved values.
-(spec["id"], spec["code"], impl, encode(inputs))
+engine = create_engine("postgresql+psycopg:///shop")
+SessionLocal = sessionmaker(engine)
+
+@function_tool
+@db_step
+def read_order(order_id: str) -> dict:
+    """The order's customer and its amount in cents."""
+    with SessionLocal.begin() as session:
+        row = session.execute(
+            text("SELECT customer_id, amount_cents FROM orders WHERE id = :id"), {"id": order_id}
+        ).one()
+        return row._asdict()
+
+agent = Agent(name="refund_agent", instructions="...", model="gpt-4o", tools=[read_order])
+
+result = DoryRunner(engine).run_sync(agent, "Refund order o-42.")     # commits once, at the end, or not at all
 ```
 
-`encode()` produces JSON with sorted dictionary keys and preserved list order. Dictionary lookup compares complete keys; attempt and node IDs are excluded. Different request variants coexist, and `CACHE_MISS` distinguishes absence from a cached `None`.
+Run the refund example on your PostgreSQL. It starts a fake model server, so it needs no API key
+```bash
+export PGHOST=127.0.0.1 PGPORT=5432 PGUSER='<user>' PGPASSWORD='<password>'
+psql -d postgres -c "CREATE DATABASE refund_demo"
+cd dory-openai-agents/examples
+DORY_LOG_LEVEL=DEBUG python refund_agent.py
+```
 
-For repair, `plan_repair()` compares aligned operation positions and traverses descendants to describe affected old work. It retains the ancestor closure of the **failed validation's** saved history, configuration, request, preceding effects, and last SQL node. `retain_resume()` shares these original nodes with the repair attempt. `ResumeState` combines that plan with the frame and local buffer; completing repair records the new candidate and releases the saved buffer.
+expected output (shortened)
+```
+Dory refund-0001 SPECULATE run the function
+Dory refund-0001 SPECULATE execute 0:model:gpt-5.4-mini
+...
+Dory refund-0001 VALIDATE begin V
+Dory refund-0001 VALIDATE take recorded output 0:model:gpt-5.4-mini
+Dory refund-0001 VALIDATE run in V 1:read_order
+...
+Dory refund-0001 committed in attempt 1
+{'amount_cents': 40000}
+```
 
-### 4. BufferedSQL and WriteBuffer
+[The example's page](dory-openai-agents/examples/README.md) goes on with a concurrent refund that makes Dory repair the
+workflow, and with a real model.
 
-**Interfaces:** `BufferedSQL(db, tables, buffer).execute(call)` handles a read or write; `flush()` applies ordered commands. `WriteBuffer.save()` produces an immutable `BufferState`; `WriteBuffer.restore(state)` recreates mutable local state.
+## Configurations
 
-**Core data:**
+The experiments read their settings from environment variables: the databases' addresses and passwords, the Python to
+use and the path of go-tpc. Copy the example file, fill in the `<...>`, and source it from the repository's root
+```bash
+cp final-report/config/environment.example.sh .env.experiments     # .env.* is not committed
+. ./.env.experiments
+```
 
-| Buffer field | Contents |
-| --- | --- |
-| `inserted[table][key]` | Complete newly inserted rows |
-| `updated[table][key]` | Changed columns of existing rows |
-| `deleted[table]` | Deleted primary keys |
-| `commands` | Ordered `WriteIntent` records: SQL, parameters, expected row count |
-| `flushed` | Prevents repeated publication and further agent SQL after flushing |
+[`final-report/config/databases.md`](final-report/config/databases.md) has the `docker run` commands of the four
+database servers (PostgreSQL and SQL Server, one of each for either benchmark) and their settings.
 
-**How it works:** a per-statement SQL `WITH` expression overlays local changes on current base rows **before** filtering, joins, and aggregation. Untouched columns remain live. Writes update the overlay and append commands; they remain provisional. During final replay, `flush()` executes the original commands in order within the existing transaction and checks affected row counts. The engine commits or rolls back that transaction.
+No API key is needed: every model call is answered by the LLM replay, a recorded GPT-4o call with its answer and its
+latency. The recorded calls are in the repository; [`final-report/LLM_REPLAY.md`](final-report/LLM_REPLAY.md) says how
+they work and how to record your own.
 
-Every final attempt starts with an empty buffer and rebuilds its writes as execution proceeds, preserving read-your-own-writes. Repair restores only earlier local changes; subsequent queries still read current committed data.
+## Load Data
 
-### 5. Engine
+Build the template databases once a server. Every run starts from a fresh copy of its template.
 
-**Interfaces:**
+Flight booking (τ²-bench)
+```bash
+cd tau-bench
+$PY -m premise_bench.task8_common build-template                                  # PostgreSQL
 
-| Method | Execution policy | Normal outcome |
+export TASK8_DATABASE_URL='mssql+pyodbc://...'                                    # SQL Server, as in the example file
+TASK8_MSSQL_UPDATE_LOCKS=1 $PY -m premise_bench.task8_common build-template       # disk-based tables (2PL)
+TASK8_MSSQL_TABLES=memory $PY -m premise_bench.task8_common build-template        # memory-optimized tables (OCC)
+unset TASK8_DATABASE_URL
+```
+
+Replenishment (TPC-C), with 1 and with 8 warehouses
+```bash
+cd agent-tpcc
+for DB in pg 2pl occ; do
+  for W in 1 8; do CROSS_WAREHOUSES=$W $PY openai_agents/cross.py template --database $DB; done
+done
+```
+
+## End-to-end Experiments
+
+All scripts for experiments are in this directory: `final-report/scripts/`. The first argument of `eval-task8-run.sh`
+(bookings) and `eval-tpcc-run.sh` (replenishment) is the database, which decides the methods that run:
+
+| Argument | Database | Methods |
 | --- | --- | --- |
-| `prepare(workflow)` | Live reads, empty buffer, new model calls allowed | `prepared` |
-| `try_commit(workflow)` | Protected full replay, empty buffer, model cache only | `committed` or `needs_repair` |
-| `repair(resume_id)` | Restore continuation and local buffer; model calls allowed | `repaired` |
-| `finish(workflow, max_attempts=8)` | Alternate final validation and repair within the retry budget | `committed` |
+| `pg` | PostgreSQL (SSI) | Plain, Long-SSI, Dory |
+| `2pl` | SQL Server, disk-based tables | Long-2PL |
+| `occ` | SQL Server, memory-optimized tables | Long-OCC, Long-OCC + Cache |
 
-An existing business receipt can return `already_committed`. Call `prepare()` before `finish()` for the initial candidate.
+Here are example commands on `pg`, from the repository's root. Run them with `2pl` and `occ` too for the other methods;
+the booking scripts then need `TASK8_DATABASE_URL`, and must not have it on `pg`. `METHODS=...` runs some of the methods
+only. A point takes about 2.5 minutes a method, more at the lowest rates and where a long transaction falls behind. The
+results go to `tau-bench/results/` and `agent-tpcc/results/`, and a point that is already there is not run again.
 
-**Core data:** references to `store`, the live database, the model callable, and an application validator. `Result` carries status, attempt ID, output, write descriptions, and optional resume ID/repair plan. The business table `workflow_commits(id, spec, output)` records committed outcomes.
+### 1. Concurrent Bookings
 
-**How it works:** the engine creates a runtime for each phase. `try_commit()` begins the transaction, replays the driver, flushes reconstructed writes, runs the validator, and commits business rows, outbox entries, and receipt together. A model miss saves local state and rolls back before repair; other execution or validation failures roll back and propagate. The receipt prevents duplicate business effects on retries, including after loss of RAM state when the business database persists.
+Run the booking agent (τ²-bench, airline) while varying the arrival rate, in tasks a minute
+```bash
+for R in 4 8 16 32 64 128; do
+  DEADLINE=300 TASK8_MAX_WORKERS=256 final-report/scripts/eval-task8-run.sh pg e1-rate-$R
+done
+```
 
-`RefundModel` and `check_refund_cap` supply the demo's application behavior and invariant. They are replaceable dependencies; the model is scripted, and the outbox is not delivered by this prototype.
+Run it while varying the skewness: the share of the tasks that want the same date, 0 to 1 at 64 tasks a minute (0.9 is
+`e1-rate-64`)
+```bash
+DEADLINE=300 TASK8_MAX_WORKERS=256 final-report/scripts/eval-task8-run.sh pg e1-skew-64
+```
 
-## Current scope
+### 2. Concurrent Replenishment
 
-- Final validation replays the complete driver and every SQL operation encountered. The DAG does **not** yet select a minimal validation-query set or schedule arbitrary unaffected later branches; affected-effect lists describe repair candidates.
-- One synchronous controller owns each `Store`, and repair resumes one ready LLM call. Repeated conflicts can exhaust the retry budget.
-- Retain the same `Store` across attempts. `release(workflow)` frees that workflow's state; unfinished progress is lost on process restart.
-- Pure functions must depend only on explicit inputs. Track dependencies with `Ref` arguments and control scopes; include all model inputs in the request. Bump `CODE_VERSION` when driver/operator semantics change.
-- The SQL adapter supports the demo's `SELECT` queries and bounded single-table `INSERT VALUES`, `UPDATE`, and `DELETE`. Unsupported forms are rejected; triggers, generated keys, foreign keys, DML subqueries, and arbitrary external effects are outside this prototype. Use `ORDER BY` when result order matters.
+Run the replenishment agent (TPC-C) while varying the arrival rate from 4 to 128 tasks a minute, with 1 warehouse
+```bash
+DEADLINE=300 final-report/scripts/eval-tpcc-run.sh pg e3
+```
+
+Run it while varying the Zipf skewness, with 8 warehouses and 64 tasks a minute
+```bash
+for S in 0 0.5 1 1.5 2 2.5; do
+  SKEWNESS=$S DEADLINE=300 OUT=results/eval-e3-w8-s$S-pg-r1 final-report/scripts/eval-tpcc-run.sh pg e3-w8
+done
+```
+
+### 3. Correctness under Concurrent Updates
+
+Run 16 booking agents while fares, seats and flight times change, varying the share of the agents that book the same
+date. Two offline checks count the wrong bookings and the rounds that no serial order explains (PostgreSQL only)
+```bash
+cd tau-bench
+$PY -m premise_bench.task8_correctness_compare run --config main,o0,o0.25,o0.5,o0.75 --output results/task8-correctness
+```
+
+### 4. Sensitivity
+
+#### 4.1 LLM Inference Latency
+
+Run 30 booking agents while varying the time of an LLM call from 0.1 to 8 s
+```bash
+final-report/scripts/eval-task8-run.sh pg e5
+```
+
+#### 4.2 Task Complexity
+
+Run 16 booking agents while varying the number of LLM calls a task makes from 4 to 10
+```bash
+final-report/scripts/eval-task8-run.sh pg e6
+```
+
+### 5. Ablation Study
+
+Long-SSI, Dory's protocol alone, with early repair, with observation reduction, and with both (PostgreSQL only).
+
+#### 5.1 τ²-bench
+
+Run the booking agent while varying how many LLM calls come after the first read of the contended row (2, 4, 6, 8)
+```bash
+final-report/scripts/eval-ablation-run.sh sweep --lines ssi,base,repair,pushdown,early --arrivals-per-min 5
+```
+
+#### 5.2 TPC-C
+
+Run the replenishment agent while varying the skewness, three times each
+```bash
+for S in 1 1.5 2 2.5; do
+  for REP in 1 2 3; do SKEWNESS=$S REP=$REP DEADLINE=300 final-report/scripts/eval-tpcc-run.sh pg ablation; done
+done
+```
+
+### 6. Hybrid Workloads
+
+The agents run beside short OLTP transactions, both at fixed arrival rates. A point is `<tasks a minute>-<OLTP
+transactions a second>`.
+
+#### 6.1 τ²-bench
+
+Run the booking agent beside OLTP transactions on the same flights, varying the OLTP rate, then the agents' rate.
+PostgreSQL needs `max_connections` 2000 here
+```bash
+for O in 1 500 1000 1500 2000 2500 3000; do final-report/scripts/eval-task8-run.sh pg e8-seven-60-$O; done
+for R in 1 20 40 60 80 100 120; do final-report/scripts/eval-task8-run.sh pg e8-seven-$R-1500; done
+```
+
+#### 6.2 TPC-C
+
+Run the replenishment agent beside the TPC-C transaction mix, varying the OLTP rate, then the agents' rate
+```bash
+for O in 1 100 200 300 400 500 600; do DEADLINE=300 final-report/scripts/eval-tpcc-run.sh pg e10-seven-45-$O; done
+for R in 1 15 30 45 60 75 90; do DEADLINE=300 final-report/scripts/eval-tpcc-run.sh pg e10-seven-$R-300; done
+```
+
+## Results and Figures
+
+The results of our runs are in `final-report/data/` and the figures drawn from them in `final-report/figures/`.
+[`final-report/README.md`](final-report/README.md) says which script and which data made each figure, with every variant
+we ran (Dory on 2PL and OCC among them). The correctness experiment's are in
+[`tau-bench/results/task8-correctness-w16-d1`](tau-bench/results/task8-correctness-w16-d1/README.md).
+
+Draw the figures from our data
+```bash
+python final-report/scripts/plot_eval_section7.py                   # all but the ablation and the correctness
+python final-report/scripts/plot_eval_ablation.py                   # ablation
+(cd tau-bench && python plots/task8/plot_task8_correctness.py)      # correctness
+```
+
+Draw them from your own runs: copy the result sets into one directory, and name the figure. A figure needs both of its
+sweeps (arrival rate and skewness, say); methods that were not run are left out
+```bash
+mkdir my-results && cp -r tau-bench/results/eval-e* agent-tpcc/results/eval-e* my-results/
+python final-report/scripts/plot_eval_section7.py scaling scaling-tpcc --results my-results --out-dir my-figures
+```
+
+## Tests
+
+Each package has its own tests. They need a disposable database, whose role may create databases
+```bash
+pip install pytest pytest-timeout
+export DORY_TEST_DATABASE_URL='postgresql+psycopg://<user>:<password>@127.0.0.1:5432/dory_test'
+(cd dory-core && python -m pytest -q tests)
+(cd dory-openai-agents && python -m pytest -q tests)
+```
+
+## Code Structure
+```
+├── README.md                      # Project README file
+├── dory-core                      # Dory's runtime; it knows no agent framework
+│   ├── dory
+│   │   ├── _runtime.py                # The interface: Dory(engine, K).run, data_call and reason_call
+│   │   ├── _protocol.py               # The protocol: speculate, validate, repair, early validation
+│   │   ├── _trace.py                  # The calls of a run, with their requests and results
+│   │   ├── _postgresql.py, _mssql.py  # What is particular to one database
+│   │   ├── _variables.py              # Values kept in the transaction and out of the prompt
+│   │   ├── once.py                    # At most one commit for a workflow ID
+│   ├── tests
+├── dory-openai-agents             # Adapter for the OpenAI Agents SDK: DoryRunner and @db_step
+├── dory-langgraph                 # Adapter for LangGraph
+├── dory-tau2                      # Adapter for τ²-bench's own simulations
+├── toolspec                       # Observation reduction: what of a tool's result the model reads
+├── tau-bench                      # The booking benchmark, on τ²-bench's airline domain
+│   ├── src/premise_bench              # The agents, the methods, the OLTP load and the runners (task8_*.py)
+│   ├── external/tau2-bench            # τ²-bench
+│   ├── results                        # The recorded GPT-4o calls and the correctness experiment's results
+├── agent-tpcc                     # The replenishment benchmark, on TPC-C
+│   ├── openai_agents                  # The agent, the methods (tpcc_agents.py) and the runner (cross.py)
+│   │   ├── go-tpc-open                    # go-tpc with open-loop arrivals: the OLTP load
+│   ├── results                        # The recorded GPT-4o calls
+├── final-report                   # The experiments
+│   ├── scripts                        # Run scripts and plot scripts
+│   ├── config                         # Database servers, environment variables, packages, every run's settings
+│   ├── data                           # Results of our runs
+│   ├── figures                        # Figures, the numbers behind them, LaTeX tables
+```
