@@ -1,5 +1,5 @@
 \begin{table}[!ht]
-  \caption{\textbf{New-order cost and latency at 32 requests/min (TPC-C).} \normalfont{Means over the requests of each method's runs, averaged over 3 repetitions at one warehouse, skewness 1.5; a request that timed out counts as its 300~s deadline. Inference is the LLM replay's latency, drawn per call from 100 real GPT-4o calls of its kind; other time includes database work, waits, back-off, and runtime overhead.}}
+  \caption{\textbf{New-order cost and latency at 32 requests/min (TPC-C).} \normalfont{Means over the requests of each method's run at one warehouse, skewness 1.5; a request that timed out counts as its 100~s deadline. Inference is the LLM replay's latency, drawn per call from 100 real GPT-4o calls of its kind; other time includes database work, waits, back-off, and runtime overhead.}}
   \label{tab:evalnew:tpcc-cost}
   \centering\footnotesize
   \setlength{\tabcolsep}{3pt}
@@ -11,7 +11,7 @@
     \midrule
     Plain            &   5.12 &   10.07 &    0.05 &   10.12 \\
     Long-SSI         &  25.33 &   44.57 &    5.23 &   49.80 \\
-    Long-2PL         &  17.09 &   29.24 &   96.11 &  125.35 \\
+    Long-2PL         &   5.08 &   10.08 &   39.06 &   49.14 \\
     Long-OCC         &  26.81 &   48.07 &    1.81 &   49.88 \\
     Long-OCC + Cache &   5.42 &   13.07 &    1.16 &   14.23 \\
     \sys             &   5.20 &   12.06 &    0.22 &   12.28 \\

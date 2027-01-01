@@ -42,8 +42,9 @@ WHAT (all by default):
                    (c)(d) the same against the skewness at E3_SKEW_RATE
                    tasks/min, E3_SKEW_WAREHOUSES warehouses
                    (eval-e3-w<W>-s<S>-<set>-r<REP>); where
-                   a point has several runs their mean with a bar from the
-                   least to the most
+                   a point has several runs (Long-2PL's) the one with the
+                   fewest model calls a completed request, with a bar from the
+                   least to the most of them all
     success-rate   the share of all requests that succeeded, of both versions of
                    Figure 6's runs: (a) task 8 against the arrival rate and (b)
                    against the skewness, (c)(d) the same for TPC-C
@@ -626,7 +627,15 @@ def tpcc_records(r: dict) -> list[dict]:
     return records
 
 
+def fewest_calls(reps: list[dict]) -> dict:
+    """Of a point's runs the one with the fewest model calls a completed request (all of the run's calls counted)."""
+
+    return min(reps, key=lambda r: sum(x["model_usage"]["calls"] for x in tpcc_records(r)) / r["succeeded"])
+
+
 def e3_row(panel: str, name: str, x: float, reps: list[dict]) -> dict:
+    """A point: the mean of its runs, and the least and most of them."""
+
     orders = [r["succeeded_per_min"] for r in reps]
     latency = [r["latency_capped_s"]["avg"] for r in reps]
     o, olo, ohi = spread(orders)
@@ -661,14 +670,24 @@ def e3_runs(set_name: str, method: str) -> dict[tuple[int, float, float], list[d
     return at
 
 
+def e3_shown(panel: str, name: str, x: float, reps: list[dict]) -> dict:
+    """Figure 6's point: of several runs the one with the fewest calls, with the least and most of them all."""
+
+    if len(reps) == 1:
+        return e3_row(panel, name, x, reps)
+    every, shown = e3_row(panel, name, x, reps), fewest_calls(reps)
+    spread_of_all = {k: every[k] for k in ("repetitions", "orders_min", "orders_max", "latency_min_s", "latency_max_s")}
+    return {**e3_row(panel, name, x, [shown]), **spread_of_all, "run": shown["run"]}
+
+
 def e3_points() -> list[dict]:
     """(a)(b): the arrival rates at E3_SKEWNESS, one warehouse; (c)(d): the skewnesses at E3_SKEW_RATE, E3_SKEW_WAREHOUSES."""
 
     rows = []
     for name, _, _, set_name, _, method in LINES:
         at = e3_runs(set_name, method)
-        rows += [e3_row("rate", name, x, reps) for x in E3_RATES if (reps := at[1, E3_SKEWNESS, x])]
-        rows += [e3_row("skew", name, k, reps) for k in E3_SKEWS
+        rows += [e3_shown("rate", name, x, reps) for x in E3_RATES if (reps := at[1, E3_SKEWNESS, x])]
+        rows += [e3_shown("skew", name, k, reps) for k in E3_SKEWS
                  if (reps := at[E3_SKEW_WAREHOUSES, k, E3_SKEW_RATE])]
     return rows
 
@@ -1119,9 +1138,10 @@ def _count(values) -> dict:
 def booking_cost_tpcc(rate: float | None) -> list[dict]:
     out = []
     for name, _, _, set_name, _, method in LINES:
-        reps = [(r["rep"], r) for r in e3_runs(set_name, method).get((1, E3_SKEWNESS, rate), [])]
-        if not reps:
+        runs = e3_runs(set_name, method).get((1, E3_SKEWNESS, rate), [])
+        if not runs:
             continue
+        reps = [(r["rep"], r) for r in ([fewest_calls(runs)] if len(runs) > 1 else runs)]  # the run Figure 6 shows
         calls = statistics.mean(r["model_calls_per_request"] for _, r in reps)
         total = statistics.mean(r["latency_capped_s"]["avg"] for _, r in reps)
         # Inference: the model's time a request (the LLM replay's sampled waits), from the run's records;
@@ -1134,7 +1154,7 @@ def booking_cost_tpcc(rate: float | None) -> list[dict]:
             assert len(records) == r["submitted"] and abs(capped - r["latency_capped_s"]["avg"]) < 0.01, (name, rep)
             inference.append(statistics.mean(x["model_usage"]["seconds"] for x in records))
         inference_s = statistics.mean(inference)
-        out.append({"line": name, "repetitions": len(reps), "calls_per_task": calls, "inference_s": inference_s,
+        out.append({"line": name, "repetitions": len(runs), "calls_per_task": calls, "inference_s": inference_s,
                     "other_s": total - inference_s, "total_s": total})
     return out
 
@@ -1170,10 +1190,11 @@ def tables() -> None:
     rows = booking_cost_tpcc(rate)
     write_csv("table3-tpcc-cost", rows)
     if rows:
-        n = max(r["repetitions"] for r in rows)
+        several = [r for r in rows if r["repetitions"] > 1]
         [deadline] = {r["deadline_s"] for _, _, _, set_name, _, method in LINES
                       for r in e3_runs(set_name, method).get((1, E3_SKEWNESS, rate), []) if r["timed_out"]} or {100}
-        runs = "run" if n == 1 else f"runs, averaged over {n} repetitions"
+        runs = "run" + "".join(f" ({r['line']}: of {r['repetitions']} runs the one with the fewest calls per completed "
+                               "request)" for r in several)
         (OUT / "table3-tpcc-cost.tex").write_text(latex_cost(
             rows, "\\textbf{New-order cost and latency at " + f"{rate:g}" + " requests/min (TPC-C).} \\normalfont{Means "
             f"over the requests of each method's {runs} at one warehouse, skewness {E3_SKEWNESS:g}; a request "

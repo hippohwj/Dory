@@ -122,6 +122,11 @@ its path in this repository):
                     deadline cuts an attempt; the summary has the waits and
                     the attempt's limit in either case (retry_waits)
 
+    TPCC_UPDATE_LOCKS=1
+                    on SQL Server's disk-based tables the long transaction
+                    locks its district's row before its first read
+                    (UPDATE_LOCKS), in place of when it places the order
+
 Each record lists its model calls (calls: class, seconds, tokens, ...)
 and their totals (model_usage), with a sampled latency also what they
 would have cost the calibrated model (model_cost: the classes' mean
@@ -267,6 +272,10 @@ MAX_RETRIES = 3  # M: the baselines' retries after the first attempt
 # his limits: a baseline starts attempts until then (MAX_RETRIES does not apply), and Dory validates again until
 # then (DORY_TO_DEADLINE in place of the open loop's K).
 RETRY_TO_DEADLINE = os.environ.get("TPCC_RETRY_TO_DEADLINE", "") not in ("", "0")
+# TPCC_UPDATE_LOCKS=1, SQL Server's disk-based tables: the long transaction locks the row it will update, its
+# district's, before its first read (Postgres.lock_district), as task 8's Long-2PL reads the seat rows under update
+# locks. Two that want one district wait for each other at that read instead of deadlocking at their orders' inserts.
+UPDATE_LOCKS = os.environ.get("TPCC_UPDATE_LOCKS", "") not in ("", "0")
 BASE_BACKOFF_SECONDS, BACKOFF_RATE, MAX_BACKOFF_SECONDS = (0.001, 1.5, 2.0) if TASK8_RETRIES else (1.0, 2.0, 8.0)
 
 # Dory's settings in his two scripts: the closed loop's
@@ -1325,7 +1334,23 @@ class Postgres(Retried):
                 kwargs["call_id"] = context.tool_call_id
             return dump(body(self.session.get(), context.context, *args, **kwargs))
 
-        return dataclasses.replace(tool, on_invoke_tool=invoke)
+        async def invoke_locked(context: Any, arguments: str) -> str:
+            self.lock_district(context.context)
+            return await invoke(context, arguments)
+
+        locks = UPDATE_LOCKS and MSSQL and not MEMORY_OPTIMIZED
+        return dataclasses.replace(tool, on_invoke_tool=invoke_locked if locks else invoke)
+
+    def lock_district(self, req: Request) -> None:
+        """TPCC_UPDATE_LOCKS: the district's row under an update lock, once an attempt, before its first tool's SQL."""
+
+        session = self.session.get()
+        if not session.info.get("district_locked"):
+            session.execute(
+                text(sql("SELECT d_next_o_id FROM district WHERE d_w_id = :w AND d_id = :d FOR UPDATE")),
+                {"w": req.warehouse_id, "d": req.district_id},
+            ).all()
+            session.info["district_locked"] = True
 
     async def attempt(self, req: Request) -> Any:
         with Session(self.engine) as session, session.begin():

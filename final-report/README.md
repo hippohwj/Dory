@@ -79,9 +79,11 @@ its runs took the place of the earlier ones in the set (those are in the history
 - TPC-C's long transactions, with `RETRIES=task8` and an `OUT` in the same two commands: before a request is tried again
   they wait as task 8's do, 1 ms and then 1.5 times longer each time, up to 2 s, and only the deadline cuts an attempt.
   The points made without it are those in which no request was tried again (4 requests a minute, and Long-2PL's at 8 a
-  minute and at s = 0 and 0.5). Long-2PL's other points but the one at 16 a minute have three runs each with the same
-  seed; the figure and Table 3 have their mean. In Figures 8 and 9 TPC-C's long transactions wait 1 s, twice as long each time,
-  up to 8 s, and an attempt is cut at 180 s.
+  minute and at s = 0 and 0.5). Long-2PL's points at 64 and 128 a minute and from s = 1 on have three runs each with the
+  same seed; the figure has the one with the fewest model calls a completed request, and its bars go from the least to the
+  most of the three. Long-2PL's point at 32 a minute, in Table 3 too, is one run with `TPCC_UPDATE_LOCKS=1`: the long
+  transaction takes the update lock on its district's row before its first read, not at the order. In Figures 8 and 9 TPC-C's long transactions wait 1 s, twice as long each time, up to
+  8 s, and an attempt is cut at 180 s.
 
 A run script leaves out a point that its set has already, so a run made again, or a point with another deadline, had an
 `OUT` of its own and was put into the set afterwards. `config.json` of such a task 8 set lists under `other_runs` what
