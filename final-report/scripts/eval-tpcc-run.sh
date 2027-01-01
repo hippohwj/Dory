@@ -105,6 +105,9 @@
 # a point that the set has already is not run again with another one: such runs
 # need an OUT of their own.
 #
+# RETRIES=task8: the long transactions wait before a retry as task 8's do
+# (cross.py's --task8-retries); such runs need an OUT of their own too.
+#
 # usage: final-report/scripts/eval-tpcc-run.sh pg|2pl|occ POINT
 PY=${PY:-python}
 USAGE="usage: $0 pg|2pl|occ POINT"
@@ -127,6 +130,11 @@ SKEWNESS=${SKEWNESS:-1.5}
 case "$SKEWNESS" in 0 | 0.0) SK= ;; *) SK=-s$SKEWNESS ;; esac
 COMMON=(--skewness "$SKEWNESS" --deadline "${DEADLINE:-100}" --max-inflight 48 --seed "$SEED"
         --sampled-latency "$CALIBRATION" --skip-done)
+case "${RETRIES:-}" in
+  '') ;;
+  task8) COMMON+=(--task8-retries); [ -n "${OUT:-}" ] || { echo "RETRIES=task8 needs OUT" >&2; exit 1; } ;;
+  *) echo "RETRIES: task8 or unset, not $RETRIES" >&2; exit 1 ;;
+esac
 # E3's own: task 8's rule for its requests (until the deadline) and no wait for a turn in the client.
 E3=(--max-inflight 512 --clients "${E3_CLIENTS:-1}" --retry-to-deadline)
 # E10's: the same rule; its 16 a minute never have 48 in flight (at most 27 arrive in 100 s).

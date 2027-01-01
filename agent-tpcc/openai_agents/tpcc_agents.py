@@ -115,6 +115,13 @@ its path in this repository):
                     (RETRY_TO_DEADLINE); the summary says so
                     (retry_to_deadline)
 
+    TPCC_TASK8_RETRIES=1
+                    a baseline's request is tried again as task 8's are
+                    (TASK8_RETRIES): the first wait is 1 ms, each further
+                    one 1.5 times longer, up to 2 s, and nothing but the
+                    deadline cuts an attempt; the summary has the waits and
+                    the attempt's limit in either case (retry_waits)
+
 Each record lists its model calls (calls: class, seconds, tokens, ...)
 and their totals (model_usage), with a sampled latency also what they
 would have cost the calibrated model (model_cost: the classes' mean
@@ -251,14 +258,16 @@ _CLASS_TOOLS = (
 WAREHOUSE_IDS = tuple(range(1, int(os.environ.get("TPCC_WAREHOUSES", "20")) + 1))
 DISTRICT_IDS = tuple(range(1, 11))
 MAX_TURNS = 20
-AGENT_TIMEOUT = 180.0  # an attempt of the baselines
+# TPCC_TASK8_RETRIES=1: a baseline waits before a retry as task 8's do (task8_openai_agents.RETRY_*: 1 ms, 1.5 times
+# longer each time, up to 2 s, no jitter), and an attempt has no limit of its own, only the request's deadline.
+TASK8_RETRIES = os.environ.get("TPCC_TASK8_RETRIES", "") not in ("", "0")
+AGENT_TIMEOUT = math.inf if TASK8_RETRIES else 180.0  # an attempt of the baselines
 MAX_RETRIES = 3  # M: the baselines' retries after the first attempt
 # TPCC_RETRY_TO_DEADLINE=1 (with --deadline): a request is tried until its deadline, as task 8's are, in place of
 # his limits: a baseline starts attempts until then (MAX_RETRIES does not apply), and Dory validates again until
 # then (DORY_TO_DEADLINE in place of the open loop's K).
 RETRY_TO_DEADLINE = os.environ.get("TPCC_RETRY_TO_DEADLINE", "") not in ("", "0")
-BASE_BACKOFF_SECONDS = 1.0
-MAX_BACKOFF_SECONDS = 8.0
+BASE_BACKOFF_SECONDS, BACKOFF_RATE, MAX_BACKOFF_SECONDS = (0.001, 1.5, 2.0) if TASK8_RETRIES else (1.0, 2.0, 8.0)
 
 # Dory's settings in his two scripts: the closed loop's
 # (mini_dory_agent1_history.py) and the open loop's (dory_open_loop.py), and
@@ -1221,7 +1230,8 @@ class Retried(Method):
     """
     His run_workflow_with_retry: an attempt, and after a failure (any
     error, or no order) up to MAX_RETRIES more, each after min(1 * 2**n,
-    8) s; each attempt cut at AGENT_TIMEOUT and run on a fresh request.
+    8) s; each attempt cut at AGENT_TIMEOUT and run on a fresh request
+    (task 8's waits and no such cut with TASK8_RETRIES).
     With a deadline (REQUEST_DEADLINE) an attempt is also cut there and no
     attempt starts after it; the record then says timed_out. With
     RETRY_TO_DEADLINE there are as many attempts as fit before it.
@@ -1240,7 +1250,7 @@ class Retried(Method):
             try:
                 if timeout <= 0:
                     raise DeadlineExceeded("the request's deadline passed before this attempt")
-                await asyncio.wait_for(self.attempt(fresh), timeout)
+                await asyncio.wait_for(self.attempt(fresh), None if math.isinf(timeout) else timeout)
                 if not fresh.order_created:
                     raise NoOrder("the run ended without placing the order")
                 return {"status": "SUCCESS", "attempts": n + 1, "attempt_history": history,
@@ -1251,7 +1261,7 @@ class Retried(Method):
                 if n >= last or late:
                     return {"status": "FAILED", "attempts": n + 1, "attempt_history": history,
                             "timed_out": late, **error_info(e)}
-                pause = min(BASE_BACKOFF_SECONDS * 2 ** min(n, 10), MAX_BACKOFF_SECONDS)
+                pause = min(BASE_BACKOFF_SECONDS * BACKOFF_RATE ** min(n, 64), MAX_BACKOFF_SECONDS)
                 if deadline is not None:
                     pause = min(pause, max(0.0, deadline - time.perf_counter()))
                 await asyncio.sleep(pause)
@@ -1971,6 +1981,10 @@ def summarize(method: str, model: str, records: list[dict[str, Any]], wall_secon
         summary["model"] = f"{'llm-replay' if REPLAY is not None else 'sampled-latency'}:{','.join(served)}"
     if method in ("postgres", "nocc", "postgres-cache"):
         summary["max_retries"] = None if summary["retry_to_deadline"] else MAX_RETRIES
+        summary["retry_waits"] = {
+            "initial_seconds": BASE_BACKOFF_SECONDS, "rate": BACKOFF_RATE, "max_seconds": MAX_BACKOFF_SECONDS,
+            "attempt_limit_seconds": None if math.isinf(AGENT_TIMEOUT) else AGENT_TIMEOUT,
+        }
         summary["total_retries"] = sum(r["attempts"] - 1 for r in records)
         errors: Counter[str] = Counter()
         for r in records:

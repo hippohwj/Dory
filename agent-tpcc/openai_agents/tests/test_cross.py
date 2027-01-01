@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -204,6 +206,50 @@ def test_retry_to_deadline_tries_a_request_until_then(monkeypatch: pytest.Monkey
     method = Slow(0.01, error=True)
     record = run_with_deadline(method, 0.3)
     assert method.calls > ta.MAX_RETRIES + 1 and record["timed_out"]
+
+
+def test_task_8_s_waits_before_a_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    def waits(**env: str) -> dict[str, Any]:
+        code = ("import json, tpcc_agents as ta; print(json.dumps([ta.BASE_BACKOFF_SECONDS, ta.BACKOFF_RATE, "
+                "ta.MAX_BACKOFF_SECONDS, str(ta.AGENT_TIMEOUT)]))")
+        path = os.pathsep.join([str(Path(ta.__file__).parent), *sys.path])
+        out = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": path, **env},
+                             check=True, capture_output=True, text=True).stdout
+        return json.loads(out.splitlines()[-1])
+
+    assert waits(TPCC_TASK8_RETRIES="") == [1.0, 2.0, 8.0, "180.0"]
+    first, rate, longest, limit = waits(TPCC_TASK8_RETRIES="1")
+    task8 = (Path(ta.__file__).parents[2] / "tau-bench/src/premise_bench/task8_openai_agents.py").read_text()
+    assert f"RETRY_INITIAL_SECONDS = {first}\n" in task8
+    assert f"RETRY_BACKOFF = {rate}\n" in task8 and f"RETRY_MAX_SECONDS = {longest}\n" in task8
+    assert limit == "inf"
+
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        if len(slept) == 25:
+            raise asyncio.CancelledError
+
+    for name, value in (("BASE_BACKOFF_SECONDS", first), ("BACKOFF_RATE", rate), ("MAX_BACKOFF_SECONDS", longest),
+                        ("AGENT_TIMEOUT", float("inf")), ("RETRY_TO_DEADLINE", True)):
+        monkeypatch.setattr(ta, name, value)
+    monkeypatch.setattr(ta.asyncio, "sleep", sleep)
+
+    class Fails(ta.Retried):
+        async def attempt(self, req: ta.Request) -> Any:
+            raise RuntimeError("no")
+
+    with pytest.raises(asyncio.CancelledError):
+        run_with_deadline(Fails(), 60.0)
+    assert slept == [min(0.001 * 1.5 ** n, 2.0) for n in range(25)] and slept[-1] == 2.0
+
+
+def test_the_cross_asks_for_task_8_s_waits() -> None:
+    args = cross.parse_args(["agents", "postgres", "64/min", "--retry-to-deadline", "--task8-retries"])
+    assert cross.agent_env(args, cross.Postgres())["TPCC_TASK8_RETRIES"] == "1"
+    args = cross.parse_args(["agents", "postgres", "64/min", "--retry-to-deadline"])
+    assert "TPCC_TASK8_RETRIES" not in cross.agent_env(args, cross.Postgres())
 
 
 def test_dory_s_limits_with_retry_to_deadline(monkeypatch: pytest.MonkeyPatch) -> None:

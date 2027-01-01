@@ -159,8 +159,6 @@ def tpcc(directory: Path, database: str, experiment: str) -> list[dict]:
             where = ["Figure 6 TPC-C (a)(b)"] if one and s == 1.5 and 4 <= rate <= 128 else []
             where += ["Figure 6 TPC-C (c)(d)"] if r["warehouses"] == 8 and rate == 64 else []
             where += ["Table 3 TPC-C"] if one and s == 1.5 and rate == 32 else []
-            # Figure 8's Long-SSI bars are Figure 6's runs of the same points.
-            where += ["Figure 8 TPC-C"] if r["warehouses"] == 8 and rate == 64 and line == "Long-SSI" and s >= 1 else []
             if line.startswith("Dory") and where and one:
                 where = [w for w in where if line == "Dory"] + ["Dory backends TPC-C"]
             row["used_in"] = "; ".join(where) or NOT_DRAWN
@@ -236,7 +234,8 @@ def check(rows: list[dict]) -> None:
     same("Real GPT-4o", Counter(r["run_id"] for r in figure("real-gpt-4o") if r["model"] == "real"),
          Counter(r["run_id"] for r in rows if r["used_in"] == REAL))
     panels = {"rate": "Figure 6 TPC-C (a)(b)", "skew": "Figure 6 TPC-C (c)(d)"}
-    same("Figure 6 TPC-C", Counter((panels[r["panel"]], r["line"], float(r["x"])) for r in figure("e3-scaling-tpcc")),
+    same("Figure 6 TPC-C", Counter({(panels[r["panel"]], r["line"], float(r["x"])): int(r["repetitions"])
+                                    for r in figure("e3-scaling-tpcc")}),
          Counter((w, r["line"], float(r["tasks_per_min"] if "(a)" in w else r["skewness"][4:]))
                  for w in panels.values() for r in of(w, "E3")))
     panels = {"delay": "Figure 7 (a)", "calls": "Figure 7 (c)"}

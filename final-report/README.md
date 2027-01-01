@@ -10,7 +10,7 @@ use the recorded latencies only).
 | --- | --- |
 | `figures/` | The figures (PDF, PNG), the numbers behind them (CSV), the LaTeX tables, and `captions.tex` |
 | `data/` | The result sets the figures and tables use, one directory for each, named as its command names it (next section), as the run scripts wrote them but without the runs that nothing uses (`config.json` and `config.jsonl` still name their points), and beside each its `.environment.json` (the machine, the database container's limits). No logs. A point's runs are all in its set: in TPC-C one made again with the same seed is `<run>-again<N>` |
-| `config/` | `runs.csv`: the settings of each of the 838 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
+| `config/` | `runs.csv`: the settings of each of the 856 runs and the figure it is in; `databases.md`: the servers; `environment.example.sh`: the variables the scripts read; `requirements.txt`: package versions |
 | `scripts/` | The run scripts, the plot scripts and `list_runs.py`, which writes `config/runs.csv` |
 | `LLM_REPLAY.md` | How the LLM replay works and how to use it: run with it, build its files, record new calls |
 | `RUN_RECORDS.md` | A table an experiment: date, command, machine, databases, parameters, results; and where the runs differ from the plan |
@@ -33,13 +33,13 @@ in E5 and E6, and 100 s in the others.
 | **E1, concurrent bookings** | `DEADLINE=300 TASK8_MAX_WORKERS=256 eval-task8-run.sh SET e1-rate-R`, R = 4, 8, 16, 32, 64, 128 | `eval-e1-rate-SET` |
 |  | `DEADLINE=300 TASK8_MAX_WORKERS=256 eval-task8-run.sh SET e1-skew-64` | `eval-e1-skew-64-SET`; h = 0.9 is `e1-rate-64`'s |
 | One point on the real GPT-4o | `METHODS=M eval-task8-run.sh SET real-32`, M = plain, long-ssi, dory-c2 on pg, long-ssi on 2pl, long-ssi, long-cache on occ; the model's name, address and key and the most calls it may make are in the environment (the script's header) | `eval-real-32-SET-M` |
-| **E3, concurrent replenishment** | `DEADLINE=300 eval-tpcc-run.sh SET e3` | `eval-e3-s1.5-SET-r1` |
-|  | `SKEWNESS=S DEADLINE=300 OUT=results/eval-e3-w8-sS-SET-r1 eval-tpcc-run.sh SET e3-w8`, S = 0, 0.5, 1, 1.5, 2, 2.5 | `eval-e3-w8-sS-SET-r1` |
+| **E3, concurrent replenishment** | `RETRIES=task8 DEADLINE=300 OUT=results/eval-e3-s1.5-SET-r1 eval-tpcc-run.sh SET e3` | `eval-e3-s1.5-SET-r1` |
+|  | `RETRIES=task8 SKEWNESS=S DEADLINE=300 OUT=results/eval-e3-w8-sS-SET-r1 eval-tpcc-run.sh SET e3-w8`, S = 0, 0.5, 1, 1.5, 2, 2.5 | `eval-e3-w8-sS-SET-r1` |
 | **E4, correctness** | in `tau-bench/`: `python -m premise_bench.task8_correctness_compare run --config main,o0,o0.25,o0.5,o0.75,disjoint,serial,agents-only,retime-only --output my-results/task8-correctness-w16-d1` | not in `data/`: `tau-bench/results/task8-correctness-w16-d1` |
 | **E5, LLM latency** | `eval-task8-run.sh SET e5` | `eval-e5-SET` |
 | **E6, task complexity** | `eval-task8-run.sh SET e6` | `eval-e6-SET` |
 | **E7, ablation, task 8** | `eval-ablation-run.sh sweep --lines ssi,base,repair,pushdown,early --arrivals-per-min 5` | `eval-ablation-pg` |
-| **E7, ablation, TPC-C** | `SKEWNESS=S REP=N DEADLINE=300 eval-tpcc-run.sh pg ablation`, S = 1, 1.5, 2, 2.5; N = 1, 2, 3 | `eval-ablation-tpcc-sS-pg-rN`. Of its five lines (`BARS`) ours has no Long-SSI: that is E3's `eval-e3-w8-sS-pg-r1`. 18 of the runs were made without `DEADLINE`; no request in them took 100 s |
+| **E7, ablation, TPC-C** | `SKEWNESS=S REP=N DEADLINE=300 eval-tpcc-run.sh pg ablation`, S = 1, 1.5, 2, 2.5; N = 1, 2, 3 | `eval-ablation-tpcc-sS-pg-rN`; of its five lines (`BARS`) ours has Long-SSI (`ssi`) for N = 1 only. 18 of the other runs were made without `DEADLINE`; no request in them took 100 s |
 | **E8, hybrid, task 8**, seven points a line | `eval-task8-run.sh SET e8-seven-60-O`, O = 1, 500, 1000, 1500, 2000, 2500, 3000; `eval-task8-run.sh SET e8-seven-R-1500`, R = 1, 20, 40, 60, 80, 100, 120 | `eval-e8-seven-SET` |
 | lower rates | `eval-task8-run.sh SET e8-P`, P = A1, A2, A3, T1, T3, T4, T5, T6 | `eval-e8-SET` |
 | 32 and 64 tasks/min | `eval-task8-run.sh SET e8-P`, P = T7, T8; SET = pg, 2pl | `eval-e8-high-SET` |
@@ -76,6 +76,12 @@ its runs took the place of the earlier ones in the set (those are in the history
 - TPC-C: `METHODS=M SKEWNESS=1.5 DEADLINE=300 E3_RATES=R/min eval-tpcc-run.sh SET e3` and `METHODS=M SKEWNESS=S
   DEADLINE=300 E3_W_RATE=64/min eval-tpcc-run.sh SET e3-w8`. Every point of Long-OCC + Cache has 300 s: it has Dory's views and
   handles in Figure 6 and in the seven-point figure, and the plain tools in Figure 9 with eight points.
+- TPC-C's long transactions, with `RETRIES=task8` and an `OUT` in the same two commands: before a request is tried again
+  they wait as task 8's do, 1 ms and then 1.5 times longer each time, up to 2 s, and only the deadline cuts an attempt.
+  The points made without it are those in which no request was tried again (4 requests a minute, and Long-2PL's at 8 a
+  minute and at s = 0 and 0.5). Long-2PL's other points but the one at 16 a minute have three runs each with the same
+  seed; the figure and Table 3 have their mean. In Figures 8 and 9 TPC-C's long transactions wait 1 s, twice as long each time,
+  up to 8 s, and an attempt is cut at 180 s.
 
 A run script leaves out a point that its set has already, so a run made again, or a point with another deadline, had an
 `OUT` of its own and was put into the set afterwards. `config.json` of such a task 8 set lists under `other_runs` what
@@ -98,7 +104,7 @@ differs for those runs.
 | Dory on SSI, 2PL and OCC, TPC-C's requests alone | `backends-rate-tpcc` | 4, 8, 16, 32, 64, 128 tasks/min at skewness 1.5, one warehouse | `eval-e3-s1.5-pg-r1`, `eval-e3-s1.5-{2pl,occ}-dory-r1` (Dory (2PL) at 128: three runs) |
 | Dory on SSI, 2PL and OCC, beside TPC-C | `backends-tpcc` | OLTP 100, 200, 300 a second at 4 tasks/min | `eval-e10-s1.5-pg-r1`, `eval-e10-s1.5-{2pl,occ}-dory-r1` (three runs a point) |
 | Figure 8, task 8 (E7) | `ablation` | a = 2, 4, 6, 8 calls after the search, at 5 tasks/min | `eval-ablation-pg` |
-| Figure 8, TPC-C (E7) | `ablation-tpcc` | s = 1, 1.5, 2, 2.5 at 64/min, 8 warehouses | `eval-ablation-tpcc-s<S>-pg-r<1-3>`; Long-SSI: Figure 6's `eval-e3-w8-s<S>-pg-r1` |
+| Figure 8, TPC-C (E7) | `ablation-tpcc` | s = 1, 1.5, 2, 2.5 at 64/min, 8 warehouses | `eval-ablation-tpcc-s<S>-pg-r<1-3>` (Long-SSI in `-r1`) |
 | Figure 9, task 8 (E8) | `hybrid-panels` | OLTP 500, 700, 900 a second at 4 tasks/min; 2, 4, 6, 8, 10, 12 tasks/min at 700 | `eval-e8-SET`, `eval-e8-2pl-dory`; alone: `eval-e8-agents-*`, `eval-e8-oltp-SET`; alone, up to the limit: `eval-e8-agents-limit-SET`, `eval-e8-oltp-limit-SET` |
 | Figure 9, TPC-C (E10) | `hybrid-panels-tpcc` | OLTP 100, 200, 300 a second at 4 tasks/min; 2, 4, 6, 8, 12, 16 tasks/min at 200 | `eval-e10-s1.5-SET-r1`; Dory (2PL): `eval-e10-s1.5-2pl-dory-r1` (Dory on both: three runs a point); Long-2PL at skewness 0 and 2.5: `eval-e10-s{0,2.5}-2pl-r1`; alone: `eval-e10-agents-s1.5-SET-r1`, `eval-e10-oltp-SET-r1`; alone, up to the limit: `eval-e10-oltp-limit-SET-r1` |
 | Figure 9 for task 8 at seven points a line | `hybrid-panels-seven`, `e8-hybrid-seven.csv` | OLTP 1, 500, 1,000, 1,500, 2,000, 2,500, 3,000 a second at 60 tasks/min; 1, 20, 40, 60, 80, 100, 120 tasks/min at 1,500 | `eval-e8-seven-{pg,2pl,2pl-dory,occ}` |

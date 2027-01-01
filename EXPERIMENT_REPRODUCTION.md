@@ -107,15 +107,17 @@ unset TASK8_DATABASE_URL TASK8_LLM_MODEL TASK8_LLM_BASE_URL TASK8_LLM_API_KEY TA
 
 ### 2. Concurrent Replenishment
 
-Run the replenishment agent (TPC-C) while varying the arrival rate
+Run the replenishment agent (TPC-C) while varying the arrival rate. `RETRIES=task8` has the long transactions wait before a
+retry as the booking agents' do, and needs an `OUT`
 ```bash
-DEADLINE=300 final-report/scripts/eval-tpcc-run.sh pg e3
+RETRIES=task8 DEADLINE=300 OUT=results/eval-e3-s1.5-pg-r1 final-report/scripts/eval-tpcc-run.sh pg e3
 ```
 
 Run it while varying the Zipf skewness of the districts and customers
 ```bash
 for S in 0 0.5 1 1.5 2 2.5; do
-  SKEWNESS=$S DEADLINE=300 OUT=results/eval-e3-w8-s$S-pg-r1 final-report/scripts/eval-tpcc-run.sh pg e3-w8
+  RETRIES=task8 SKEWNESS=$S DEADLINE=300 OUT=results/eval-e3-w8-s$S-pg-r1 \
+    final-report/scripts/eval-tpcc-run.sh pg e3-w8
 done
 ```
 
@@ -159,7 +161,8 @@ final-report/scripts/eval-ablation-run.sh sweep --lines ssi,base,repair,pushdown
 
 #### 5.2 TPC-C
 
-Run the replenishment agent while varying the skewness
+Run the replenishment agent while varying the skewness. Long-SSI waits longer before a retry here than in experiment 2, which
+has `RETRIES=task8`; the figure has one run of it a skewness, `REP=1`
 ```bash
 for S in 1 1.5 2 2.5; do
   for REP in 1 2 3; do SKEWNESS=$S REP=$REP DEADLINE=300 final-report/scripts/eval-tpcc-run.sh pg ablation; done

@@ -88,49 +88,49 @@ TPC-C,rate,Long-SSI,8,16,16,1.0
 TPC-C,rate,Long-SSI,16,32,32,1.0
 TPC-C,rate,Long-SSI,32,64,64,1.0
 TPC-C,rate,Long-SSI,64,106,128,0.8281
-TPC-C,rate,Long-SSI,128,166,256,0.6484
+TPC-C,rate,Long-SSI,128,167,256,0.6523
 TPC-C,skew,Long-SSI,0,128,128,1.0
 TPC-C,skew,Long-SSI,0.5,128,128,1.0
 TPC-C,skew,Long-SSI,1,128,128,1.0
-TPC-C,skew,Long-SSI,1.5,113,128,0.8828
+TPC-C,skew,Long-SSI,1.5,116,128,0.9062
 TPC-C,skew,Long-SSI,2,99,128,0.7734
 TPC-C,skew,Long-SSI,2.5,77,128,0.6016
 TPC-C,rate,Long-2PL,4,10,10,1.0
 TPC-C,rate,Long-2PL,8,16,16,1.0
 TPC-C,rate,Long-2PL,16,32,32,1.0
-TPC-C,rate,Long-2PL,32,55,64,0.8594
-TPC-C,rate,Long-2PL,64,90,128,0.7031
-TPC-C,rate,Long-2PL,128,103,256,0.4023
+TPC-C,rate,Long-2PL,32,134,192,0.6979
+TPC-C,rate,Long-2PL,64,254,384,0.6615
+TPC-C,rate,Long-2PL,128,210,768,0.2734
 TPC-C,skew,Long-2PL,0,128,128,1.0
 TPC-C,skew,Long-2PL,0.5,128,128,1.0
-TPC-C,skew,Long-2PL,1,128,128,1.0
-TPC-C,skew,Long-2PL,1.5,108,128,0.8438
-TPC-C,skew,Long-2PL,2,37,128,0.2891
-TPC-C,skew,Long-2PL,2.5,34,128,0.2656
+TPC-C,skew,Long-2PL,1,384,384,1.0
+TPC-C,skew,Long-2PL,1.5,242,384,0.6302
+TPC-C,skew,Long-2PL,2,100,384,0.2604
+TPC-C,skew,Long-2PL,2.5,83,384,0.2161
 TPC-C,rate,Long-OCC,4,10,10,1.0
 TPC-C,rate,Long-OCC,8,16,16,1.0
 TPC-C,rate,Long-OCC,16,32,32,1.0
-TPC-C,rate,Long-OCC,32,63,64,0.9844
+TPC-C,rate,Long-OCC,32,64,64,1.0
 TPC-C,rate,Long-OCC,64,107,128,0.8359
-TPC-C,rate,Long-OCC,128,171,256,0.668
+TPC-C,rate,Long-OCC,128,173,256,0.6758
 TPC-C,skew,Long-OCC,0,128,128,1.0
 TPC-C,skew,Long-OCC,0.5,128,128,1.0
 TPC-C,skew,Long-OCC,1,128,128,1.0
-TPC-C,skew,Long-OCC,1.5,118,128,0.9219
-TPC-C,skew,Long-OCC,2,101,128,0.7891
-TPC-C,skew,Long-OCC,2.5,79,128,0.6172
+TPC-C,skew,Long-OCC,1.5,121,128,0.9453
+TPC-C,skew,Long-OCC,2,102,128,0.7969
+TPC-C,skew,Long-OCC,2.5,80,128,0.625
 TPC-C,rate,Long-OCC + Cache,4,10,10,1.0
 TPC-C,rate,Long-OCC + Cache,8,16,16,1.0
 TPC-C,rate,Long-OCC + Cache,16,32,32,1.0
 TPC-C,rate,Long-OCC + Cache,32,64,64,1.0
 TPC-C,rate,Long-OCC + Cache,64,128,128,1.0
-TPC-C,rate,Long-OCC + Cache,128,253,256,0.9883
+TPC-C,rate,Long-OCC + Cache,128,235,256,0.918
 TPC-C,skew,Long-OCC + Cache,0,128,128,1.0
 TPC-C,skew,Long-OCC + Cache,0.5,128,128,1.0
 TPC-C,skew,Long-OCC + Cache,1,128,128,1.0
 TPC-C,skew,Long-OCC + Cache,1.5,128,128,1.0
 TPC-C,skew,Long-OCC + Cache,2,128,128,1.0
-TPC-C,skew,Long-OCC + Cache,2.5,124,128,0.9688
+TPC-C,skew,Long-OCC + Cache,2.5,128,128,1.0
 TPC-C,rate,Dory,4,10,10,1.0
 TPC-C,rate,Dory,8,16,16,1.0
 TPC-C,rate,Dory,16,32,32,1.0

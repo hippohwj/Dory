@@ -766,6 +766,9 @@ def agent_env(args: argparse.Namespace, db: Any) -> dict[str, str]:
     env.pop("TPCC_RETRY_TO_DEADLINE", None)
     if args.retry_to_deadline:
         env["TPCC_RETRY_TO_DEADLINE"] = "1"
+    env.pop("TPCC_TASK8_RETRIES", None)
+    if getattr(args, "task8_retries", False):
+        env["TPCC_TASK8_RETRIES"] = "1"
     if getattr(args, "early_validation", None):
         env["TPCC_EARLY_VALIDATION"] = args.early_validation
     # A long transaction keeps its connection for the whole request: a pool for every request in flight (each
@@ -845,7 +848,8 @@ def agents(args: argparse.Namespace) -> None:
         line = {"run": name, "method": args.method, "database": db.kind, "warehouses": WAREHOUSES,
                 "skewness": args.skewness,
                 "deadline_s": args.deadline, "seed": args.seed, "max_inflight": args.max_inflight,
-                "retry_to_deadline": args.retry_to_deadline, "clients": args.clients,
+                "retry_to_deadline": args.retry_to_deadline, "task8_retries": args.task8_retries,
+                "clients": args.clients,
                 "client_cores_each": summary["open_loop"].get("clients", {}).get("cores"),
                 **({"early_validation": summary["early_validation"]} if getattr(args, "early_validation", None) else {}),
                 **model_part(args), **agent_line(summary, records, args.deadline),
@@ -989,7 +993,8 @@ def point(args: argparse.Namespace) -> None:
                 "agent_rate": args.agent_rate,
                 "oltp_rate": args.oltp_rate,
                 "skewness": args.skewness, "deadline_s": args.deadline, "seed": args.seed,
-                "max_inflight": args.max_inflight, "retry_to_deadline": args.retry_to_deadline, **model_part(args),
+                "max_inflight": args.max_inflight, "retry_to_deadline": args.retry_to_deadline,
+                "task8_retries": args.task8_retries, **model_part(args),
                 "seconds": args.seconds, "oltp_start_offset_s": round(go.started_epoch - begin, 3),
                 "go_tpc_exit": go_status, "agent": agent_line(summary, records, args.deadline), "oltp": oltp_part,
                 "usage": {**usage.result, "agent_cores": round(agent_cpu / usage.result["wall_s"], 2),
@@ -1153,6 +1158,9 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p.add_argument("--retry-to-deadline", action="store_true",
                    help="a request is tried until its deadline under every method, as task 8's are, not up to 3 "
                         "retries (tpcc_agents.py's TPCC_RETRY_TO_DEADLINE)")
+    p.add_argument("--task8-retries", action="store_true",
+                   help="a long transaction waits before a retry as task 8's do (1 ms, 1.5 times longer each time, up "
+                        "to 2 s), and only the deadline cuts an attempt (tpcc_agents.py's TPCC_TASK8_RETRIES)")
     p.add_argument("--early-validation", choices=("off", "repair"), default=None,
                    help="Dory's setting of that name, for dory and dory-c2 (by default the open loop's, repair)")
     p.add_argument("--seed", type=int, default=42)
@@ -1181,6 +1189,9 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     p.add_argument("--retry-to-deadline", action="store_true",
                    help="a request is tried until its deadline under every method, as task 8's are, not up to 3 "
                         "retries (tpcc_agents.py's TPCC_RETRY_TO_DEADLINE)")
+    p.add_argument("--task8-retries", action="store_true",
+                   help="a long transaction waits before a retry as task 8's do (1 ms, 1.5 times longer each time, up "
+                        "to 2 s), and only the deadline cuts an attempt (tpcc_agents.py's TPCC_TASK8_RETRIES)")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--out", default=None)
     p.set_defaults(func=point)
