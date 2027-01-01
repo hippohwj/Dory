@@ -86,11 +86,7 @@ PYTHONPATH=$PWD:$PWD/../dory-langgraph:$PWD/../toolspec \
 python -m dory_tau2.task7 report results/task7-...           # rebuild comparison.md from the JSON
 ```
 
-Three runs of 2026-10-26 with the reference's settings are in `results/`. They are of Dory's protocol at that time: V replayed the recorded steps and compared their results, and other rules than `K` ended a workflow. They have a third method, `dory-dbos`, whose code is no longer in the repository:
-
-- `task7-postgres-10s-progress-20261026T054533Z` validated again as long as others committed on the database. All 17 workflows commit with each method, in about 114 s. Its `figures/with_reference.csv` adds the reference's Long and AoD rows (from its `figures/task_type_metrics.csv`) to the plotted values; the diagrams doc's task-7 charts are drawn from it.
-- `task7-postgres-10s-20261026T043414Z` caps Dory at 8 validates, and 8 deviations of a step. Of the 16 background workflows, 8 or 9 commit; the others use up their validates on the hot counter.
-- `task7-postgres-10s-dory-default-deviations-20261026T042149Z` keeps the old fixed defaults: 8 validates, and 3 deviations. Ten background workflows of each method fail as NONDETERMINISTIC_STEP, though their read changed only because others committed.
+Three runs of 2026-10-26 with the reference's settings, made with Dory's protocol at that time and with a third method on DBOS, are in the repository's history: `git checkout cdcadea -- dory-tau2/results` brings them back.
 
 `run` writes `manifest.json`, `<method>.json` per method and `comparison.md` with `figures/` into a new directory (default `results/task7-<time>`). `figures/` holds the reference's four figures, drawn the same way (PNG and PDF), and the raw data as CSV: `task_type_metrics.csv` (the plotted values, the reference's columns), `task_metrics.csv` (one row per workflow) and `transactions.csv` (one row per validation transaction). It needs PostgreSQL, `langgraph`, `langchain-openai`, `openai` and `matplotlib`. `--methods`, `--workers`, `--scripted-delay`, `--reasoning-delay`, `--seed`, `--K` and `--deadline` change the settings.
 

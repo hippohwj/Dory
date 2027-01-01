@@ -1,1 +1,0 @@
-concurrency=2 reasoning_delay=30.0 elapsed=39.860 attempts=2 aborts=0 commits=0 giveups=0
